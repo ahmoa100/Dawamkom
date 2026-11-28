@@ -3528,6 +3528,8 @@ let followUpFilter='new',followUpKind='all',followUpAssignee='all';
 const followUpLabel=(ar,en)=>language==='ar'?ar:en;
 const followUpStatus=status=>({new:followUpLabel('جديدة','New'),'in-progress':followUpLabel('قيد التنفيذ','In progress'),completed:followUpLabel('مكتملة','Completed')})[status]||status;
 const followUpKindLabel=kind=>({document:followUpLabel('مستندات المنشأة','Company documents'),residence:followUpLabel('إقامات','Residence permits'),'work-permit':followUpLabel('رخص عمل','Work permits'),staff:followUpLabel('بيانات الموظفين','Employee information'),ticket:followUpLabel('تذكرة','Ticket')})[kind]||kind;
+const followUpLocalDay = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Riyadh'});
+const followUpMessageClock = value => dateFormatter(language==='ar'?'ar-SA':'en-GB',{timeStyle:'short',timeZone:'Asia/Riyadh'}).format(new Date(value));
 const followUpTime=value=>{try{return dateFormatter(language==='ar'?'ar-SA':'en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Riyadh'}).format(new Date(value));}catch{return value;}};
 const followUpPerson=id=>id==='account-administrator'?followUpLabel('مسؤول الحساب','Account administrator'):staffName([...state.staff,...(state.followUpAssigneeChoices??[])].find(p=>p.id===id)??{name:followUpLabel('إداري سابق','Former administrator')});
 function followUpFields(item){
@@ -3637,7 +3639,7 @@ function openFollowUpTicket(firstTicket,previousDialog) {
 }
 function followUpAttachmentLinks(id,comment,L) {
   const url=esc(companyPrefix+'/api/follow-up/attachment?itemId='+encodeURIComponent(id)+'&commentId='+encodeURIComponent(comment.id));
-  return '<div class="actions"><bdi>'+esc(comment.attachment.name)+'</bdi>'+
+  return '<div class="follow-up-chat-attachment"><bdi>'+esc(comment.attachment.name)+'</bdi>'+
     '<a class="button secondary compact" href="'+url+'&amp;view=inline" target="_blank" rel="noopener">'+L('معاينة','Preview')+'</a>'+
     '<a class="button secondary compact" href="'+url+'" download>'+L('تحميل','Download')+'</a></div>';
 }
@@ -3666,22 +3668,22 @@ function followUpConversation(id, item, record) {
  const recipient=actor===record.assigneeId?(record.createdBy??record.assignedBy):record.assigneeId;
  let previousDay;
  const chat=(record.comments??[]).map(c=>{
-  const day=c.at?.slice(0,10);
+  const day=followUpLocalDay.format(new Date(c.at));
   const separator=day&&day!==previousDay?'<p class="follow-up-message-date"><bdi>'+esc(dateText(day))+'</bdi></p>':'';
   previousDay=day;
-  return separator+'<article tabindex="-1" data-follow-up-comment="'+esc(c.id)+'" class="follow-up-message'+(c.by===actor?' is-mine':'')+'"><strong>'+esc(c.by===actor?L('أنت','You'):followUpPerson(c.by))+'</strong><div class="follow-up-bubble">'+(c.text?'<p dir="auto">'+esc(c.text)+'</p>':'')+(c.attachment?followUpAttachmentLinks(id,c,L):'')+'<time><bdi>'+esc(followUpTime(c.at))+'</bdi></time></div></article>';
+  return separator+'<article tabindex="-1" data-follow-up-comment="'+esc(c.id)+'" class="follow-up-message'+(c.by===actor?' is-mine':'')+'"><strong>'+esc(c.by===actor?L('أنت','You'):followUpPerson(c.by))+'</strong><div class="follow-up-bubble">'+(c.text?'<p dir="auto">'+esc(c.text)+'</p>':'')+(c.attachment?followUpAttachmentLinks(id,c,L):'')+'<time><bdi>'+esc(followUpMessageClock(c.at))+'</bdi></time></div></article>';
  }).join('');
  previousDay=undefined;
  const history=(record.events??[]).slice().reverse().map(event=>{
   const values=event.type==='details'?[['الحالة','Status',event.from?.status,event.to?.status,followUpStatus],['المسؤول','Assignee',event.from?.assigneeId,event.to?.assigneeId,followUpPerson],['موعد الإنجاز','Deadline',event.from?.dueOn,event.to?.dueOn,dateText],['موعد التذكير','Reminder date',event.from?.reminderOn,event.to?.reminderOn,dateText]]:[];
   const changes=values.filter(([, ,before,after])=>before!==after).map(([ar,en,before,after,format])=>'<div class="follow-up-change"><strong>'+L(ar,en)+'</strong><span><bdi>'+esc(before?format(before):'—')+'</bdi> ← <bdi>'+esc(after?format(after):'—')+'</bdi></span></div>').join('');
   const title=event.type==='comment'?L('أضيف تعليق أو مرفق','Comment or attachment added'):event.type==='details'?L('حُدّثت المهمة','Task updated'):L('نشاط المهمة','Task activity');
-  const day=event.at?.slice(0,10);
+  const day=followUpLocalDay.format(new Date(event.at));
   const separator=day&&day!==previousDay?'<p class="follow-up-message-date"><bdi>'+esc(dateText(day))+'</bdi></p>':'';
   previousDay=day;
   return separator+'<article class="follow-up-timeline-event"><strong>'+title+'</strong><small>'+esc(followUpPerson(event.by))+' · <bdi>'+esc(followUpTime(event.at))+'</bdi></small>'+changes+'</article>';
  }).join('');
- return '<section class="follow-up-conversation"><div class="follow-up-conversation-tabs" role="group"><button type="button" class="button secondary" data-follow-tab="chat" aria-pressed="true">'+L('التعليقات والمرفقات','Comments and attachments')+'</button><button type="button" class="button secondary" data-follow-tab="history" aria-pressed="false">'+L('سجل التغييرات','Activity history')+'</button></div><div data-follow-pane="chat"><div class="follow-up-messages">'+(chat||'<p class="hint">'+L('لا توجد تعليقات بعد.','No comments yet.')+'</p>')+'</div>'+(!item.autoCompleted?'<form data-comment class="follow-up-compose"><label>'+L('اكتب تعليقًا','Write a comment')+'<textarea name="text" maxlength="2000" rows="2"></textarea></label><label>'+L('إرفاق ملف (حتى 2 ميجابايت)','Attach a file (up to 2 MB)')+'<input type="file" name="file" accept="application/pdf,image/png,image/jpeg"></label>'+(recipient&&recipient!==actor?'<small>'+L('سيصل إشعار إلى ','Notification goes to ')+esc(followUpPerson(recipient))+'</small>':'')+'<button type="submit" class="button primary">'+L('إرسال','Send')+'</button></form>':'')+'</div><div data-follow-pane="history" class="follow-up-timeline" hidden>'+(history||'<p class="hint">'+L('لا توجد تغييرات بعد.','No changes yet.')+'</p>')+'</div></section>';
+ return '<section class="follow-up-conversation"><div class="follow-up-conversation-tabs" role="group"><button type="button" data-follow-tab="chat" aria-pressed="true">'+L('التعليقات والمرفقات','Comments and attachments')+'</button><button type="button" data-follow-tab="history" aria-pressed="false">'+L('سجل التغييرات','Activity history')+'</button></div><div data-follow-pane="chat"><div class="follow-up-messages">'+(chat||'<p class="hint">'+L('لا توجد تعليقات بعد.','No comments yet.')+'</p>')+'</div>'+(!item.autoCompleted?'<form data-comment class="follow-up-compose"><div class="follow-up-compose-row"><button type="button" class="button secondary compact" data-follow-attach aria-label="'+L('إرفاق ملف','Attach a file')+'">＋</button><input type="file" name="file" accept="application/pdf,image/png,image/jpeg" hidden><textarea name="text" maxlength="2000" rows="1" aria-label="'+L('اكتب تعليقًا','Write a comment')+'" placeholder="'+L('اكتب تعليقًا','Write a comment')+'"></textarea><button type="submit" class="button primary compact">'+L('إرسال','Send')+'</button></div><small data-follow-file-name hidden></small>'+(recipient&&recipient!==actor?'<small>'+L('سيصل إشعار إلى ','Notification goes to ')+esc(followUpPerson(recipient))+'</small>':'')+'</form>':'')+'</div><div data-follow-pane="history" class="follow-up-timeline" hidden>'+(history||'<p class="hint">'+L('لا توجد تغييرات بعد.','No changes yet.')+'</p>')+'</div></section>';
 }
 function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
  const item=followUpItems(state,state.today).find(i=>i.id===id);if(!item)return;
@@ -3693,7 +3695,7 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
   document.body.append(dialog);dialog.querySelector('button').onclick=closeDrawer;dialog.onclose=()=>dialog.remove();dialog.showModal();return;
  }
  dialog.innerHTML='<header><h2 id="follow-up-dialog-title">'+esc(item.name)+'</h2><button type="button" class="button secondary compact" data-dismiss aria-label="'+esc(t('Close'))+'">×</button></header><p>'+followUpKindLabel(item.kind)+' · '+esc(state.locations.find(l=>l.id===item.branchId)?.name||L('المنشأة','Company'))+'</p><p>'+L('تاريخ الاستحقاق: ','Expiry date: ')+'<bdi>'+esc(dateText(item.expiresOn)||'—')+'</bdi></p>'+(item.fields?.length?'<p>'+esc(followUpFields(item))+'</p>':'')+(item.kind==='ticket'?'<p><bdi>'+esc(item.number)+'</bdi></p>':item.kind==='document'&&!state.isCompanyOwner?'<p class="hint">'+L('المستند الأصلي محفوظ لدى مسؤول الحساب.','The original document is held by the account administrator.')+'</p>':'<a href="'+(item.staffId?'#staff/'+encodeURIComponent(item.staffId)+'/personal':'#documents')+'" data-source>'+L('فتح البيانات الأصلية','Open source information')+'</a>')+
- (item.autoCompleted?'<p class="follow-up-resolved">'+L('اكتملت تلقائيًا بعد تحديث البيانات الأصلية.','Completed automatically after the source information was updated.')+'</p>':'<form data-details><div class="fields"><label>'+L('إسناد','Assign')+'<select name="assigneeId"><option value="">'+L('غير مسند','Unassigned')+'</option>'+(r.assigneeId&&!people.some(p=>p.id===r.assigneeId)?'<option value="'+esc(r.assigneeId)+'" disabled selected>'+esc(followUpPerson(r.assigneeId))+' — '+L('غير مخول حاليًا','No longer eligible')+'</option>':'')+people.map(p=>'<option value="'+esc(p.id)+'"'+(r.assigneeId===p.id?' selected':'')+'>'+esc(staffName(p))+'</option>').join('')+'</select></label><label>'+L('موعد الإنجاز','Completion deadline')+'<input type="date" name="dueOn" value="'+esc(item.dueOn||item.expiresOn||'')+'"></label><label>'+L('موعد التذكير','Reminder date')+'<input type="date" name="reminderOn" data-calendar-only="true" value="'+esc(r.reminderOn||'')+'"></label></div><p class="hint">'+L('موعد الإنجاز مستقل عن تاريخ انتهاء المستند.','The completion deadline is separate from the document expiry date.')+'</p><p class="hint">'+L('تختفي المهمة من مركز المتابعة حتى تاريخ التذكير المحدد.','The task is hidden from Follow-up until the selected reminder date.')+'</p>'+button(t('Save'))+'</form>')+
+ (item.autoCompleted?'<p class="follow-up-resolved">'+L('اكتملت تلقائيًا بعد تحديث البيانات الأصلية.','Completed automatically after the source information was updated.')+'</p>':'<form data-details><div class="fields follow-up-detail-fields"><label>'+L('إسناد','Assign')+'<select name="assigneeId"><option value="">'+L('غير مسند','Unassigned')+'</option>'+(r.assigneeId&&!people.some(p=>p.id===r.assigneeId)?'<option value="'+esc(r.assigneeId)+'" disabled selected>'+esc(followUpPerson(r.assigneeId))+' — '+L('غير مخول حاليًا','No longer eligible')+'</option>':'')+people.map(p=>'<option value="'+esc(p.id)+'"'+(r.assigneeId===p.id?' selected':'')+'>'+esc(staffName(p))+'</option>').join('')+'</select></label><label>'+L('موعد الإنجاز','Completion deadline')+'<input type="date" name="dueOn" value="'+esc(item.dueOn||item.expiresOn||'')+'"></label><label>'+L('موعد التذكير','Reminder date')+'<input type="date" name="reminderOn" data-calendar-only="true" value="'+esc(r.reminderOn||'')+'"></label></div><p class="hint">'+L('موعد الإنجاز مستقل عن تاريخ انتهاء المستند.','The completion deadline is separate from the document expiry date.')+'</p><p class="hint">'+L('تختفي المهمة من مركز المتابعة حتى تاريخ التذكير المحدد.','The task is hidden from Follow-up until the selected reminder date.')+'</p>'+button(t('Save'))+'</form>')+
  followUpConversation(id,item,r)+'</section>';
  document.body.append(dialog);dialog.querySelector('[data-dismiss]').onclick=closeDrawer;const source=dialog.querySelector('[data-source]');if(source)source.onclick=closeDrawer;dialog.addEventListener('close',()=>dialog.remove());
  for(const tab of dialog.querySelectorAll('[data-follow-tab]'))tab.onclick=()=>{
@@ -3723,7 +3725,13 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
   close.onclick=()=>run(close,()=>submit({operation:'details',assigneeId:r.assigneeId,dueOn:item.dueOn,status:'completed'}));
   details.append(close);
  }
- const comment=dialog.querySelector('[data-comment]');if(comment)comment.onsubmit=e=>{e.preventDefault();e.stopPropagation();run(e.submitter,async()=>{
+ const comment=dialog.querySelector('[data-comment]');
+ if(comment){
+  const picker=comment.elements.file, selection=comment.querySelector('[data-follow-file-name]');
+  comment.querySelector('[data-follow-attach]').onclick=()=>picker.click();
+  picker.onchange=()=>{selection.textContent=picker.files[0]?.name??'';selection.hidden=!selection.textContent;};
+ }
+ if(comment)comment.onsubmit=e=>{e.preventDefault();e.stopPropagation();run(e.submitter,async()=>{
   const data=new FormData(comment),file=data.get('file');
   const attachment=file?.size?await readFollowUpFile(file):null;
   await submit({operation:'comment',text:data.get('text'),...(attachment?{attachment}:{})});
