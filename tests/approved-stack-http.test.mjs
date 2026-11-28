@@ -689,3 +689,22 @@ test('HTTP pending corrections block duplicates and final approval supersedes th
  w.approvalChains['Missed punch']=['direct-manager'];
  w.requests.push({id:'earlier-approved',status:'Approved',staffId:'s',type:'Missed punch',date:yesterday,proposedIn:'09:00'});
 }));
+
+test('HTTP company app reads are served while a write request is still uploading', async () => fixture(async ({call,base,tokens}) => {
+ const {request}=await import('node:http');
+ const pending=request(base+'/api/employee/requests',{method:'POST',headers:{
+  'Content-Type':'application/json','Content-Length':100,
+  Cookie:'dawamkom_employee='+tokens.s+'; dawamkom_employee_session='+tokens.s,
+ }});
+ pending.on('error',()=>{});
+ try {
+  pending.write('{');
+  await new Promise(resolve=>setTimeout(resolve,100));
+  const response=await fetch(base+'/api/employee/session',{headers:{
+   Cookie:'dawamkom_employee='+tokens.s+'; dawamkom_employee_session='+tokens.s,
+  },signal:AbortSignal.timeout(1200)});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).name,'s');
+  assert.equal((await call('/api/state',null)).status,401);
+ } finally {pending.destroy();}
+}));

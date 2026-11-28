@@ -3409,7 +3409,32 @@ export async function handleRequest(req, res) {
     return send(500, { error: 'Dawamak could not complete the action.' });
   }
 }
+const workspaceReadPaths = new Set([
+  '/', '/employee', '/api/company-session', '/api/account', '/api/state', '/api/requests',
+  '/api/approval-queue', '/api/employee/session', '/api/employee/calendar',
+  '/api/employee/punches', '/api/employee/team-attendance',
+]);
 let requestQueue = Promise.resolve();
+let readRefreshPending = false;
+let lastReadRefresh = 0;
+function refreshWorkspaceAfterRead() {
+  if (!storage || readRefreshPending || performance.now() - lastReadRefresh < 1000) return;
+  readRefreshPending = true;
+  // Refresh only inside the write queue so the conditional-write token and committed state advance together.
+  requestQueue = requestQueue.then(async () => {
+    applyStorage(await storage.read());
+  }).catch(error => console.error('Dawamkom read refresh failed:', error.name))
+    .finally(() => {
+      lastReadRefresh = performance.now();
+      readRefreshPending = false;
+    });
+}
+function failWorkspaceRequest(res, error) {
+  console.error('Dawamkom workspace request failed:', error.name);
+  if (res.destroyed || res.headersSent) return res.destroy();
+  res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify({ error: 'تعذّر الوصول إلى البيانات. حاول مرة أخرى.' }));
+}
 const server = createServer((req, res) => {
   const path = req.url.split('?')[0];
   res.setHeader('X-Dawamkom-Mode', runtime.mode);
@@ -3420,6 +3445,11 @@ const server = createServer((req, res) => {
   }
   if (path === '/health' || path === '/api/version' || files.has(path) && !['/', '/demo', '/super-admin'].includes(path)) {
     return handleRequest(req, res);
+  }
+  const companyPath = path.match(/^\/company\/[a-f0-9-]{36}(\/.*)?$/i);
+  if (req.method === 'GET' && companyPath && workspaceReadPaths.has(companyPath[1] || '/')) {
+    refreshWorkspaceAfterRead();
+    return handleRequest(req, res).catch(error => failWorkspaceRequest(res, error));
   }
   // Read the latest snapshot and keep each read/modify/write sequence together within this process.
   const measure = req.method === 'POST' && path.endsWith('/api/request-preferences');
@@ -3435,15 +3465,20 @@ const server = createServer((req, res) => {
     if(measure)res.setHeader('Server-Timing','queue;dur='+(started-queuedAt).toFixed(1)+
       ', storage;dur='+(performance.now()-started).toFixed(1));
     await handleRequest(req, res);
-  }).catch(error => {
-    console.error('Dawamkom storage request failed:', error.name);
-    if (res.headersSent) return res.destroy();
-    res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify({ error: 'تعذّر الوصول إلى البيانات. حاول مرة أخرى.' }));
-  });
+  }).catch(error => failWorkspaceRequest(res, error));
 });
 const port = Number(process.env.DAWAMAK_PORT || process.env.PORT || 4173);
 server.listen(port, host, () => console.log('Dawamak is listening on port ' + server.address().port));
+process.on('uncaughtExceptionMonitor', (error, origin) => {
+  console.error('Dawamkom uncaught failure:', origin, error?.name, error?.code);
+});
+process.on('exit', code => console.error('Dawamkom process exit:', code));
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.once(signal, () => {
+    console.error('Dawamkom stop signal:', signal);
+    process.kill(process.pid, signal);
+  });
+}
 
 let processingApprovals = false;
 function runApprovalQueue() {
