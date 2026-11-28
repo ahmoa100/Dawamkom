@@ -6,7 +6,7 @@ import {documentMaxBytes,documentDisplayName} from './public/document-reader.js'
 import {documentSuggestionTextLimit,suggestDocument} from './document-suggestions.mjs';
 import {hasAdministration,hasRolePermission,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
 import {enrichmentPatch} from './public/employee-enrichment.js';
-import {followUpItems,followUpReminderDeferred,eligibleFollowUpAssignees,assignFollowUp,assignFollowUpBatch,receiveFollowUp,updateFollowUp,publicFollowUpRecords,createFollowUpTicket,deleteFollowUpTicket,materializeRecurringFollowUps} from './public/follow-up.js';
+import {followUpItems,followUpCommentAlerts,followUpReminderDeferred,eligibleFollowUpAssignees,assignFollowUp,assignFollowUpBatch,receiveFollowUp,updateFollowUp,publicFollowUpRecords,createFollowUpTicket,deleteFollowUpTicket,materializeRecurringFollowUps} from './public/follow-up.js';
 import {claimAttendanceSummaryMessages,finishAttendanceSummaryMessage} from './attendance-summary-mail.mjs';
 import {residencyAlerts} from './public/residency-alerts.js';
 import {officialHolidays,holidaySettings,officialHolidaysOn,holidayCalendarSnapshot,refreshHolidayCalendar} from './public/official-holidays.js';
@@ -2084,8 +2084,8 @@ const companyPage = (name, email, activate, unified = false, logo = '') => {
     (unified ? '<label id="company-access-email">البريد الإلكتروني<input name="email" type="email" autocomplete="username" required></label>' : '') +
     '<div class="auth-password-field"><div class="auth-password-heading"><label for="company-password">كلمة المرور</label>' +
     (activate ? '' : '<a href="/forgot-password" data-company-forgot>هل نسيت كلمة المرور؟</a>') +
-    '</div><input id="company-password" name="password" type="password" maxlength="128" required></div>' +
-    (activate ? '<p>استخدم 10 أحرف على الأقل مع حرف إنجليزي كبير وصغير ورقم ورمز.</p><label>تأكيد كلمة المرور<input name="confirmation" type="password" maxlength="128" required></label>' : '') +
+    '</div><input id="company-password" name="password" type="password" autocomplete="' + (activate ? 'new-password' : 'current-password') + '" maxlength="128" required></div>' +
+    (activate ? '<p>استخدم 10 أحرف على الأقل مع حرف إنجليزي كبير وصغير ورقم ورمز.</p><label>تأكيد كلمة المرور<input name="confirmation" type="password" autocomplete="new-password" maxlength="128" required></label>' : '') +
     '<button class="button primary">' + (activate ? 'تفعيل الشركة' : 'دخول') +
     '</button>' + (unified ? '<button id="company-access-change" class="button secondary" type="button" hidden>طلب تغيير المتصفح</button>' : '') +
     '<p role="status"></p></form></main><script type="module" src="/company-auth.js"></script></body></html>';
@@ -2643,6 +2643,7 @@ export async function handleRequest(req, res, punchBatch) {
         : employee;
       return send(200, { payrollAlerts:payrollAlerts(source,employee), documentAlerts:documentAlerts(demo?.state??workspace,date(),signedIntoCompany?null:employee),requests: current.requests.map(item=>requestSummary(item,source)), leaveTypes: current.leaveTypes,
         residencyAlerts: residencyAlerts(current,date(),signedIntoCompany?null:employee),
+        followUpCommentAlerts:followUpCommentAlerts(source,date(),employee,signedIntoCompany),
         followUpAlerts:followUpItems(current,date()).filter(i=>i.status!=='completed'&&!followUpReminderDeferred(i)&&(signedIntoCompany?i.overdue:i.assignment?.assigneeId===employee?.id)).map(i=>({id:i.id,name:i.name,overdue:i.overdue,dueOn:i.dueOn,version:i.assignment?.version??0,receivable:!signedIntoCompany&&hasRolePermission(workspace,employee,'tasks')&&i.assignment?.assigneeId===employee?.id&&i.status==='new'})),
         ...deviceRequestInbox(current, employee, signedIntoCompany), deviceReviewerId: employee?.id,
         reviewerId: eligibleApprover(reviewer,source) ? reviewer.id : undefined, companyReviewer: signedIntoCompany,
@@ -2722,7 +2723,7 @@ export async function handleRequest(req, res, punchBatch) {
         .slice(-30).reverse().map(request => teamRequestCard({...request, status:requestStatus(request, now)}));
       const metricStaff = canReviewTeam(employee,workspace) ? (canManageCompany ? visibleWorkspace(workspace).staff : [...team.values()]).filter(person=>person.status==='Active') : [];
       const teamSummary = canReviewTeam(employee,workspace) ? teamAttendanceSummary(workspace,employee,metricStaff,branchManager,signedIntoCompany,today,now) : null;
-      return send(200, { name: employee.nameAr || employee.name, today, leaveTypes: activeLeaveTypes(workspace,employee), attendanceTypes: requestAttendanceTypes(workspace,employee), excuseTypes, excuseReasons, correctionReasons,
+      return send(200, { staffId:employee.id, name: employee.nameAr || employee.name, today, leaveTypes: activeLeaveTypes(workspace,employee), attendanceTypes: requestAttendanceTypes(workspace,employee), excuseTypes, excuseReasons, correctionReasons,
         availablePeriods: requestPeriods(workspace,employee),
         company: workspace.company, companyNameEn: workspace.organization?.nameEn, jobTitle: employee.jobTitle, email: employee.email, joinDate: employee.joinDate,
         notificationLanguage: employee.account?.notificationLanguage,
@@ -2758,6 +2759,7 @@ export async function handleRequest(req, res, punchBatch) {
         punchedInAt: pendingPunch ? lastPunch.time : null,
         punchedOutToday: lastPunch?.kind === 'out' && lastPunch.date === today && (!shift || Date.parse(lastPunch.time) >= shift.start),
         documentAlerts:documentAlerts(workspace,today,employee),
+        followUpCommentAlerts:followUpCommentAlerts(workspace,today,employee),
         assignedTasks:hasAdministration(workspace,employee)?followUpItems(workspace,today,employee).filter(item=>item.assignment?.assigneeId===employee.id&&item.status!=='completed'&&!followUpReminderDeferred(item)).map(({id,name,kind,expiresOn,dueOn,status,overdue,assignment})=>({id,name,kind,expiresOn,dueOn,status,overdue,version:assignment?.version??0})):[],
         canManageFollowUp:hasRolePermission(workspace,employee,'tasks'), canViewDocuments:Boolean(partner && hasRolePermission(workspace,employee,'documents')), ownRequestsTruncated:ownRequests.length>30, teamSummary,
         homeRequests, canReviewTeam: canReviewTeam(employee,workspace), canManageCompany,
@@ -2779,7 +2781,7 @@ export async function handleRequest(req, res, punchBatch) {
         const item=items.find(candidate=>candidate.id===itemId);
         if(!item)return send(404,{error:'Follow-up item not found.'});
         const canReadComments=item.kind!=='document'||item.assignment?.assigneeId===employee.id;
-        return send(200,{comments:canReadComments&&item.assignment?publicFollowUpRecords([item.assignment])[0].comments:[]});
+        return send(200,{name:item.name,version:item.assignment?.version??0,canReply:canReadComments&&!item.autoCompleted,comments:canReadComments&&item.assignment?publicFollowUpRecords([item.assignment])[0].comments:[]});
       }
       const tickets=items.filter(item=>!followUpReminderDeferred(item)).map(({id,number,name,branchId,kind,status,dueOn,overdue,autoCompleted,assignment,recurring})=>({
         id,number,name,branchId,kind,status,dueOn,overdue,recurring,canClose:!recurring||assignment?.assigneeId===employee.id,editable:!autoCompleted&&(kind!=='document'||assignment?.assigneeId===employee.id),
@@ -3136,7 +3138,7 @@ export async function handleRequest(req, res, punchBatch) {
         let record;
         try{
           if(body.operation==='create')record=createFollowUpTicket(next,body,employee,date());
-          else if(body.operation==='details'&&Number.isSafeInteger(body.expectedVersion))record=updateFollowUp(next,body,employee,date());
+          else if(['details','comment'].includes(body.operation)&&Number.isSafeInteger(body.expectedVersion))record=updateFollowUp(next,body,employee,date());
           else return send(400,{error:'Choose a valid follow-up operation.'});
         }catch(error){return send(400,{error:error.message});}
         await saveWorkspace(next);

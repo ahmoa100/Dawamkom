@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {expiryCandidates} from '../public/document-reader.js';
-import {followUpItems,assignFollowUp,updateFollowUp,followUpReminderDeferred,publicFollowUpRecords,createFollowUpTicket} from '../public/follow-up.js';
+import {followUpCommentAlerts,followUpItems,assignFollowUp,updateFollowUp,followUpReminderDeferred,publicFollowUpRecords,createFollowUpTicket} from '../public/follow-up.js';
 test('expiry suggestions accept Arabic digits, validated Gregorian dates and Umm al-Qura Hijri dates',()=>{
  assert.equal(expiryCandidates('تاريخ الانتهاء: ٢٠٢٧/١٢/٣١')[0].date,'2027-12-31');
  assert.equal(expiryCandidates('Expiry date: 2027-12-31')[0].labelled,true);
@@ -146,4 +146,19 @@ test('recurring tickets open on their scheduled dates and only the assignee can 
  const fresh=tickets('2027-02-28').find(item=>item.status==='new');
  assert.equal(fresh.dueOn,'2027-02-28');
  assert.notEqual(fresh.number,record.snapshot.number);
+});
+
+test('comment notifications go to the assigned manager, then the creator on reply',()=>{
+ const w=workflowFixture(), assignee=w.staff[0], today='2026-11-20';
+ const outsider={id:'outside',name:'Outside',status:'Active',role:'Manager',branchId:'b'};
+ w.staff.push(outsider);
+ w.locations=[{id:"a"},{id:"b"}];
+ const task=createFollowUpTicket(w,{requestId:'00000000-0000-4000-8000-000000000098',name:'Check details',branchId:'a',assigneeId:assignee.id,dueOn:'2026-11-25'},null,today);
+ const sent=updateFollowUp(w,{itemId:task.itemId,operation:'comment',text:'Please take a look',expectedVersion:1},null,today);
+ assert.equal(followUpCommentAlerts(w,today,assignee)[0].commentId,sent.comments.at(-1).id);
+ assert.deepEqual(followUpCommentAlerts(w,today,outsider),[]);
+ assert.deepEqual(followUpCommentAlerts(w,today,null,true),[]);
+ const replied=updateFollowUp(w,{itemId:task.itemId,operation:'comment',text:'Done',expectedVersion:2},assignee,today);
+ assert.equal(followUpCommentAlerts(w,today,null,true)[0].commentId,replied.comments.at(-1).id);
+ assert.equal(followUpCommentAlerts(w,today,assignee).length,1);
 });

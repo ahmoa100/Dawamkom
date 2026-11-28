@@ -1842,8 +1842,47 @@ function notificationReadStore(latest){
  const read=new Set(Array.isArray(ids)?ids:[]);
  return {read,save(){try{localStorage.setItem(key,JSON.stringify([...read].slice(-250)));}catch{}}};
 }
+function openFollowUpCommentNotice(notice) {
+ const dialog=employeeActionDialog(notice.name,L('إغلاق','Close'),'employee-task-dialog');
+ const thread=document.createElement('div');
+ thread.className='follow-up-messages';
+ const feedback=document.createElement('p');
+ feedback.setAttribute('role','status');
+ async function refresh(target){
+  const data=await api('follow-up/tickets?itemId='+encodeURIComponent(notice.itemId));
+  if(!data.ok)throw Error(data.error);
+  thread.innerHTML=data.comments.map(c=>'<article tabindex="-1" data-follow-up-comment="'+esc(c.id)+'" class="follow-up-message'+(c.by===session.staffId?' is-mine':'')+'"><div class="follow-up-bubble">'+(c.text?'<p dir="auto">'+esc(c.text)+'</p>':'')+(c.attachment?'<a href="'+esc(location.pathname.replace(/\/employee\/?$/,'')+'/api/follow-up/attachment?itemId='+encodeURIComponent(notice.itemId)+'&commentId='+encodeURIComponent(c.id))+'">'+esc(c.attachment.name)+'</a>':'')+'<time>'+esc(dateText(c.at))+'</time></div></article>').join('');
+  const message=[...thread.children].find(node=>node.dataset.followUpComment===target);
+  if(message){message.classList.add('is-highlighted');message.focus({preventScroll:true});message.scrollIntoView({block:'center'});}
+  form.hidden=!data.canReply;
+  form.dataset.version=data.version;
+ }
+ const form=document.createElement('form');
+ form.className='follow-up-compose';
+ form.hidden=true;
+ form.innerHTML='<label>'+L('اكتب تعليقًا','Write a comment')+'<textarea name="text" required maxlength="2000"></textarea></label><button class="button primary">'+L('إرسال','Send')+'</button>';
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  const submit=event.submitter;submit.disabled=true;feedback.textContent='';
+  try{
+   const result=await api('follow-up/tickets',{operation:'comment',itemId:notice.itemId,expectedVersion:Number(form.dataset.version),text:form.elements.text.value});
+   if(!result.ok)throw Error(result.error);
+   form.reset();await refresh();
+  }catch(error){feedback.textContent=error.message;}
+  finally{submit.disabled=false;}
+ };
+ dialog.append(thread,form,feedback);
+ dialog.showModal();
+ refresh(notice.commentId).catch(error=>{feedback.textContent=error.message;});
+ return dialog;
+}
 function employeeNotices(latest) {
  const items=[];
+ for(const comment of latest.followUpCommentAlerts??[])items.push({
+  id:'task-comment:'+comment.itemId+':'+comment.commentId,action:false,
+  title:L('تعليق جديد على مهمة','New task comment'),body:comment.name,
+  date:comment.at,open:()=>openFollowUpCommentNotice(comment),
+ });
  for(const task of latest.assignedTasks??[]){if(task.status==='completed')continue;items.push({id:'task:'+task.id+':'+task.version,action:task.status==='new',title:L('مهمة مسندة إليك','Assigned task'),body:task.name,date:task.dueOn||task.expiresOn,task});}
  for(const r of pendingTeamRequests(latest.teamRequests??[]))items.push({id:r.browser?'browser:'+r.id+':'+r.approvalIndex:'approval:'+r.id,action:true,title:r.browser?L('طلب تغيير متصفح','Browser change request'):L('طلب يحتاج موافقتك','Request awaiting your approval'),body:r.employee+' · '+employeeRequestLabel(r.type),employee:r.employee,requestType:r.browser?null:employeeRequestLabel(r.type),date:r.submittedOn,open:()=>openTeamApproval(r)});
  for(const alert of latest.documentAlerts??[])items.push({id:'document:'+alert.id+':'+alert.name+':'+alert.expiresOn,documentAlert:true,action:true,title:L('مستند يحتاج انتباهك','Document needs attention'),body:alert.name,date:alert.expiresOn});
@@ -1987,7 +2026,8 @@ async function refreshVisibleSession(afterPunch = false) {
     const latest = await api('session');
     if (!latest.ok || refreshId !== visibleSessionRefresh || current !== session || dashboard.hidden) return;
     const changed = JSON.stringify([current.homeRequests, current.ownRequests]) !== JSON.stringify([latest.homeRequests, latest.ownRequests]);
-    const tasksChanged=JSON.stringify(current.assignedTasks)!==JSON.stringify(latest.assignedTasks);
+    const tasksChanged=JSON.stringify([current.assignedTasks,current.followUpCommentAlerts])!==JSON.stringify([latest.assignedTasks,latest.followUpCommentAlerts]);
+    current.followUpCommentAlerts=latest.followUpCommentAlerts;
     const documentsChanged=JSON.stringify(current.documentAlerts)!==JSON.stringify(latest.documentAlerts);
     current.documentAlerts=latest.documentAlerts;documentNotices.update(latest.documentAlerts,location.pathname+'|'+current.email);
     const teamChanged = JSON.stringify([current.canReviewTeam, current.teamRequests, current.deviceRequests,current.teamSummary,current.teamRequestHistory]) !==

@@ -2352,3 +2352,26 @@ html[data-theme=dark] .side-drawer:is(dialog,#period-dialog,#follow-up-workflow-
 .mobile-wallet-chevron { inline-size:8px; block-size:8px; border-inline-end:2px solid; border-block-start:2px solid; transform:rotate(45deg); }
 .mobile-wallet-groups details[open] .mobile-wallet-chevron { transform:rotate(135deg); }
 .mobile-wallet-groups li[hidden] { display:none; }
+
+.follow-up-conversation { margin-block: 18px; }
+.follow-up-conversation-tabs { display:flex; gap:6px; margin-block-end:14px; }
+.follow-up-conversation-tabs .button { flex:1; border-radius:9px; }
+.follow-up-conversation-tabs .button[aria-pressed="true"] { border-color:var(--portal-accent,var(--mint)); font-weight:700; }
+.follow-up-messages { display:grid; gap:12px; margin-block:12px; }
+.follow-up-message { inline-size:min(85%, 36rem); justify-self:end; overflow-wrap:anywhere; }
+.follow-up-message.is-mine { justify-self:start; }
+.follow-up-message > strong { display:block; font-size:.8rem; margin:0 6px 4px; }
+.follow-up-bubble { padding:10px 12px; border:1px solid var(--line); background:var(--portal-control,var(--card)); border-radius:14px; border-start-end-radius:5px; }
+.follow-up-message.is-mine .follow-up-bubble { background:color-mix(in srgb,var(--portal-accent,var(--mint)) 18%,var(--portal-surface,var(--card))); border-start-end-radius:14px; border-start-start-radius:5px; }
+.follow-up-message.is-highlighted .follow-up-bubble { outline:2px solid var(--portal-accent,var(--mint)); }
+.follow-up-bubble p { white-space:pre-wrap; margin:0; }
+.follow-up-bubble time { display:block; text-align:end; font-size:.75rem; margin-block-start:4px; color:var(--muted); }
+.follow-up-compose { display:grid; gap:8px; padding-block-start:10px; border-block-start:1px solid var(--line); }
+.follow-up-compose textarea { inline-size:100%; }
+.follow-up-compose button { justify-self:end; }
+.follow-up-timeline:not([hidden]) { margin-inline-start:7px; border-inline-start:1px solid var(--line); padding-inline-start:15px; }
+.follow-up-timeline-event { position:relative; display:grid; gap:4px; padding-block-end:13px; }
+.follow-up-timeline-event::before { content:''; position:absolute; inset-inline-start:-20px; top:.45em; background:var(--portal-accent,var(--mint)); width:9px; height:9px; border-radius:50%; }
+.follow-up-timeline-event small { color:var(--muted); }
+.follow-up-change { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 10px; background:var(--portal-control,var(--card)); border-radius:8px; padding:6px 8px; font-size:.85rem; }
+.follow-up-message-date { margin:6px 0; text-align:center; color:var(--muted); font-size:.8rem; }

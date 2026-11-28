@@ -156,6 +156,28 @@ export function createFollowUpTicket(workspace,body,viewer,today,now=new Date().
  }
  return record;
 }
+export function followUpCommentRecipient(record, actor) {
+ const recipient = actor===record.assigneeId
+  ? record.createdBy ?? record.assignedBy
+  : record.assigneeId;
+ return recipient && recipient!==actor ? recipient : null;
+}
+
+export function followUpCommentAlerts(workspace, today, viewer, owner=false) {
+ if(!owner && (!viewer || !hasRolePermission(workspace,viewer,'tasks')))return [];
+ const recipient=owner?'account-administrator':viewer.id;
+ const result=[];
+ for(const item of followUpItems(workspace,today,owner?null:viewer)){
+  const record=item.assignment;
+  if(!record || (!owner && item.kind==='document' && record.assigneeId!==viewer.id))continue;
+  for(const comment of record.comments??[]){
+   if(comment.notifyTo!==recipient || (comment.by!==record.assigneeId && !owner && record.assigneeId!==recipient))continue;
+   result.push({itemId:item.id,commentId:comment.id,name:item.name,by:comment.by,at:comment.at});
+  }
+ }
+ return result.sort((a,b)=>b.at.localeCompare(a.at)).slice(0,100);
+}
+
 export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().toISOString()){
  if(viewer&&!hasRolePermission(workspace,viewer,'tasks'))throw Error('Follow-up centre permission is required.');
  const item=followUpItems(workspace,today,viewer).find(i=>i.id===body.itemId);
@@ -192,7 +214,7 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
   if(text.length>2000||(!text&&!body.attachment))throw Error('Enter a comment up to 2000 characters or attach a file.');
   if(record.comments.length>=100)throw Error('The comment limit for this follow-up has been reached.');
   const file=body.attachment?followUpAttachment(body.attachment):null;
-  record.comments.push({...event,id:record.version+'-'+now,text,...(file?{attachment:file}:{})});
+  record.comments.push({...event,id:record.version+'-'+now,text,notifyTo:followUpCommentRecipient(record,actor),...(file?{attachment:file}:{})});
   record.events.push({...event,type:'comment'});
  }else throw Error('Choose a valid follow-up operation.');
  workspace.followUpAssignments=[...records.filter(r=>r.itemId!==item.id),record];

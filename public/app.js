@@ -427,6 +427,12 @@ async function openDesktopRequest(profilePerson) {
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
   document.body.append(dialog);dialog.showModal();selectBranch();
 }
+function canDecideInboxRequest(request, session, employee) {
+  const reviewerId = session?.reviewerId;
+  if (request.status !== 'Pending' || !reviewerId || reviewerId === request.staffId) return false;
+  if (!request.approvalSteps) return employee?.managerId === reviewerId;
+  return (request.approverIds ?? [request.approverId]).includes(reviewerId);
+}
 function requestInbox(session) {
   const browser = [...(session?.deviceHistory ?? []),
     ...(session?.deviceRequests ?? []).map(item => ({ ...item, status: 'Pending' }))].map(item => ({
@@ -888,6 +894,11 @@ async function refreshManagementAlerts() {
         label:t(alert.daysRemaining<0?'Residence permit expired':'Residence permit expiring soon'),
         detail:staffName(alert)+' · '+t('Residence expiry date')+': '+dateText(alert.expiresOn),
       })),(snapshot.followUpAlerts??[]).map(item=>({id:'follow-up-'+item.id+'-'+item.version+'-'+item.overdue,page:'followup',label:followUpLabel(item.overdue?'متابعة متأخرة':'متابعة مسندة إليك',item.overdue?'Overdue follow-up':'Follow-up assigned to you'),detail:item.name+(item.dueOn?' · '+dateText(item.dueOn):''),receive:item.receivable?{itemId:item.id,expectedVersion:item.version}:null})));
+    managementAlerts.push(...(snapshot.followUpCommentAlerts??[]).map(item=>({
+      id:'follow-up-comment-'+item.itemId+'-'+item.commentId,page:'followup',
+      label:followUpPerson(item.by)+followUpLabel(' أضاف تعليقًا',' added a comment'),detail:item.name,
+      comment:item,
+    })));
     managementAlerts.push(...(snapshot.payrollAlerts ?? []).map(item=>({
       id:'payroll-'+item.id,page:item.canOpen?'payroll/'+item.month:null,label:t('Payroll approved'),detail:item.month,
     })));
@@ -3638,7 +3649,7 @@ function loadFollowUpChoices(entries,renderDialog,readOnly){
  try{const response=await fetch(companyPrefix+'/api/follow-up/choices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:entries}),signal:AbortSignal.timeout(10000)});const result=await response.json();if(!dialog.open)return;if(!response.ok){if(response.status===403&&readOnly){dialog.close();readOnly();return;}throw Error(result.error);}dialog.close();renderDialog(result);}catch(error){if(dialog.open){status.textContent=t(error.message);retry.hidden=false;}}};dialog.querySelector('[data-retry]').onclick=load;void load();
 }
 function openBulkFollowUp(entries){loadFollowUpChoices(entries,options=>renderBulkFollowUp(entries,options));}
-function openFollowUp(id,focusReminder=false){const item=followUpItems(state,state.today).find(i=>i.id===id);if(!item)return;loadFollowUpChoices([{itemId:id,expectedVersion:item.assignment?.version??0}],options=>renderFollowUpDialog(id,options,focusReminder),()=>renderFollowUpDialog(id,null));}
+function openFollowUp(id,focusReminder=false,commentId=null){const item=followUpItems(state,state.today).find(i=>i.id===id);if(!item)return;loadFollowUpChoices([{itemId:id,expectedVersion:item.assignment?.version??0}],options=>renderFollowUpDialog(id,options,focusReminder,commentId),()=>renderFollowUpDialog(id,null));}
 function renderBulkFollowUp(entries,options){
  if(!canManageFollowUpUI())return;
  const L=followUpLabel,all=followUpItems(state,state.today),items=entries.map(e=>all.find(i=>i.id===e.itemId));
@@ -3650,7 +3661,29 @@ function renderBulkFollowUp(entries,options){
  const form=dialog.querySelector('form');if(form)form.onsubmit=e=>{e.preventDefault();e.stopPropagation();const button=e.submitter;button.disabled=true;void(async()=>{try{await save('follow-up/assign-bulk',{items:entries,assigneeId:form.elements.assigneeId.value});dialog.close();}catch(error){form.querySelector('[role=status]').textContent=t(error.message);}finally{button.disabled=false;}})();};
  dialog.showModal();
 }
-function renderFollowUpDialog(id,options,focusReminder=false){
+function followUpConversation(id, item, record) {
+ const L=followUpLabel,actor=state.isCompanyOwner?'account-administrator':accountIdentity?.id;
+ const recipient=actor===record.assigneeId?(record.createdBy??record.assignedBy):record.assigneeId;
+ let previousDay;
+ const chat=(record.comments??[]).map(c=>{
+  const day=c.at?.slice(0,10);
+  const separator=day&&day!==previousDay?'<p class="follow-up-message-date"><bdi>'+esc(dateText(day))+'</bdi></p>':'';
+  previousDay=day;
+  return separator+'<article tabindex="-1" data-follow-up-comment="'+esc(c.id)+'" class="follow-up-message'+(c.by===actor?' is-mine':'')+'"><strong>'+esc(c.by===actor?L('أنت','You'):followUpPerson(c.by))+'</strong><div class="follow-up-bubble">'+(c.text?'<p dir="auto">'+esc(c.text)+'</p>':'')+(c.attachment?followUpAttachmentLinks(id,c,L):'')+'<time><bdi>'+esc(followUpTime(c.at))+'</bdi></time></div></article>';
+ }).join('');
+ previousDay=undefined;
+ const history=(record.events??[]).slice().reverse().map(event=>{
+  const values=event.type==='details'?[['الحالة','Status',event.from?.status,event.to?.status,followUpStatus],['المسؤول','Assignee',event.from?.assigneeId,event.to?.assigneeId,followUpPerson],['موعد الإنجاز','Deadline',event.from?.dueOn,event.to?.dueOn,dateText],['موعد التذكير','Reminder date',event.from?.reminderOn,event.to?.reminderOn,dateText]]:[];
+  const changes=values.filter(([, ,before,after])=>before!==after).map(([ar,en,before,after,format])=>'<div class="follow-up-change"><strong>'+L(ar,en)+'</strong><span><bdi>'+esc(before?format(before):'—')+'</bdi> ← <bdi>'+esc(after?format(after):'—')+'</bdi></span></div>').join('');
+  const title=event.type==='comment'?L('أضيف تعليق أو مرفق','Comment or attachment added'):event.type==='details'?L('حُدّثت المهمة','Task updated'):L('نشاط المهمة','Task activity');
+  const day=event.at?.slice(0,10);
+  const separator=day&&day!==previousDay?'<p class="follow-up-message-date"><bdi>'+esc(dateText(day))+'</bdi></p>':'';
+  previousDay=day;
+  return separator+'<article class="follow-up-timeline-event"><strong>'+title+'</strong><small>'+esc(followUpPerson(event.by))+' · <bdi>'+esc(followUpTime(event.at))+'</bdi></small>'+changes+'</article>';
+ }).join('');
+ return '<section class="follow-up-conversation"><div class="follow-up-conversation-tabs" role="group"><button type="button" class="button secondary" data-follow-tab="chat" aria-pressed="true">'+L('التعليقات والمرفقات','Comments and attachments')+'</button><button type="button" class="button secondary" data-follow-tab="history" aria-pressed="false">'+L('سجل التغييرات','Activity history')+'</button></div><div data-follow-pane="chat"><div class="follow-up-messages">'+(chat||'<p class="hint">'+L('لا توجد تعليقات بعد.','No comments yet.')+'</p>')+'</div>'+(!item.autoCompleted?'<form data-comment class="follow-up-compose"><label>'+L('اكتب تعليقًا','Write a comment')+'<textarea name="text" maxlength="2000" rows="2"></textarea></label><label>'+L('إرفاق ملف (حتى 2 ميجابايت)','Attach a file (up to 2 MB)')+'<input type="file" name="file" accept="application/pdf,image/png,image/jpeg"></label>'+(recipient&&recipient!==actor?'<small>'+L('سيصل إشعار إلى ','Notification goes to ')+esc(followUpPerson(recipient))+'</small>':'')+'<button type="submit" class="button primary">'+L('إرسال','Send')+'</button></form>':'')+'</div><div data-follow-pane="history" class="follow-up-timeline" hidden>'+(history||'<p class="hint">'+L('لا توجد تغييرات بعد.','No changes yet.')+'</p>')+'</div></section>';
+}
+function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
  const item=followUpItems(state,state.today).find(i=>i.id===id);if(!item)return;
  const L=followUpLabel,r=item.assignment??{},people=options?.assignees??[];
  const dialog=document.createElement('dialog');dialog.className='catalog-dialog follow-up-dialog';dialog.id='follow-up-workflow-dialog';dialog.setAttribute('aria-labelledby','follow-up-dialog-title');
@@ -3661,8 +3694,16 @@ function renderFollowUpDialog(id,options,focusReminder=false){
  }
  dialog.innerHTML='<header><h2 id="follow-up-dialog-title">'+esc(item.name)+'</h2><button type="button" class="button secondary compact" data-dismiss aria-label="'+esc(t('Close'))+'">×</button></header><p>'+followUpKindLabel(item.kind)+' · '+esc(state.locations.find(l=>l.id===item.branchId)?.name||L('المنشأة','Company'))+'</p><p>'+L('تاريخ الاستحقاق: ','Expiry date: ')+'<bdi>'+esc(dateText(item.expiresOn)||'—')+'</bdi></p>'+(item.fields?.length?'<p>'+esc(followUpFields(item))+'</p>':'')+(item.kind==='ticket'?'<p><bdi>'+esc(item.number)+'</bdi></p>':item.kind==='document'&&!state.isCompanyOwner?'<p class="hint">'+L('المستند الأصلي محفوظ لدى مسؤول الحساب.','The original document is held by the account administrator.')+'</p>':'<a href="'+(item.staffId?'#staff/'+encodeURIComponent(item.staffId)+'/personal':'#documents')+'" data-source>'+L('فتح البيانات الأصلية','Open source information')+'</a>')+
  (item.autoCompleted?'<p class="follow-up-resolved">'+L('اكتملت تلقائيًا بعد تحديث البيانات الأصلية.','Completed automatically after the source information was updated.')+'</p>':'<form data-details><div class="fields"><label>'+L('إسناد','Assign')+'<select name="assigneeId"><option value="">'+L('غير مسند','Unassigned')+'</option>'+(r.assigneeId&&!people.some(p=>p.id===r.assigneeId)?'<option value="'+esc(r.assigneeId)+'" disabled selected>'+esc(followUpPerson(r.assigneeId))+' — '+L('غير مخول حاليًا','No longer eligible')+'</option>':'')+people.map(p=>'<option value="'+esc(p.id)+'"'+(r.assigneeId===p.id?' selected':'')+'>'+esc(staffName(p))+'</option>').join('')+'</select></label><label>'+L('موعد الإنجاز','Completion deadline')+'<input type="date" name="dueOn" value="'+esc(item.dueOn||item.expiresOn||'')+'"></label><label>'+L('موعد التذكير','Reminder date')+'<input type="date" name="reminderOn" data-calendar-only="true" value="'+esc(r.reminderOn||'')+'"></label></div><p class="hint">'+L('موعد الإنجاز مستقل عن تاريخ انتهاء المستند.','The completion deadline is separate from the document expiry date.')+'</p><p class="hint">'+L('تختفي المهمة من مركز المتابعة حتى تاريخ التذكير المحدد.','The task is hidden from Follow-up until the selected reminder date.')+'</p>'+button(t('Save'))+'</form>')+
- '<details class="follow-up-extra"><summary>'+L('التعليقات والمرفقات','Comments and attachments')+'</summary>'+(r.comments??[]).map(c=>'<article class="follow-up-comment"><strong>'+esc(followUpPerson(c.by))+'</strong> <time><bdi>'+esc(followUpTime(c.at))+'</bdi></time><p>'+esc(c.text)+'</p>'+(c.attachment?followUpAttachmentLinks(id,c,L):'')+'</article>').join('')+(!item.autoCompleted?'<form data-comment><label>'+L('تعليق','Comment')+'<textarea name="text" maxlength="2000" rows="3"></textarea></label><label>'+L('مرفق اختياري — PDF أو صورة، حتى 2 ميجابايت','Optional attachment — PDF or image, up to 2 MB')+'<input type="file" name="file" accept="application/pdf,image/png,image/jpeg"></label><button type="submit" class="button primary">'+L('إضافة تعليق','Add comment')+'</button></form>':'')+'</details><details class="follow-up-extra"><summary>'+L('سجل التغييرات','Activity history')+'</summary>'+(r.events??[]).slice().reverse().map(e=>'<article class="follow-up-event"><strong>'+esc(followUpPerson(e.by))+'</strong> <time><bdi>'+esc(followUpTime(e.at))+'</bdi></time><p>'+ (e.type==='comment'?L('أضاف تعليقًا أو مرفقًا','Added a comment or attachment'):esc(followUpStatus(e.from.status))+' ← '+esc(followUpStatus(e.to.status))+' · '+L('المسؤول: ','Assignee: ')+esc(e.to.assigneeId?followUpPerson(e.to.assigneeId):L('غير مسند','Unassigned'))+' · '+L('موعد الإنجاز: ','Deadline: ')+esc(dateText(e.to.dueOn)||'—'))+'</p></article>').join('')+'</section>';
+ followUpConversation(id,item,r)+'</section>';
  document.body.append(dialog);dialog.querySelector('[data-dismiss]').onclick=closeDrawer;const source=dialog.querySelector('[data-source]');if(source)source.onclick=closeDrawer;dialog.addEventListener('close',()=>dialog.remove());
+ for(const tab of dialog.querySelectorAll('[data-follow-tab]'))tab.onclick=()=>{
+  for(const button of dialog.querySelectorAll('[data-follow-tab]'))button.setAttribute('aria-pressed',String(button===tab));
+  for(const pane of dialog.querySelectorAll('[data-follow-pane]'))pane.hidden=pane.dataset.followPane!==tab.dataset.followTab;
+ };
+ if(commentId)requestAnimationFrame(()=>{
+  const message=[...dialog.querySelectorAll('[data-follow-up-comment]')].find(node=>node.dataset.followUpComment===commentId);
+  if(message){message.classList.add('is-highlighted');message.focus({preventScroll:true});message.scrollIntoView({block:'center'});}
+ });
  const submit=async(body)=>{await save('follow-up/update',{itemId:id,expectedVersion:r.version??0,...body});await closeDrawer();if(body.operation==='comment')openFollowUp(id);};
  const details=dialog.querySelector('[data-details]');if(details)details.onsubmit=e=>{e.preventDefault();e.stopPropagation();const data=new FormData(details);if(r.assigneeId&&!people.some(p=>p.id===r.assigneeId)&&details.elements.assigneeId.value===r.assigneeId){say(L('اختر مسؤولًا مخولًا أو غير مسند قبل الحفظ.','Choose an eligible assignee or Unassigned before saving.'),true);return;}run(e.submitter,()=>submit({operation:'details',assigneeId:data.get('assigneeId')||null,dueOn:data.get('dueOn')||null,reminderOn:data.get('reminderOn')||null,status:item.status}));};
  if(details){
@@ -4278,7 +4319,7 @@ $('#request-rejection-form').onsubmit = event => {
     void refreshManagementAlerts();
   }, 'Decision saved.', error => { $('#request-rejection-error').textContent = t(error.message); });
 };
-$('#management-notification-list').onclick = event => {
+$('#management-notification-list').onclick = async event => {
   const control = event.target.closest('[data-management-read-all], [data-management-read], [data-management-alert]');
   if (!control) return;
   const store = managementReadStore();
@@ -4288,6 +4329,21 @@ $('#management-notification-list').onclick = event => {
   documentNotices.update(unreadManagementDocuments(),managementDocumentIdentity);
   drawManagementAlerts();
   if (!control.hasAttribute('data-management-alert')) return;
+  const comment=managementAlerts.find(alert=>alert.id===control.dataset.managementAlert)?.comment;
+  if(comment){
+    event.preventDefault();
+    closeManagementPopup();
+    try {
+      const response=await fetch(companyPrefix+'/api/state',{cache:'no-store'});
+      if(!response.ok)throw new Error();
+      state=await response.json();
+      openFollowUp(comment.itemId,false,comment.commentId);
+    } catch {
+      store.read.delete(control.dataset.managementAlert);store.save();drawManagementAlerts();
+      say(followUpLabel('تعذّر فتح التعليق. حاول مرة أخرى.','Could not open the comment. Try again.'),true);
+    }
+    return;
+  }
   requestStatus = 'Pending';
   closeManagementPopup();
   render();
