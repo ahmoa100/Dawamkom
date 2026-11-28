@@ -2404,3 +2404,10 @@ html[data-theme="light"] { --follow-up-incoming:#e2eae5; --follow-up-outgoing:#c
 .document-wallet-controls :is(.document-wallet-statuses,.ux-list-toolbar) { flex-wrap:wrap; gap:6px; margin:0; }
 .document-wallet-controls .ux-list-toolbar input { inline-size:clamp(150px,18vw,240px); }
 @media(max-width:750px) { .attendance-toolbar [data-rejected-punches] { margin-inline-start:0; } }
+
+.follow-up-toolbar { display:flex; flex-wrap:wrap; align-items:end; gap:8px 12px; margin-block-end:12px; }
+.follow-up-toolbar .follow-up-kind { order:1; flex:0 1 180px; min-inline-size:120px; margin:0; }
+.follow-up-toolbar .follow-up-kind select { margin:0; }
+.follow-up-toolbar .follow-up-assignees { order:2; flex:1 1 260px; margin:0; min-inline-size:0; }
+.follow-up-toolbar .follow-up-create-actions { order:3; display:flex; flex-wrap:wrap; gap:6px; margin:0; margin-inline-start:auto; }
+.follow-up-toolbar .follow-up-create-actions .button { margin:0; }
