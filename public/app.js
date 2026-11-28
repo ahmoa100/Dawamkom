@@ -9,7 +9,7 @@ import {rolePermissionGroups,permissionsFor,payrollNoticeEligible,eligibleReques
 import {followUpItems,followUpReminderDeferred,pendingFollowUpCount,eligibleFollowUpAssignees} from './follow-up.js';
 import {documentDisplayName,uploadDocuments} from './document-reader.js';
 import {officialHolidays,holidaySettings,holidayOccurrences,officialHolidaysOn,holidayDefaultDays} from './official-holidays.js';
-import { mountManagerUX, mountRequestFilters, mountAttendanceFilters, resetPageFilters, fieldError, actionError, icon } from './ux.js';
+import { mountManagerUX, mountRequestFilters, mountAttendanceFilters, columnChooser, resetPageFilters, fieldError, actionError, icon } from './ux.js';
 import { approvedAttendanceLeaves, approvedLeaveTypesOn, attendanceState, compareAttendanceRows, normalizeSearch, homeReviewGroups } from './ux-model.js';
 import { notificationDisplay, newNotificationIds } from './notification-display.js';
 import { isAdministrator, roleBranches, roleIsAdministrator, eligibleDirectManager, needsDirectManager } from './branch-roles.js';
@@ -1459,14 +1459,14 @@ function attendance() {
   return heading +
     card(esc(dayLabel), '<div class="attendance-toolbar"><div class="attendance-toolbar-filters"><input id="attendance-search" type="search" aria-label="' +
       t('Search by employee name') + '" placeholder="' + t('Search by employee name') + '" value="' + esc(attendanceSearch) + '">' +
-      '<button type="button" class="button secondary" id="attendance-select" aria-haspopup="dialog">' + L('تحديد', 'Select') + '</button>' +
-      (companyPrefix ? '<button type="button" class="button secondary compact" data-rejected-punches>' +
-        L('محاولات البصمة غير المعتمدة', 'Rejected punch attempts') + '</button>' : '') + '</div>' +
+      '<button type="button" class="button secondary" id="attendance-select" aria-haspopup="dialog">' + L('تحديد', 'Select') + '</button></div>' +
       '<div class="attendance-date-controls" role="group" aria-label="' + t('Date') + '">' +
       '<button type="button" data-attendance-step="-1" aria-label="' + t('Previous day') + '">' + (language === 'ar' ? '→' : '←') + '</button>' +
       '<span class="attendance-calendar"><input id="attendance-date" type="date" aria-label="' +
       t('Date') + '" value="' + esc(day) + '"></span>' +
-      '<button type="button" data-attendance-step="1" aria-label="' + t('Next day') + '">' + (language === 'ar' ? '←' : '→') + '</button></div></div>' +
+      '<button type="button" data-attendance-step="1" aria-label="' + t('Next day') + '">' + (language === 'ar' ? '←' : '→') + '</button></div>' +
+      (companyPrefix ? '<button type="button" class="button secondary compact" data-rejected-punches>' +
+        L('محاولات البصمة غير المعتمدة', 'Rejected punch attempts') + '</button>' : '') + '</div>' +
       '<div id="attendance-results">' + attendanceTable(day) + '</div>');
 }
 function openAttendanceSelection() {
@@ -3052,7 +3052,17 @@ function mountReportExport(panel, type, start, end) {
   if (people?.classList.contains('report-people-toolbar')) toolbar.prepend(people);
   panel.querySelector('.ux-report-context')?.remove();
   const context=document.createElement('div');context.className='ux-report-context';
-  context.textContent=t('Reporting period')+': '+start+' — '+end+' · '+panel.querySelectorAll('tbody tr').length+' '+t(['attendance-records','overtime'].includes(type)?'Records':'Staff');toolbar.after(context);
+  const compact=['attendance-summary','attendance-performance','attendance-follow-up','attendance-records'].includes(type);
+  toolbar.classList.toggle('report-toolbar-compact',compact);
+  const count=panel.querySelectorAll('tbody tr').length+' '+(language==='ar'?(type==='attendance-records'?'سجل':'موظف'):t(['attendance-records','overtime'].includes(type)?'Records':'Staff'));
+  if(compact){
+    context.textContent=count;
+    toolbar.querySelector('.report-export').before(context);
+    columnChooser({companyPrefix},panel);
+  }else{
+    context.textContent=t('Reporting period')+': '+start+' — '+end+' · '+count;
+    toolbar.after(context);
+  }
 
   const menu = panel.querySelector('.report-export');
   const options = [...panel.querySelectorAll('[data-report-format]')];
@@ -3431,10 +3441,10 @@ function documents() {
     '><summary>' + esc(branches.get(id)) + ' <small>' + new Intl.NumberFormat(language).format(files.length) + '</small></summary>' +
     table(['Document name','Document expiry date','Reminder status','Actions'].map(t),files.map(documentRow),
       t('No documents uploaded yet.'),'document-wallet-table') + '</details>').join('');
-  return '<h1>' + t('Documents') + '</h1><div class="actions document-wallet-toolbar"><button type="button" class="button primary" id="open-document-upload">' + t('Upload document') +
+  return '<header class="document-wallet-heading"><h1>' + t('Documents') + '</h1><div class="actions document-wallet-toolbar"><button type="button" class="button primary" id="open-document-upload">' + t('Upload document') +
     '</button>' + (walletUrl ? '<button type="button" class="button secondary" id="copy-document-wallet" data-wallet-url="' + esc(walletUrl) + '">' +
       (arabic ? 'نسخ الرابط' : 'Copy link') + '</button><span id="copy-document-wallet-status" role="status"></span>' : '') +
-    '</div><div class="actions document-wallet-statuses">' + statusControls + '</div><section class="card document-wallet">' +
+    '</div></header><section class="card document-wallet"><div class="document-wallet-controls"><div class="actions document-wallet-statuses">' + statusControls + '</div></div>' +
     (branchSections || '<p class="hint">' + t('No documents uploaded yet.') + '</p>') + '</section>' +
     '<dialog class="catalog-dialog" id="document-upload-dialog" aria-labelledby="document-upload-title">' +
     '<header><h2 id="document-upload-title">' + t('Upload document') + '</h2><button type="button" id="close-document-upload" class="button secondary compact" aria-label="' +

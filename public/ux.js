@@ -155,6 +155,8 @@ function mountDocuments(options) {
   mountFilters(root, { key: companyPrefix + ':documents', items, target: item => rows.get(item.id), statuses: [
     ['expired', words('Expired', 'منتهي')], ['soon', words('Expiring within '+lead+' days', 'ينتهي خلال '+lead+' يومًا')], ['valid', words('Valid', 'ساري')], ['none', words('No expiry date', 'بلا تاريخ انتهاء')],
   ].map(([key, label]) => [key, label + ' (' + counts[key] + ')']) });
+  const toolbar=q('.ux-list-toolbar',root), controls=q('.document-wallet-controls',root);
+  if(toolbar&&controls) controls.append(toolbar);
   const search = q('.ux-list-toolbar input',root);
   if(search){search.placeholder=words('Search by document name','بحث باسم المستند');search.setAttribute('aria-label',search.placeholder);}
   for (const documentRecord of state.documents ?? []) {
@@ -297,13 +299,15 @@ export function mountRequestFilters(options = latest) {
   update();
 }
 
-function columnChooser(options) {
+export function columnChooser(options,root=document) {
   if(!location.hash.startsWith('#reports/')&&!location.hash.startsWith('#leaves'))return;
-  for(const wrap of all('.table-wrap')){
+  for(const wrap of all('.table-wrap',root)){
     const table=q('table',wrap),headers=all('thead tr:last-child th',table);if(headers.length<4||q('.ux-columns',wrap.parentElement))continue;
     const key=options.companyPrefix+':columns:'+location.hash,hidden=new Set(readPreference(key,[]));
     const menu=el('details',null,'ux-columns');menu.append(el('summary',words('Columns','الأعمدة'),'button secondary compact'));
-    const choices=el('div',null,'ux-column-options');menu.append(choices);wrap.before(menu);
+    const choices=el('div',null,'ux-column-options');menu.append(choices);
+    const exportMenu=q('.report-toolbar-compact .report-export',wrap.parentElement);
+    if(exportMenu)exportMenu.before(menu);else wrap.before(menu);
     const boxes=headers.map((header,index)=>{const label=el('label'),box=el('input');box.type='checkbox';box.disabled=index===0||(table.classList.contains('has-leave-balance-actions')&&index===headers.length-1);box.checked=box.disabled||!hidden.has(index);label.append(box,document.createTextNode(header.textContent));choices.append(label);return box;});
     const apply=()=>{const invisible=boxes.flatMap((box,index)=>box.checked?[]:[index]);for(const row of all('tbody tr,thead tr:last-child',table))[...row.cells].forEach((cell,index)=>cell.hidden=invisible.includes(index));for(const row of all('thead tr:not(:last-child)',table)){let index=0;for(const cell of row.cells){const original=Number(cell.dataset.uxColspan??cell.colSpan);cell.dataset.uxColspan=String(original);const visible=Array.from({length:original},(_,i)=>index+i).filter(i=>!invisible.includes(i)).length;cell.hidden=!visible;cell.colSpan=Math.max(1,visible);index+=original;}}writePreference(key,invisible);};boxes.forEach(box=>box.onchange=apply);apply();
   }
