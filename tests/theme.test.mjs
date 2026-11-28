@@ -39,7 +39,7 @@ test('native frame follows trusted appearance messages and rejects other origins
   assert.deepEqual(messages,[{type:'appearance',theme:'dark'},{type:'appearance',theme:'light'}]);
 });
 
-test('medium is website-only and retired white preferences fall back to light',()=>{
+test('medium persists inside the app and legacy white falls back to light',()=>{
   assert.equal(page('white').window.dawamkomTheme.get(),'light');
   const web=page('medium');
   assert.equal(web.root.dataset.theme,'light');
@@ -48,7 +48,7 @@ test('medium is website-only and retired white preferences fall back to light',(
   const messages=[];
   web.window.ReactNativeWebView={postMessage:message=>messages.push(JSON.parse(message))};
   web.window.dawamkomTheme.set('medium');
-  assert.equal(web.window.dawamkomTheme.get(),'light');
-  assert.equal(web.root.dataset.appearance,'light');
+  assert.equal(web.window.dawamkomTheme.get(),'medium');
+  assert.equal(web.root.dataset.appearance,'medium');
   assert.equal(messages[0].theme,'light');
 });
