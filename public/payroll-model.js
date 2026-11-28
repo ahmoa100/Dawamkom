@@ -114,15 +114,26 @@ export function hasEnglishPayrollName(name) {
   return typeof name === 'string' && /\p{Script=Latin}/u.test(name) && !/\p{Script=Arabic}/u.test(name);
 }
 
-export function payrollExportEntries(entries, staff, { bankTemplate = false } = {}) {
+export function payrollExportEntries(entries, staff, { bankTemplate = false, bankId } = {}) {
   const people = new Map(staff.map(person => [person.id, person]));
   const included = bankTemplate
     ? entries.filter(entry => (people.get(entry.staffId)?.contractType ?? entry.contractType) !== 'Tamheer')
     : entries;
   return included.map(entry => {
-    const current = people.get(entry.staffId)?.nameEn;
+    const person = people.get(entry.staffId);
+    const current = person?.nameEn;
     const nameEn = hasEnglishPayrollName(current) ? current : hasEnglishPayrollName(entry.nameEn) ? entry.nameEn : '';
-    return {...entry, nameEn};
+    if (!bankTemplate || bankId !== 'aljazira' || !person) return {...entry, nameEn};
+    const saved = entry.payment ?? {};
+    const profile = person.bankPayment ?? {};
+    const normalizedAccount = value => String(value ?? '').replace(/\s/g, '').toUpperCase();
+    const savedAccount = normalizedAccount(saved.account);
+    const profileAccount = normalizedAccount(profile.account) || normalizedAccount(person.iban);
+    const account = savedAccount || profileAccount;
+    const profileBankCode = account && account === normalizedAccount(profile.account) ? profile.bankCode : '';
+    const bankCode = (savedAccount ? saved.bankCode?.trim() : '') || profileBankCode || '';
+    const identity = saved.identity?.trim() || profile.identity?.trim() || person.identityNumber || '';
+    return {...entry, nameEn, payment:{...saved,account,bankCode,identity}};
   });
 }
 

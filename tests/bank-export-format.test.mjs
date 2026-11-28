@@ -70,3 +70,20 @@ test('bank workbooks retain eligible rows and emit blank cells for missing payme
   }
  }
 });
+
+test('AlJazira blocks incomplete banking details and recovers an approved snapshot from the current profile', () => {
+ const w={company:'Fixture',staff:[{id:'s',identityNumber:'1000000000',iban:'00123456789012'}],
+  payrollRuns:[{month:'2026-10',status:'Approved',entries:[{...employee,payment:{}}]}]};
+ const opts={owner:true,now:'2026-11-22T00:00:00Z'};
+ const args={month:'2026-10',operation:'export',format:'xlsx',language:'en',bankTemplate:true,bankId:'aljazira'};
+ assert.throws(()=>mutatePayroll(w,args,opts),/Incomplete records: 1/);
+ assert.equal(w.issuedReports,undefined);
+ w.staff[0].bankPayment={account:'00123456789012',bankCode:'NCBK'};
+ const snapshot=structuredClone(w.payrollRuns);
+ const id=mutatePayroll(w,args,opts);
+ const row=w.issuedReports.find(report=>report.id===id).rows[1];
+ assert.deepEqual(row.slice(0,4),['1000000000','00123456789012','Fixture Employee','NCBK']);
+ assert.deepEqual(w.payrollRuns,snapshot);
+ w.payrollRuns[0].entries[0].payment.account='00000000000001';
+ assert.throws(()=>mutatePayroll(w,args,opts),/Incomplete records: 1/);
+});

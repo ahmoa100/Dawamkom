@@ -89,8 +89,15 @@ export function mutatePayroll(workspace, body, { owner, manager, now = new Date(
     if (template && body.bankId != null) requireValue(selectedBank, 'Choose Saudi National Bank or Bank AlJazira.');
     const bank = selectedBank ? {id:selectedBank[0],name:selectedBank[1],nameEn:selectedBank[2]} : savedBank;
     if (template || body.bankTemplate == null) requireValue(bank, 'Choose a bank.');
-    const entries = payrollExportEntries(run.entries.filter(entry => permitted(entry) && (branchId == null || entry.branchId === branchId)), workspace.staff, {bankTemplate:template});
+    const entries = payrollExportEntries(run.entries.filter(entry => permitted(entry) && (branchId == null || entry.branchId === branchId)), workspace.staff, {bankTemplate:template,bankId:bank?.id});
     requireValue(entries.length, template ? 'لا يوجد موظفون مؤهلون للتصدير البنكي بعد استثناء تمهير.' : 'No employees in this payroll.');
+    if (template && bank.id === 'aljazira') {
+      const incomplete = entries.filter(({payment}) =>
+        !payment?.identity?.trim() || !payment?.account?.trim() || !payment?.bankCode?.trim());
+      requireValue(!incomplete.length, (body.language === 'ar'
+        ? 'أكمل رقم الهوية أو الإقامة ورقم الحساب ورمز البنك في بيانات الدفع للموظفين قبل تصدير ملف بنك الجزيرة. عدد السجلات الناقصة: '
+        : 'Complete the employee ID or Iqama, account and bank code before exporting Bank AlJazira. Incomplete records: ') + incomplete.length);
+    }
     requireValue(!entries.some(entry=>entry.insuranceNeedsSetup),'Complete GOSI classification and contribution base before exporting payroll.');
     const title = (body.language === 'ar' ? 'كشف الرواتب' : 'Payroll statement') + ' — ' + month +
       (run.status === 'Approved' ? '' : body.language === 'ar' ? ' (مسودة)' : ' (Draft)');

@@ -129,6 +129,9 @@ test('confirmed monthly settings survive refresh; non-Saudi deductions remain ze
 
 test('review exports need no bank and explicit bank exports preserve the saved bank preference',()=>{
  const w=fixture();update(w,{operation:'prepare'});
+ for (const [i,person] of w.staff.entries()) {
+  person.bankPayment={identity:String(1000000000+i),account:String(100000000000+i),bankCode:'NCBK'};
+ }
  update(w,{operation:'export',format:'xlsx',language:'ar',bankTemplate:false});
  assert.equal(w.issuedReports[0].bankTemplate,false);
  assert.equal(w.issuedReports[0].bank,undefined);
