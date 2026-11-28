@@ -2108,11 +2108,12 @@ function appManifest(startUrl, scope) {
     })),
   });
 }
-export async function handleRequest(req, res) {
+export async function handleRequest(req, res, punchBatch) {
   const url = new URL(req.url, 'http://localhost');
   const companyRoute = url.pathname.match(/^\/company\/([a-f0-9-]{36})(\/.*)?$/);
   const path = companyRoute ? companyRoute[2] || '/' : url.pathname;
-  const partner = companyRoute && partners.find(item => item.id === companyRoute[1]);
+  const requestPartners = punchBatch?.partners ?? partners;
+  const partner = companyRoute && requestPartners.find(item => item.id === companyRoute[1]);
   const companyPrefix = partner ? '/company/' + partner.id : '';
   const companyCredential = req.headers.cookie?.match(/(?:^|;\s*)dawamkom_company=([a-f0-9]{64})(?:;|$)/)?.[1];
   const companyView = Boolean(partner && companyViewAccess(req,partner.id));
@@ -2130,7 +2131,7 @@ export async function handleRequest(req, res) {
     return res.end('OK');
   }
   let cookie;
-  const send = (code, value, type = 'application/json') => {
+  const sendNow = (code, value, type = 'application/json') => {
     if (partner && type === 'application/json' && Array.isArray(value?.staff) && Object.hasOwn(value, 'isCompanyOwner')) {
       value = {...value, canAdjustLeaveBalances: signedIntoCompany || (canManageCompany &&
         hasRolePermission(partner.workspace, companyEmployee, 'staffEdit'))};
@@ -2176,6 +2177,9 @@ export async function handleRequest(req, res) {
     res.writeHead(code, headers);
     res.end(payload);
   };
+  const send = punchBatch
+    ? (code, value, type) => { punchBatch.reply = () => sendNow(code, value, type); }
+    : sendNow;
   try {
     if (!companyRoute && req.method === 'GET' && path === '/api/version') return send(200, {version: releaseVersion});
     if(!companyRoute && ['/api/password-recovery','/api/password-reset'].includes(path)){
@@ -2528,6 +2532,12 @@ export async function handleRequest(req, res) {
     const visibleWorkspace = source => ({...(branchManager ? branchWorkspace(source, branchManager) : source),branchAdministratorChoices:branchManager&&canDistributePermissions(source,employee)?source.staff.filter(p=>p.status==='Active'&&isAdministrator(p,source)).map(p=>({id:p.id,name:p.name,nameAr:p.nameAr,nameEn:p.nameEn,role:p.role,status:p.status,roleBranchIds:{[p.role]:roleBranches(p).filter(id=>managesBranch(branchManager,id))}})):undefined,canManageRolePermissions:Boolean(signedIntoCompany||canDistributePermissions(source,employee)),canEditApprovalChains:Boolean(signedIntoCompany||!partner||hasRolePermission(source,employee,'approvalChains'))});
     const saveWorkspace = async next => {
       if (!partner) return persist(next);
+      if (punchBatch) {
+        const index = punchBatch.partners.indexOf(partner);
+        punchBatch.partners[index] = { ...partner, workspace: next };
+        punchBatch.changed = true;
+        return;
+      }
       await persistPlatform(partners.map(item => item.id === partner.id ? { ...item, ...(path==='/api/organization/name'?{name:next.company}:{}), workspace: next } : item), platformProfile);
     };
     const admin = partner ? true : isAdmin(req);
@@ -2831,20 +2841,22 @@ export async function handleRequest(req, res) {
     }
     if (req.method !== 'POST' || !path.startsWith('/api/')) return send(404, { error: 'Page not found.' });
     if (!req.headers['content-type']?.startsWith('application/json')) return send(415, { error: 'Expected JSON.' });
-    let size = 0;
-    const chunks = [];
-    for await (const part of req) {
-      size += part.length;
-      if (size > (path === '/api/organization' ? organizationBodyLimit : path === '/api/documents' ? documentBodyLimit : path === '/api/documents/suggest' ? 160000 : ['/api/account/avatar','/api/employee/avatar'].includes(path) ? 700000 : ['/api/follow-up/create','/api/employee/follow-up/tickets'].includes(path) ? 6 * attachmentBodyLimit : ['/api/employee/requests', '/api/payroll', '/api/work-assignments', '/api/follow-up/update','/api/follow-up/choices'].includes(path) ? attachmentBodyLimit :
-        path === '/api/issued-reports' ? 2 * 1024 * 1024 : path === '/api/encouragement-settings' ? 256 * 1024 : 8192)) {
-        return send(413, { error: 'Request too large.' });
+    let body = punchBatch?.body;
+    if (!punchBatch) {
+      let size = 0;
+      const chunks = [];
+      for await (const part of req) {
+        size += part.length;
+        if (size > (path === '/api/organization' ? organizationBodyLimit : path === '/api/documents' ? documentBodyLimit : path === '/api/documents/suggest' ? 160000 : ['/api/account/avatar','/api/employee/avatar'].includes(path) ? 700000 : ['/api/follow-up/create','/api/employee/follow-up/tickets'].includes(path) ? 6 * attachmentBodyLimit : ['/api/employee/requests', '/api/payroll', '/api/work-assignments', '/api/follow-up/update','/api/follow-up/choices'].includes(path) ? attachmentBodyLimit :
+          path === '/api/issued-reports' ? 2 * 1024 * 1024 : path === '/api/encouragement-settings' ? 256 * 1024 : 8192)) {
+          return send(413, { error: 'Request too large.' });
+        }
+        chunks.push(part);
       }
-      chunks.push(part);
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+      catch { return send(400, { error: 'Invalid request.' }); }
     }
-    let body;
-    try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-    catch { return send(400, { error: 'Invalid request.' }); }
-    if (partner && !partners.includes(partner)) {
+    if (partner && !(punchBatch?.partners ?? partners).includes(partner)) {
       const current = partners.find(item => item.id === partner.id);
       if (!current) return send(404, { error: 'الشركة غير موجودة.' });
       if (current.suspended) return send(403, { error: 'تم إيقاف الوصول إلى حساب الشركة.' });
@@ -2936,7 +2948,8 @@ export async function handleRequest(req, res) {
           ? send(200, { email: person.email, company: person.account.company ?? workspace.company })
           : send(400, { error: invalidInvitation });
       }
-      const next = structuredClone(workspace);
+      const next = punchBatch ? { ...workspace, punches: [...workspace.punches],
+        rejectedPunchAttempts: [...(workspace.rejectedPunchAttempts ?? [])] } : structuredClone(workspace);
       if (path === '/api/employee/team-decision') {
         if (body.status === 'Cancelled') return send(400, { error: 'This request cannot be updated.' });
         if (!employee) return send(401, { error: 'سجّل الدخول أولًا.' });
@@ -3201,6 +3214,7 @@ export async function handleRequest(req, res) {
       let showEncouragement;
       if (action === '/api/punch') showEncouragement = false;
       if (action === '/api/punch' && encouragementSettings(next, employee.branchId).enabled) {
+        if (punchBatch) next.staff = next.staff.map(item => item.id === employee.id ? structuredClone(item) : item);
         const person = next.staff.find(item => item.id === employee.id);
         const today = next.punches.at(-1).date;
         const account = person.account ??= {};
@@ -3443,6 +3457,76 @@ function failWorkspaceRequest(res, error) {
   res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify({ error: 'تعذّر الوصول إلى البيانات. حاول مرة أخرى.' }));
 }
+const pendingPunches = [];
+const maxPunchBatch = 64;
+let scheduledPunchFlush;
+let punchFlushQueued = false;
+function punchReply(res, status, body) {
+  if (res.destroyed || res.headersSent) return;
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+function schedulePunchFlush() {
+  if (scheduledPunchFlush || punchFlushQueued || !pendingPunches.length) return;
+  // Let nearby clock-ins share one conditional snapshot write.
+  scheduledPunchFlush = setTimeout(() => {
+    scheduledPunchFlush = undefined;
+    punchFlushQueued = true;
+    let entries = [];
+    requestQueue = requestQueue.then(async () => {
+      entries = pendingPunches.splice(0, maxPunchBatch).filter(({res}) => !res.destroyed);
+      if (!entries.length) return;
+      const started = performance.now();
+      if (storage) applyStorage(await storage.read());
+      const readTime = performance.now() - started;
+      const batch = { partners: [...partners], changed: false };
+      const replies = [];
+      for (const entry of entries) {
+        batch.body = entry.body;
+        batch.reply = undefined;
+        await handleRequest(entry.req, entry.res, batch);
+        replies.push(batch.reply);
+      }
+      const beforeSave = performance.now();
+      if (batch.changed) await persistPlatform(batch.partners, platformProfile);
+      const saveTime = performance.now() - beforeSave;
+      for (const [index, entry] of entries.entries()) {
+        if (entry.res.destroyed) continue;
+        entry.res.setHeader('Server-Timing', 'queue;dur='+(started-entry.queuedAt).toFixed(1)+
+          ', storage;dur='+readTime.toFixed(1)+', persist;dur='+saveTime.toFixed(1));
+        replies[index]?.();
+      }
+    }).catch(error => {
+      console.error('Dawamkom punch batch could not save:', error.name);
+      for (const {res} of entries) punchReply(res, storageConflict(error) ? 409 : 503,
+        { error: 'تعذّر حفظ البصمة. تحقق من السجل قبل إعادة المحاولة.' });
+    }).finally(() => {
+      punchFlushQueued = false;
+      schedulePunchFlush();
+    });
+  }, 75);
+}
+async function receivePunch(req, res) {
+  if (!req.headers['content-type']?.startsWith('application/json')) {
+    req.resume();
+    return punchReply(res, 415, { error: 'Expected JSON.' });
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 8192) return punchReply(res, 413, { error: 'Request too large.' });
+    chunks.push(chunk);
+  }
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { return punchReply(res, 400, { error: 'Invalid request.' }); }
+  if (pendingPunches.length >= maxPunchBatch * 4) {
+    return punchReply(res, 503, { error: 'تعذّر حفظ البصمة. تحقق من السجل قبل إعادة المحاولة.' });
+  }
+  pendingPunches.push({ req, res, body, queuedAt: performance.now() });
+  schedulePunchFlush();
+}
 const server = createServer((req, res) => {
   const path = req.url.split('?')[0];
   res.setHeader('X-Dawamkom-Mode', runtime.mode);
@@ -3455,6 +3539,9 @@ const server = createServer((req, res) => {
     return handleRequest(req, res);
   }
   const companyPath = path.match(/^\/company\/[a-f0-9-]{36}(\/.*)?$/i);
+  if (req.method === 'POST' && companyPath?.[1] === '/api/employee/punch') {
+    return receivePunch(req, res).catch(error => failWorkspaceRequest(res, error));
+  }
   if (req.method === 'GET' && companyPath && workspaceReadPaths.has(companyPath[1] || '/')) {
     refreshWorkspaceAfterRead();
     return handleRequest(req, res).catch(error => failWorkspaceRequest(res, error));

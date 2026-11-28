@@ -721,3 +721,30 @@ test('HTTP company app reads are served while a write request is still uploading
   assert.equal((await call('/api/state',null)).status,401);
  } finally {pending.destroy();}
 }));
+test('HTTP burst punches persist once per employee before acknowledgment and respect session scope',async()=>fixture(async({base,read})=>{
+ const send=(token,body)=>fetch(base+'/api/employee/punch',{method:'POST',headers:{
+  'Content-Type':'application/json',Cookie:'dawamkom_employee='+token+'; dawamkom_employee_session='+token,
+ },body:JSON.stringify(body)});
+ const ids=Array.from({length:50},(_,i)=>'burst-'+i);
+ const tokens=ids.map((_,i)=>(i+1024).toString(16).padStart(64,'0'));
+ const responses=await Promise.all([...tokens.map(token=>send(token,{kind:'in'})),
+  send(tokens[0],{kind:'in'}),send('f'.repeat(64),{kind:'in'})]);
+ assert.deepEqual([responses[0].status,responses[50].status].sort((a,b)=>a-b),[200,400]);
+ for(const result of responses.filter(response=>response.status===200)){
+  assert.deepEqual(await result.json(),{saved:true,showEncouragement:true});
+  assert.match(result.headers.get('server-timing'),/persist;dur=/);
+ }
+ assert.equal(responses.filter(response=>response.status===200).length,50);
+ assert.equal(responses[51].status,401);
+ const stored=read().punches.filter(punch=>ids.includes(punch.staffId));
+ assert.equal(stored.length,50);
+ assert.deepEqual(new Set(stored.map(punch=>punch.staffId)),new Set(ids));
+},workspace=>{
+ for(let i=0;i<50;i++){
+  const token=(i+1024).toString(16).padStart(64,'0');
+  const credential=createHash('sha256').update(token).digest('hex');
+  workspace.staff.push({id:'burst-'+i,name:'Synthetic '+i,status:'Active',role:'Employee',branchId:'a',
+   attendanceExempt:true,attendanceMethods:{anywhere:true},
+   account:{browser:credential,sessionHash:credential,employeeSessionExpires:Date.now()+60000}});
+ }
+}));
