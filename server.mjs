@@ -1335,7 +1335,14 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       const person = next.staff.find(item => item.id === body.staffId && item.status !== 'Removed');
       demand(person, 'Employee not found.');
       const { id, name, nameAr, nameEn, role } = person;
-      next.staff[next.staff.indexOf(person)] = { id, name, nameAr, nameEn, role, status: 'Removed' };
+      if (Object.hasOwn(body, 'details')) {
+        const details = string(body.details).trim();
+        demand(details && details.length <= 1000, 'Enter the employment end details.');
+        const { account, ...profile } = person;
+        next.staff[next.staff.indexOf(person)] = { ...profile, status: 'Removed', termination: { date: date(), details } };
+      } else {
+        next.staff[next.staff.indexOf(person)] = { id, name, nameAr, nameEn, role, status: 'Removed' };
+      }
       next.workAssignments = next.workAssignments.filter(entry => entry.staffId !== id || entry.date < date());
       for (const member of next.staff) if (member.managerId === id) member.managerId = null;
       break;
@@ -1708,12 +1715,13 @@ function deviceRequestInbox(workspace, approver, includeAll = false) {
 function branchWorkspace(workspace, manager) {
   const canViewSalary = hasRolePermission(workspace,manager,'staffSalary');
   const canViewPayroll = hasRolePermission(workspace,manager,'payrollView');
-  const canManagePayrollNotices = canConfigurePayrollNotices(workspace, manager);
+  const canViewTerminationDetails = hasRolePermission(workspace,manager,'staffRemove');
   const staff = workspace.staff.filter(person => person.id === manager.id ||
     managesBranch(manager, person.branchId)).map(person => {
-      if (canViewSalary) return person;
+      if (canViewSalary && (canViewTerminationDetails || !person.termination)) return person;
       const visible = {...person};
-      for (const field of salaryFields) delete visible[field];
+      if (!canViewSalary) for (const field of salaryFields) delete visible[field];
+      if (person.termination && !canViewTerminationDetails) visible.termination = { date: person.termination.date };
       return visible;
     });
   const ids = new Set(staff.map(person => person.id));

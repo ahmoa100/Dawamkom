@@ -6,6 +6,18 @@ const now='2026-11-18T12:00:00Z';
 function fixture(){return {company:'Demo',today:'2026-11-18',staff:[{id:'a',name:'A',branchId:'one',status:'Active',joinDate:'2026-09-01',salary:{monthlyBase:5100,monthlyAllowances:600}},{id:'b',name:'B',branchId:'two',status:'Active',salary:{monthlyBase:4000}}]};}
 const update=(w,b,scope={owner:true})=>mutatePayroll(w,{month:'2026-11',expectedVersion:w.payrollRuns?.[0]?.version??0,...b},{...scope,now});
 
+test('terminated employees remain in their final payroll month and drop out of later drafts',()=>{
+ const w=fixture();
+ const future=payrollEntries(w,'2026-12');
+ Object.assign(w.staff[0],{status:'Removed',termination:{date:'2026-11-28'}});
+ assert.deepEqual(payrollEntries(w,'2026-11').map(entry=>entry.staffId),['a','b']);
+ assert.deepEqual(payrollEntries(w,'2026-12').map(entry=>entry.staffId),['b']);
+ w.payrollRuns=[{month:'2026-12',status:'Draft',entries:future}];
+ assert.deepEqual(payrollEntries(w,'2026-12').map(entry=>entry.staffId),['b']);
+ w.payrollRuns[0].status='Approved';
+ assert.deepEqual(payrollEntries(w,'2026-12'),future);
+});
+
 test('GOSI uses payroll month boundaries and explicit classification, not joining date',()=>{
  assert.equal(gosiRates('old','2028-07').total,9.75);
  for(const [month,rate] of [['2025-06',9.75],['2025-07',10.25],['2026-06',10.25],['2026-07',10.75],['2027-07',11.25],['2028-07',11.75]]) assert.equal(gosiRates('new',month).total,rate);

@@ -1030,6 +1030,12 @@ textarea { min-height: 86px; resize: vertical; }
 .payroll-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-block: 16px; }
 .payroll-heading h1, .payroll-heading h2 { margin: 0; }
 #payroll-search { max-width: 380px; }
+.staff-profile-actions { display: flex; align-items: center; gap: 8px; }
+.staff-profile-menu { position: relative; }
+.staff-profile-menu summary { list-style: none; cursor: pointer; font-size: 20px; line-height: 1; }
+.staff-profile-menu summary::-webkit-details-marker { display: none; }
+.staff-profile-menu > .card { position: absolute; inset-inline-end: 0; z-index: 5; display: grid; gap: 6px; padding: 8px; min-inline-size: max-content; }
+.staff-profile-menu button { text-align: start; }
 .payroll-summary { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 16px; margin-block: 24px; }
 .payroll-summary .card { margin: 0; }
 .payroll-summary h2 { font-size: 15px; }

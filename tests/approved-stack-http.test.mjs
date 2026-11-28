@@ -20,6 +20,19 @@ async function fixture(run,configure){
  await run({call,read:()=>JSON.parse(fs.readFileSync(file)).partners[0].workspace,edit:fn=>{const state=JSON.parse(fs.readFileSync(file));fn(state.partners[0].workspace);fs.writeFileSync(file,JSON.stringify(state));},hash,tokens,today,yesterday,base});
  }finally{child.kill();await new Promise(resolve=>child.once('close',resolve));assert.equal(path.dirname(path.resolve(dir)),path.resolve(os.tmpdir()));assert.match(path.basename(dir),/^dawamkom-approved-ux-/);fs.rmSync(dir,{recursive:true,force:true});}
 }
+test('HTTP employment termination preserves the employee profile and punches and revokes employee access',async()=>fixture(async({call,read,today})=>{
+ const before=read();
+ assert.equal((await call('/api/staff/remove','owner',{staffId:'s',details:'  '})).status,400);
+ const response=await call('/api/staff/remove','owner',{staffId:'s',details:'End of contract'});
+ assert.equal(response.status,200,response.data.error);
+ const after=read(),employee=after.staff.find(person=>person.id==='s');
+ assert.deepEqual(employee.termination,{date:today,details:'End of contract'});
+ assert.equal(employee.branchId,before.staff.find(person=>person.id==='s').branchId);
+ assert.equal(employee.email,before.staff.find(person=>person.id==='s').email);
+ assert.equal(employee.account,undefined);
+ assert.deepEqual(after.punches,before.punches);
+ assert.equal((await call('/api/employee/session','s')).status,401);
+}));
 test('HTTP opens and submits employee requests on behalf of staff only within administrator branches',async()=>fixture(async({call,read,today,yesterday})=>{
  const people='/api/employee/request-applicants',requests='/api/employee/requests';
  assert.deepEqual((await call(people,'m')).data.branches.map(branch=>branch.id),['a']);

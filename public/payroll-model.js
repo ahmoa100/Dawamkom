@@ -28,6 +28,7 @@ export function gosiRates(scheme, month, saned = true) {
   return {pension,saned:saned ? .75 : 0,total:pension+(saned ? .75 : 0)};
 }
 export const isPayrollAbsence = (workspace, person, day, now) =>
+  (!person.termination || day <= person.termination.date) &&
   !person.attendanceExempt && attendanceState(workspace, person, day, now) === 'Absent';
 export const resolvedPayrollAbsenceIds = entries => entries.flatMap(entry =>
   (entry.adjustments ?? []).filter(item => !item.removedAt && item.absenceResolved).map(item => item.id)).sort();
@@ -70,8 +71,10 @@ export function payrollEntry(person, month) {
 }
 export function payrollEntries(workspace, month, now = Date.now()) {
   const saved = workspace.payrollRuns?.find(run => run.month === month);
+  const stillOnPayroll = person => !person?.termination || person.termination.date.slice(0,7) >= month;
   if (saved) {
-    const entries=saved.status==='Approved'?saved.entries:saved.entries.map(entry=>{
+    const entries=saved.status==='Approved'?saved.entries:saved.entries.filter(entry=>
+      stillOnPayroll(workspace.staff.find(person=>person.id===entry.staffId))).map(entry=>{
       const person=workspace.staff.find(item=>item.id===entry.staffId);
       if(!person)return entry;
       if (entry.adjustments?.some(item => item.category === 'absence' && item.attendanceDate && !item.removedAt)) {
@@ -81,10 +84,7 @@ export function payrollEntries(workspace, month, now = Date.now()) {
             : item)};
       }
       const profileOtherAllowances = Number(person.salary?.monthlyOtherAllowances ?? 0);
-      if (person.salary && !entry.insuranceOverride) {
-        const {base,housing,other} = payrollEntry(person,month);
-        entry = {...entry,base,housing,other,profileOtherAllowances};
-      } else if (person.salary && profileOtherAllowances !== (entry.profileOtherAllowances ?? 0)) {
+      if (profileOtherAllowances !== (entry.profileOtherAllowances ?? 0)) {
         entry = {...entry, profileOtherAllowances, other: payrollMoney(Math.max(0, entry.other - (entry.profileOtherAllowances ?? 0) + profileOtherAllowances))};
       }
       if(person.contractType==='Tamheer'||(person.nationality && person.nationality!=='SA'))return {...entry,...automaticInsurance(person,month)};
@@ -97,7 +97,9 @@ export function payrollEntries(workspace, month, now = Date.now()) {
     return withLoanRepayments(entries,workspace.loanSchedules,month);
   }
   const {end} = payrollMonthBounds(month);
-  return withLoanRepayments(workspace.staff.filter(person => person.status !== 'Removed' && (!person.joinDate || person.joinDate <= end)).map(person=>payrollEntry(person,month)), workspace.loanSchedules, month);
+  return withLoanRepayments(workspace.staff.filter(person =>
+    (person.status !== 'Removed' || person.termination) && stillOnPayroll(person) &&
+    (!person.joinDate || person.joinDate <= end)).map(person=>payrollEntry(person,month)), workspace.loanSchedules, month);
 }
 export function payrollMonths(workspace) {
   const current = workspace.today.slice(0,7);

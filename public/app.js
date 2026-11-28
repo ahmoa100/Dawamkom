@@ -301,7 +301,7 @@ function home() {
 function requests() {
   return '<div class="payroll-heading"><h1>' + t('Requests') + '</h1><button type="button" class="button primary" data-new-desktop-request>' + t('New request') + '</button></div><section id="manager-device-requests">' + requestInbox(requestManagerSession) + '</section>';
 }
-async function openDesktopRequest() {
+async function openDesktopRequest(profilePerson) {
   const L=(ar,en)=>language==='ar'?ar:en;
   const api=async(path,body)=>{
     const response=await fetch(companyPrefix+'/api/employee/'+path,body?{
@@ -311,12 +311,13 @@ async function openDesktopRequest() {
     if(!response.ok)throw Error(result.error);
     return result;
   };
-  const {self,branches}=await api('request-applicants');
+  const {self,branches}=profilePerson?{branches:[]}:await api('request-applicants');
   const dialog=document.createElement('dialog');
   dialog.className='catalog-dialog';
   const select=(name,label)=>'<label>'+label+'<select name="'+name+'"></select></label>';
   const input=(name,label,type)=>'<label>'+label+'<input name="'+name+'" type="'+type+'"></label>';
   dialog.innerHTML='<form><header class="payroll-heading"><h2>'+t('New request')+'</h2><button type="button" class="button secondary compact" aria-label="'+t('Close')+'">×</button></header>'+
+    (profilePerson?'<p>'+esc(staffName(profilePerson))+'</p>':'')+
     select('branch',t('Branch'))+select('person',t('Employee'))+select('type',t('Request type'))+
     '<div class="fields">'+input('date',t('Start date'),'date')+input('end',t('End date'),'date')+'</div>'+
     select('periodId',L('الفترة','Shift'))+select('secondPeriodId',L('الفترة الثانية','Second shift'))+select('leaveRequestId',L('الإجازة المعتمدة','Approved leave'))+
@@ -340,7 +341,7 @@ async function openDesktopRequest() {
   if(self)branchOptions.unshift(['self',L('أنا','Me')]);
   fill('branch',branchOptions,t('Choose branch'));
   fields.branch.value=self?'self':options.length===1?'0':'';
-  show('branch',branchOptions.length>1||!branchOptions.length,true);
+  show('branch',!profilePerson&&(branchOptions.length>1||!branchOptions.length),true);
   let applicant, context, periods=[], revision=0, timingRevision=0, loadingTimes=false, timingFailed=false, submitting=false;
   const updateSubmit=()=>{submit.disabled=!context||!fields.type.value||loadingTimes||timingFailed||submitting;};
   const loadTimes=async()=>{
@@ -371,7 +372,7 @@ async function openDesktopRequest() {
   };
   const loadContext=async()=>{
     const rev=++revision;
-    applicant=fields.branch.value==='self'?self?.id:fields.person.value;
+    applicant=profilePerson?.id??(fields.branch.value==='self'?self?.id:fields.person.value);
     context=undefined;fill('type',[],L('اختر نوع الطلب','Choose request type'));updateFields();
     if(!applicant)return;
     try{
@@ -424,12 +425,6 @@ async function openDesktopRequest() {
   form.querySelector('[type=button]').onclick=()=>dialog.close();
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
   document.body.append(dialog);dialog.showModal();selectBranch();
-}
-function canDecideInboxRequest(request, session, employee) {
-  const reviewerId = session?.reviewerId;
-  if (request.status !== 'Pending' || !reviewerId || reviewerId === request.staffId) return false;
-  if (!request.approvalSteps) return employee?.managerId === reviewerId;
-  return (request.approverIds ?? [request.approverId]).includes(reviewerId);
 }
 function requestInbox(session) {
   const browser = [...(session?.deviceHistory ?? []),
@@ -988,7 +983,7 @@ function staffProfile() {
   const match = location.hash.match(/^#staff\/([^/]+)\/(overview|attendance|leaves|personal)$/);
   profileStaffId = match?.[1];
   profileTab = match?.[2] ?? 'overview';
-  const person = state.staff.find(item => item.id === profileStaffId && item.status !== 'Removed');
+  const person = state.staff.find(item => item.id === profileStaffId && (item.status !== 'Removed' || item.termination));
   if (!person) return '<a class="settings-back" href="#staff">' + t('Staff') + '</a><p>' + t('Employee not found.') + '</p>';
   const tabs = [['overview', 'Organization overview'], ['attendance', 'Attendance'], ['leaves', 'Leaves'], ['personal', 'Personal profile']];
   let content;
@@ -1008,13 +1003,7 @@ function staffProfile() {
       table(['Type', 'Time'].map(t), records.map(entry => [t(entry.kind === 'in' ? 'Check in' : 'Check out'), time(entry.time)]),
         t('No records yet.'));
   } else if (profileTab === 'personal') {
-    content = '<dl class="staff-profile-fields">' + [['Arabic name',person.nameAr||person.name],['English name',person.nameEn],[person.nationality&&person.nationality!=='SA'?'Residence number':'Identity number',person.identityNumber],['Email',person.email],['Phone',person.phone],['Date of birth (Gregorian)',person.birthDate],['Job title',t(person.jobTitle??'Unassigned')],['Joining date (Gregorian)',person.joinDate]].map(([label,value])=>'<div><dt>'+t(label)+'</dt><dd>'+esc(dateText(value)||'—')+'</dd></div>').join('') + '</dl><details class="ux-login-section"><summary>'+t('Login information')+' · '+t('Change password')+'</summary>' + (person.status === 'Active'
-      ? '<form id="staff-password-form"><label>' + t('New password') +
-        '<input type="password" name="password" minlength="10" maxlength="128" autocomplete="new-password" required aria-describedby="staff-password-help"></label>' +
-        '<p class="hint" id="staff-password-help">' + t('Use 10–128 characters with uppercase, lowercase, a number and a symbol.') + '</p>' +
-        '<label>' + t('Confirm password') + '<input type="password" name="confirmation" minlength="10" maxlength="128" autocomplete="new-password" required></label>' +
-        button(t('Change password')) + '<button type="button" class="button secondary" data-staff-recovery="'+esc(person.id)+'">'+t('Send password recovery link')+'</button><p id="staff-password-feedback" role="status"></p></form>'
-      : '<p class="hint">' + t('The employee must activate their account first.') + '</p>') + '</details>';
+    content = '<dl class="staff-profile-fields">' + [['Arabic name',person.nameAr||person.name],['English name',person.nameEn],[person.nationality&&person.nationality!=='SA'?'Residence number':'Identity number',person.identityNumber],['Email',person.email],['Phone',person.phone],['Date of birth (Gregorian)',person.birthDate],['Job title',t(person.jobTitle??'Unassigned')],['Joining date (Gregorian)',person.joinDate]].map(([label,value])=>'<div><dt>'+t(label)+'</dt><dd>'+esc(dateText(value)||'—')+'</dd></div>').join('') + '</dl>';
   } else if (profileTab === 'leaves') {
     content = staffLeaveDetails(person);
   } else {
@@ -1026,11 +1015,11 @@ function staffProfile() {
       ['Length of service', staffServiceDuration(person.joinDate, state.today)],
       ['Date of birth (Gregorian)', person.birthDate],
       ['Date of birth (Hijri)', person.birthDate ? hijriBirthDate(Date.parse(person.birthDate)) : ''],
-      ['Status', t(person.status)]];
+      ['Status', person.termination?L('منتهية الخدمة','Employment ended'):t(person.status)]];
     content = '<dl class="staff-profile-fields">' + fields.map(([label, value]) =>
       '<div><dt>' + t(label) + '</dt><dd>' + esc(dateText(value) || '—') + '</dd></div>').join('') + '</dl>';
     const viewer = state.staff.find(item => item.id === accountIdentity?.id);
-    if (state.isCompanyOwner || !companyPrefix || (viewer && permissionsFor(state,viewer.role).staffEdit)) {
+    if (person.status !== 'Removed' && (state.isCompanyOwner || !companyPrefix || (viewer && permissionsFor(state,viewer.role).staffEdit))) {
       content = '<div class="actions"><button type="button" class="button secondary" data-edit-staff="' +
         esc(person.id) + '" data-edit-contract aria-haspopup="dialog">' +
         (language === 'ar' ? 'تعديل العقد' : 'Edit contract') + '</button></div>' + content;
@@ -1041,12 +1030,87 @@ function staffProfile() {
     const identity=residence?[['Residence expiry date',person.residencyExpiryDate]]:[];
     if(identity.length)content+='<dl class="staff-profile-fields">'+identity.map(([label,value])=>'<div><dt>'+t(label)+'</dt><dd>'+esc(dateText(value)||'—')+'</dd></div>').join('')+'</dl>';
   }
-  return '<a class="settings-back" href="#staff">' + t('Staff') + '</a><h1>' + esc(staffName(person)) +
-    '</h1><nav class="schedule-tabs staff-profile-tabs" aria-label="' + t('Personal profile') + '">' +
+  const viewer = state.staff.find(item => item.id === accountIdentity?.id);
+  const grants = permissionsFor(state,viewer?.role);
+  const owner = state.isCompanyOwner || !companyPrefix;
+  const access = person.status === 'Active' && (owner || grants.staffAccess);
+  const terminate = person.status !== 'Removed' && (owner || grants.staffRemove);
+  const actions = '<div class="staff-profile-actions">'+
+    (person.status==='Active'&&(owner||isAdministrator(viewer,state))
+      ?'<button type="button" class="button primary" data-new-desktop-request="'+esc(person.id)+'">'+L('إنشاء طلب','Create request')+'</button>':'')+
+    (access||terminate?'<details class="staff-profile-menu"><summary class="button secondary" aria-label="'+L('إجراءات الموظف','Employee actions')+'">⋮</summary><div class="card">'+
+      (access?'<button type="button" class="button secondary" data-profile-password>'+L('إعادة تعيين كلمة المرور','Reset password')+'</button>'+
+        '<button type="button" class="button secondary" data-staff-recovery="'+esc(person.id)+'">'+L('إرسال رابط تعيين كلمة المرور','Send password reset link')+'</button>':'')+
+      (terminate?'<button type="button" class="button secondary" data-profile-terminate>'+L('إنهاء خدمة موظف','End employment')+'</button>':'')+
+      '</div></details>':'')+'</div>';
+  if (person.termination && profileTab === 'overview') content += '<p>'+L('تاريخ إنهاء الخدمة','Employment end date')+' · '+esc(dateText(person.termination.date))+'</p>'+
+    ((owner||grants.staffRemove)?'<p>'+esc(person.termination.details)+'</p>':'');
+  return '<a class="settings-back" href="#staff">' + t('Staff') + '</a><div class="payroll-heading"><h1>' + esc(staffName(person)) +
+    '</h1>'+actions+'</div><nav class="schedule-tabs staff-profile-tabs" aria-label="' + t('Personal profile') + '">' +
     tabs.map(([key, label]) => '<a href="#staff/' + esc(person.id) + '/' + key + '"' +
       (profileTab === key ? ' aria-current="page"' : '') + '>' + t(label) + '</a>').join('') +
     '</nav><section class="card staff-profile-content">' + content + '</section>' +
     (profileTab === 'overview' && editingStaff?.id === person.id ? staffEditor() : '');
+}
+function openStaffProfileAction(person, action) {
+  const termination = action === 'terminate';
+  const recovery = action === 'recovery';
+  const label = termination ? L('إنهاء خدمة موظف','End employment') : recovery
+    ? L('إرسال رابط تعيين كلمة المرور','Send password reset link') : L('إعادة تعيين كلمة المرور','Reset password');
+  const dialog = document.createElement('dialog');
+  dialog.className = 'catalog-dialog payroll-drawer';
+  dialog.setAttribute('aria-labelledby','staff-action-title');
+  dialog.innerHTML = '<form><header><h2 id="staff-action-title">'+label+'</h2><button type="button" class="button secondary" aria-label="'+t('Close')+'">×</button></header>'+
+    '<p>'+esc(staffName(person))+'</p>'+
+    (termination ? '<label>'+L('تفاصيل إنهاء الخدمة','Employment end details')+'<textarea name="details" maxlength="1000" required></textarea></label>'
+      : recovery ? '<p>'+esc(person.email)+'</p>'
+      : '<label>'+t('New password')+'<input type="password" name="password" minlength="10" maxlength="128" autocomplete="new-password" required></label>'+
+        '<p class="hint">'+t('Use 10–128 characters with uppercase, lowercase, a number and a symbol.')+'</p>'+
+        '<label>'+t('Confirm password')+'<input type="password" name="confirmation" minlength="10" maxlength="128" autocomplete="new-password" required></label>')+
+    '<p role="status"></p><div class="actions"><button class="button primary" type="submit">'+L('موافق','Confirm')+'</button>'+
+    '<button class="button secondary" type="button" data-cancel>'+L('إلغاء','Cancel')+'</button></div></form>';
+  const form = dialog.querySelector('form'), feedback = form.querySelector('[role=status]');
+  const confirm = form.querySelector('[type=submit]');
+  let timer, sending = false;
+  const close = () => { if (!sending) dialog.close(); };
+  for (const control of form.querySelectorAll('[type=button]')) control.onclick = close;
+  dialog.addEventListener('cancel',event=>{if(sending)event.preventDefault();});
+  dialog.addEventListener('close',()=>{clearInterval(timer);dialog.remove();},{once:true});
+  const commit = async values => {
+    sending=true; confirm.disabled=true;
+    try {
+      if (recovery) {
+        const response=await fetch(companyPrefix+'/api/staff/recovery-link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({staffId:person.id})});
+        if(!response.ok)throw Error((await response.json()).error);
+      } else {
+        await save(termination?'staff/remove':'staff/password',{staffId:person.id,...values});
+      }
+      dialog.close();
+      say(termination?L('تم إنهاء خدمة الموظف.','Employment ended.'):recovery?'Password recovery email sent.':'Password changed. The employee must sign in again.');
+    } catch(error) {
+      feedback.textContent=t(error.message);
+      confirm.disabled=false;
+      if(termination)form.elements.details.readOnly=false;
+    } finally {sending=false;}
+  };
+  form.onsubmit=event=>{
+    event.preventDefault();
+    if(confirm.disabled)return;
+    const values=Object.fromEntries(new FormData(form));
+    if(!termination){void commit(values);return;}
+    values.details=values.details.trim();
+    if(!values.details){feedback.textContent=L('اكتب تفاصيل إنهاء الخدمة.','Enter the employment end details.');return;}
+    confirm.disabled=true;form.elements.details.readOnly=true;
+    const deadline=performance.now()+10000;
+    const tick=()=>{
+      if(!dialog.open){clearInterval(timer);return;}
+      const seconds=Math.max(0,Math.ceil((deadline-performance.now())/1000));
+      feedback.textContent=L('سيتم إنهاء الخدمة خلال '+seconds+' ثوانٍ.','Employment ends in '+seconds+' seconds.');
+      if(seconds===0){clearInterval(timer);void commit(values);}
+    };
+    tick();timer=setInterval(tick,200);
+  };
+  document.body.append(dialog);dialog.showModal();
 }
 function closeStaffDialog() {
   const id = editingStaff?.id;
@@ -1191,7 +1255,10 @@ function staff() {
       addingStaff + '" aria-haspopup="dialog">' + t('Add employee') + '</button><button type="button" id="import-staff" class="button secondary">'+(language==='ar'?'استيراد موظفين':'Import employees')+'</button></div>' +
     (addingStaff || editingStaff ? staffEditor(branches) : '') +
     '<section class="card staff-directory"><h2>' + t('Staff directory') + '</h2>' +
-    staffDirectory + '</section>';
+    staffDirectory + '</section>' +
+    (state.staff.some(person=>person.termination)?'<details class="card"><summary>'+L('الموظفون السابقون','Former employees')+'</summary><ul>'+
+      state.staff.filter(person=>person.termination).map(person=>'<li><a href="#staff/'+esc(person.id)+'/overview">'+esc(staffName(person))+
+        '</a> · '+esc(dateText(person.termination.date))+'</li>').join('')+'</ul></details>':'');
 }
 const attendancePunchIndex = new WeakMap();
 
@@ -4455,7 +4522,17 @@ $('#main').addEventListener('click', (event) => {
     return;
   }
   if(target?.hasAttribute('data-new-desktop-request')) {
-    void run(target,openDesktopRequest);
+    const id=target.dataset.newDesktopRequest;
+    const person=id?state.staff.find(item=>item.id===id&&item.status==='Active'):undefined;
+    if(!id||person)void run(target,()=>openDesktopRequest(person));
+    return;
+  }
+  if (target?.matches('[data-profile-password],[data-profile-terminate],.staff-profile-menu [data-staff-recovery]')) {
+    const person=state.staff.find(item=>item.id===profileStaffId&&item.status!=='Removed');
+    if(person){
+      target.closest('details').open=false;
+      openStaffProfileAction(person,target.hasAttribute('data-profile-password')?'password':target.hasAttribute('data-profile-terminate')?'terminate':'recovery');
+    }
     return;
   }
   if (target?.dataset.editApproval) {
@@ -5191,11 +5268,6 @@ $('#main').addEventListener('submit', async (event) => {
     form.reset();
     $('#account-password-feedback').textContent = t('Password changed.');
   }, '', error => { $('#account-password-feedback').textContent = t(error.message); });
-  if (form.id === 'staff-password-form') run(event.submitter, async () => {
-    await save('staff/password', { staffId: profileStaffId, password: values.password, confirmation: values.confirmation });
-    form.reset(); form.dataset.uxDirty=''; form.querySelector('.ux-unsaved')?.remove();
-    $('#staff-password-feedback').textContent = t('Password changed. The employee must sign in again.');
-  }, '', error => { $('#staff-password-feedback').textContent = t(error.message); });
   if (form.id === 'staff-form') run(event.submitter, async () => {
     if(form.elements.managerId.disabled)values.managerId='';
     const periodIds = fields.getAll('defaultPeriodId');
