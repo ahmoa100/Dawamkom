@@ -1627,9 +1627,9 @@ html[data-theme="light"] .employee-card-icon{background:#d8e1d6;color:#337768}ht
 .organization-overview-name {gap:12px;}
 .employee-team-metric-action { display:grid; gap:7px; padding:0 4px; border:0; background:none; color:inherit; text-align:center; }
 .employee-team-metric-action small { text-decoration:underline; text-underline-offset:3px; }
-.employee-team-attendance-filters { display:flex; flex-wrap:wrap; gap:8px; margin-block:10px; }
+.employee-team-attendance-filters { display:flex; flex-wrap:nowrap; gap:4px; margin-block:10px; overflow-x:auto; }
+.employee-team-attendance-filters .button { flex:1 0 auto; white-space:nowrap; padding-inline:6px; font-size:12px; }
 .employee-team-attendance-filters .button[aria-pressed="true"] { border-color:var(--portal-accent); background:var(--portal-accent); color:#092b26; }
-.employee-team-attendance-filters .button[aria-pressed="true"]::before { content:"✓" / ""; margin-inline-end:0.35em; }
 .employee-present-staff table { width:100%; min-width:0; table-layout:fixed; }
 .employee-team-attendance-dates { display:flex; justify-content:space-between; align-items:end; gap:8px; margin-block-end:12px; }
 .employee-team-attendance-dates label { flex:1; min-width:0; margin:0; }
@@ -2006,7 +2006,6 @@ html[lang="ar"] .manager-preview #manager-preview-summary .employee-team-metrics
   border-radius: 8px;
 }
 .manager-team-branch select { flex: 1; min-inline-size: 0; border: 0; background: transparent; }
-.manager-preview .employee-team-attendance-filters { flex-wrap: wrap; }
 .report-toolbar-field { display:grid; gap:5px; min-inline-size:0; margin:0; }
 .report-toolbar-field > span { color:var(--muted); font-size:.8rem; }
 .report-export-toolbar { align-items:end; }
@@ -2353,5 +2352,3 @@ html[data-theme=dark] .side-drawer:is(dialog,#period-dialog,#follow-up-workflow-
 .mobile-wallet-chevron { inline-size:8px; block-size:8px; border-inline-end:2px solid; border-block-start:2px solid; transform:rotate(45deg); }
 .mobile-wallet-groups details[open] .mobile-wallet-chevron { transform:rotate(135deg); }
 .mobile-wallet-groups li[hidden] { display:none; }
-
-.employee-appearance-row { flex-wrap: wrap; gap: 8px; }

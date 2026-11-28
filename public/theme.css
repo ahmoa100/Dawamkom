@@ -192,20 +192,3 @@ html[data-theme] .staff-profile-tabs a:is(:hover,:focus-visible,[aria-current="p
 html[data-theme] .staff-profile-tabs a[aria-current="page"] {border-block-end-color:var(--mint);}
 html[data-appearance="medium"] {--ui-danger:#541321;}
 :where(html[data-dawamkom-app], html[data-dawamkom-app] *) { touch-action: manipulation; }
-
-html[data-appearance="medium"] .employee-portal {
-  background: #899e9c;
-  color: #183532;
-  --portal-surface: #afbfba;
-  --portal-control: #bacbc2;
-  --portal-accent: #245e57;
-  --portal-accent-hover: #1e514a;
-}
-html[data-appearance="medium"] .employee-portal .employee-attendance-card {
-  background: linear-gradient(145deg, #a5bcb1, #b9cbc0);
-}
-html[data-appearance="medium"] .employee-portal :is(.employee-home-tabs, .employee-request-filters) button[aria-pressed="true"] {
-  background: #245e57;
-  color: #f2f6ef;
-  border-color: #245e57;
-}
