@@ -2022,14 +2022,15 @@ const invitationOrigin = () => process.env.DAWAMAK_PUBLIC_ORIGIN ??
   (!hostedDemo ? 'http://127.0.0.1:' + server.address().port : '');
 const demoCompanyId = 'xyz-demo';
 const sampleCompanyConfig = process.env.DAWAMAK_SAMPLE_COMPANY;
+const activatedEmployeeCount = workspace => (workspace?.staff ?? []).filter(person=>person.status==='Active'&&person.account?.passwordHash).length;
 const publicPartners = () => [
   ...(sampleCompanyConfig || demoCompanyStatus === 'deleted' ? [] : [{
     id: demoCompanyId, name: state.company, email: state.organization?.email,
     phone: state.organization?.phone, contactName: state.organization?.contactName,
-    active: true, suspended: demoCompanyStatus === 'suspended',
+    active: true, suspended: demoCompanyStatus === 'suspended', employeeAccounts:activatedEmployeeCount(state),
   }]),
-  ...partners.map(({ id, name, email, phone, contactName, account, suspended }) =>
-    ({ id, name, email, phone, contactName, active: Boolean(account?.passwordHash), suspended: Boolean(suspended),activationEmailSent:activationEmailSent(account,email),
+  ...partners.map(({ id, name, email, phone, contactName, account, suspended, workspace }) =>
+    ({ id, name, email, phone, contactName, employeeAccounts:activatedEmployeeCount(workspace), active: Boolean(account?.passwordHash), suspended: Boolean(suspended),activationEmailSent:activationEmailSent(account,email),
       activationLinkExpiresAt: account?.passwordHash ? null : account?.activationExpires ?? null })),
 ];
 const partnerOrganization = ({ name, email, phone, contactName }, profile) =>
@@ -2760,7 +2761,7 @@ export async function handleRequest(req, res, punchBatch) {
         punchedOutToday: lastPunch?.kind === 'out' && lastPunch.date === today && (!shift || Date.parse(lastPunch.time) >= shift.start),
         documentAlerts:documentAlerts(workspace,today,employee),
         followUpCommentAlerts:followUpCommentAlerts(workspace,today,employee),
-        assignedTasks:hasAdministration(workspace,employee)?followUpItems(workspace,today,employee).filter(item=>item.assignment?.assigneeId===employee.id&&item.status!=='completed'&&!followUpReminderDeferred(item)).map(({id,name,kind,expiresOn,dueOn,status,overdue,assignment})=>({id,name,kind,expiresOn,dueOn,status,overdue,version:assignment?.version??0})):[],
+        assignedTasks:hasAdministration(workspace,employee)?followUpItems(workspace,today,employee).filter(item=>(item.assignment?.assigneeId===employee.id||item.assignment?.delivery?.state==='pending'&&item.assignment.delivery.reviewerId===employee.id)&&item.status!=='completed'&&(!followUpReminderDeferred(item)||item.assignment?.delivery?.state==='pending')).map(({id,name,kind,expiresOn,dueOn,status,overdue,assignment})=>({id,name,kind,expiresOn,dueOn,status,overdue,deliveryPending:assignment?.delivery?.state==='pending',version:assignment?.version??0})):[],
         canManageFollowUp:hasRolePermission(workspace,employee,'tasks'), canViewDocuments:Boolean(partner && hasRolePermission(workspace,employee,'documents')), ownRequestsTruncated:ownRequests.length>30, teamSummary,
         homeRequests, canReviewTeam: canReviewTeam(employee,workspace), canManageCompany,
         canSubmitForStaff:isAdministrator(employee,workspace), reviewerId: eligibleApprover(employee,workspace) ? employee.id : undefined, teamRequests, teamRequestHistory,
@@ -2794,7 +2795,7 @@ export async function handleRequest(req, res, punchBatch) {
       const item=followUpItems(workspace,date(),employee).find(i=>i.id===url.searchParams.get('itemId'));
       if(!item||item.status==='completed')return send(404,{error:'Follow-up item is unavailable.'});
       const assignees=eligibleFollowUpAssignees(workspace,item,employee).map(p=>({id:p.id,name:p.nameAr||p.name,nameEn:p.nameEn||p.name}));
-      return send(200,{itemId:item.id,name:item.name,status:item.status,assigneeId:item.assignment?.assigneeId??null,dueOn:item.dueOn??null,version:item.assignment?.version??0,assignees});
+      return send(200,{itemId:item.id,name:item.name,status:item.status,assigneeId:item.assignment?.assigneeId??null,dueOn:item.dueOn??null,version:item.assignment?.version??0,assignees,deliveryPending:item.assignment?.delivery?.state==='pending',canSubmitDelivery:item.status==='in-progress'&&item.assignment?.assigneeId===employee.id&&item.assignment?.delivery?.state!=='pending',canApproveDelivery:item.assignment?.delivery?.state==='pending'&&item.assignment.delivery.reviewerId===employee.id&&item.assignment.assigneeId!==employee.id});
     }
     if (req.method === 'GET' && path === '/api/employee/calendar') {
       if (!employee) return send(401, { error: 'سجّل الدخول أولًا.' });
@@ -3138,7 +3139,7 @@ export async function handleRequest(req, res, punchBatch) {
         let record;
         try{
           if(body.operation==='create')record=createFollowUpTicket(next,body,employee,date());
-          else if(['details','comment'].includes(body.operation)&&Number.isSafeInteger(body.expectedVersion))record=updateFollowUp(next,body,employee,date());
+          else if(['details','comment','submit-delivery','approve-delivery'].includes(body.operation)&&Number.isSafeInteger(body.expectedVersion))record=updateFollowUp(next,body,employee,date());
           else return send(400,{error:'Choose a valid follow-up operation.'});
         }catch(error){return send(400,{error:error.message});}
         await saveWorkspace(next);

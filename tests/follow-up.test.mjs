@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {expiryCandidates} from '../public/document-reader.js';
-import {followUpCommentAlerts,followUpItems,assignFollowUp,updateFollowUp,followUpReminderDeferred,publicFollowUpRecords,createFollowUpTicket} from '../public/follow-up.js';
+import {receiveFollowUp,followUpCommentAlerts,followUpItems,assignFollowUp,updateFollowUp,followUpReminderDeferred,publicFollowUpRecords,createFollowUpTicket} from '../public/follow-up.js';
 test('expiry suggestions accept Arabic digits, validated Gregorian dates and Umm al-Qura Hijri dates',()=>{
  assert.equal(expiryCandidates('تاريخ الانتهاء: ٢٠٢٧/١٢/٣١')[0].date,'2027-12-31');
  assert.equal(expiryCandidates('Expiry date: 2027-12-31')[0].labelled,true);
@@ -37,7 +37,11 @@ test('linked ticket opens only after completion and retries never duplicate it',
  assert.deepEqual(publicFollowUpRecords(w.followUpAssignments).map(r=>r.snapshot.name),['First']);
  assert.ok(!followUpItems(w,today,m).some(item=>item.name==='Second'));
  const close={itemId:first.itemId,operation:'details',assigneeId:'m',dueOn:today,status:'completed',expectedVersion:1};
- updateFollowUp(w,close,m,today);
+ assert.throws(()=>updateFollowUp(w,close,m,today),/submit this task/);
+ receiveFollowUp(w,{itemId:first.itemId,expectedVersion:1},m,today);
+ updateFollowUp(w,{itemId:first.itemId,operation:'submit-delivery',expectedVersion:2},m,today);
+ assert.ok(!followUpItems(w,today,m).some(item=>item.name==='Second'));
+ updateFollowUp(w,{itemId:first.itemId,operation:'approve-delivery',expectedVersion:3},null,today);
  assert.equal(followUpItems(w,today,m).find(item=>item.name==='Second')?.status,'new');
  assert.throws(()=>updateFollowUp(w,close,m,today),/changed/);
  assert.equal(w.followUpAssignments.filter(r=>r.snapshot.name==='Second').length,1);
@@ -48,7 +52,12 @@ test('follow-up tracks deadlines, status, optimistic versions and audit events',
  let item=followUpItems(w,'2026-11-20',m).find(i=>i.id===id);assert.equal(item.overdue,true);assert.equal(item.assignment.events[0].by,'m');
  assert.throws(()=>updateFollowUp(w,{itemId:id,operation:'details',expectedVersion:0},m,'2026-11-20'),/changed/);
  assert.throws(()=>updateFollowUp(w,{itemId:id,operation:'details',assigneeId:'m',dueOn:'2026-02-30',status:'new'},m,'2026-11-20'),/date/);
- updateFollowUp(w,{itemId:id,operation:'details',assigneeId:'m',dueOn:null,status:'completed',expectedVersion:1},m,'2026-11-20');
+ receiveFollowUp(w,{itemId:id,expectedVersion:1},m,'2026-11-20');
+ const delivery=updateFollowUp(w,{itemId:id,operation:'submit-delivery',expectedVersion:2},m,'2026-11-20');
+ assert.equal(delivery.status,'in-progress');
+ assert.equal(delivery.delivery.state,'pending');
+ assert.throws(()=>updateFollowUp(w,{itemId:id,operation:'approve-delivery',expectedVersion:3},m,'2026-11-20'),/person who assigned/);
+ updateFollowUp(w,{itemId:id,operation:'approve-delivery',expectedVersion:3},null,'2026-11-20');
  item=followUpItems(w,'2026-11-20',m).find(i=>i.id===id);assert.equal(item.status,'completed');assert.equal(item.overdue,false);
 });
 test('renewal archives old follow-up but retains history and branch boundaries',()=>{
@@ -93,7 +102,9 @@ test('bulk follow-up assignment is atomic, branch-scoped and rejects stale or co
  assert.throws(()=>assignFollowUpBatch(w,{items,assigneeId:'missing'},m,day),/authorized/);assert.equal(JSON.stringify(w),before);
  assert.equal(assignFollowUpBatch(w,{items,assigneeId:'m'},m,day),2);assert.equal(w.followUpAssignments.length,2);assert.ok(w.followUpAssignments.every(r=>r.assigneeId==='m'&&r.events.length===1));
  const current=items.map(i=>({...i,expectedVersion:1}));
- updateFollowUp(w,{...current[1],operation:'details',assigneeId:'m',status:'completed',dueOn:null},m,day);
+ receiveFollowUp(w,current[1],m,day);
+ updateFollowUp(w,{itemId:current[1].itemId,operation:'submit-delivery',expectedVersion:2},m,day);
+ updateFollowUp(w,{itemId:current[1].itemId,operation:'approve-delivery',expectedVersion:3},null,day);
  const completed=JSON.stringify(w);assert.throws(()=>assignFollowUpBatch(w,{items:current,assigneeId:'m'},m,day),/completed/);assert.equal(JSON.stringify(w),completed);
 });
 
@@ -126,7 +137,7 @@ test('follow-up allows a later reminder independent of the automatic reminder wi
  assert.equal(followUpReminderDeferred(get('2026-12-08')),false);
  assert.equal(w.followUpAssignments[0].events.at(-1).to.reminderOn,'2026-12-08');
 });
-test('recurring tickets open on their scheduled dates and only the assignee can complete them',async()=>{
+test('recurring tickets open on their scheduled dates and the assignee submits and the assigner completes them',async()=>{
  const {createFollowUpTicket,materializeRecurringFollowUps}=await import('../public/follow-up.js');
  const w=workflowFixture(),manager=w.staff[0];
  w.locations=[{id:'a'}];
@@ -137,8 +148,10 @@ test('recurring tickets open on their scheduled dates and only the assignee can 
  assert.equal(tickets('2027-01-30').length,0);
  assert.equal(tickets('2027-01-31').length,1);
  const close={itemId:record.itemId,operation:'details',status:'completed',assigneeId:manager.id,dueOn:record.dueOn};
- assert.throws(()=>updateFollowUp(w,close,null,'2027-01-31'),/assigned employee/);
- updateFollowUp(w,close,manager,'2027-01-31');
+ assert.throws(()=>updateFollowUp(w,close,null,'2027-01-31'),/submit this task/);
+ receiveFollowUp(w,{itemId:record.itemId,expectedVersion:1},manager,'2027-01-31');
+ updateFollowUp(w,{itemId:record.itemId,operation:'submit-delivery',expectedVersion:2},manager,'2027-01-31');
+ updateFollowUp(w,{itemId:record.itemId,operation:'approve-delivery',expectedVersion:3},null,'2027-01-31');
  assert.equal(materializeRecurringFollowUps(w,'2027-02-27'),false);
  assert.equal(materializeRecurringFollowUps(w,'2027-02-28'),true);
  assert.equal(materializeRecurringFollowUps(w,'2027-02-28'),false);

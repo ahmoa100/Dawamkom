@@ -178,6 +178,11 @@ export function followUpCommentAlerts(workspace, today, viewer, owner=false) {
  return result.sort((a,b)=>b.at.localeCompare(a.at)).slice(0,100);
 }
 
+export function followUpDeliveryReviewer(record) {
+ const assignedBy=record?.assignedBy??record?.createdBy;
+ return assignedBy&&assignedBy!==record.assigneeId?assignedBy:'account-administrator';
+}
+
 export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().toISOString()){
  if(viewer&&!hasRolePermission(workspace,viewer,'tasks'))throw Error('Follow-up centre permission is required.');
  const item=followUpItems(workspace,today,viewer).find(i=>i.id===body.itemId);
@@ -189,9 +194,8 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
  const record={...old,itemId:item.id,snapshot:old?.snapshot??Object.fromEntries(Object.entries(item).filter(([key])=>!['assignment','status','dueOn','overdue','reminderOn','reminderPending','reminderActive'].includes(key))),version:(old?.version??0)+1,status:old?.status??'new',comments:[...(old?.comments??[])],events:[...(old?.events??[])]};
  const actor=viewer?.id??'account-administrator',event={at:now,by:actor};
  if(body.operation==='details'){
-  if(item.recurring&&item.status!=='completed'&&body.status==='completed'&&
-    (!viewer||viewer.id!==old?.assigneeId||body.assigneeId!==old.assigneeId))
-   throw Error('Only the assigned employee can close this recurring ticket.');
+  if(old?.assigneeId && item.status!=='completed' && body.status==='completed')
+   throw Error('The assignee must submit this task for approval before it can be closed.');
   if(body.assigneeId&&old?.assigneeId!==body.assigneeId&&body.status!=='completed')body={...body,status:'new'};
   if(viewer&&item.kind==='document'&&body.assigneeId!==viewer.id)throw Error('Only the account administrator can reassign company document follow-ups.');
   if(!['new','in-progress','completed'].includes(body.status))throw Error('Choose a valid follow-up status.');
@@ -204,11 +208,23 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
    throw Error('Choose a reminder date on or before the deadline.');
   const person=eligibleFollowUpAssignees(workspace,item,viewer).find(p=>p.id===body.assigneeId);
   if(body.assigneeId!==null&&!person)throw Error('Choose an active administrator authorized for this branch.');
-  if(old?.assigneeId!==body.assigneeId){record.assignedAt=now;record.assignedBy=actor;delete record.receivedAt;delete record.receivedBy;record.history=[...(old?.history??[]),...(old?[{assigneeId:old.assigneeId,assignedAt:old.assignedAt,assignedBy:old.assignedBy}]:[])];}
+  if(old?.assigneeId!==body.assigneeId){delete record.delivery;record.assignedAt=now;record.assignedBy=actor;delete record.receivedAt;delete record.receivedBy;record.history=[...(old?.history??[]),...(old?[{assigneeId:old.assigneeId,assignedAt:old.assignedAt,assignedBy:old.assignedBy}]:[])];}
   Object.assign(record,{assigneeId:body.assigneeId,dueOn:body.dueOn,status:body.status});
   if(body.reminderOn!==undefined)record.reminderOn=body.reminderOn;
   record.completedAt=body.status==='completed'?(old?.completedAt??now):null;
   record.events.push({...event,type:'details',from:{assigneeId:old?.assigneeId??null,dueOn:old?.dueOn??null,reminderOn:old?.reminderOn??null,status:old?.status??'new'},to:{assigneeId:record.assigneeId,dueOn:record.dueOn,reminderOn:record.reminderOn??null,status:record.status}});
+ }else if(body.operation==='submit-delivery'){
+  if(!viewer || old?.assigneeId!==viewer.id || item.status!=='in-progress' || old.delivery?.state==='pending')
+   throw Error('Only the assignee can submit an in-progress task for approval.');
+  record.delivery={state:'pending',submittedAt:now,submittedBy:actor,reviewerId:followUpDeliveryReviewer(old)};
+  record.events.push({...event,type:'delivery-submitted'});
+ }else if(body.operation==='approve-delivery'){
+  if(old?.delivery?.state!=='pending' || old.delivery.reviewerId!==actor || actor===old.assigneeId)
+   throw Error('Only the person who assigned this task can approve delivery.');
+  record.delivery={...old.delivery,state:'approved',decidedAt:now,decidedBy:actor};
+  record.status='completed';
+  record.completedAt=now;
+  record.events.push({...event,type:'delivery-approved'});
  }else if(body.operation==='comment'){
   const text=typeof body.text==='string'?body.text.trim():'';
   if(text.length>2000||(!text&&!body.attachment))throw Error('Enter a comment up to 2000 characters or attach a file.');

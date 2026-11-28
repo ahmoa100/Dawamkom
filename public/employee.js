@@ -1087,9 +1087,27 @@ function manageTaskButton(task){
   try{
    const data=await api('follow-up/options?itemId='+encodeURIComponent(task.id));if(!data.ok)throw Error(data.error);
    const dialog=document.createElement('dialog');dialog.className='employee-sheet employee-task-dialog';dialog.setAttribute('aria-label',L('إدارة المهمة','Manage task'));
-   dialog.innerHTML='<header class="employee-section-heading"><h2>'+esc(data.name)+'</h2><button type="button" class="button secondary" data-close>'+L('إغلاق','Close')+'</button></header><form><label>'+L('إسناد إلى','Assign to')+'<select name="assigneeId" required><option value="">'+L('اختر المسؤول','Choose assignee')+'</option>'+data.assignees.map(p=>'<option value="'+esc(p.id)+'"'+(p.id===data.assigneeId?' selected':'')+'>'+esc(employeeLanguage!=='ar'?p.nameEn:p.name)+'</option>').join('')+'</select></label><label>'+L('الحالة','Status')+'<select name="status"><option value="'+esc(data.status)+'">'+(data.status==='in-progress'?L('قيد التنفيذ','In progress'):L('بانتظار الاستلام','Awaiting receipt'))+'</option><option value="completed">'+L('إغلاق المهمة — مكتملة','Close task — completed')+'</option></select></label><p role="status"></p><button class="button primary" type="submit">'+tr('حفظ')+'</button></form>';
+   dialog.innerHTML='<header class="employee-section-heading"><h2>'+esc(data.name)+'</h2><button type="button" class="button secondary" data-close>'+L('إغلاق','Close')+'</button></header><form><label>'+L('إسناد إلى','Assign to')+'<select name="assigneeId" required><option value="">'+L('اختر المسؤول','Choose assignee')+'</option>'+data.assignees.map(p=>'<option value="'+esc(p.id)+'"'+(p.id===data.assigneeId?' selected':'')+'>'+esc(employeeLanguage!=='ar'?p.nameEn:p.name)+'</option>').join('')+'</select></label><label>'+L('الحالة','Status')+'<select name="status"><option value="'+esc(data.status)+'">'+(data.status==='in-progress'?L('قيد التنفيذ','In progress'):L('بانتظار الاستلام','Awaiting receipt'))+'</option></select></label><p role="status"></p><button class="button primary" type="submit">'+tr('حفظ')+'</button></form>';
    dialog.querySelector('[data-close]').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
    dialog.querySelector('form').onsubmit=async event=>{event.preventDefault();const submit=event.submitter;submit.disabled=true;try{const form=event.currentTarget,result=await api('follow-up/update',{itemId:data.itemId,expectedVersion:data.version,assigneeId:form.elements.assigneeId.value,status:form.elements.status.value});if(!result.ok)throw Error(result.error);dialog.close();await show();}catch(error){dialog.querySelector('[role=status]').textContent=error.message;submit.disabled=false;}};
+   if(data.deliveryPending){
+    const pending=document.createElement('p');pending.className='hint';
+    pending.textContent=L('بانتظار اعتماد التسليم','Awaiting delivery approval');
+    dialog.append(pending);
+   }
+   if(data.canSubmitDelivery||data.canApproveDelivery){
+    const delivery=document.createElement('button');delivery.type='button';delivery.className='button primary';
+    delivery.textContent=data.canApproveDelivery?L('اعتماد التسليم','Approve delivery'):L('تسليم المهمة','Submit task');
+    delivery.onclick=async()=>{
+     delivery.disabled=true;
+     try{
+      const result=await api('follow-up/tickets',{itemId:data.itemId,expectedVersion:data.version,operation:data.canApproveDelivery?'approve-delivery':'submit-delivery'});
+      if(!result.ok)throw Error(result.error);
+      dialog.close();await show();
+     }catch(error){dialog.querySelector('[role=status]').textContent=error.message;delivery.disabled=false;}
+    };
+    dialog.append(delivery);
+   }
    document.body.append(dialog);dialog.showModal();
   }catch(error){employeeToast(error.message,'error');}finally{button.disabled=false;}
  };
@@ -1883,7 +1901,7 @@ function employeeNotices(latest) {
   title:L('تعليق جديد على مهمة','New task comment'),body:comment.name,
   date:comment.at,open:()=>openFollowUpCommentNotice(comment),
  });
- for(const task of latest.assignedTasks??[]){if(task.status==='completed')continue;items.push({id:'task:'+task.id+':'+task.version,action:task.status==='new',title:L('مهمة مسندة إليك','Assigned task'),body:task.name,date:task.dueOn||task.expiresOn,task});}
+ for(const task of latest.assignedTasks??[]){if(task.status==='completed')continue;items.push({id:'task:'+task.id+':'+task.version,action:task.status==='new',title:task.deliveryPending?L('بانتظار اعتماد التسليم','Awaiting delivery approval'):L('مهمة مسندة إليك','Assigned task'),body:task.name,date:task.dueOn||task.expiresOn,task});}
  for(const r of pendingTeamRequests(latest.teamRequests??[]))items.push({id:r.browser?'browser:'+r.id+':'+r.approvalIndex:'approval:'+r.id,action:true,title:r.browser?L('طلب تغيير متصفح','Browser change request'):L('طلب يحتاج موافقتك','Request awaiting your approval'),body:r.employee+' · '+employeeRequestLabel(r.type),employee:r.employee,requestType:r.browser?null:employeeRequestLabel(r.type),date:r.submittedOn,open:()=>openTeamApproval(r)});
  for(const alert of latest.documentAlerts??[])items.push({id:'document:'+alert.id+':'+alert.name+':'+alert.expiresOn,documentAlert:true,action:true,title:L('مستند يحتاج انتباهك','Document needs attention'),body:alert.name,date:alert.expiresOn});
  for(const r of latest.ownRequests??[])items.push({id:'request:'+r.id+':'+r.status,action:false,title:employeeRequestLabel(r.type),body:tr(ar[r.status]??r.status),date:r.decidedAt||r.submittedOn||r.date,open:()=>openRequestDetails(r)});
