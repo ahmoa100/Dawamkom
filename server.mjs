@@ -1715,6 +1715,7 @@ function deviceRequestInbox(workspace, approver, includeAll = false) {
 function branchWorkspace(workspace, manager) {
   const canViewSalary = hasRolePermission(workspace,manager,'staffSalary');
   const canViewPayroll = hasRolePermission(workspace,manager,'payrollView');
+  const canManagePayrollNotices = canConfigurePayrollNotices(workspace, manager);
   const canViewTerminationDetails = hasRolePermission(workspace,manager,'staffRemove');
   const staff = workspace.staff.filter(person => person.id === manager.id ||
     managesBranch(manager, person.branchId)).map(person => {
