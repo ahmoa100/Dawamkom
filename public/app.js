@@ -313,7 +313,8 @@ async function openDesktopRequest(profilePerson) {
   };
   const {self,branches}=profilePerson?{branches:[]}:await api('request-applicants');
   const dialog=document.createElement('dialog');
-  dialog.className='catalog-dialog';
+  dialog.className=profilePerson?'catalog-dialog staff-request-drawer':'catalog-dialog';
+  dialog.setAttribute('aria-label',profilePerson?L('إنشاء طلب','Create request'):t('New request'));
   const select=(name,label)=>'<label>'+label+'<select name="'+name+'"></select></label>';
   const input=(name,label,type)=>'<label>'+label+'<input name="'+name+'" type="'+type+'"></label>';
   dialog.innerHTML='<form><header class="payroll-heading"><h2>'+t('New request')+'</h2><button type="button" class="button secondary compact" aria-label="'+t('Close')+'">×</button></header>'+
@@ -1037,21 +1038,32 @@ function staffProfile() {
   const terminate = person.status !== 'Removed' && (owner || grants.staffRemove);
   const actions = '<div class="staff-profile-actions">'+
     (person.status==='Active'&&(owner||isAdministrator(viewer,state))
-      ?'<button type="button" class="button primary" data-new-desktop-request="'+esc(person.id)+'">'+L('إنشاء طلب','Create request')+'</button>':'')+
-    (access||terminate?'<details class="staff-profile-menu"><summary class="button secondary" aria-label="'+L('إجراءات الموظف','Employee actions')+'">⋮</summary><div class="card">'+
+      ?'<button type="button" class="button primary compact" aria-haspopup="dialog" data-new-desktop-request="'+esc(person.id)+'">'+L('إنشاء طلب','Create request')+'</button>':'')+
+    (access||terminate?'<details class="staff-profile-menu"><summary class="button secondary compact" aria-label="'+L('إجراءات الموظف','Employee actions')+'">⋮</summary><div class="card">'+
       (access?'<button type="button" class="button secondary" data-profile-password>'+L('إعادة تعيين كلمة المرور','Reset password')+'</button>'+
         '<button type="button" class="button secondary" data-staff-recovery="'+esc(person.id)+'">'+L('إرسال رابط تعيين كلمة المرور','Send password reset link')+'</button>':'')+
       (terminate?'<button type="button" class="button secondary" data-profile-terminate>'+L('إنهاء خدمة موظف','End employment')+'</button>':'')+
       '</div></details>':'')+'</div>';
   if (person.termination && profileTab === 'overview') content += '<p>'+L('تاريخ إنهاء الخدمة','Employment end date')+' · '+esc(dateText(person.termination.date))+'</p>'+
     ((owner||grants.staffRemove)?'<p>'+esc(person.termination.details)+'</p>':'');
-  return '<a class="settings-back" href="#staff">' + t('Staff') + '</a><div class="payroll-heading"><h1>' + esc(staffName(person)) +
-    '</h1>'+actions+'</div><nav class="schedule-tabs staff-profile-tabs" aria-label="' + t('Personal profile') + '">' +
+  return '<a class="settings-back" href="#staff">' + t('Staff') + '</a><h1>' + esc(staffName(person)) +
+    '</h1><div class="staff-profile-toolbar"><nav class="schedule-tabs staff-profile-tabs" aria-label="' + t('Personal profile') + '">' +
     tabs.map(([key, label]) => '<a href="#staff/' + esc(person.id) + '/' + key + '"' +
       (profileTab === key ? ' aria-current="page"' : '') + '>' + t(label) + '</a>').join('') +
-    '</nav><section class="card staff-profile-content">' + content + '</section>' +
+    '</nav>'+actions+'</div><section class="card staff-profile-content">' + content + '</section>' +
     (profileTab === 'overview' && editingStaff?.id === person.id ? staffEditor() : '');
 }
+document.addEventListener('click', event => {
+  const menu = $('.staff-profile-menu[open]');
+  if (menu && !menu.contains(event.target)) menu.open = false;
+});
+document.addEventListener('keydown', event => {
+  const menu = $('.staff-profile-menu[open]');
+  if (event.key === 'Escape' && menu?.contains(document.activeElement)) {
+    menu.open = false;
+    menu.querySelector('summary').focus();
+  }
+});
 function openStaffProfileAction(person, action) {
   const termination = action === 'terminate';
   const recovery = action === 'recovery';

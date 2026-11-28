@@ -1030,12 +1030,21 @@ textarea { min-height: 86px; resize: vertical; }
 .payroll-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-block: 16px; }
 .payroll-heading h1, .payroll-heading h2 { margin: 0; }
 #payroll-search { max-width: 380px; }
-.staff-profile-actions { display: flex; align-items: center; gap: 8px; }
+.staff-profile-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; border-block-end: 1px solid var(--line); margin-block-end: 18px; }
+.staff-profile-toolbar .staff-profile-tabs { border: 0; margin: 0; }
+.staff-profile-actions { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; padding-block: 4px; }
+.staff-profile-actions > button { padding: 5px 9px; }
 .staff-profile-menu { position: relative; }
-.staff-profile-menu summary { list-style: none; cursor: pointer; font-size: 20px; line-height: 1; }
+.staff-profile-menu summary { list-style: none; cursor: pointer; font-size: 18px; line-height: 1; padding: 5px 7px; }
 .staff-profile-menu summary::-webkit-details-marker { display: none; }
 .staff-profile-menu > .card { position: absolute; inset-inline-end: 0; z-index: 5; display: grid; gap: 6px; padding: 8px; min-inline-size: max-content; }
 .staff-profile-menu button { text-align: start; }
+.catalog-dialog.staff-request-drawer { position: fixed; inset: 0 auto 0 0; margin: 0; inline-size: min(460px, 100%); block-size: 100dvh; max-block-size: 100dvh; max-inline-size: 100%; box-sizing: border-box; border-radius: 0; overflow-y: auto; }
+@media (prefers-reduced-motion: no-preference) {
+  .staff-request-drawer[open] { animation: staff-request-enter .2s ease-out; }
+  @keyframes staff-request-enter { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+}
+#payroll-search { max-width: 380px; }
 .payroll-summary { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 16px; margin-block: 24px; }
 .payroll-summary .card { margin: 0; }
 .payroll-summary h2 { font-size: 15px; }
