@@ -1831,3 +1831,6 @@ html[data-theme="light"] .employee-card-icon{background:#d8e1d6;color:#337768}ht
   padding: 12px 0; border-block-end: 1px solid var(--line);
 }
 .manager-mobile .manager-history-day bdi { grid-column: 1 / -1; color: var(--muted); }
+
+.employee-appearance-row { flex-wrap: wrap; gap: 8px; }
+.employee-portal :is(.employee-home-tabs, .employee-request-filters, .employee-team-attendance-filters, .employee-notification-filters) button { border-radius: 10px; }

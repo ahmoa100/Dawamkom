@@ -2,7 +2,7 @@
 (() => {
   const key = 'dawamkom-appearance';
   let current = 'dark';
-  const normalize = value => value === 'medium' && !window.ReactNativeWebView ? value : value === 'light' || ['white','medium'].includes(value) ? 'light' : 'dark';
+  const normalize = value => value === 'medium' ? 'medium' : value === 'light' || value === 'white' ? 'light' : 'dark';
   try { current = normalize(localStorage.getItem(key)); } catch { /* Storage may be disabled. */ }
   function apply(value, persist = false) {
     current = normalize(value);
@@ -21,6 +21,7 @@
     for (const picker of document.querySelectorAll('[data-theme-picker]')) picker.value = current;
     for (const toggle of document.querySelectorAll('[data-theme-toggle]')) toggle.setAttribute?.('aria-checked', String(base === 'light'));
     for (const toggle of document.querySelectorAll('[data-theme-switch]')) toggle.checked = base === 'light';
+    for (const choice of document.querySelectorAll('[data-appearance-choice]')) choice.setAttribute('aria-pressed', String(choice.dataset.appearanceChoice === current));
     if (persist) { try { localStorage.setItem(key, current); } catch { /* Keep the choice for this page. */ } }
   }
   window.dawamkomTheme = { get: () => current, set: value => apply(value, true) };
@@ -30,6 +31,10 @@
   document.addEventListener('change', event => {
     if (event.target.matches?.('[data-theme-picker]')) apply(event.target.value, true);
     if (event.target.matches?.('[data-theme-switch]')) apply(event.target.checked ? 'light' : 'dark', true);
+  });
+  document.addEventListener('click', event => {
+    const choice = event.target.closest?.('[data-appearance-choice]');
+    if (choice) apply(choice.dataset.appearanceChoice, true);
   });
   window.addEventListener('storage', event => { if (event.key === key) apply(event.newValue); });
 })();
