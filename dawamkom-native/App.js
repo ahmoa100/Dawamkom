@@ -451,13 +451,13 @@ function EmployeeApp() { const {styles,colors,language,translate,faceIdEnabled}=
       {tab==='requests' && (session.canReviewTeam
         ? <ManagerRequests session={session} queueDecision={queueDecision} hiddenDecisions={hiddenDecisions} decisionPending={Boolean(pendingDecision)}/>
         : <Requests requests={session.ownRequests ?? []}/>)}
-      {tab==='attendance' && <><Heading>الحضور</Heading>
+      {tab==='attendance' && <><View style={styles.attendanceHeading}><Heading>الحضور</Heading>
         {session.canReviewTeam && <View style={styles.attendanceTabs}>
           {[[false,'أنا'],[true,'فريقي']].map(([value,label])=><Pressable key={label} accessibilityRole="tab" accessibilityState={{selected:team===value}}
             style={[styles.attendanceTab,team===value&&styles.attendanceTabSelected]} onPress={()=>setTeam(value)}>
             <Text style={[styles.requestFilterText,team===value&&styles.requestFilterTextSelected]}>{label}</Text>
           </Pressable>)}
-        </View>}
+        </View>}</View>
         {team && session.canReviewTeam ? <TeamAttendance summary={session.teamSummary}/> :
           <Calendar workspace={workspace} today={session.today} onCorrection={session.attendanceTypes?.includes('Missed punch') ? day=>openRequest('Missed punch',day) : undefined}/>}
       </>}
@@ -1192,7 +1192,8 @@ const makeStyles=(colors,rtl)=>StyleSheet.create({
   quickCard:{width:119,minHeight:88,borderWidth:1,borderColor:colors.line,borderRadius:13,backgroundColor:colors.panel,alignItems:'center',justifyContent:'center',gap:8,paddingHorizontal:4},
   quickIcon:{width:30,height:30},
   quickLabel:{color:colors.white,fontWeight:'700',fontSize:14,textAlign:'center'},
-  attendanceTabs:{flexDirection:rtl?'row-reverse':'row'},
+  attendanceHeading:{flexDirection:rtl?'row-reverse':'row',alignItems:'center',justifyContent:'space-between',gap:12},
+  attendanceTabs:{width:'50%',maxWidth:220,flexDirection:rtl?'row-reverse':'row'},
   attendanceTab:{flex:1,minHeight:44,alignItems:'center',justifyContent:'center',borderWidth:1,borderColor:colors.line,borderRadius:8,backgroundColor:colors.panel},
   attendanceTabSelected:{backgroundColor:colors.mint,borderColor:colors.mint},
 
