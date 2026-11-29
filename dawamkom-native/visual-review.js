@@ -23,7 +23,7 @@ export function reviewRequest(path,data) {
   if(path.endsWith('/session')){
     const isManager=id===manager;
     return ok({...base,...(isManager?{name:'ريم عبدالله',email:'manager@example.invalid',jobTitle:'مدير',
-      canReviewTeam:true,canViewDocuments:true,teamRequests:[request],teamSummary:{staff:35,present:25,punches:[],scheduledShifts:[]}}:{})});
+      canReviewTeam:true,canViewDocuments:true,canManageFollowUp:true,teamRequests:[request],teamSummary:{staff:35,present:25,punches:[],scheduledShifts:[]}}:{})});
   }
   if(path.includes('/calendar?')){
     const month=path.split('month=')[1];

@@ -1,8 +1,9 @@
 import React, {createContext, useContext, useEffect, useRef, useState} from 'react';
-import {ActivityIndicator, AppState, Platform, Image, Modal, Pressable, ScrollView, StatusBar, StyleSheet, Text as NativeText, TextInput as NativeInput, View} from 'react-native';
+import {ActivityIndicator, AppState, Platform, Image, Modal, Pressable, ScrollView, StatusBar, StyleSheet, Switch, Text as NativeText, TextInput as NativeInput, View} from 'react-native';
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
 import * as LocalAuthentication from 'expo-local-authentication';
+import * as SecureStore from 'expo-secure-store';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import {employeeRequest, employeeWorkspaces, request, fetchDocument, visualReview} from './api';
 import {punchTiming} from './punch-timing';
@@ -113,9 +114,44 @@ function Notifications({session, close}) { const {styles,colors,language,transla
   </Modal>;
 }
 
+const savedLoginKey='dawamkom.saved-login';
+const savedLoginMarker='dawamkom.has-saved-login';
+const savedLoginOptions={
+  requireAuthentication:true,
+  keychainAccessible:SecureStore.WHEN_PASSCODE_SET_THIS_DEVICE_ONLY,
+  authenticationPrompt:'استخدم بصمة الوجه لفتح كلمة المرور المحفوظة',
+};
 function EmployeeApp() { const {styles,colors,language,translate,faceIdEnabled}=useInterface();
+  const [pendingDecision,setPendingDecision]=useState(null);
+  const [hiddenDecisions,setHiddenDecisions]=useState(new Set());
+  const [decisionNotice,setDecisionNotice]=useState('');
+  const decisionTimer=useRef(null);
+  useEffect(()=>()=>clearTimeout(decisionTimer.current),[]);
+  useEffect(()=>{
+    if(!pendingDecision)return;
+    const interval=setInterval(()=>{
+      setPendingDecision(current=>current?{...current,seconds:Math.max(1,Math.ceil((current.deadline-Date.now())/1000))}:null);
+    },250);
+    return ()=>clearInterval(interval);
+  },[Boolean(pendingDecision)]);
+
   const [email,setEmail] = useState('');
   const [password,setPassword] = useState('');
+  const [savePassword,setSavePassword]=useState(false);
+  const [savedLogin,setSavedLogin]=useState(false);
+  const [canSavePassword,setCanSavePassword]=useState(false);
+  useEffect(()=>{
+    if(Platform.OS!=='ios'||visualReview)return;
+    let active=true;
+    Promise.all([SecureStore.isAvailableAsync(),LocalAuthentication.isEnrolledAsync(),
+      LocalAuthentication.supportedAuthenticationTypesAsync(),SecureStore.getItemAsync(savedLoginMarker)])
+      .then(([available,enrolled,types,marker])=>{
+        if(!active)return;
+        setCanSavePassword(available&&enrolled&&types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION));
+        setSavedLogin(marker==='1');
+      }).catch(()=>{});
+    return ()=>{active=false;};
+  },[]);
   const [matches,setMatches] = useState([]);
   const [workspace,setWorkspace] = useState(null);
   const [session,setSession] = useState(null);
@@ -170,8 +206,8 @@ function EmployeeApp() { const {styles,colors,language,translate,faceIdEnabled}=
     catch (error) { setMessage(error.message || 'تعذّر إكمال الإجراء.'); }
     finally { busyRef.current=false; setBusy(false); }
   };
-  const reload = async () => {
-    const result=await employeeRequest(workspace,'session');
+  const reload = async (account = workspace) => {
+    const result=await employeeRequest(account,'session');
     if (!result.ok) throw new Error(result.error || 'تعذّر تحميل الحساب.');
     setNeedsRefresh(false);
     setSession({...result, clockOffset:Number.isFinite(result.serverNow) ? result.serverNow-Date.now() : 0});
@@ -187,11 +223,42 @@ function EmployeeApp() { const {styles,colors,language,translate,faceIdEnabled}=
     setMatches(choices);
     if (choices.length===1) setWorkspace(choices[0]);
   });
-  const login = () => run(async () => {
-    const result=await employeeRequest(workspace,'login',{email:email.trim().toLowerCase(),password});
+  const authenticate = async (account,address,secret) => {
+    const result=await employeeRequest(account,'login',{email:address,password:secret});
     if (!result.approved) throw new Error(result.changeRequired ? 'هذا الجهاز يحتاج اعتمادًا من حسابك الحالي.' : result.error || 'تعذّر تسجيل الدخول.');
     setPassword('');
-    await reload();
+    await reload(account);
+    setWorkspace(account);
+    setEmail(address);
+  };
+  const login = () => run(async () => {
+    const address=email.trim().toLowerCase();
+    await authenticate(workspace,address,password);
+    if(!savePassword||!canSavePassword)return;
+    try {
+      await SecureStore.setItemAsync(savedLoginKey,JSON.stringify({workspace,email:address,password}),savedLoginOptions);
+      await SecureStore.setItemAsync(savedLoginMarker,'1');
+      setSavedLogin(true);
+    } catch {setMessage('تم تسجيل الدخول، وتعذّر حفظ كلمة المرور على هذا الجهاز.');}
+    finally {setSavePassword(false);}
+  });
+  const loginWithSavedPassword=()=>run(async()=>{
+    let entry;
+    try {
+      const raw=await SecureStore.getItemAsync(savedLoginKey,savedLoginOptions);
+      entry=raw?JSON.parse(raw):null;
+    }catch{throw Error('تعذّر فتح كلمة المرور المحفوظة. جرّب بصمة الوجه أو سجّل الدخول يدويًا.');}
+    if(!entry?.email||!entry?.password||!/^\/company\/[a-f0-9-]{36}$/i.test(entry.workspace?.prefix??'')){
+      throw Error('كلمة المرور المحفوظة غير متاحة. سجّل الدخول يدويًا.');
+    }
+    await authenticate(entry.workspace,entry.email,entry.password);
+  });
+  const removeSavedPassword=()=>run(async()=>{
+    await SecureStore.deleteItemAsync(savedLoginKey,savedLoginOptions);
+    await SecureStore.deleteItemAsync(savedLoginMarker);
+    setSavedLogin(false);
+    setSavePassword(false);
+    setMessage('تم حذف كلمة المرور المحفوظة من هذا الجهاز.');
   });
   const logout = () => run(async () => {
     const result=await employeeRequest(workspace,'logout',{});
@@ -216,6 +283,15 @@ function EmployeeApp() { const {styles,colors,language,translate,faceIdEnabled}=
       autoCorrect={false} editable={!busy} autoComplete="email" keyboardType="email-address" placeholder="البريد الإلكتروني" placeholderTextColor={colors.muted} accessibilityLabel="البريد الإلكتروني"/>}
     {workspace && <TextInput style={styles.input} value={password} onChangeText={setPassword} secureTextEntry
       autoComplete="current-password" placeholder="كلمة المرور" placeholderTextColor={colors.muted} accessibilityLabel="كلمة المرور"/>}
+    {workspace&&canSavePassword&&<View style={styles.requestSummary}>
+      <Copy>حفظ كلمة المرور على هذا الآيفون</Copy>
+      <Switch accessibilityLabel={translate('حفظ كلمة المرور على هذا الآيفون')} value={savePassword} onValueChange={setSavePassword} disabled={busy}/>
+    </View>}
+    {!workspace&&savedLogin&&<View style={styles.requestFilters}>
+      {canSavePassword&&<RequestFilter label="الدخول ببصمة الوجه" onPress={loginWithSavedPassword}/>}
+      <RequestFilter label="حذف كلمة المرور المحفوظة" onPress={removeSavedPassword}/>
+    </View>}
+
     {!workspace && matches.map(item=><Action key={item.prefix} disabled={busy} onPress={()=>setWorkspace(item)}><Text style={styles.actionText}>{item.name}</Text></Action>)}
     <Action disabled={busy || (workspace ? !password : !email.trim())} onPress={workspace ? login : () => lookup()}>
       <Text style={styles.actionText}>{workspace ? 'دخول' : 'متابعة'}</Text>
@@ -264,7 +340,31 @@ function EmployeeApp() { const {styles,colors,language,translate,faceIdEnabled}=
     try { await reload(); }
     catch { setMessage('تم حفظ البصمة. حدّث السجل قبل تسجيل بصمة أخرى.'); }
   });
-  const awaiting = actionableTeamRequests(session);
+  const undoDecision=()=>{
+    clearTimeout(decisionTimer.current);
+    decisionTimer.current=null;setPendingDecision(null);
+  };
+  const queueDecision=(item,approved,reason)=>{
+    if(decisionTimer.current!==null||hiddenDecisions.has(item.id))return false;
+    setDecisionNotice('');
+    setPendingDecision({seconds:5,deadline:Date.now()+5000});
+    decisionTimer.current=setTimeout(async()=>{
+      decisionTimer.current=null;setPendingDecision(null);
+      setHiddenDecisions(current=>new Set(current).add(item.id));
+      try{
+        const note=approved?{}:{rejectionNote:reason.trim()};
+        const result=item.browser
+          ? await employeeRequest(workspace,'device-approval',{staffId:item.staffId,requestId:item.id,decision:approved?'approve':'reject',...note})
+          : await employeeRequest(workspace,'team-decision',{id:item.id,status:approved?'Approved':'Declined',...note});
+        if(!result.ok)throw Error(result.error || 'تعذّر حفظ القرار.');
+        setDecisionNotice(result.forwarded?'تم تحويل الطلب لمسؤول الموافقة التالي.':approved?'تم اعتماد الطلب.':'تم رفض الطلب.');
+        try {await reload();} catch {return;}
+      }catch(error){setDecisionNotice(error.message);}
+      setHiddenDecisions(current=>{const next=new Set(current);next.delete(item.id);return next;});
+    },5000);
+    return true;
+  };
+  const awaiting = actionableTeamRequests(session).filter(item=>!hiddenDecisions.has(item.id));
   const [firstPending] = awaiting;
   const recent=session.recentPunches ?? [];
   const todayPunches=recent.filter(item => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Riyadh'}).format(new Date(item.time))===session.today);
@@ -349,7 +449,7 @@ function EmployeeApp() { const {styles,colors,language,translate,faceIdEnabled}=
           <Pressable accessibilityRole="button" style={styles.newRequest} onPress={()=>openRequest()}><Text style={styles.newRequestText}>＋ إضافة طلب</Text></Pressable>}
       </View>}
       {tab==='requests' && (session.canReviewTeam
-        ? <ManagerRequests session={session} workspace={workspace} reload={reload}/>
+        ? <ManagerRequests session={session} queueDecision={queueDecision} hiddenDecisions={hiddenDecisions} decisionPending={Boolean(pendingDecision)}/>
         : <Requests requests={session.ownRequests ?? []}/>)}
       {tab==='attendance' && <><Heading>الحضور</Heading>
         {session.canReviewTeam && <View style={styles.attendanceTabs}>
@@ -361,23 +461,31 @@ function EmployeeApp() { const {styles,colors,language,translate,faceIdEnabled}=
         {team && session.canReviewTeam ? <TeamAttendance summary={session.teamSummary}/> :
           <Calendar workspace={workspace} today={session.today} onCorrection={session.attendanceTypes?.includes('Missed punch') ? day=>openRequest('Missed punch',day) : undefined}/>}
       </>}
-      {tab==='account' && session.canReviewTeam && <View style={styles.requestFilters}>
-        <RequestFilter label="حسابي" onPress={()=>setTab('profile')}/>
-        {session.canViewDocuments&&<RequestFilter label="محفظة المستندات" onPress={()=>setWalletOpen(true)}/>}
-        <RequestFilter label="الإعدادات" onPress={()=>setTab('settings')}/>
-        {Boolean(session.assignedTasks?.length)&&<RequestFilter label="المهام" onPress={()=>setTab('tasks')}/>}
+      {tab==='account' && session.canReviewTeam && <View style={styles.moreGrid}>
+        <MoreTile label="المهام" icon={navIcons.requests[0]} onPress={()=>setTab('tasks')}/>
+        {session.canViewDocuments&&<MoreTile label="محفظة المستندات" icon={navIcons.requests[0]} onPress={()=>setWalletOpen(true)}/>}
+        {session.canManageFollowUp&&<MoreTile label="مركز المتابعة" icon={navIcons.requests[0]} onPress={()=>setTab('followup')}/>}
+        <MoreTile label="الإعدادات" icon={navIcons.profile[0]} onPress={()=>setTab('settings')}/>
       </View>}
-      {tab==='tasks' && <><Heading>مهامي المسندة</Heading>{(session.assignedTasks??[]).map(task=>
-        <View key={task.id} style={styles.panel}><Heading>{task.name}</Heading><Copy>{requestDate(task.dueOn)}</Copy></View>)}</>}
+      {tab==='tasks' && <>
+        <View style={styles.requestSummary}><Heading>مهامي المسندة</Heading><RequestFilter label="رجوع" onPress={()=>setTab('account')}/></View>
+        {(session.assignedTasks??[]).length===0&&<Copy>لا توجد مهام مسندة إليك.</Copy>}
+        {(session.assignedTasks??[]).map(task=>
+          <View key={task.id} style={styles.compactCard}><Heading>{task.name}</Heading><Copy>{requestDate(task.dueOn)}</Copy></View>)}
+      </>}
+      {tab==='followup' && session.canManageFollowUp&&<FollowUpOverview workspace={workspace} onBack={()=>setTab('account')}/>}
       {((tab==='account'&&!session.canReviewTeam)||tab==='profile'||tab==='settings') &&
-        <PersonalAccount key={tab} initialSection={tab==='settings'?'settings':'profile'} session={session} logout={logout} busy={busy} openWallet={()=>setWalletOpen(true)}/>}
+        <PersonalAccount key={tab} initialSection={tab==='settings'?'settings':'profile'} session={session} logout={logout} busy={busy} openWallet={()=>setWalletOpen(true)}
+          onBack={session.canReviewTeam?()=>setTab('account'):undefined}/>}
       {tab==='home' && <Pressable accessibilityRole="button" disabled={busy} onPress={()=>run(reload)}><Copy>تحديث السجل</Copy></Pressable>}
       {busy && <ActivityIndicator color={colors.mint}/>}
       {!!message && <Text accessibilityLiveRegion="polite" style={styles.copy}>{message}</Text>}
     </ScrollView>
+    {pendingDecision&&<View style={styles.decisionNotice}><Copy>{'إرسال القرار خلال '+pendingDecision.seconds+' ث'}</Copy><RequestFilter label="تراجع" onPress={undoDecision}/></View>}
+    {!!decisionNotice&&!pendingDecision&&<View style={styles.decisionNotice}><Copy>{decisionNotice}</Copy><RequestFilter label="إغلاق" onPress={()=>setDecisionNotice('')}/></View>}
     <View style={styles.nav} accessibilityRole="tablist">
       {tabs.map(([key,label]) => {
-        const selected = tab === key;
+        const selected = tab === key || key==='account'&&['settings','profile','tasks','followup'].includes(tab);
         const iconKey = key === 'account' ? (session.canReviewTeam ? 'more' : 'profile') : key;
         return <Pressable key={key} accessibilityRole="tab" accessibilityLabel={translate(label)}
           accessibilityState={{selected}} style={styles.navItem}
@@ -390,6 +498,11 @@ function EmployeeApp() { const {styles,colors,language,translate,faceIdEnabled}=
     </View>
   </>;
 }
+
+const shortEmployeeName=name=>{
+  const parts=String(name??'').trim().split(/\s+/u);
+  return parts.length>2?parts[0]+' '+parts.at(-1):parts.join(' ');
+};
 
 const requestStatuses = {Pending:'بانتظار الاعتماد',Approved:'معتمد',Declined:'مرفوض',Cancelled:'ملغى',Expired:'منتهي'};
 const requestTypes = {'Missed punch':'تصحيح البصمة','Attendance excuse':'الاستئذان','Annual leave':'إجازة سنوية',
@@ -445,7 +558,39 @@ function FaceIdSetting(){
   </View>;
 }
 
-function PersonalAccount({session, logout, busy, initialSection, openWallet}) { const {styles,colors,language,translate}=useInterface();
+function MoreTile({label,icon,onPress}) {
+  const {styles,translate}=useInterface();
+  return <Pressable style={styles.moreTile} accessibilityRole="button" accessibilityLabel={translate(label)} onPress={onPress}>
+    <Image accessible={false} source={icon} style={styles.moreIcon}/>
+    <Text style={styles.compactTitle}>{label}</Text>
+  </Pressable>;
+}
+
+function FollowUpOverview({workspace,onBack}) {
+  const {styles,colors}=useInterface();
+  const [tickets,setTickets]=useState(null);
+  const [error,setError]=useState('');
+  useEffect(()=>{
+    let active=true;
+    employeeRequest(workspace,'follow-up/tickets').then(result=>{
+      if(!result.ok)throw Error(result.error);
+      if(active)setTickets(result.tickets??[]);
+    }).catch(failure=>{if(active)setError(failure.message);});
+    return ()=>{active=false;};
+  },[workspace]);
+  return <>
+    <View style={styles.requestSummary}><Heading>مركز المتابعة</Heading><RequestFilter label="رجوع" onPress={onBack}/></View>
+    {!tickets&&!error&&<ActivityIndicator color={colors.mint}/>}
+    {!!error&&<Copy>{error}</Copy>}
+    {tickets?.length===0&&<Copy>لا توجد مهام لعرضها.</Copy>}
+    {tickets?.map(ticket=><View key={ticket.id} style={styles.compactCard}>
+      <Text style={styles.compactTitle}>{ticket.title??ticket.subject??ticket.name}</Text>
+      <Copy>{requestDate(ticket.dueOn)||'—'}</Copy>
+    </View>)}
+  </>;
+}
+
+function PersonalAccount({session, logout, busy, initialSection, openWallet, onBack}) { const {styles,colors,language,translate}=useInterface();
   const {theme,setTheme,setLanguage}=useInterface();
   const [section,setSection] = useState(initialSection);
   const [showSalary,setShowSalary] = useState(false);
@@ -460,7 +605,7 @@ function PersonalAccount({session, logout, busy, initialSection, openWallet}) { 
     ['المدير المباشر',session.manager],['تاريخ الانضمام',requestDate(session.joinDate)],
   ];
   return <>
-    <Heading>حسابي</Heading>
+    <View style={styles.requestSummary}><Heading>حسابي</Heading>{onBack&&<RequestFilter label="رجوع" onPress={onBack}/>}</View>
     <View style={styles.panel}><Heading>{session.name}</Heading><Copy>{session.company}</Copy><Copy>{session.jobTitle}</Copy></View>
     <View style={styles.requestFilters}>
       <RequestFilter label="الملف الشخصي" selected={section==='profile'} onPress={()=>setSection('profile')}/>
@@ -483,9 +628,10 @@ function PersonalAccount({session, logout, busy, initialSection, openWallet}) { 
     </> :
       <View style={styles.panel}>
         {Platform.OS==='ios'&&<FaceIdSetting/>}
-        <Heading>المظهر</Heading>
-        <View style={styles.requestFilters}>{[['dark','داكن'],['light','فاتح'],['medium','متوسط']].map(([key,label])=>
-          <RequestFilter key={key} label={label} selected={key===theme} onPress={()=>setTheme(key)}/>)}</View>
+        <View style={styles.requestSummary}><Heading>الوضع الفاتح</Heading>
+          <Switch accessibilityLabel={translate('الوضع الفاتح')} value={theme==='light'}
+            onValueChange={light=>setTheme(light?'light':'dark')} trackColor={{false:colors.line,true:colors.mint}}/>
+        </View>
         <Heading>اللغة</Heading>
         <View style={styles.requestFilters}>{[['ar','العربية'],['en','English'],['zh-CN','中文']].map(([key,label])=>
           <RequestFilter key={key} label={label} selected={key===language} onPress={()=>setLanguage(key)}/>)}</View>
@@ -617,13 +763,12 @@ function DocumentWallet({workspace}) {
       {filtered.length===0&&<Copy>لا توجد مستندات.</Copy>}
       {[...groups].map(([key,group])=><View key={key} style={styles.panel}>
         <Heading>{group.name}</Heading>
-        {group.files.map(file=><View key={file.id} style={styles.panel}>
-          <Heading>{file.name}</Heading>
-          <View style={styles.requestSummary}><Copy>{requestDate(file.expiresOn)||'—'}</Copy><Copy>{labels[status(file)]}</Copy></View>
-          <View style={styles.requestFilters}>
+        {group.files.map(file=><View key={file.id} style={styles.compactCard}>
+          <Text style={styles.compactTitle}>{file.name}</Text>
+          <View style={styles.requestSummary}><Copy>{requestDate(file.expiresOn)||'—'} · {labels[status(file)]}</Copy><View style={styles.requestFilters}>
             <RequestFilter label="معاينة" onPress={()=>{if(!busy)void open(file,false);}}/>
             <RequestFilter label="مشاركة" onPress={()=>{if(!busy)void open(file,true);}}/>
-          </View>
+          </View></View>
         </View>)}
       </View>)}
     </>}
@@ -782,49 +927,22 @@ function RequestFilter({label, selected, onPress}) { const {styles,colors,langua
   </Pressable>;
 }
 
-function ManagerRequests({session, workspace, reload}) { const {styles,colors,language,translate}=useInterface();
+function ManagerRequests({session, queueDecision, hiddenDecisions, decisionPending}) { const {styles,colors,language,translate}=useInterface();
   const [filter,setFilter] = useState('Pending');
   const [query,setQuery]=useState('');
   const [selection,setSelection] = useState(null);
   const [rejecting,setRejecting] = useState(false);
   const [reason,setReason] = useState('');
-  const [feedback,setFeedback] = useState('');
-  const [busy,setBusy] = useState(false);
-  const [needsRefresh,setNeedsRefresh] = useState(false);
-  const inFlight = useRef(false);
-  const pending = actionableTeamRequests(session);
-  const actionable = new Set(pending.map(item=>item.id));
-  const history=(session.teamRequestHistory??[]).filter(item=>!actionable.has(item.id));
+  const pending=actionableTeamRequests(session).filter(item=>!hiddenDecisions.has(item.id));
+  const actionable=new Set(pending.map(item=>item.id));
+  const history=(session.teamRequestHistory??[]).filter(item=>!actionable.has(item.id)&&!hiddenDecisions.has(item.id));
   const counts={Pending:pending.length,Approved:history.filter(item=>item.status==='Approved').length,Declined:history.filter(item=>item.status==='Declined').length};
-  const visible = (filter==='Pending'?pending:history.filter(item=>item.status===filter))
+  const visible=(filter==='Pending'?pending:history.filter(item=>item.status===filter))
     .filter(item=>[item.employee,requestType(item)].some(value=>value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
-  const canDecide = selection && actionable.has(selection.id);
-  const open = request => {setSelection(request);setRejecting(false);setReason('');setFeedback('');};
-  const close = () => {if(!inFlight.current)setSelection(null);};
-  const decide = async approved => {
-    if(!canDecide || inFlight.current || needsRefresh)return;
-    inFlight.current=true;
-    setBusy(true);setFeedback('');
-    try {
-      const note=approved ? {} : {rejectionNote:reason.trim()};
-      const result=selection.browser
-        ? await employeeRequest(workspace,'device-approval',{staffId:selection.staffId,requestId:selection.id,decision:approved?'approve':'reject',...note})
-        : await employeeRequest(workspace,'team-decision',{id:selection.id,status:approved?'Approved':'Declined',...note});
-      if(!result.ok)throw Error(result.error || 'تعذّر حفظ القرار.');
-      setSelection(null);
-      setNeedsRefresh(true);
-      await reload();
-      setNeedsRefresh(false);
-    } catch(error) {setFeedback(error.message);}
-    finally {inFlight.current=false;setBusy(false);}
-  };
-  const retry = async () => {
-    if(inFlight.current)return;
-    inFlight.current=true;setBusy(true);
-    try {await reload();setNeedsRefresh(false);setFeedback('');}
-    catch(error){setFeedback(error.message);}
-    finally {inFlight.current=false;setBusy(false);}
-  };
+  const canDecide=selection&&actionable.has(selection.id);
+  const open=request=>{setSelection(request);setRejecting(false);setReason('');};
+  const close=()=>setSelection(null);
+  const decide=approved=>{if(canDecide&&queueDecision(selection,approved,reason))close();};
   return <>
     <View style={styles.requestFilters}>
       {['Pending','Approved','Declined'].map(status=><RequestFilter key={status}
@@ -832,13 +950,11 @@ function ManagerRequests({session, workspace, reload}) { const {styles,colors,la
         selected={status===filter} onPress={()=>setFilter(status)}/>)}
     </View>
       <TextInput style={styles.input} value={query} onChangeText={setQuery} placeholder="ابحث باسم الموظف أو نوع الطلب" placeholderTextColor={colors.muted}/>
-      {visible.length ? visible.map(item=><Pressable key={item.id} accessibilityRole="button" style={styles.panel} onPress={()=>open(item)}>
-        <Heading>{item.employee}</Heading><Copy>{requestType(item)}</Copy>
+      {visible.length ? visible.map(item=><Pressable key={item.id} accessibilityRole="button" style={styles.compactCard} onPress={()=>open(item)}>
+        <View style={styles.requestSummary}><Text numberOfLines={1} style={styles.compactTitle}>{shortEmployeeName(item.employee)}</Text><Copy>{requestType(item)}</Copy></View>
         <Copy>{requestRange(item) || requestDate(item.submittedOn)}</Copy>
         <Copy>{actionable.has(item.id) ? 'مراجعة الطلب ›' : requestStatuses[item.status] ?? item.status}</Copy>
       </Pressable>) : <View style={styles.panel}><Copy>لا توجد طلبات لعرضها.</Copy></View>}
-      {needsRefresh && <Action disabled={busy} onPress={retry}><Text style={styles.actionText}>تحديث الطلبات</Text></Action>}
-      {!selection && !!feedback && <Copy>{feedback}</Copy>}
     <Modal visible={Boolean(selection)} animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
       {selection && <SafeAreaView style={styles.screen}><ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         <View style={styles.requestSummary}><Heading>{requestType(selection)}</Heading><RequestFilter label="إغلاق" onPress={close}/></View>
@@ -847,16 +963,15 @@ function ManagerRequests({session, workspace, reload}) { const {styles,colors,la
         {Number.isFinite(selection.loanAmount) && <Copy>{selection.loanAmount} ر.س · {selection.repaymentInstallments} دفعات</Copy>}
         {(selection.periodCorrections ?? []).map((item,index)=><Copy key={index}>{[item.proposedIn,item.proposedOut].filter(Boolean).join(' – ')}</Copy>)}
         {canDecide && !rejecting && <>
-          <Action disabled={busy || needsRefresh} onPress={()=>decide(true)}><Text style={styles.actionText}>موافقة</Text></Action>
+          <Action disabled={decisionPending} onPress={()=>decide(true)}><Text style={styles.actionText}>موافقة</Text></Action>
           <RequestFilter label="رفض" onPress={()=>setRejecting(true)}/>
         </>}
         {canDecide && rejecting && <>
           <TextInput style={styles.input} accessibilityLabel="سبب الرفض" placeholder="سبب الرفض" placeholderTextColor={colors.muted}
-            value={reason} onChangeText={setReason} maxLength={1000} multiline editable={!busy}/>
-          <Action disabled={busy || needsRefresh || !reason.trim()} onPress={()=>decide(false)}><Text style={styles.actionText}>تأكيد الرفض</Text></Action>
-          <RequestFilter label="إلغاء" onPress={()=>{if(!busy)setRejecting(false);}}/>
+            value={reason} onChangeText={setReason} maxLength={1000} multiline editable={!decisionPending}/>
+          <Action disabled={decisionPending} onPress={()=>decide(false)}><Text style={styles.actionText}>تأكيد الرفض</Text></Action>
+          <RequestFilter label="إلغاء" onPress={()=>setRejecting(false)}/>
         </>}
-        {!!feedback && <Copy>{feedback}</Copy>}
       </ScrollView></SafeAreaView>}
     </Modal>
   </>;
@@ -1086,6 +1201,12 @@ const makeStyles=(colors,rtl)=>StyleSheet.create({
   punchLabel:{flexDirection:rtl?'row-reverse':'row',alignItems:'center',gap:8},
   fingerprint:{width:28,height:28},
   panel:{backgroundColor:colors.panel,borderColor:colors.line,borderWidth:1,borderRadius:16,padding:12,gap:8},
+  moreGrid:{flexDirection:rtl?'row-reverse':'row',flexWrap:'wrap',gap:10},
+  moreTile:{flexBasis:'48%',flexGrow:1,maxWidth:'49%',minHeight:100,justifyContent:'center',alignItems:rtl?'flex-end':'flex-start',gap:10,padding:14,backgroundColor:colors.panel,borderWidth:1,borderColor:colors.line,borderRadius:16},
+  moreIcon:{width:24,height:24,tintColor:colors.mint},
+  compactCard:{backgroundColor:colors.panel,borderColor:colors.line,borderWidth:1,borderRadius:12,padding:8,gap:4},
+  compactTitle:{color:colors.white,fontSize:15,fontWeight:'700',textAlign:rtl?'right':'left',flexShrink:1},
+  decisionNotice:{flexDirection:rtl?'row-reverse':'row',alignItems:'center',justifyContent:'space-between',gap:8,padding:8,backgroundColor:colors.panel,borderTopWidth:1,borderColor:colors.line},
   requestFilters:{flexDirection:rtl?'row-reverse':'row',flexWrap:'wrap',gap:5},
   requestFilter:{minHeight:44,paddingHorizontal:9,justifyContent:'center',borderRadius:10,borderWidth:1,borderColor:colors.line,backgroundColor:colors.panel},
   requestFilterSelected:{backgroundColor:colors.mint,borderColor:colors.mint},
