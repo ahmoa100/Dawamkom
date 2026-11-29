@@ -47,7 +47,7 @@ export function updateRecruitment(data, body, actor, today, branches, access) {
     require(access.edit,'تحتاج صلاحية تعديل التوظيف.');
     data.criteria=field(body.criteria,500);
   } else if (body.operation === 'campaign') {
-    require(access.edit && Object.hasOwn(sources,body.source) && branches.some(branch => branch.id === body.branch), 'اختر المصدر والفرع.');
+    require(access.edit && Object.hasOwn(sources,body.source) && (body.branch === 'all' || branches.some(branch => branch.id === body.branch)), 'اختر المصدر والفرع.');
     require(typeof body.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.deadline) &&
       Number.isFinite(Date.parse(body.deadline)) && new Date(body.deadline).toISOString().slice(0, 10) === body.deadline &&
       body.deadline >= today, 'اختر تاريخ إغلاق صحيحًا.');

@@ -92,8 +92,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     '<button type="button" class="button secondary" data-recruit="'+action+'" data-id="'+id+'" aria-pressed="'+(id===chosen)+'">'+esc(label)+'</button>').join('')+'</div>';
   const pool = () => {
     const people = data.candidates.filter(item => item.source === source && lookup(item.name+' '+item.phone).includes(lookup(query)));
-    return '<section class="card"><div class="recruitment-toolbar">'+field('query','بحث بالاسم أو الجوال',false,'search')+
-      (data.access.edit?button('إضافة شخص','candidate',true)+button('إضافة من ملف','import'):'')+'</div><div id="recruitment-pool-table">'+poolTable(people)+'</div></section>';
+    return '<section class="card"><div class="recruitment-toolbar recruitment-pool-toolbar">'+field('query','بحث بالاسم أو الجوال',false,'search')+
+      (data.access.edit?'<div class="recruitment-pool-actions">'+button('إضافة شخص','candidate',true)+button('إضافة من ملف','import')+'</div>':'')+'</div><div id="recruitment-pool-table">'+poolTable(people)+'</div></section>';
   };
   const poolTable = people => '<div class="table-wrap"><table><thead><tr><th>الاسم</th><th>المصدر</th><th>تاريخ التسجيل</th><th>المدينة</th></tr></thead><tbody>'+
     people.map(item => '<tr><td><button type="button" class="table-action" data-recruit="person" data-id="'+esc(item.id)+'">'+esc(item.name)+'</button></td><td>'+esc(sources()[item.source])+'</td><td>'+esc(dateText(item.createdOn))+'</td><td>'+
@@ -106,8 +106,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const campaignView = current => {
     const matches = data.candidates.map(item => suggested(item,current)).filter(Boolean).sort((a,b)=>b.matched.length-a.matched.length);
     return '<div class="recruitment-toolbar"><div><h2>'+esc(current.title)+'</h2><p>'+esc(current.job)+'</p></div>'+
-      button('العودة للترشيحات','back')+(data.access.edit?button('تعديل المراحل','stages'):'')+'</div>'+
-      '<div class="recruitment-opportunity"><section class="card"><h2>معايير الفرصة</h2><p>الفرع · '+esc(data.branches.find(branch=>branch.id===current.branch)?.name)+'</p><p>تاريخ الإغلاق · '+esc(dateText(current.deadline))+'</p><p>'+esc(current.criteria || 'جميع المتقدمين المتاحين')+'</p></section>'+
+      (data.access.edit?button('تعديل المراحل','stages'):'')+'</div>'+
+      '<div class="recruitment-opportunity"><section class="card"><h2>معايير الفرصة</h2><p>الفرع · '+esc(current.branch==='all'?'كل الفروع':data.branches.find(branch=>branch.id===current.branch)?.name)+'</p><p>تاريخ الإغلاق · '+esc(dateText(current.deadline))+'</p><p>'+esc(current.criteria || 'جميع المتقدمين المتاحين')+'</p></section>'+
       '<section class="card"><h2>أسماء مقترحة من القاعدة</h2><div class="table-wrap"><table><thead><tr><th>الاسم</th><th>المصدر</th><th>سبب الاقتراح</th><th>المرحلة المقترحة</th></tr></thead><tbody>'+
       matches.map(({item,stage,matched,missing}) => '<tr><td>'+(data.access.edit?'<input type="checkbox" data-pick="'+esc(item.id)+'" aria-label="تحديد '+esc(item.name)+'"'+(selected.has(item.id)?' checked':'')+'> ':'')+
       '<button type="button" class="table-action" data-recruit="person" data-id="'+esc(item.id)+'">'+esc(item.name)+'</button></td><td>'+esc(sources()[item.source])+
@@ -122,7 +122,14 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       ['campaigns','الترشيحات','إنشاء ترشيح ومتابعة مراحله'],
       ['criteria','معايير الاختيار','المعايير المستخدمة في الترشيحات'],
     ].map(([id,title,description])=>'<button type="button" class="settings-tile" data-recruit="mode" data-id="'+id+'"><span><strong>'+title+'</strong><span class="hint">'+esc(description)+'</span></span></button>').join('')+'</div>';
-    const back = mode==='landing'?'':button('العودة إلى التوظيف','home');
+    const section = {pool:'مصادر المتقدمين',campaigns:'الترشيحات',criteria:'معايير الاختيار'}[mode];
+    const current = mode==='campaigns' ? campaign() : null;
+    const divider = '<span aria-hidden="true">‹</span>';
+    const back = section ? '<nav class="recruitment-breadcrumbs" aria-label="مسار التوظيف">' +
+      '<button type="button" data-recruit="home">التوظيف</button>' + divider +
+      (current ? '<button type="button" data-recruit="back">الترشيحات</button>' + divider +
+        '<span aria-current="page">'+esc(current.title)+'</span>' : '<span aria-current="page">'+section+'</span>') +
+      '</nav>' : '';
     const sourcesBar = (mode==='pool'||mode==='campaigns') ? '<div class="recruitment-toolbar">'+tabs(sources(),source,'source')+
       (mode==='pool'&&data.access.edit?button('+','new-source'):'')+'</div>' : '';
     const criteria = '<section class="card"><h2>معايير الاختيار</h2><p>'+esc(data.criteria || 'لم تُضف معايير بعد.')+'</p>'+
@@ -280,7 +287,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       });
     } else if (action==='campaign') {
       drawer('ترشيح جديد',form(field('title','اسم الترشيح',true)+field('job','الوظيفة',true)+
-        '<label>الفرع<select name="branch" required>'+options(Object.fromEntries(data.branches.map(item=>[item.id,item.name])))+'</select></label>'+
+        '<label>الفرع<select name="branch" required>'+options({all:'كل الفروع',...Object.fromEntries(data.branches.map(item=>[item.id,item.name]))},data.branches[0]?.id??'all')+'</select></label>'+
         field('deadline','تاريخ الإغلاق',true,'date')+'<label>معايير الفرصة<textarea name="criteria" maxlength="500" placeholder="مثال: تدريس، متقدم">'+esc(data.criteria)+'</textarea></label>'),
         async values=>{await update({operation:'campaign',source,...Object.fromEntries(values)});campaignId=data.campaigns.at(-1).id;});
     } else if (action==='stages') {
