@@ -2664,3 +2664,15 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
  .payroll-table-filters #payroll-search { flex: 1 1 180px; }
 }
 @media (max-width:600px) { .payroll-support-entry { grid-template-columns: 1fr; } }
+
+/* Tinted borders identify cards that act as a single link or button. */
+:is(#main, .employee-portal) :is(a.metric[href], a.settings-tile[href], a.card[href], button.card:not(:disabled), button.home-review-card:not(:disabled), .manager-preview-more-grid > button:not(:disabled), .employee-quick-grid > button:not(:disabled)) {
+  border-color: color-mix(in srgb, var(--portal-accent, var(--accent, #4e9c83)) 38%, var(--line));
+  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--portal-accent, var(--accent, #4e9c83)) 34%, transparent);
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+:is(#main, .employee-portal) :is(a.metric[href], a.settings-tile[href], a.card[href], button.card:not(:disabled), button.home-review-card:not(:disabled), .manager-preview-more-grid > button:not(:disabled), .employee-quick-grid > button:not(:disabled)):is(:hover,:focus-visible) {
+  background-color: color-mix(in srgb, var(--portal-accent, var(--accent, #4e9c83)) 13%, var(--ui-surface, var(--portal-surface, var(--dark-raised, #fff))));
+  border-color: var(--portal-accent, var(--accent, #4e9c83));
+}
