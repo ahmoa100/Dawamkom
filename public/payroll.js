@@ -44,7 +44,7 @@ export function payrollMarkup({state,language,esc}) {
   (state.locations??[]).map(location=>'<option value="'+esc(location.id)+'"'+(location.id===branch?' selected':'')+'>'+esc(location.name)+'</option>').join('')+
   '</select></label></div>';
  const sums=entries.reduce((sum,entry)=>{const values=payrollTotals(entry);for(const key of Object.keys(sum))sum[key]=payrollMoney(sum[key]+values[key]);return sum;},{gross:0,additions:0,deductions:0,net:0});
- const support = payrollMoney(supportRows(run,branch).reduce((sum,row)=>sum+row.amount,0));
+ const support = payrollMoney(Object.entries(run?.employmentSupport??{}).filter(([id])=>!branch||id===branch).reduce((total,[,invoice])=>total+(invoice.received??invoice.rows.reduce((sum,row)=>sum+row.amount,0)),0));
  const afterSupport = payrollMoney(sums.net-support);
  const supportShare = sums.net > 0 ? Math.min(100, support / sums.net * 100) : 0;
  const eye = payrollEye(L('إظهار المبالغ','Show amounts'));
@@ -59,7 +59,7 @@ export function payrollMarkup({state,language,esc}) {
  const rows=entries.map(entry=>{const totals=payrollTotals(entry),salary=salaries.get(entry.staffId);const name=entry.nameEn||'—';return '<tr data-payroll-row="'+esc((name+' '+entry.employeeNumber).toLowerCase())+'"><td>'+esc(entry.employeeNumber||'—')+'</td><td class="payroll-staff-cell"><button type="button" class="period-name" data-payroll-person="'+esc(entry.staffId)+'">'+esc(name)+'</button></td>'+salaryCell(entry.base,salary?.monthlyBase)+salaryCell(entry.housing,salary?.monthlyHousing)+salaryCell(entry.other,salary?.monthlyAllowances)+'<td><bdi>'+number(totals.gross)+'</bdi></td>'+add.map(category=>'<td class="payroll-addition">'+categoryCell(entry,category)+'</td>').join('')+'<td class="payroll-addition"><bdi>'+number(totals.additions)+'</bdi></td><td class="payroll-deduction"><button type="button" class="period-name" data-payroll-insurance="'+esc(entry.staffId)+'"><bdi>'+(entry.insuranceNeedsSetup?L('استكمال بيانات التأمينات','Complete GOSI settings'):number(totals.insurance))+'</bdi></button></td>'+ded.map(category=>'<td class="payroll-deduction">'+categoryCell(entry,category)+'</td>').join('')+'<td class="payroll-deduction"><bdi>'+number(totals.deductions)+'</bdi></td><td><strong><bdi>'+number(totals.net)+'</bdi></strong></td></tr>';}).join('');
  return '<a class="settings-back" href="#payroll">'+L('العودة إلى الأشهر','Back to months')+'</a><div class="payroll-heading"><div><h1>'+L('ملخص المسير','Payroll summary')+'</h1><p>'+esc(monthLabel(month,language))+' · '+L(locked?'معتمد':'قيد الإعداد',locked?'Approved':'Draft')+'</p></div><div class="actions">'+eye+((state.isCompanyOwner||run?.canApprove)&&!locked&&run?.entries.length?'<button class="button primary" id="approve-payroll">'+L('اعتماد المسير','Approve payroll')+'</button>':'')+'<details class="report-export payroll-review-export"><summary class="button secondary">'+L('تصدير كشف المراجعة','Export review statement')+' ⇩</summary><div class="report-export-options"><button type="button" data-payroll-export="xlsx">Excel</button><button type="button" data-payroll-export="pdf">PDF</button><button type="button" data-payroll-export="csv">CSV</button></div></details><details class="report-export payroll-bank-export"><summary class="button primary">'+L('تصدير ملف البنك','Export bank file')+' ⇩</summary><div class="report-export-options">'+payrollBanks.map(([id,arabic,english])=>'<button type="button" data-payroll-export="bank" data-payroll-bank="'+esc(id)+'">'+esc(ar?arabic:english)+'</button>').join('')+'</div></details></div></div>'+
  '<div class="payroll-summary payroll-summary-support">'+[['gross',L('إجمالي الرواتب','Gross salaries')],['additions',L('إجمالي الإضافات','Total additions')],['deductions',L('إجمالي الخصومات','Total deductions')],['net',L('صافي الرواتب','Net salaries')]].map(([key,title])=>'<section class="card '+(key==='additions'?'payroll-positive':key==='deductions'?'payroll-negative':'')+'"><h2>'+title+'</h2><strong><bdi>'+number(sums[key])+'</bdi> '+L('ر.س','SAR')+'</strong></section>').join('')+
- '<section class="card"><h2>'+L('دعم التوظيف','Employment support')+'</h2><strong><bdi>'+number(support)+'</bdi> '+L('ر.س','SAR')+'</strong>'+
+ '<section class="card payroll-support-card"><h2>'+L('دعم التوظيف','Employment support')+'</h2>'+((state.isCompanyOwner||state.canEditPayroll)&&state.locations?.length?'<button type="button" class="button secondary compact" id="payroll-received" aria-label="'+L('تعديل مبلغ الدعم المستلم','Edit received support')+'">+</button>':'')+'<strong><bdi>'+number(support)+'</bdi> '+L('ر.س','SAR')+'</strong>'+
  (state.isCompanyOwner?'<button type="button" class="button secondary compact" id="payroll-support">'+L('تسجيل فاتورة الدعم','Record support invoice')+'</button>':'')+'</section>'+
  '<section class="card"><h2>'+L('إجمالي الرواتب بعد الدعم','Payroll after support')+'</h2><div class="payroll-support-total"><span class="payroll-support-pie" role="img" aria-label="'+L('حصة الدعم من صافي الرواتب','Support share of net payroll')+'" style="--support-share:'+supportShare+'%"></span><strong><bdi>'+number(afterSupport)+'</bdi> '+L('ر.س','SAR')+'</strong></div></section></div>'+
 
@@ -145,6 +145,22 @@ export function mountPayroll(options) {
   for (const button of dialog.querySelectorAll('[data-close-payroll-dialog],[data-cancel-adjustment]')) button.onclick=close;
   dialog.querySelector('form').onsubmit=event=>{event.preventDefault();if(submit)void perform(event.submitter,()=>submit(new FormData(event.target),event.target));};
   dialog.showModal();return dialog;
+ };
+ const receivedButton=main.querySelector('#payroll-received');
+ if(receivedButton)receivedButton.onclick=()=>{
+  const branches=state.locations;
+  const preferred=payrollBranch(state)||branches[0].id;
+  const branchMarkup=branches.length===1?'<input type="hidden" name="branch" value="'+esc(preferred)+'">':
+   '<label>'+L('الفرع','Branch')+'<select name="branch">'+branches.map(branch=>'<option value="'+esc(branch.id)+'">'+esc(branch.name)+'</option>').join('')+'</select></label>';
+  const dialog=openDialog(L('مبلغ الدعم المستلم','Received support'),
+   branchMarkup+'<label>'+L('المبلغ المستلم (ر.س)','Received amount (SAR)')+'<input type="number" name="amount" required min="0" max="100000000" step="0.01"></label><button class="button primary">'+L('حفظ','Save')+'</button>',
+   async values=>{await action({operation:'employment-support-receipt',branchId:values.get('branch'),amount:Number(values.get('amount'))});dialog.close();});
+  const form=dialog.querySelector('form');
+  const branchField=form.elements.branch;
+  branchField.value=preferred;
+  const loadAmount=()=>{form.elements.amount.value=run?.employmentSupport?.[branchField.value]?.received??'';};
+  branchField.onchange=loadAmount;
+  loadAmount();
  };
  const supportButton=main.querySelector('#payroll-support');
  if(supportButton)supportButton.onclick=()=>{

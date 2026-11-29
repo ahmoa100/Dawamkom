@@ -55,7 +55,7 @@ export function mutatePayroll(workspace, body, { owner, manager, now = new Date(
   const {month, operation} = body;
   const bounds = payrollMonthBounds(month);
   requireValue(month <= new Date(Date.parse(now) + 3*60*60*1000).toISOString().slice(0,7), 'Future payroll months cannot be prepared.');
-  requireValue(['prepare','salary','payment','adjustment','edit-adjustment','remove-adjustment','approve','export','bank','employment-support'].includes(operation), 'Invalid payroll action.');
+  requireValue(['prepare','salary','payment','adjustment','edit-adjustment','remove-adjustment','approve','export','bank','employment-support','employment-support-receipt'].includes(operation), 'Invalid payroll action.');
   const runs = workspace.payrollRuns ??= [];
   let run = runs.find(item => item.month === month);
   if (!run) { run = {id:randomUUID(),month,status:'Draft',createdAt:now,entries:payrollEntries(workspace,month)}; runs.push(run); }
@@ -68,6 +68,18 @@ export function mutatePayroll(workspace, body, { owner, manager, now = new Date(
       const additional = payrollEntries({ ...workspace, payrollRuns: [] }, month).filter(entry => !ids.has(entry.staffId));
       if (additional.length) { run.entries.push(...additional); run.version=(run.version??0)+1; }
     }
+    return;
+  }
+  if (operation === 'employment-support-receipt') {
+    requireValue(owner || hasRolePermission(workspace, manager, 'payrollEdit'), 'Payroll edit permission is required.');
+    requireValue(workspace.locations.some(branch => branch.id === body.branchId) &&
+      (owner || managesBranch(manager, body.branchId)), 'Choose a permitted branch.');
+    requireValue(body.expectedVersion === (run.version ?? 0), 'Payroll changed. Refresh before saving.');
+    requireValue(Number.isFinite(body.amount) && body.amount >= 0 && body.amount <= 100000000, 'Enter a valid received amount.');
+    run.employmentSupport = { ...run.employmentSupport, [body.branchId]: {
+      rows: [], ...run.employmentSupport?.[body.branchId], received: payrollMoney(body.amount)
+    } };
+    run.version = (run.version ?? 0) + 1;
     return;
   }
   if (operation === 'employment-support') {
@@ -84,7 +96,7 @@ export function mutatePayroll(workspace, body, { owner, manager, now = new Date(
       seen.add(staffId);
       return { staffId, amount: payrollMoney(amount) };
     });
-    run.employmentSupport = { ...run.employmentSupport, [branchId]: { rows, updatedAt: now } };
+    run.employmentSupport = { ...run.employmentSupport, [branchId]: { ...run.employmentSupport?.[branchId], rows, updatedAt: now } };
     const overrides = body.dates ?? [];
     requireValue(Array.isArray(overrides) && overrides.length <= eligible.size, 'Invalid support dates.');
     const dates = new Map();
@@ -95,7 +107,7 @@ export function mutatePayroll(workspace, body, { owner, manager, now = new Date(
         (!end || validDate(end)) && (!start || !end || end >= start), 'Enter valid support dates.');
       dates.set(staffId, { start: start || '', end: end || '' });
     }
-    const invoices = runs.filter(item => item.employmentSupport?.[branchId]).sort((a,b)=>a.month.localeCompare(b.month));
+    const invoices = runs.filter(item => item.employmentSupport?.[branchId]?.updatedAt).sort((a,b)=>a.month.localeCompare(b.month));
     for (const person of workspace.staff.filter(person => eligible.has(person.id))) {
       const matches = invoices.filter(item => item.employmentSupport[branchId].rows.some(row => row.staffId === person.id));
       const first = matches[0]?.month;

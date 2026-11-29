@@ -2637,8 +2637,16 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .payroll-summary-support .card { padding: 14px; min-width: 0; }
 .payroll-summary-support strong { font-size: clamp(15px,1.5vw,23px); }
 .payroll-support-total { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.payroll-support-pie { width: 30px; aspect-ratio: 1; border-radius: 50%; background: conic-gradient(#48a987 var(--support-share),#557284 0); }
-.payroll-amounts-hidden :is(.payroll-summary bdi,.payroll-table bdi,.payroll-months-table bdi,.payroll-drawer bdi,.payroll-net,.payroll-support-pie) { filter: blur(6px); user-select: none; }
+.payroll-support-pie { width: 45px; aspect-ratio: 1; border-radius: 50%; background: conic-gradient(#48a987 var(--support-share),#557284 0); }
+.payroll-amounts-hidden :is(.payroll-summary bdi,.payroll-table bdi,.payroll-months-table bdi,.payroll-drawer bdi,.payroll-net) { font-size: 0; user-select: none; }
+.payroll-amounts-hidden :is(.payroll-summary bdi,.payroll-table bdi,.payroll-months-table bdi,.payroll-drawer bdi,.payroll-net)::after { content: "••••••"; font-size: 0.85rem; }
+.payroll-amounts-hidden .payroll-support-pie { background: #557284; }
+.payroll-support-card { position: relative; }
+#payroll-received { position: absolute; inset-block-start: 5px; inset-inline-end: 5px; min-width: 28px; }
+@media (hover:hover) and (pointer:fine) {
+ #payroll-received { opacity: 0; }
+ .payroll-support-card:hover #payroll-received, .payroll-support-card:focus-within #payroll-received { opacity: 1; }
+}
 @media (max-width:1100px) { .payroll-summary.payroll-summary-support { grid-template-columns: repeat(3,minmax(0,1fr)); } }
 @media (max-width:600px) { .payroll-summary.payroll-summary-support { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 
