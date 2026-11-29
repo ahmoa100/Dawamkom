@@ -4,7 +4,7 @@ import {monthlyEmployeeSummary} from './monthly-employee-mail.mjs';
 import {documentAlerts} from './public/document-alerts.js';
 import {documentMaxBytes,documentDisplayName} from './public/document-reader.js';
 import {documentSuggestionTextLimit,suggestDocument} from './document-suggestions.mjs';
-import { recruitmentState, updateRecruitment } from './recruitment.mjs';
+import { recruitmentState, updateRecruitment, recruitmentSources } from './recruitment.mjs';
 import {hasAdministration,hasRolePermission,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
 import {enrichmentPatch} from './public/employee-enrichment.js';
 import {followUpItems,followUpCommentAlerts,followUpReminderDeferred,eligibleFollowUpAssignees,assignFollowUp,assignFollowUpBatch,receiveFollowUp,updateFollowUp,publicFollowUpRecords,createFollowUpTicket,deleteFollowUpTicket,materializeRecurringFollowUps} from './public/follow-up.js';
@@ -2556,7 +2556,7 @@ export async function handleRequest(req, res, punchBatch) {
       decide: Boolean(signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentDecide'))};
     const recruitmentPayload = source => {
       const data = recruitmentState(source);
-      return {...data, candidates:data.candidates.map(({number,...candidate})=>candidate),
+      return {...data, sources:{...recruitmentSources,...data.sources}, candidates:data.candidates.map(({number,accommodation,...candidate})=>recruitmentAccess.edit?{...candidate,accommodation}:candidate),
         access:recruitmentAccess, branches:(source.locations??[]).map(({id,name})=>({id,name}))};
     };
     const approvalActor = signedIntoCompany ? 'account-owner' : branchManager?.id;
@@ -2871,7 +2871,7 @@ export async function handleRequest(req, res, punchBatch) {
       const chunks = [];
       for await (const part of req) {
         size += part.length;
-        if (size > (path === '/api/organization' ? organizationBodyLimit : path === '/api/documents' ? documentBodyLimit : path === '/api/documents/suggest' ? 160000 : ['/api/account/avatar','/api/employee/avatar'].includes(path) ? 700000 : ['/api/follow-up/create','/api/employee/follow-up/tickets'].includes(path) ? 6 * attachmentBodyLimit : ['/api/employee/requests', '/api/payroll', '/api/work-assignments', '/api/follow-up/update','/api/follow-up/choices'].includes(path) ? attachmentBodyLimit :
+        if (size > (path === '/api/organization' ? organizationBodyLimit : path === '/api/documents' ? documentBodyLimit : path === '/api/recruitment' ? 512 * 1024 : path === '/api/documents/suggest' ? 160000 : ['/api/account/avatar','/api/employee/avatar'].includes(path) ? 700000 : ['/api/follow-up/create','/api/employee/follow-up/tickets'].includes(path) ? 6 * attachmentBodyLimit : ['/api/employee/requests', '/api/payroll', '/api/work-assignments', '/api/follow-up/update','/api/follow-up/choices'].includes(path) ? attachmentBodyLimit :
           path === '/api/issued-reports' ? 2 * 1024 * 1024 : path === '/api/encouragement-settings' ? 256 * 1024 : 8192)) {
           return send(413, { error: 'Request too large.' });
         }

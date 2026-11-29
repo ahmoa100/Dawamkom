@@ -63,7 +63,7 @@ export function mappedEmployee(row,mapping,state){
  body.managerId=state.staff?.find(x=>x.role==='Manager'&&(x.id===body.managerId||normalize(x.email)===normalize(body.managerId)))?.id??body.managerId;
  return body;
 }
-async function xlsxRows(file){
+export async function xlsxRows(file,{worksheet,metadata=false,rowLimit=501,xmlLimit=8*1024*1024}={}){
  const bytes=new Uint8Array(await file.arrayBuffer()),view=new DataView(bytes.buffer);const entries=new Map();if(bytes.length<22)throw Error('Invalid XLSX file.');let end=bytes.length-22;
  while(end>=Math.max(0,bytes.length-65557)&&view.getUint32(end,true)!==0x06054b50)end--;
  if(end<Math.max(0,bytes.length-65557))throw Error('Invalid XLSX file.');let at=view.getUint32(end+16,true);const count=view.getUint16(end+10,true);if(count>2000)throw Error('Workbook too large.');
@@ -73,14 +73,16 @@ async function xlsxRows(file){
   entries.set(name,{method:view.getUint16(at+10,true),size:view.getUint32(at+24,true),packed:view.getUint32(at+20,true),offset:view.getUint32(at+42,true)});at+=46+length+view.getUint16(at+30,true)+view.getUint16(at+32,true);
  }
  const xml=async name=>{
-  const e=entries.get(name);if(!e)return null;if(e.size>8*1024*1024)throw Error('Worksheet too large.');
+  const e=entries.get(name);if(!e)return null;if(e.size>xmlLimit)throw Error('Worksheet too large.');
   const start=e.offset+30+view.getUint16(e.offset+26,true)+view.getUint16(e.offset+28,true);let data=bytes.slice(start,start+e.packed);
-  if(e.method===8){const stream=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));const reader=stream.getReader();let chunks=[],size=0;for(;;){const r=await reader.read();if(r.done)break;size+=r.value.length;if(size>8*1024*1024){await reader.cancel();throw Error('Worksheet too large.');}chunks.push(r.value);}data=new Uint8Array(await new Blob(chunks).arrayBuffer());}else if(e.method!==0)throw Error('Unsupported workbook compression.');
+  if(e.method===8){const stream=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));const reader=stream.getReader();let chunks=[],size=0;for(;;){const r=await reader.read();if(r.done)break;size+=r.value.length;if(size>xmlLimit){await reader.cancel();throw Error('Worksheet too large.');}chunks.push(r.value);}data=new Uint8Array(await new Blob(chunks).arrayBuffer());}else if(e.method!==0)throw Error('Unsupported workbook compression.');
   const doc=new DOMParser().parseFromString(new TextDecoder().decode(data),'application/xml');if(doc.querySelector('parsererror'))throw Error('Invalid worksheet.');return doc;
  };
+ const worksheets=[...entries.keys()].filter(k=>/^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+ if(metadata){const book=await xml('xl/workbook.xml');const relations=await xml('xl/_rels/workbook.xml.rels');const paths=new Map([...(relations?.getElementsByTagName('Relationship')??[])].map(x=>[x.getAttribute('Id'),x.getAttribute('Target').replace(/^\//,'').replace(/^(?!xl\/)/,'xl/')]));return [...(book?.getElementsByTagName('sheet')??[])].map(x=>({name:x.getAttribute('name'),path:paths.get(x.getAttribute('r:id'))})).filter(x=>worksheets.includes(x.path));}
  const strings=[...(await xml('xl/sharedStrings.xml'))?.getElementsByTagName('si')??[]].map(si=>[...si.getElementsByTagName('t')].map(t=>t.textContent).join(''));
- const sheet=entries.has('xl/worksheets/sheet1.xml')?'xl/worksheets/sheet1.xml':[...entries.keys()].find(k=>/^xl\/worksheets\/sheet\d+\.xml$/.test(k));if(!sheet)throw Error('No worksheet.');
- const doc=await xml(sheet);return [...doc.getElementsByTagName('row')].slice(0,501).map(row=>{const values=[];for(const cell of row.getElementsByTagName('c')){let col=0;for(const c of(cell.getAttribute('r')??'A').replace(/\d/g,''))col=col*26+c.charCodeAt(0)-64;if(col>100)continue;const value=cell.getElementsByTagName('v')[0]?.textContent??[...cell.getElementsByTagName('t')].map(t=>t.textContent).join('');values[col-1]=cell.getAttribute('t')==='s'?strings[Number(value)]??'':value;}return values;}).filter(row=>row.some(Boolean));
+ const sheet=worksheet??worksheets[0];if(!worksheets.includes(sheet))throw Error('No worksheet.');
+ const doc=await xml(sheet);return [...doc.getElementsByTagName('row')].slice(0,rowLimit).map(row=>{const values=[];for(const cell of row.getElementsByTagName('c')){let col=0;for(const c of(cell.getAttribute('r')??'A').replace(/\d/g,''))col=col*26+c.charCodeAt(0)-64;if(col>100)continue;const value=cell.getElementsByTagName('v')[0]?.textContent??[...cell.getElementsByTagName('t')].map(t=>t.textContent).join('');values[col-1]=cell.getAttribute('t')==='s'?strings[Number(value)]??'':value;}return values;}).filter(row=>row.some(Boolean));
 }
 export async function employeeFileRows(file){
  if(file.size>2*1024*1024)throw Error('Maximum file size is 2 MB.');

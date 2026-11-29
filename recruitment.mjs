@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
-const sources = ['jadarat', 'tamheer', 'other'];
+export const recruitmentSources = {jadarat:'جدارات',tamheer:'تمهير',other:'أخرى'};
+export const candidateFields = ['name','phone','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
+export const candidatePhone = phone => String(phone ?? '').normalize('NFKC')
+  .replace(/[٠-٩۰-۹]/g,digit=>String(digit.charCodeAt(0)%16)).replace(/[^0-9]/g,'')
+  .replace(/^(?:00966|966|0)(?=5\d{8}$)/,'');
 const priorities = ['high', 'medium', 'low'];
 const outcomes = ['active', 'later', 'excluded', 'hired'];
 const stages = ['hr', 'language', 'manager', 'decision'];
@@ -17,16 +21,33 @@ export function updateRecruitment(data, body, actor, today, branches, access) {
   const candidate = data.candidates.find(item => item.id === body.candidateId);
   const campaign = data.campaigns.find(item => item.id === body.campaignId);
   const member = campaign?.members.find(item => item.candidateId === candidate?.id);
-  if (body.operation === 'candidate') {
-    require(access.edit && sources.includes(body.source), 'تحقق من الصلاحيات ومصدر التقديم.');
-    const name = field(body.name, 120, true), phone = field(body.phone, 40, true);
-    const number = phone.normalize('NFKC').replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) % 16)).replace(/[^0-9]/g, '').replace(/^(?:00966|966|0)(?=5\d{8}$)/, '');
-    require(number.length >= 8 && !data.candidates.some(item => item.number === number), 'رقم الجوال غير صحيح أو مسجّل مسبقًا.');
-    data.candidates.push({ id: randomUUID(), name, phone, number, source: body.source, createdOn: today,
-      specialty: field(body.specialty, 120), language: field(body.language, 30),
-      experience: field(body.experience, 120), availability: field(body.availability, 120) });
+  const sources = {...recruitmentSources,...data.sources};
+  const addCandidate = (row, source, existing) => {
+    const details = Object.fromEntries(candidateFields.map(key=>[key,field(row[key]??'',key==='phone'?40:200,['name','phone'].includes(key))]));
+    const number = candidatePhone(details.phone);
+    require(number.length>=8 && number.length<=15 && !existing.has(number),'رقم الجوال غير صحيح أو مسجّل مسبقًا.');
+    existing.add(number);
+    data.candidates.push({id:randomUUID(),...details,number,source,createdOn:today});
+  };
+  if (body.operation === 'candidate' || body.operation === 'import') {
+    require(access.edit && Object.hasOwn(sources,body.source),'تحقق من الصلاحيات ومصدر التقديم.');
+    const rows = body.operation==='candidate'?[body]:body.rows;
+    require(Array.isArray(rows)&&rows.length>=1&&rows.length<=100,'اختر من ١ إلى ١٠٠ متقدم في كل دفعة حفظ.');
+    const existing = new Set(data.candidates.map(item=>item.number));
+    for (const row of rows) {
+      require(row && typeof row==='object' && !Array.isArray(row),'سجل غير صالح.');
+      addCandidate(row,body.source,existing);
+    }
+  } else if (body.operation === 'source') {
+    require(access.edit,'تحتاج صلاحية تعديل التوظيف.');
+    const label=field(body.label,60,true);
+    require(!Object.values(sources).some(name=>name.toLowerCase()===label.toLowerCase()),'هذا المصدر موجود.');
+    (data.sources??={})[randomUUID()]=label;
+  } else if (body.operation === 'criteria') {
+    require(access.edit,'تحتاج صلاحية تعديل التوظيف.');
+    data.criteria=field(body.criteria,500);
   } else if (body.operation === 'campaign') {
-    require(access.edit && sources.includes(body.source) && branches.some(branch => branch.id === body.branch), 'اختر المصدر والفرع.');
+    require(access.edit && Object.hasOwn(sources,body.source) && branches.some(branch => branch.id === body.branch), 'اختر المصدر والفرع.');
     require(typeof body.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.deadline) &&
       Number.isFinite(Date.parse(body.deadline)) && new Date(body.deadline).toISOString().slice(0, 10) === body.deadline &&
       body.deadline >= today, 'اختر تاريخ إغلاق صحيحًا.');
