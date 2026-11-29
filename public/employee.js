@@ -93,7 +93,7 @@ const english = new Map([...Object.entries(ar).map(([key, value]) => [value, key
   'حفظ': 'Save', 'طلب جديد': 'New request', 'عمليات سريعة': 'Quick actions', 'تصحيح البصمة': 'Correct a punch',
   'إضافة اختصارات': 'Add shortcuts',
   'محفظة المستندات': 'Document wallet',
-  'إجازة': 'Leave', 'الاستئذان': 'Permission request', 'النوع': 'Type', 'التاريخ': 'Date', 'بدء': 'Start date', 'انتهاء': 'End date',
+  'إجازة': 'Leave', 'الاستئذان': 'Permission request', 'وقت الاستئذان': 'Permission time', 'النوع': 'Type', 'التاريخ': 'Date', 'بدء': 'Start date', 'انتهاء': 'End date',
   'إجمالي الأيام': 'Total days', 'العودة للدوام بتاريخ': 'Return to work on',
   'إرسال': 'Send', 'السبب': 'Reason', 'فئة السبب': 'Reason category', 'البريد الإلكتروني': 'Email', 'الشركة': 'Company',
   'المدير المباشر': 'Direct manager', 'المسمى الوظيفي': 'Job title', 'تاريخ الانضمام': 'Joining date',
@@ -982,7 +982,7 @@ function renderTeamHome() {
  for(const request of pending){
   if (preview) { list.append(managerApprovalCard(request,L)); continue; }
   const item=document.createElement('li'),button=document.createElement('button');item.className='employee-home-approval';button.type='button';button.className='employee-approval-card';
-  button.innerHTML='<span class="employee-card-top"><span class="employee-request-person"><span class="employee-initial" aria-hidden="true">'+esc(Array.from(request.employee?.trim()??'')[0]??'•')+'</span><strong>'+compactRequestName(request.employee)+'</strong></span><span class="badge neutral">'+esc(employeeRequestLabel(request.type))+'</span></span><strong class="employee-approval-date">'+esc(requestDates(request))+'</strong>'+((request.proposedIn||request.proposedOut)?'<small>'+esc(L('الوقت المطلوب: ','Requested time: ')+(request.proposedIn||request.proposedOut))+'</small>':'')+'<span class="employee-card-foot"><span>'+esc(dateText(request.submittedOn)||'')+'</span><strong>'+L('مراجعة الطلب ‹','Review request ›')+'</strong></span>';
+  button.innerHTML='<span class="employee-card-top"><span class="employee-request-person"><span class="employee-initial" aria-hidden="true">'+esc(Array.from(request.employee?.trim()??'')[0]??'•')+'</span><strong>'+compactRequestName(request.employee)+'</strong></span><span class="badge neutral">'+esc(employeeRequestLabel(request.type))+'</span></span><strong class="employee-approval-date">'+esc(requestDates(request))+'</strong>'+((request.excuseTime||request.proposedIn||request.proposedOut)?'<small>'+esc(L('الوقت المطلوب: ','Requested time: ')+(request.excuseTime||request.proposedIn||request.proposedOut))+'</small>':'')+'<span class="employee-card-foot"><span>'+esc(dateText(request.submittedOn)||'')+'</span><strong>'+L('مراجعة الطلب ‹','Review request ›')+'</strong></span>';
   button.onclick=()=>openTeamApproval(request);
   item.append(button,teamApprovalActions(request));list.append(item);
  }
@@ -1000,7 +1000,7 @@ function managerApprovalCard(request,L,preview=true,tag='li',own=false) {
   const name=own ? session.name : request.employee;
   const status=own ? tr(ar[request.status]??request.status) : preview?L('قيد المراجعة','Pending'):title;
   button.innerHTML='<span class="employee-card-top"><span class="employee-request-person"><span class="employee-initial" aria-hidden="true">'+esc(Array.from(name?.trim()??'')[0]??'•')+'</span><span><strong>'+compactRequestName(name||title)+'</strong><small>'+esc(title)+'</small></span></span><span class="badge '+(request.status==='Pending'?'amber':'neutral')+'">'+esc(status)+'</span></span><strong class="employee-approval-date">'+esc(requestDates(request))+'</strong>';
-  const time=request.proposedIn||request.proposedOut;
+  const time=request.excuseTime||request.proposedIn||request.proposedOut;
   if(time)button.insertAdjacentHTML('beforeend','<small>'+esc(L('الوقت المطلوب: ','Requested time: ')+time)+'</small>');
   if(preview&&request.note)button.insertAdjacentHTML('beforeend','<p class="manager-preview-request-note">'+esc(request.note)+'</p>');
   item.append(button);
@@ -1586,7 +1586,7 @@ function resetRequestApplicant(kind) {
   mode.replaceChildren(new Option(L('أنا','Me'),''),new Option(L('موظف آخر','Another employee'),'other'));
   const feedback=$('#employee-request-status');
   const resetFields=()=>{
-    for(const name of ['date','end','note','attachment','loanAmount','repaymentInstallments','excuseType','reason','correctionReason'])requestForm.elements[name].value='';
+    for(const name of ['date','end','note','attachment','loanAmount','repaymentInstallments','excuseType','excuseTime','reason','correctionReason'])requestForm.elements[name].value='';
     const options=requestOptions();
     fillRequestOptions([...options.leaveTypes,...options.attendanceTypes],options);
     requestForm.elements.type.prepend(new Option(tr('اختر النوع'),'',true,true));
@@ -1662,7 +1662,7 @@ function updateRequestFields() {
   for (const [id, name, visible, required] of [
     ['employee-shift-change', 'periodId', shiftChange, shiftChange],
     ['employee-loan-amount','loanAmount',loan,loan], ['employee-loan-repayment','repaymentInstallments',loan,loan],
-    ['employee-request-end', 'end', leave || shiftChange, leave || shiftChange], ['employee-excuse-type', 'excuseType', excuse, excuse],
+    ['employee-request-end', 'end', leave || shiftChange, leave || shiftChange], ['employee-excuse-type', 'excuseType', excuse, excuse], ['employee-excuse-time', 'excuseTime', excuse, excuse],
     ['employee-excuse-reason', 'reason', excuse, excuse],
     ['employee-attachment', 'attachment', excuse || correction || type === 'Sick leave', false],
     ['employee-correction-reason', 'correctionReason', correction, correction], ['employee-request-note', 'note', needsNote, needsNote],
@@ -2359,7 +2359,7 @@ requestForm.onsubmit = event => {
       correctionReason:['سبب تصحيح البصمة','correction reason'],proposedIn:['وقت الحضور المقترح','proposed clock-in time'],
       proposedOut:['وقت الانصراف المقترح','proposed clock-out time'],note:['وصف الطلب','request description'],
       type:['نوع الطلب','request type'],periodId:['الفترة المطلوبة','requested shift'],
-      leaveRequestId:['الإجازة المطلوب إلغاؤها','leave to cancel'],excuseType:['نوع الاستئذان','permission type'],
+      leaveRequestId:['الإجازة المطلوب إلغاؤها','leave to cancel'],excuseType:['نوع الاستئذان','permission type'],excuseTime:['وقت الاستئذان','permission time'],
       reason:['السبب','reason'],loanAmount:['مبلغ السلفة','loan amount'],repaymentInstallments:['طريقة السداد','repayment plan']};
     const label=names[invalid.name.replace(/^(proposedIn|proposedOut)\d+$/, '$1')] ?? ['الخانة المطلوبة','required field'];
     message.textContent=employeeLanguage==='zh-CN' ? '请为「'+L(...label)+'」填写有效值。' : employeeLanguage==='en'?'Check the '+label[1]+'. Fill it in with a valid value.':'تحقّق من '+label[0]+' وأدخل قيمة صحيحة.';

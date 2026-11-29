@@ -176,6 +176,7 @@ ${passwordRules('employee-change-password-rules')}
 <label id="employee-cancel-leave" hidden><span>الإجازة المراد إلغاؤها</span><select name="leaveRequestId" disabled></select></label>
 <p id="employee-cancel-leave-empty" class="hint" role="status" hidden></p>
 <label id="employee-excuse-type" hidden>النوع<select name="excuseType"></select></label>
+<label id="employee-excuse-time" hidden><span>وقت الاستئذان</span><input name="excuseTime" type="time" disabled></label>
 <div id="employee-request-dates"><label><span id="employee-request-date-label">التاريخ</span><input name="date" type="date" required></label>
 <label id="employee-request-end"><span id="employee-request-end-label">انتهاء</span><input name="end" type="date"></label></div>
 <fieldset id="employee-correction-times" class="employee-correction-times" hidden><legend>وقت التصحيح المقترح</legend><p id="employee-correction-status" role="status"></p>

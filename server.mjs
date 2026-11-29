@@ -1497,6 +1497,10 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
         }
       }
       if (type === 'Attendance excuse') {
+        if (body.excuseTime != null) {
+          demand(typeof body.excuseTime === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(body.excuseTime), 'Choose a valid permission time.');
+          details.excuseTime = body.excuseTime;
+        }
         for (const [field, choices] of [['excuseType', excuseTypes], ['reason', excuseReasons]]) {
           if (body[field] == null) continue;
           demand(choices.includes(body[field]), 'Choose a valid permission type and reason.');
@@ -2691,8 +2695,8 @@ export async function handleRequest(req, res, punchBatch) {
         (lastPunch.date === today || (shift && shift.assignment.date === lastPunch.date && shift.end > now));
       const ownRequests = workspace.requests.filter(item => item.staffId === employee.id).reverse();
       const displayRequest = request => {
-        const {id,type,date,end,status,submittedOn,loanAmount,repaymentInstallments,periodId,periodName,note,rejectionNote,decidedAt,autoApproved,periodCorrections} = request;
-        return { id,type,date,end,status,submittedOn,loanAmount,repaymentInstallments,periodId,periodName,note,rejectionNote,decidedAt,autoApproved,periodCorrections,
+        const {id,type,date,end,status,submittedOn,loanAmount,repaymentInstallments,periodId,periodName,note,rejectionNote,decidedAt,autoApproved,periodCorrections,excuseTime} = request;
+        return { id,type,date,end,status,submittedOn,loanAmount,repaymentInstallments,periodId,periodName,note,rejectionNote,decidedAt,autoApproved,periodCorrections,excuseTime,
           ...(request.attachment ? {attachmentName:request.attachment.name} : {}),
           approvalSteps:(request.approvalSteps??[]).map((approverId,index)=>{const person=workspace.staff.find(p=>p.id===approverId);const history=request.approvalHistory?.find(h=>h.stepIndex===index||(h.stepIndex===undefined&&h.approverId===approverId));const role=approvalRole(approverId);
             return {name:role||person?.nameAr||person?.name||'—',nameEn:role||person?.nameEn||person?.name||'—',status:history?.status??(index<(request.approvalIndex??0)||status==='Approved'?'Approved':index===(request.approvalIndex??0)&&status==='Pending'?'Pending':'Waiting'),at:history?.at};}),
@@ -2710,8 +2714,8 @@ export async function handleRequest(req, res, punchBatch) {
         (!branchManager || managesBranch(branchManager, person.branchId)))
         .map(person => [person.id, person])) : new Map();
       const scopedRequests = visibleWorkspace(workspace).requests;
-      const teamRequestCard = ({ id, staffId, type, date, end, status, submittedOn, note, loanAmount, repaymentInstallments, periodId, periodName, proposedIn, proposedOut, periodCorrections }) => ({
-        id, staffId, type, date, end, status, submittedOn, note, loanAmount, repaymentInstallments, periodId, periodName, proposedIn, proposedOut, periodCorrections,
+      const teamRequestCard = ({ id, staffId, type, date, end, status, submittedOn, note, loanAmount, repaymentInstallments, periodId, periodName, proposedIn, proposedOut, periodCorrections, excuseTime }) => ({
+        id, staffId, type, date, end, status, submittedOn, note, loanAmount, repaymentInstallments, periodId, periodName, proposedIn, proposedOut, periodCorrections, excuseTime,
         employee: workspace.staff.find(person => person.id === staffId)?.nameAr ||
           workspace.staff.find(person => person.id === staffId)?.name,
       });

@@ -42,9 +42,10 @@ test('HTTP opens and submits employee requests on behalf of staff only within ad
  assert.equal((await call(people+'?staffId=s','m')).status,200);
  assert.equal((await call('/api/employee/punches?date='+yesterday+'&staffId=s','m')).data.arrival.time,yesterday+'T09:00:00+03:00');
  assert.equal((await call('/api/employee/punches?date='+yesterday+'&staffId=other','m')).status,403);
- const body={type:'Attendance excuse',date:today,note:'Fixture',onBehalfOf:'s'};
+ const body={type:'Attendance excuse',date:today,note:'Fixture',onBehalfOf:'s',excuseTime:'15:30'};
  assert.equal((await call(requests,'s',body)).status,403);
  assert.equal((await call(requests,'m',{...body,onBehalfOf:'other'})).status,403);
+ assert.equal((await call(requests,'m',{...body,excuseTime:'24:10'})).status,400);
  const response=await call(requests,'m',body);
  assert.equal(response.status,200,response.data.error);
  const [request]=read().requests;

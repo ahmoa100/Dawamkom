@@ -325,7 +325,7 @@ async function openDesktopRequest(profilePerson) {
     '<div class="fields">'+input('date',t('Start date'),'date')+input('end',t('End date'),'date')+'</div>'+
     select('periodId',L('الفترة','Shift'))+select('secondPeriodId',L('الفترة الثانية','Second shift'))+select('leaveRequestId',L('الإجازة المعتمدة','Approved leave'))+
     input('loanAmount',L('المبلغ','Amount'),'number')+input('repaymentInstallments',L('عدد الدفعات','Installments'),'number')+
-    select('excuseType',L('نوع الاستئذان','Permission type'))+select('reason',t('Reason'))+select('correctionReason',L('سبب التصحيح','Correction reason'))+
+    select('excuseType',L('نوع الاستئذان','Permission type'))+input('excuseTime',L('وقت الاستئذان','Permission time'),'time')+select('reason',t('Reason'))+select('correctionReason',L('سبب التصحيح','Correction reason'))+
     '<div data-correction-times></div><label>'+L('ملاحظة','Note')+'<textarea name="note" maxlength="1000"></textarea></label>'+
     input('attachment',L('مرفق اختياري (حتى 2 ميجابايت)','Optional attachment (up to 2 MB)'),'file')+
     '<p role="status"></p><button type="submit" class="button primary">'+t('Submit request')+'</button></form>';
@@ -376,7 +376,7 @@ async function openDesktopRequest(profilePerson) {
     const leave=context?.leaveTypes.includes(type), shift=type==='Shift change', loan=type==='Loan request', excuse=type==='Attendance excuse';
     show('end',leave||shift, true);show('periodId',shift,true);show('secondPeriodId',shift);
     show('loanAmount',loan,true);show('repaymentInstallments',loan,true);
-    show('excuseType',excuse,true);show('reason',excuse,true);
+    show('excuseType',excuse,true);show('excuseTime',excuse,true);show('reason',excuse,true);
     show('correctionReason',type==='Missed punch',true);show('leaveRequestId',type==='Leave cancellation',true);
     if(!fields.end.value)fields.end.value=fields.date.value;
     status.textContent='';void loadTimes();
@@ -461,6 +461,7 @@ function requestDetailTemplate(item, employee, approver, attachment) {
     [t('Request day'), dateText(item.submittedOn)],
     [t('Date'), date],
     [t('Approver'), approver],
+    [L('وقت الاستئذان','Permission time'), item.excuseTime],
     ...times,
     [L('السبب','Reason'), t(item.correctionReason || item.reason || item.excuseType || '')],
     [L('الملاحظة','Note'), item.note],
@@ -504,6 +505,7 @@ function requestInbox(session) {
     if (directory.leaveTypes.includes(item.type)) tags.unshift('Leave');
     if (item.date) tags.push(!item.end || item.date === item.end ? dateText(item.date) : `${dateText(item.date)} – ${dateText(item.end)}`);
     if (item.excuseType) tags.push(item.excuseType);
+    if (item.excuseTime) tags.push(L('وقت الاستئذان','Permission time') + ' ' + item.excuseTime);
     if (item.reason) tags.push(item.reason);
     if (item.correctionReason) tags.push(item.correctionReason);
     if (item.proposedIn) tags.push(t('Check in') + ' ' + item.proposedIn);
