@@ -1,5 +1,9 @@
 import {assertRuntimeWrite} from './runtime-mode.mjs';
 export async function openStorage() {
+  if (process.env.DAWAMAK_STAGING_MYSQL_URL) {
+    const {openMysqlStorage} = await import('./staging-mysql.mjs');
+    return openMysqlStorage();
+  }
   const Bucket = process.env.DAWAMAK_STORAGE_BUCKET;
   if (!Bucket) return null;
   const { S3Client, GetObjectCommand, PutObjectCommand } = await import('@aws-sdk/client-s3');
