@@ -2694,3 +2694,11 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .payroll-summary-actions .report-export { align-self: center; margin: 0; }
 .payroll-summary-actions :is([data-payroll-eye],.report-export > summary) { align-self: center; margin: 0; box-sizing: border-box; }
 .payroll-month-nav button { direction: ltr; unicode-bidi: isolate; }
+
+@media (min-width: 761px) {
+ .payroll-heading.payroll-summary-header { grid-template-columns: minmax(0,1fr) auto max-content; }
+ .payroll-summary-actions { flex-wrap: nowrap; }
+}
+.payroll-table-filters .payroll-branch-control { flex-wrap: nowrap; white-space: nowrap; }
+.payroll-table-filters .payroll-branch-control #payroll-branch { width: clamp(140px, 19vw, 245px); block-size: 42px; }
+.payroll-table-filters #payroll-search { block-size: 42px; }

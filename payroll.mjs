@@ -58,8 +58,11 @@ export function mutatePayroll(workspace, body, { owner, manager, now = new Date(
   requireValue(['prepare','salary','payment','adjustment','edit-adjustment','remove-adjustment','approve','export','bank','employment-support','employment-support-receipt'].includes(operation), 'Invalid payroll action.');
   const runs = workspace.payrollRuns ??= [];
   let run = runs.find(item => item.month === month);
-  requireValue(month <= currentMonth || (run?.createdFromApproval && operation !== 'approve' && operation !== 'export'), 'Future payroll months cannot be prepared, approved or exported.');
-  if (!run) { run = {id:randomUUID(),month,status:'Draft',createdAt:now,entries:payrollEntries(workspace,month)}; runs.push(run); }
+  const precedingApproval = month === nextPayrollMonth(currentMonth) &&
+    runs.find(item => item.month === currentMonth && item.status === 'Approved');
+  requireValue(month <= currentMonth || ((run?.createdFromApproval || precedingApproval) &&
+    operation !== 'approve' && operation !== 'export'), 'Future payroll months cannot be prepared, approved or exported.');
+  if (!run) { run = {id:randomUUID(),month,status:'Draft',createdAt:now,...(precedingApproval?{createdFromApproval:precedingApproval.id}:{}),entries:payrollEntries(workspace,month)}; runs.push(run); }
   const permitted = entry => owner || (managesBranch(manager ?? {}, entry.branchId) && workspace.staff.some(person => person.id === entry.staffId && managesBranch(manager, person.branchId)));
   requireValue(owner || roleBranches(manager ?? {}).length, 'This action is outside your branch permissions.');
   if (run.status !== 'Approved') run.entries=payrollEntries(workspace,month,Date.parse(now));
