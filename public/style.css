@@ -2655,5 +2655,12 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .staff-support-dot.stopped { background: #cf5c63; }
 .payroll-support-entry { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin-block: 8px; }
 .payroll-support-entry input { min-width: 0; }
-.payroll-heading .actions .payroll-heading { margin: 0; }
+.payroll-heading.payroll-table-toolbar { margin-block: 0 12px; gap: 10px 16px; }
+.payroll-table-filters, .payroll-branch-control { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.payroll-table-filters { flex: 1 1 360px; justify-content: flex-end; }
+.payroll-table-filters #payroll-search { flex: 0 1 300px; width: auto; min-width: 0; }
+@media (max-width: 600px) {
+ .payroll-table-filters { justify-content: flex-start; }
+ .payroll-table-filters #payroll-search { flex: 1 1 180px; }
+}
 @media (max-width:600px) { .payroll-support-entry { grid-template-columns: 1fr; } }
