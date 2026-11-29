@@ -59,8 +59,16 @@ if (probe) {
     assert.ok(backupVersion, 'A verified S3 backup receipt is required before importing.');
     const store = await openMysqlStorage({initialize: true});
     try {
-      assert.equal(await store.read({bootstrap:true}), null, 'Expected an empty production SQL database.');
-      await store.write(snapshot);
+      const prior = await store.read({bootstrap:true});
+      const nextHash = digest(snapshot);
+      if (!prior || digest(prior) !== nextHash) {
+        if (prior) {
+          const replaceHash = env.DAWAMAK_MIGRATION_REPLACE_SHA256;
+          assert.match(replaceHash || '', /^[0-9a-f]{64}$/);
+          assert.equal(digest(prior), replaceHash, 'MySQL has changed since the last verified import.');
+        }
+        await store.write(snapshot);
+      }
     } finally { await store.close(); }
     assert.equal(digest(await readSql()), digest(snapshot));
     console.log('DAWAMKOM_MYSQL_IMPORT_OK', JSON.stringify({companies:snapshot.partners.length, backupVersion, sha256:digest(snapshot)}));
