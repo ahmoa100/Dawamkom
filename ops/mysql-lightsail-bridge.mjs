@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { openMysqlStorage } from '../mysql-storage.mjs';
 
 const env = process.env;
@@ -25,6 +25,15 @@ async function readSql() {
   try { return await store.read(); } finally { await store.close(); }
 }
 
+function signedDestination(value, bucket, key) {
+  const url = new URL(value);
+  assert.equal(url.protocol, 'https:');
+  assert.ok([bucket + '.s3.amazonaws.com', bucket + '.s3.us-east-1.amazonaws.com'].includes(url.hostname));
+  assert.equal(decodeURIComponent(url.pathname), '/' + key);
+  assert.equal(url.searchParams.get('X-Amz-Algorithm'), 'AWS4-HMAC-SHA256');
+  return url;
+}
+
 if (probe) {
   const test = await readSql();
   assert.equal(test.partners.length, 11);
@@ -39,7 +48,6 @@ if (probe) {
   assert.notEqual(destination, source);
   const s3 = new S3Client({region: env.DAWAMAK_STORAGE_REGION || 'us-east-1'});
   const original = {Bucket: bucket, Key: source};
-  const output = {Bucket: bucket, Key: destination};
   if (operation === 'import') {
     assert.ok(destination.includes('/mysql-precutover-backups/'));
     const reply = await s3.send(new GetObjectCommand({...original, IfMatch: expected}));
@@ -47,25 +55,29 @@ if (probe) {
     const snapshot = JSON.parse(sourceJson);
     assert.equal(snapshot.version, 1);
     assert.ok(snapshot.state && snapshot.profile && Array.isArray(snapshot.partners));
-    const backup = await s3.send(new PutObjectCommand({...output, Body: sourceJson, IfNoneMatch:'*',
-      ContentType:'application/json', ServerSideEncryption:'AES256'}));
-    assert.ok(backup.ETag);
+    const backupVersion = env.DAWAMAK_MIGRATION_BACKUP_VERSION;
+    assert.ok(backupVersion, 'A verified S3 backup receipt is required before importing.');
     const store = await openMysqlStorage({initialize: true});
     try {
       assert.equal(await store.read({bootstrap:true}), null, 'Expected an empty production SQL database.');
       await store.write(snapshot);
     } finally { await store.close(); }
     assert.equal(digest(await readSql()), digest(snapshot));
-    console.log('DAWAMKOM_MYSQL_IMPORT_OK', JSON.stringify({companies:snapshot.partners.length, backupVersion:backup.VersionId, sha256:digest(snapshot)}));
+    console.log('DAWAMKOM_MYSQL_IMPORT_OK', JSON.stringify({companies:snapshot.partners.length, backupVersion, sha256:digest(snapshot)}));
   } else {
     assert.ok(destination.includes('/mysql-rollback/'));
     const snapshot = await readSql();
-    const rollback = await s3.send(new PutObjectCommand({...output, Body:JSON.stringify(snapshot), IfNoneMatch:'*',
-      ContentType:'application/json', ServerSideEncryption:'AES256'}));
-    assert.ok(rollback.ETag);
-    const restored = await s3.send(new GetObjectCommand({...output, IfMatch:rollback.ETag}));
-    assert.equal(digest(JSON.parse(await restored.Body.transformToString())), digest(snapshot));
-    console.log('DAWAMKOM_MYSQL_EXPORT_OK', JSON.stringify({companies:snapshot.partners.length, rollbackVersion:rollback.VersionId, sha256:digest(snapshot)}));
+    const upload = signedDestination(env.DAWAMAK_MIGRATION_UPLOAD_URL, bucket, destination);
+    const download = signedDestination(env.DAWAMAK_MIGRATION_DOWNLOAD_URL, bucket, destination);
+    const written = await fetch(upload, {method:'PUT', body:JSON.stringify(snapshot),
+      headers:{'If-None-Match':'*', 'x-amz-server-side-encryption':'AES256'},
+      signal:AbortSignal.timeout(60000)});
+    assert.equal(written.status, 200, 'Rollback snapshot upload failed.');
+    const restored = await fetch(download, {signal:AbortSignal.timeout(60000)});
+    assert.equal(restored.status, 200, 'Rollback snapshot download failed.');
+    assert.equal(digest(await restored.json()), digest(snapshot));
+    console.log('DAWAMKOM_MYSQL_EXPORT_OK', JSON.stringify({companies:snapshot.partners.length,
+      rollbackVersion:written.headers.get('x-amz-version-id'), sha256:digest(snapshot)}));
   }
   s3.destroy();
 }
