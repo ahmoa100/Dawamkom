@@ -16,6 +16,7 @@ export const writePageFilter = (key, value) => pageFilters.set(key, value);
 export const resetPageFilters = () => pageFilters.clear();
 const words = (en, ar) => (latest?.language ?? document.documentElement.lang) === 'ar' ? ar : en;
 const icons = {
+  recruitment: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V4h8v3M3 12h18"/>',
   eye: '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/>',
   renew: '<path d="M3 10a9 9 0 0 1 15-5l3 3M21 3v5h-5M21 14a9 9 0 0 1-15 5l-3-3M3 21v-5h5"/>',
   trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',

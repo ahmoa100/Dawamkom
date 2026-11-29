@@ -2702,3 +2702,14 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .payroll-table-filters .payroll-branch-control { flex-wrap: nowrap; white-space: nowrap; }
 .payroll-table-filters .payroll-branch-control #payroll-branch { width: clamp(140px, 19vw, 245px); block-size: 42px; }
 .payroll-table-filters #payroll-search { block-size: 42px; }
+
+#nav .sidebar-group-divider {
+  border-block-start: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  margin: 3px 12px;
+}
+.settings-search-label { display: grid; gap: 6px; width: min(100%, 380px); margin-block-end: 16px; }
+.settings-search-label input { width: 100%; }
+#settings-search-status:empty, #settings-search-tiles[hidden], #settings-search-results[hidden] { display: none; }
+@media (max-width: 760px) {
+  #nav .sidebar-group-divider { border-block-start: 0; border-inline-start: 1px solid var(--line); margin: 3px; }
+}

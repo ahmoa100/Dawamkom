@@ -36,10 +36,12 @@ const t = (label) => language === 'ar' && Object.hasOwn(ar, label) ? ar[label] :
 const pages = {
   home: ['Overview', '⌂'], requests: ['Requests', '≡'], staff: ['Staff', '♙'],
   attendance: ['Attendance', '◷'], leaves: ['Leave balances', '▤'], reports: ['Reports', '▥'],
-  payroll: ['Payroll', '▣'],
+  payroll: ['Payroll', '▣'], recruitment: ['Recruitment', icon('recruitment')],
   tasks: ['Tasks', '☑'], documents: ['Documents', '▧'], followup: ['Follow-up centre','◎'], settings: ['Settings', '⚙'],
   mobile: ['Staff view', '◉'],
 };
+const sidebarGroups = [['home','followup'], ['staff','attendance','leaves','recruitment'],
+  ['requests','tasks'], ['payroll','reports'], ['documents','settings']];
 const superAdmin = location.pathname === '/super-admin';
 if (superAdmin) document.documentElement.classList.add('super-admin-layout');
 const companyPrefix = location.pathname.startsWith('/company/') ? location.pathname.replace(/\/$/, '') : '';
@@ -1995,9 +1997,60 @@ function closeRoleDialog() {
   render();
   if (jobTitle) $('[data-job-title="' + CSS.escape(jobTitle) + '"]')?.focus();
 }
+const settingsSearchItems = [
+  ['settings/organization', 'الفروع والهيكل التنظيمي', 'Branches and organization structure', 'structure'],
+  ['settings/organization', 'صيغة الوقت', 'Time format', 'settings'],
+  ['settings/punch-methods', 'مواقع البصمة والتحقق الجغرافي', 'Punch locations and geofencing'],
+  ['settings/work-schedule', 'أيام وساعات العمل والورديات', 'Working days, hours and shifts'],
+  ['settings/staff-roles', 'الأدوار والصلاحيات والمسميات الوظيفية', 'Roles, permissions and job titles'],
+  ['settings/approval-chain', 'مسارات الموافقة على الطلبات', 'Request approval workflows'],
+  ['settings/notifications', 'تنبيهات الرواتب والحضور والمستندات', 'Payroll, attendance and document notifications'],
+  ['settings/notifications', 'قوالب الرسائل والبريد الإلكتروني', 'Message and email templates', 'messages'],
+  ['settings/requests', 'أنواع الطلبات وتصحيح الحضور والسلف', 'Request types, attendance corrections and loans'],
+  ['settings/requests', 'أنواع الإجازات المتاحة', 'Available leave types', 'types'],
+  ['settings/requests', 'الإجازات الرسمية', 'Public holidays', 'official'],
+  ['settings/requests', 'إعدادات رصيد الإجازات والترحيل', 'Leave balances, accrual and carryover', 'settings'],
+];
+let settingsEntryHash;
+function applySettingsEntry(page) {
+  if (settingsEntryHash === location.hash) return;
+  settingsEntryHash = location.hash;
+  if (superAdmin) return;
+  const tab = new URLSearchParams(location.hash.split('?')[1]).get('tab');
+  if (page === 'settings/organization' && ['structure','settings'].includes(tab)) organizationTab = tab;
+  if (page === 'settings/notifications' && tab === 'messages') notificationPreferencesTab = tab;
+  if (page === 'settings/requests' && ['types','official','settings'].includes(tab)) {
+    requestSettingsTab = 'leaves';
+    leavePreferencesTab = tab;
+  }
+}
+function mountSettingsSearch() {
+  const input = $('#settings-search');
+  const tiles = $('#settings-search-tiles');
+  const results = $('#settings-search-results');
+  input.addEventListener('input', () => {
+    const words = normalizeSearch(input.value).split(/\s+/).filter(Boolean);
+    const matches = value => words.every(word => normalizeSearch(value).includes(word));
+    tiles.hidden = Boolean(words.length);
+    results.hidden = !words.length;
+    $('#settings-search-status').textContent = '';
+    if (!words.length) return;
+    const sectionLinks = [...tiles.querySelectorAll('a')];
+    const paths = new Set(sectionLinks.map(link => link.hash.slice(1)));
+    const matchingItems = settingsSearchItems.filter(([path, ar, en, tab]) =>
+      paths.has(path) && !(superAdmin && tab) && matches(ar + ' ' + en));
+    results.innerHTML = sectionLinks.filter(link => matches(link.textContent)).map(link => link.outerHTML).join('') +
+      matchingItems.map(([path, ar, en, tab]) => '<a class="settings-tile" href="#' + path +
+        (tab ? '?tab=' + tab : '') + '"><strong>' + esc(L(ar,en)) + '</strong></a>').join('');
+    if (!results.children.length) $('#settings-search-status').textContent = L('ما لقينا إعدادات مطابقة.','No matching settings.');
+  });
+}
 function settings() {
   const sections = Object.entries(settingsSections).filter(([path]) => path !== 'settings/leave-types' && (!superAdmin || path === 'settings/organization'));
-  return '<h1>' + t('Settings') + '</h1>' + (state.isCompanyOwner && !superAdmin && canResumeSetupGuide(state) ? '<p><button type="button" class="button secondary" id="restart-setup-guide">' + t('Resume / restart setup tour') + '</button></p>' : '') + '<div class="settings-grid">' +
+  return '<h1>' + t('Settings') + '</h1>' + (state.isCompanyOwner && !superAdmin && canResumeSetupGuide(state) ? '<p><button type="button" class="button secondary" id="restart-setup-guide">' + t('Resume / restart setup tour') + '</button></p>' : '') + '<label class="settings-search-label">' + L('ابحث في الإعدادات','Search settings') +
+    '<input type="search" id="settings-search" placeholder="' + L('مثال: الإجازات الرسمية، تنبيهات الرواتب','For example: public holidays, payroll notifications') +
+    '"></label><p id="settings-search-status" role="status"></p><div id="settings-search-results" class="settings-grid" hidden></div>' +
+    '<div class="settings-grid" id="settings-search-tiles">' +
     sections.map(([path, [name, description, icon]]) =>
       '<a class="settings-tile' + (path === 'settings/requests' ? ' settings-tile-requests' : '') + '" href="#' + path + '"><span class="settings-icon" aria-hidden="true">' + icon + '</span>' +
       '<span><strong>' + t(superAdmin && path === 'settings/organization' ? 'Organization information' : name) +
@@ -3805,7 +3858,7 @@ document.addEventListener('click',event=>{
 });
 document.addEventListener('change',event=>{if(event.target.matches('[data-follow-up-kind]')){followUpKind=event.target.value;render();}});
 function tasks() { return title(t('Tasks'), '') + card(t('Tasks'), '<p class="empty">' + t('No tasks yet.') + '</p>'); }
-const views = { followup, tasks, payroll, account: accountPage, home, requests, staff, 'staff-profile': staffProfile, attendance, leaves, reports, documents, settings, mobile };
+const views = { recruitment: () => '<h1>' + t('Recruitment') + '</h1><p class="empty">' + L('قسم التوظيف قيد التجهيز.','Recruitment is being prepared.') + '</p>', followup, tasks, payroll, account: accountPage, home, requests, staff, 'staff-profile': staffProfile, attendance, leaves, reports, documents, settings, mobile };
 function partnersPage() {
   return '<h1>' + t('Partners') + '</h1><section class="card partners-card">' +
     '<div class="catalog-toolbar"><button type="button" class="button primary compact" data-create-catalog="partner">+ ' +
@@ -3868,6 +3921,7 @@ function render() {
     return;
   }
   const page = route();
+  applySettingsEntry(page);
   const logout = $('#logout-form');
   logout.hidden = !(superAdmin || state.admin);
   if (superAdmin) $('.management-topbar-actions').append(logout);
@@ -3911,6 +3965,7 @@ function render() {
         return '<a class="settings-tile" href="#' + key + '"><span class="settings-icon" aria-hidden="true">' +
           icon + '</span><strong>' + t(label) + '</strong></a>';
       }).join('') + '</div>';
+    if (page === 'settings') mountSettingsSearch();
     $('#main').setAttribute('aria-busy', 'false');
     mountManagerUX({ state, superAdmin, language, save, companyPrefix, staffName, t, scheduleWeek, accountIdentity, bindSideDrawer });
     return;
@@ -3928,9 +3983,12 @@ function render() {
     esc(t('Expired documents') + ': ' + expiredLabel) + '">' + expiredLabel + '</span>' : '';
   const pendingFollowUps=pendingFollowUpCount(state,state.today);
   const followUpBadge=pendingFollowUps?'<span class="nav-follow-up-badge" role="img" aria-label="'+esc((language==='ar'?'مهام متابعة غير مكتملة: ':'Pending follow-ups: ')+new Intl.NumberFormat(language).format(pendingFollowUps))+'"><bdi>'+esc(pendingFollowUps>99?'99+':new Intl.NumberFormat(language).format(pendingFollowUps))+'</bdi></span>':'';
-  $('#nav').innerHTML = Object.entries(pages).filter(([key]) => key !== 'mobile' && (key !== 'payroll' || state.canViewPayroll !== false)).map(([key, [name, icon]]) =>
+  $('#nav').innerHTML = sidebarGroups.map(group => group.filter(key => key !== 'payroll' || state.canViewPayroll !== false).map(key => {
+    const [name, icon] = pages[key];
+    return
     '<a href="#' + key + '"' + (navPage === key ? ' aria-current="page"' : '') + '><span aria-hidden="true">' +
-    icon + '</span>' + t(name) + (key === 'documents' ? documentAlert : key==='followup'?followUpBadge:'') + '</a>').join('');
+    icon + '</span>' + t(name) + (key === 'documents' ? documentAlert : key==='followup'?followUpBadge:'') + '</a>';
+  }).join('')).join('<span class="sidebar-group-divider" aria-hidden="true"></span>');
   $('#main').innerHTML = section
     ? '<a class="settings-back" href="#settings">' + t('Back to Settings') + '</a><h1>' +
       t(section[0]) + '</h1>' + section[3]()
@@ -3939,6 +3997,7 @@ function render() {
       (page === 'reports/catalog' ? reportLinks(reportTypes) : followUp ? attendanceFollowUp() : page === 'reports/attendance' ?
         '<div id="attendance-report-result"></div>' + attendanceReportDialog() : page === 'reports/absence' ?
         '<div id="absence-report-result"></div>' + absenceReportDialog() : page === 'reports/issued' ? issuedReports() : '') : views[page]();
+  if (page === 'settings') mountSettingsSearch();
   if (page === 'payroll' && state.canViewPayroll !== false) mountPayroll({ state, language, esc, t, save, say, companyPrefix, downloadReport, render, bindSideDrawer });
   if(state.companyView) $('#main').insertAdjacentHTML('afterbegin','<aside class="card" style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px"><strong>'+t('Viewing as account administrator')+'</strong><form method="post" action="'+companyPrefix+'/logout"><button type="submit" class="button secondary compact">'+t('Return to super admin')+'</button></form></aside>');
   const attendanceReport = $('#attendance-report-dialog');
