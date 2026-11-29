@@ -2,7 +2,7 @@ import { managesBranch, roleBranches } from './public/branch-roles.js';
 import { hasRolePermission, payrollNoticeEligible } from './public/role-permissions.js';
 import { randomUUID } from 'node:crypto';
 import { bankPayrollRows } from './public/bank-payroll.js';
-import { payrollBanks, payrollCategories, payrollEntry, payrollEntries, payrollExportEntries, payrollMoney, payrollMonthBounds, nextPayrollMonth, payrollReportRows, gosiRates, resolvedPayrollAbsenceIds, isPayrollAbsence } from './public/payroll-model.js';
+import { payrollBanks, payrollCategories, payrollEntry, payrollEntries, payrollExportEntries, payrollMoney, payrollMonthBounds, nextPayrollMonth, payrollReportRows, gosiRates, resolvedPayrollAbsenceIds, hasPayrollAbsenceInRange } from './public/payroll-model.js';
 const requireValue = (condition, message) => { if (!condition) throw new Error(message); };
 export function canApprovePayrollRun(workspace, run, manager) {
   if (!manager || !hasRolePermission(workspace, manager, 'payrollView') ||
@@ -230,19 +230,25 @@ export function mutatePayroll(workspace, body, { owner, manager, now = new Date(
     requireValue(category && typeof body.amount==='number' && Number.isFinite(body.amount) && body.amount>0 && body.amount<=100000000,'Enter a valid adjustment amount.');
     requireValue(typeof body.description==='string' && body.description.trim() && body.description.length<=1000,'Enter a description of up to 1000 characters.');
     const attendanceDate = body.attendanceDate ?? existing?.attendanceDate ?? '';
-    if (attendanceDate || (category[0] === 'absence' && !existing)) {
-      requireValue(category[0] === 'absence' && typeof attendanceDate === 'string' &&
-        /^\d{4}-\d{2}-\d{2}$/.test(attendanceDate) && attendanceDate >= bounds.start && attendanceDate <= bounds.end &&
-        Number.isFinite(Date.parse(attendanceDate)) && new Date(attendanceDate).toISOString().slice(0,10) === attendanceDate &&
-        attendanceDate <= new Date(Date.parse(now) + 10800000).toISOString().slice(0,10),
-      'Choose the absence date within the payroll month.');
-      if (!existing || (existing.attendanceDate && attendanceDate !== existing.attendanceDate)) {
+    const attendanceEndDate = body.attendanceEndDate ?? existing?.attendanceEndDate ?? '';
+    const lastAbsenceDate = attendanceEndDate || attendanceDate;
+    if (attendanceDate || attendanceEndDate || (category[0] === 'absence' && (!existing || existing.attendanceDate))) {
+      const today = new Date(Date.parse(now) + 10800000).toISOString().slice(0,10);
+      const validDay = date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+        Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10) === date;
+      requireValue(category[0] === 'absence' && validDay(attendanceDate) && validDay(lastAbsenceDate) && typeof attendanceEndDate === 'string' &&
+        attendanceDate <= lastAbsenceDate && lastAbsenceDate <= today &&
+        Date.parse(lastAbsenceDate) - Date.parse(attendanceDate) < 366 * 86400000,
+      'Choose a valid absence date or date range of up to 366 days, ending today or earlier.');
+      if (!existing || (existing.attendanceDate && attendanceDate !== existing.attendanceDate) ||
+          (existing.attendanceEndDate ?? '') !== attendanceEndDate) {
         const person = workspace.staff.find(item=>item.id===entry.staffId);
-        requireValue(person && isPayrollAbsence(workspace,person,attendanceDate,Date.parse(now)),
-          'The employee does not have an absence on this date.');
+        requireValue(person && hasPayrollAbsenceInRange(workspace,person,attendanceDate,lastAbsenceDate,Date.parse(now)),
+          'The employee does not have an absence in this date range.');
       }
-      requireValue(!entry.adjustments.some(item=>item!==existing && !item.removedAt &&
-        item.category==='absence' && item.attendanceDate===attendanceDate), 'This absence already has a payroll deduction.');
+      requireValue(!entry.adjustments.some(item=>item!==existing && !item.removedAt && item.category==='absence' &&
+        item.attendanceDate && item.attendanceDate<=lastAbsenceDate &&
+        (item.attendanceEndDate || item.attendanceDate)>=attendanceDate), 'This absence already has a payroll deduction.');
     }
     const attachment=body.attachment;
     if (attachment) requireValue(typeof attachment.name==='string' && attachment.name.length<=180 &&
@@ -250,7 +256,7 @@ export function mutatePayroll(workspace, body, { owner, manager, now = new Date(
       /^[A-Za-z0-9+/]*={0,2}$/.test(attachment.data) && Buffer.from(attachment.data,'base64').length>0 && Buffer.from(attachment.data,'base64').length<=2*1024*1024,'Choose a PDF, PNG or JPEG up to 2 MB.');
     const actor=owner?'account-administrator':manager.id;
     const values={amount:payrollMoney(body.amount),description:body.description.trim(),
-      ...(attendanceDate ? {attendanceDate} : {}),
+      ...(attendanceDate ? {attendanceDate,attendanceEndDate} : {}),
       ...(attachment?{attachment:{name:attachment.name,mime:attachment.mime,data:attachment.data}}:{})};
     if(existing) Object.assign(existing,values,{updatedAt:now,updatedBy:actor});
     else entry.adjustments.push({id:randomUUID(),category:category[0],kind:category[1],...values,createdAt:now,createdBy:actor});

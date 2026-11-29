@@ -215,15 +215,16 @@ export function mountPayroll(options) {
  };
  const adjustment=(id,categoryKey,item)=>{
   const category=payrollCategories.find(item=>item[0]===categoryKey);
-  const bounds = payrollMonthBounds(month);
-  const attendanceDateField = categoryKey === 'absence' ? '<label>'+L('تاريخ الغياب','Absence date')+
-    '<input name="attendanceDate" type="date" min="'+bounds.start+'" max="'+bounds.end+'" value="'+esc(item?.attendanceDate??'')+'"'+
-    (!item || item.attendanceDate ? ' required' : '')+'></label>' : '';
+  const attendanceDateField = categoryKey === 'absence' ? '<div class="payroll-absence-dates"><label>'+L('الغياب من','Absence from')+
+    '<input name="attendanceDate" type="date" max="'+esc(state.today)+'" value="'+esc(item?.attendanceDate??'')+'"'+
+    (!item || item.attendanceDate ? ' required' : '')+'></label><label>'+L('إلى (اختياري)','To (optional)')+
+    '<input name="attendanceEndDate" type="date" max="'+esc(state.today)+'" value="'+esc(item?.attendanceEndDate??'')+'"></label></div>' : '';
   const dialog=openDialog((item ? L('تعديل الخصم','Edit adjustment') : L(category[1]==='addition'?'إضافة مبلغ':'إضافة خصم',category[1]==='addition'?'Add amount':'Add deduction')),'<p>'+esc(labelFor(category,language))+'</p>'+attendanceDateField+'<label>'+L('المبلغ (ر.س)','Amount (SAR)')+'<input name="amount" type="number" min="0.01" max="100000000" step="0.01" value="'+esc(item?.amount??'')+'" required></label><label>'+L('الوصف','Description')+'<textarea name="description" maxlength="1000" required>'+esc(item?.description??'')+'</textarea></label><label class="payroll-upload">'+L('اختر ملفًا للتحميل أو اسحبه وأفلته هنا','Choose a file or drag and drop it here')+'<input name="attachment" type="file" accept=".pdf,.png,.jpg,.jpeg"><small>PDF / PNG / JPG · '+L('حتى ٢ ميجابايت','Up to 2 MB')+'</small></label><div class="actions"><button class="button primary">'+(item ? L('حفظ','Save') : L('إضافة','Add'))+'</button><button type="button" class="button secondary" data-cancel-adjustment>'+L('إلغاء','Cancel')+'</button></div>',async(fields,form)=>{
+   if(fields.get('attendanceEndDate')&&(!fields.get('attendanceDate')||fields.get('attendanceEndDate')<fields.get('attendanceDate')))throw Error(L('أدخل تاريخ البداية واجعل تاريخ النهاية في نفس اليوم أو بعده.','Enter a start date and choose an end date on or after it.'));
    const file=fields.get('attachment');let attachment;
    if(file?.size){if(file.size>2*1024*1024||!['application/pdf','image/png','image/jpeg'].includes(file.type))throw Error(L('اختر ملف PDF أو PNG أو JPG حتى ٢ ميجابايت.','Choose a PDF, PNG or JPG up to 2 MB.'));
     const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(file);});attachment={name:file.name,mime:file.type,data};}
-   await action({operation:'adjustment',staffId:id,category:categoryKey,amount:Number(fields.get('amount')),description:fields.get('description'),...(item?{adjustmentId:item.id}:{}),...(fields.get('attendanceDate')?{attendanceDate:fields.get('attendanceDate')}:{}),...(attachment?{attachment}:{})});
+   await action({operation:'adjustment',staffId:id,category:categoryKey,amount:Number(fields.get('amount')),description:fields.get('description'),...(item?{adjustmentId:item.id}:{}),...(fields.get('attendanceDate')?{attendanceDate:fields.get('attendanceDate'),attendanceEndDate:fields.get('attendanceEndDate')??''}:{}),...(attachment?{attachment}:{})});
   },{sliding:category[1]==='deduction'});
   const zone=dialog.querySelector('.payroll-upload');zone.ondragover=event=>event.preventDefault();zone.ondrop=event=>{event.preventDefault();if(event.dataTransfer.files.length)zone.querySelector('input').files=event.dataTransfer.files;};
  };
@@ -233,7 +234,7 @@ export function mountPayroll(options) {
   if(!items.length){adjustment(id,key);return;}
   const details=openDialog(L('تفاصيل الخصومات','Deduction details'), '<p>'+esc(entry.nameEn||'—')+'</p>'+
     items.map((item,index)=>'<section class="payroll-adjustment-item"><strong><bdi>'+number(item.amount)+'</bdi> '+L('ر.س','SAR')+
-      '</strong><p>'+esc(item.description)+'</p>'+(item.createdAt?'<p class="hint"><bdi>'+esc(item.createdAt.slice(0,10))+'</bdi></p>':'')+
+      '</strong><p>'+esc(item.description)+'</p>'+(item.attendanceDate?'<p class="hint"><bdi>'+esc(item.attendanceDate)+(item.attendanceEndDate?' – '+esc(item.attendanceEndDate):'')+'</bdi></p>':'')+(item.createdAt?'<p class="hint"><bdi>'+esc(item.createdAt.slice(0,10))+'</bdi></p>':'')+
       (!locked&&!item.system?'<button type="button" class="button secondary compact" data-edit-deduction="'+index+'">'+L('تعديل','Edit')+
       '</button><button type="button" class="button secondary compact" data-remove-deduction="'+index+'">'+L('حذف','Remove')+'</button>':'')+'</section>').join('')+
     (!locked?'<button type="button" class="button primary" data-add-deduction>'+L('إضافة خصم','Add deduction')+'</button>':''),null,{sliding:true});

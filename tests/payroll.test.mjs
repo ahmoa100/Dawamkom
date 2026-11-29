@@ -269,3 +269,25 @@ test('editing a manual payroll adjustment updates the same line and preserves it
  update(w,{operation:'approve'});
  assert.throws(()=>update(w,edit),/locked/);
 });
+
+test('draft payroll accepts prior-month absence ranges and removes the charge when all days are corrected',()=>{
+ const w=fixture();
+ w.staff[0].periodIds=['fixed'];
+ w.workPeriods=[{id:'fixed',start:'09:00',end:'17:00'}];
+ w.workSchedule={days:[0,1,2,3,4,5,6]};
+ w.punches=[];w.requests=[];
+ update(w,{operation:'prepare'});
+ const start='2026-10-28', end='2026-10-29';
+ const deduction={operation:'adjustment',staffId:'a',category:'absence',amount:190,description:'Previous month absence',attendanceDate:start};
+ assert.throws(()=>update(w,{...deduction,attendanceEndDate:'2026-10-27'}),/absence date/);
+ update(w,{...deduction,attendanceEndDate:end});
+ assert.throws(()=>update(w,{...deduction,attendanceDate:end}),/already has/);
+ const entry=()=>payrollEntries(w,'2026-11',Date.parse(now))[0];
+ assert.equal(entry().adjustments[0].attendanceEndDate,end);
+ const correct=day=>w.punches.push({staffId:'a',date:day,kind:'in',time:day+'T09:00:00+03:00'},
+  {staffId:'a',date:day,kind:'out',time:day+'T17:00:00+03:00'});
+ correct(start);
+ assert.equal(payrollTotals(entry()).net,5510);
+ correct(end);
+ assert.equal(payrollTotals(entry()).net,5700);
+});

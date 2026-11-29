@@ -30,6 +30,15 @@ export function gosiRates(scheme, month, saned = true) {
 export const isPayrollAbsence = (workspace, person, day, now) =>
   (!person.termination || day <= person.termination.date) &&
   !person.attendanceExempt && attendanceState(workspace, person, day, now) === 'Absent';
+export function hasPayrollAbsenceInRange(workspace, person, start, end, now) {
+  const date = new Date(start + 'T00:00:00Z');
+  const last = Date.parse(end);
+  while (date.getTime() <= last) {
+    if (isPayrollAbsence(workspace, person, date.toISOString().slice(0, 10), now)) return true;
+    date.setUTCDate(date.getUTCDate() + 1);
+  }
+  return false;
+}
 export const resolvedPayrollAbsenceIds = entries => entries.flatMap(entry =>
   (entry.adjustments ?? []).filter(item => !item.removedAt && item.absenceResolved).map(item => item.id)).sort();
 export const activePayrollAdjustment = item => !item.removedAt && !item.absenceResolved;
@@ -80,7 +89,7 @@ export function payrollEntries(workspace, month, now = Date.now()) {
       if (entry.adjustments?.some(item => item.category === 'absence' && item.attendanceDate && !item.removedAt)) {
         entry = {...entry, adjustments: entry.adjustments.map(item =>
           item.category === 'absence' && item.attendanceDate && !item.removedAt
-            ? {...item, absenceResolved: !isPayrollAbsence(workspace, person, item.attendanceDate, now)}
+            ? {...item, absenceResolved: !hasPayrollAbsenceInRange(workspace, person, item.attendanceDate, item.attendanceEndDate || item.attendanceDate, now)}
             : item)};
       }
       const profileOtherAllowances = Number(person.salary?.monthlyOtherAllowances ?? 0);
