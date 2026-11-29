@@ -24,7 +24,7 @@ import { leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance,
 import ar from './ar.js';
 import { downloadReport } from './report-files.js';
 import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
-import { configureCorrectionTime, correctionPeriods, periodPunches } from './punch-correction.js';
+import { correctionPeriods, periodPunches } from './punch-correction.js';
 import { staffRoles as roleOptions } from './staff-options.js';
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './staff-options.js';
 
@@ -362,11 +362,10 @@ async function openDesktopRequest(profilePerson) {
         const value=Date.parse(punch?.time);
         const recorded=Number.isFinite(value)?'<bdi>'+esc(clock.format(value))+'</bdi>':esc(L('لا يوجد سجل','No punch recorded'));
         return '<label>'+esc(label)+'<small class="hint">'+esc(L('السجل الحالي: ','Current record: '))+recorded+'</small>'+
-          '<input name="'+name+'" type="text" aria-label="'+esc(label+' — '+L('الوقت المقترح','Proposed time'))+'"></label>';
+          '<input name="'+name+'" type="time" aria-label="'+esc(label+' — '+L('الوقت المقترح','Proposed time'))+'"></label>';
       };
       times.innerHTML=(periods.length>1?periods:[result]).map((period,i)=>'<fieldset>'+(period.name?'<legend>'+esc(period.name)+'</legend>':'')+
         '<div class="fields">'+timeField('proposedIn'+i,t('Check in'),period.arrival)+timeField('proposedOut'+i,t('Check out'),period.departure)+'</div></fieldset>').join('');
-      for(const control of times.querySelectorAll('input')) configureCorrectionTime(control);
     }catch(error){if(rev===timingRevision){timingFailed=true;status.textContent=t(error.message);}}
     finally{if(rev===timingRevision){loadingTimes=false;updateSubmit();}}
   };
@@ -3855,6 +3854,23 @@ function applyLanguage() {
   $('#language').textContent = language === 'ar' ? 'English' : 'العربية';
   $('#language').lang = language === 'ar' ? 'en' : 'ar';
 }
+function mountBreadcrumbs(page) {
+  const main = $('#main');
+  const heading = main.querySelector('h1');
+  if (!heading || page === 'home') return;
+  const [section, detail] = page.split('/');
+  if (!detail) return;
+  const parents = {settings:'Settings', reports:'Reports', staff:'Staff', payroll:'Payroll', account:'Account'};
+  if (!Object.hasOwn(parents, section)) return;
+  const nav = document.createElement('nav');
+  nav.className = 'workspace-breadcrumbs';
+  nav.setAttribute('aria-label', L('مسار التنقل','Breadcrumb'));
+  const current = heading.textContent.trim();
+  nav.innerHTML = '<ol><li><a href="#home">'+esc(L('الرئيسية','Home'))+'</a></li><li><a href="#'+section+'">'+esc(t(parents[section]))+'</a></li><li aria-current="page">'+esc(current)+'</li></ol>';
+  const back = [...main.querySelectorAll('.settings-back')].find(link=>link.getAttribute('href')==='#'+section);
+  if (back) back.replaceWith(nav); else heading.before(nav);
+}
+
 function render() {
   clearTimeout(activationExpiryTimer);
   staffActivationObserver?.disconnect();
@@ -3909,6 +3925,7 @@ function render() {
           icon + '</span><strong>' + t(label) + '</strong></a>';
       }).join('') + '</div>';
     $('#main').setAttribute('aria-busy', 'false');
+    mountBreadcrumbs(page);
     mountManagerUX({ state, superAdmin, language, save, companyPrefix, staffName, t, scheduleWeek, accountIdentity, bindSideDrawer });
     return;
   }
@@ -4228,6 +4245,7 @@ function render() {
     period.showModal();
   }
   $('#main').setAttribute('aria-busy', 'false');
+  mountBreadcrumbs(page);
   mountManagerUX({ state, superAdmin, language, save, companyPrefix, staffName, t, scheduleWeek, accountIdentity, bindSideDrawer });
   mountSetupGuide({ state, superAdmin, language, save });
   updateApprovalRowFeedback();

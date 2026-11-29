@@ -976,7 +976,7 @@ function renderTeamHome() {
  for(const request of pending){
   if (preview) { list.append(managerApprovalCard(request,L)); continue; }
   const item=document.createElement('li'),button=document.createElement('button');item.className='employee-home-approval';button.type='button';button.className='employee-approval-card';
-  button.innerHTML='<span class="employee-card-top"><span class="employee-request-person"><span class="employee-initial" aria-hidden="true">'+esc(Array.from(request.employee?.trim()??'')[0]??'•')+'</span><strong>'+esc(request.employee)+'</strong></span><span class="badge neutral">'+esc(employeeRequestLabel(request.type))+'</span></span><strong class="employee-approval-date">'+esc(requestDates(request))+'</strong>'+((request.proposedIn||request.proposedOut)?'<small>'+esc(L('الوقت المطلوب: ','Requested time: ')+(request.proposedIn||request.proposedOut))+'</small>':'')+'<span class="employee-card-foot"><span>'+esc(dateText(request.submittedOn)||'')+'</span><strong>'+L('مراجعة الطلب ‹','Review request ›')+'</strong></span>';
+  button.innerHTML='<span class="employee-card-top"><span class="employee-request-person"><span class="employee-initial" aria-hidden="true">'+esc(Array.from(request.employee?.trim()??'')[0]??'•')+'</span><strong>'+compactRequestName(request.employee)+'</strong></span><span class="badge neutral">'+esc(employeeRequestLabel(request.type))+'</span></span><strong class="employee-approval-date">'+esc(requestDates(request))+'</strong>'+((request.proposedIn||request.proposedOut)?'<small>'+esc(L('الوقت المطلوب: ','Requested time: ')+(request.proposedIn||request.proposedOut))+'</small>':'')+'<span class="employee-card-foot"><span>'+esc(dateText(request.submittedOn)||'')+'</span><strong>'+L('مراجعة الطلب ‹','Review request ›')+'</strong></span>';
   button.onclick=()=>openTeamApproval(request);
   item.append(button,teamApprovalActions(request));list.append(item);
  }
@@ -993,7 +993,7 @@ function managerApprovalCard(request,L,preview=true,tag='li',own=false) {
   const title=employeeRequestLabel(request.type);
   const name=own ? session.name : request.employee;
   const status=own ? tr(ar[request.status]??request.status) : preview?L('قيد المراجعة','Pending'):title;
-  button.innerHTML='<span class="employee-card-top"><span class="employee-request-person"><span class="employee-initial" aria-hidden="true">'+esc(Array.from(name?.trim()??'')[0]??'•')+'</span><span><strong>'+esc(name||title)+'</strong><small>'+esc(title)+'</small></span></span><span class="badge '+(request.status==='Pending'?'amber':'neutral')+'">'+esc(status)+'</span></span><strong class="employee-approval-date">'+esc(requestDates(request))+'</strong>';
+  button.innerHTML='<span class="employee-card-top"><span class="employee-request-person"><span class="employee-initial" aria-hidden="true">'+esc(Array.from(name?.trim()??'')[0]??'•')+'</span><span><strong>'+compactRequestName(name||title)+'</strong><small>'+esc(title)+'</small></span></span><span class="badge '+(request.status==='Pending'?'amber':'neutral')+'">'+esc(status)+'</span></span><strong class="employee-approval-date">'+esc(requestDates(request))+'</strong>';
   const time=request.proposedIn||request.proposedOut;
   if(time)button.insertAdjacentHTML('beforeend','<small>'+esc(L('الوقت المطلوب: ','Requested time: ')+time)+'</small>');
   if(preview&&request.note)button.insertAdjacentHTML('beforeend','<p class="manager-preview-request-note">'+esc(request.note)+'</p>');
@@ -1142,6 +1142,13 @@ function ownRequestButton(request,compact=false){
 }
 let requestScope='own', teamRequestFilter='pending';
 $('#manager-preview-request-search input').oninput = renderTeamRequestPage;
+function compactRequestName(value) {
+  const name = String(value ?? '').trim();
+  const words = name.split(/\s+/);
+  const short = words.length > 2 ? words[0]+' '+words.at(-1) : name;
+  return '<bdi class="employee-request-short-name" title="'+esc(name)+'">'+esc(short)+'</bdi>';
+}
+
 function renderTeamRequestPage() {
  const scope=$('#employee-request-scope');
  const preview=managerPreview();
@@ -1181,7 +1188,7 @@ function renderTeamRequestPage() {
   if(mobileOwn)return managerApprovalCard(item,L,true,'article',true);
   const button=ownRequestButton(item,true);
   const detail=actionable.has(item.id)?L('مراجعة الطلب ‹','Review request ›'):tr(ar[item.status]??item.status);
-  button.innerHTML='<strong>'+esc(item.employee??'')+'</strong><span class="badge neutral">'+esc(employeeRequestLabel(item.type))+'</span><small>'+esc([requestDates(item)||dateText(item.submittedOn),detail].filter(Boolean).join(' · '))+'</small>';
+  button.innerHTML='<strong>'+compactRequestName(item.employee)+'</strong><span class="badge neutral">'+esc(employeeRequestLabel(item.type))+'</span><small>'+esc([requestDates(item)||dateText(item.submittedOn),detail].filter(Boolean).join(' · '))+'</small>';
   button.onclick=()=>actionable.has(item.id)?openTeamApproval(item):openRequestDetails(item);
   if(!preview)return button;
   if(actionable.has(item.id))return managerApprovalCard(item,L,true,'article');

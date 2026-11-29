@@ -2,7 +2,189 @@ import {employeeText} from './employee-chinese.js';
 import {escapeHtml as esc, cardIcons, iconBox, employeeActionDialog} from './employee-experience.js';
 import {dateText} from './date-format.js';
 
-function walletFileButton(action, documentUrl, file, L) {
+const walletExtensions = {'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'};
+async function fetchWalletFile(file, url) {
+  const response = await fetch(url,{redirect:'error'});
+  const extension = walletExtensions[file.mime];
+  if (!response.ok || !extension || response.headers.get('content-type')?.split(';')[0] !== file.mime) throw Error('Invalid document');
+  const blob = await response.blob();
+  if (!blob.size || blob.size > 10 * 1024 * 1024) throw Error('Invalid document size');
+  const title = file.name.replace(/[\\/\u0000-\u001f\u007f]/g,'_').replace(/\.(pdf|png|jpe?g)$/i,'').trim();
+  const encoder = new TextEncoder();
+  let name = '';
+  for (const character of title) {
+    if (encoder.encode(name + character).length > 225) break;
+    name += character;
+  }
+  return new File([blob],(name || 'document')+'.'+extension,{type:file.mime});
+}
+
+function downloadWalletFile(root,file) {
+  const link=document.createElement('a');
+  const url=URL.createObjectURL(file);
+  link.href=url;
+  link.download=file.name;
+  root.append(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+
+async function walletArchive(files) {
+  const encoder=new TextEncoder(), table=Uint32Array.from({length:256},(_,value)=>{
+    for(let i=0;i<8;i++)value=value&1?0xedb88320^(value>>>1):value>>>1;
+    return value>>>0;
+  });
+  const local=[], central=[], names=new Set();
+  let offset=0, directory=0;
+  for(const file of files){
+    let filename=file.name;
+    const dot=filename.lastIndexOf('.');
+    for(let counter=2;names.has(filename.toLowerCase());counter++) filename=file.name.slice(0,dot)+' ('+counter+')'+file.name.slice(dot);
+    names.add(filename.toLowerCase());
+    const name=encoder.encode(filename), data=new Uint8Array(await file.arrayBuffer());
+    let crc=0xffffffff;
+    for(const byte of data)crc=table[(crc^byte)&255]^(crc>>>8);
+    crc=(crc^0xffffffff)>>>0;
+    const entry=new Uint8Array(30+name.length), item=new DataView(entry.buffer);
+    item.setUint32(0,0x04034b50,true);item.setUint16(4,20,true);item.setUint16(6,0x800,true);
+    item.setUint16(12,33,true);item.setUint32(14,crc,true);item.setUint32(18,data.length,true);
+    item.setUint32(22,data.length,true);item.setUint16(26,name.length,true);entry.set(name,30);
+    const record=new Uint8Array(46+name.length), index=new DataView(record.buffer);
+    index.setUint32(0,0x02014b50,true);index.setUint16(4,20,true);
+    record.set(entry.subarray(4,30),6);index.setUint32(42,offset,true);record.set(name,46);
+    local.push(entry,data);central.push(record);
+    offset+=entry.length+data.length;directory+=record.length;
+  }
+  const end=new Uint8Array(22), footer=new DataView(end.buffer);
+  footer.setUint32(0,0x06054b50,true);footer.setUint16(8,files.length,true);footer.setUint16(10,files.length,true);
+  footer.setUint32(12,directory,true);footer.setUint32(16,offset,true);
+  return new File([...local,...central,end],'documents.zip',{type:'application/zip'});
+}
+
+export function mountWalletCards(root, entries, scope, L, toolbar = root) {
+  if (!entries.length) return;
+  const selection = new Map(), groups = new Map();
+  const actionBar = document.createElement('div');
+  actionBar.className='wallet-card-toolbar';
+  const share=document.createElement('button'), output=document.createElement('output');
+  share.type='button';share.className='button secondary compact wallet-bulk-share';
+  share.innerHTML=iconBox(cardIcons.share);
+  share.setAttribute('aria-label',L('مشاركة المستندات المحددة','Share selected documents'));
+  output.setAttribute('aria-live','polite');
+  actionBar.append(share,output);
+  toolbar.prepend(actionBar);
+  const refresh=()=>{
+    share.disabled=!selection.size;
+    output.textContent=selection.size ? L('المحدد: ','Selected: ')+selection.size : '';
+  };
+  share.onclick=async()=>{
+    share.disabled=true;
+    const selected=[...selection.values()];
+    output.textContent=L('جارٍ تجهيز المستندات…','Preparing documents…');
+    try{
+      const files=[];
+      for(const {file,url} of selected)files.push(await fetchWalletFile(file,url));
+      if(!root.isConnected)return;
+      const payload={files};
+      const canShare=()=>Boolean(navigator.canShare?.(payload));
+      const prepared=document.createElement('button');
+      prepared.type='button';prepared.className='button secondary compact';
+      prepared.textContent=canShare()?L('اختر تطبيق المشاركة','Choose app to share'):L('تنزيل المستندات المحددة','Download selected documents');
+      const archive=!canShare()?await walletArchive(files):null;
+      prepared.onclick=async()=>{
+        try{
+          if(archive)downloadWalletFile(root,archive);
+          else await navigator.share(payload);
+          refresh();
+        }catch(error){
+          if(error.name==='AbortError')refresh();
+          else output.textContent=L('تعذرت مشاركة المستندات.','Could not share documents.');
+        }
+      };
+      output.replaceChildren(prepared);
+      if(canShare()&&navigator.userActivation?.isActive)await prepared.onclick();
+    }catch{output.textContent=L('تعذّر تجهيز المستندات.','Could not prepare documents.');}
+    finally{share.disabled=!selection.size;}
+  };
+  refresh();
+  for(const entry of entries){
+    const {row,file}=entry;
+    const group=row.parentElement;
+    if(!groups.has(group))groups.set(group,[]);
+    groups.get(group).push(entry);
+    row.classList.add('wallet-document-card');
+    row.dataset.walletId=file.id;
+    const controls=document.createElement(row.tagName==='TR'?'td':'div');
+    controls.className='wallet-card-controls';
+    const check=document.createElement('input');
+    check.type='checkbox';
+    check.setAttribute('aria-label',L('تحديد ','Select ')+file.name);
+    check.onchange=()=>{
+      if(check.checked)selection.set(file.id,entry);else selection.delete(file.id);
+      row.classList.toggle('wallet-selected',check.checked);
+      refresh();
+    };
+    const grip=document.createElement('button');
+    grip.type='button';grip.className='wallet-reorder-handle';
+    grip.textContent='⠿';
+    grip.setAttribute('aria-label',L('ترتيب ','Reorder ')+file.name);
+    grip.title=L('اضغط مطولًا واسحب','Hold and drag');
+    controls.append(check,grip);
+    row.append(controls);
+    entry.grip=grip;
+  }
+  for(const [group,items] of groups){
+    const key='dawamkom-wallet-order:'+scope+':'+(items[0].file.branchId||'');
+    let order=[];
+    try{const saved=JSON.parse(localStorage.getItem(key));if(Array.isArray(saved))order=saved;}catch{}
+    const rank=new Map(order.map((id,i)=>[id,i]));
+    items.sort((a,b)=>(rank.get(a.file.id)??Infinity)-(rank.get(b.file.id)??Infinity));
+    for(const {row} of items)group.append(row);
+    const persist=()=>{try{localStorage.setItem(key,JSON.stringify([...group.children].filter(row=>row.dataset.walletId).map(row=>row.dataset.walletId)));}catch{}};
+    for(const {row,grip} of items){
+      grip.addEventListener('keydown',event=>{
+        if(!['ArrowUp','ArrowDown'].includes(event.key))return;
+        const sibling=event.key==='ArrowUp'?row.previousElementSibling:row.nextElementSibling;
+        if(!sibling?.dataset.walletId || sibling.hidden)return;
+        event.preventDefault();
+        event.key==='ArrowUp'?sibling.before(row):sibling.after(row);
+        grip.focus();persist();
+      });
+      let pointer,timer,target,after;
+      function clear(){
+        clearTimeout(timer);row.classList.remove('wallet-dragging');
+        target?.classList.remove('wallet-drop-before','wallet-drop-after');
+        pointer=target=undefined;
+      }
+      grip.onpointerdown=event=>{
+        if(event.button!==0)return;
+        pointer=event.pointerId;
+        grip.setPointerCapture(pointer);
+        timer=setTimeout(()=>row.classList.add('wallet-dragging'),300);
+      };
+      grip.onpointermove=event=>{
+        if(event.pointerId!==pointer||!row.classList.contains('wallet-dragging'))return;
+        target?.classList.remove('wallet-drop-before','wallet-drop-after');
+        const next=document.elementFromPoint(event.clientX,event.clientY)?.closest('.wallet-document-card');
+        target=next?.parentElement===group&&next!==row?next:null;
+        if(target){
+          const rect=target.getBoundingClientRect();after=event.clientY>rect.top+rect.height/2;
+          target.classList.add(after?'wallet-drop-after':'wallet-drop-before');
+        }
+      };
+      grip.onpointerup=event=>{
+        if(pointer!==event.pointerId)return;
+        if(target){after?target.after(row):target.before(row);persist();}
+        clear();
+      };
+      grip.onpointercancel=grip.onlostpointercapture=clear;
+      grip.oncontextmenu=event=>event.preventDefault();
+    }
+  }
+}
+
+export function walletFileButton(action, documentUrl, file, L) {
   const control = document.createElement('button');
   const share = action === 'share';
   control.type = 'button';
@@ -180,7 +362,7 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage 
     ];
     const matchesStatus = (file, key) => key === 'all' || state(file) === key || key === 'soon' && state(file) === 'urgent';
     const count = key => documents.filter(file => matchesStatus(file,key)).length;
-    const groups = new Map();
+    const groups = new Map(), entries=[];
     for (const file of documents) {
       const branchId = file.branchId || '';
       if (!groups.has(branchId)) {
@@ -207,6 +389,7 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage 
       row.querySelector('button').onclick = () => void showWalletPreview(file,url,L);
       row.querySelector('.actions').append(walletFileButton('share',url,file,L));
       groups.get(branchId).files.append(row);
+      entries.push({row,file,url});
     }
     const panel = document.createElement('section');
     panel.className = 'mobile-wallet-panel';
@@ -284,6 +467,7 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage 
     }
     update();
     status.replaceWith(intro,panel);
+    mountWalletCards(panel, entries, endpoint, L);
   } catch {
     status.textContent = L('تعذّر تحميل المستندات.','Could not load documents.');
   }

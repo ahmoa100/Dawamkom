@@ -1,7 +1,7 @@
 import {permissionsFor} from './role-permissions.js';
 import { normalizeSearch, scheduleWeekPlan } from './ux-model.js';
 import { documentReminderDays } from './notification-preferences.js';
-import { showWalletPreview } from './document-wallet.js';
+import { showWalletPreview, mountWalletCards, walletFileButton } from './document-wallet.js';
 
 const q = (selector, root = document) => root.querySelector(selector);
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -159,6 +159,7 @@ function mountDocuments(options) {
   if(toolbar&&controls) controls.append(toolbar);
   const search = q('.ux-list-toolbar input',root);
   if(search){search.placeholder=words('Search by document name','بحث باسم المستند');search.setAttribute('aria-label',search.placeholder);}
+  const entries = [];
   for (const documentRecord of state.documents ?? []) {
     const actions = rows.get(documentRecord.id)?.querySelector('.document-actions');
     if (!actions || actions.querySelector('[data-wallet-row-preview]')) continue;
@@ -171,7 +172,12 @@ function mountDocuments(options) {
     const replace = iconButton('renew',words('Replace / renew','استبدال / تجديد'));
     preview.dataset.walletRowPreview = '';
     replace.dataset.walletRowRenew = '';
-    actions.prepend(preview,replace);
+    const url = companyPrefix+'/api/documents?id='+encodeURIComponent(documentRecord.id);
+    const L = (ar,en)=>words(en,ar);
+    const share = walletFileButton('share',url,documentRecord,L);
+    share.classList.add('wallet-mobile-share');
+    actions.prepend(preview,replace,share);
+    entries.push({row:rows.get(documentRecord.id),file:documentRecord,url});
     preview.onclick=()=> void showWalletPreview(documentRecord,
       companyPrefix+'/api/documents?id='+encodeURIComponent(documentRecord.id), (ar,en)=>words(en,ar));
     replace.onclick=()=>{
@@ -181,6 +187,7 @@ function mountDocuments(options) {
       dialog.showModal();
     };
   }
+  mountWalletCards(root,entries,companyPrefix+':manager',(ar,en)=>words(en,ar),controls??root);
 }
 
 export function mountRequestFilters(options = latest) {
