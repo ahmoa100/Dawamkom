@@ -2106,8 +2106,8 @@ html[lang="ar"] .manager-preview #manager-preview-summary .employee-team-metrics
 .manager-preview .manager-preview-person .manager-attendance-total > div { flex-wrap:wrap; column-gap:4px; row-gap:2px; }
 .manager-preview .manager-preview-person .manager-attendance-day-total {
   grid-template-columns: minmax(0, max-content);
-  justify-content: center;
-  margin-block: 7px;
+  justify-content: left;
+  margin-block: 7px 0;
 }
 .staff-directory .table-wrap { max-block-size: none; overflow: auto; padding-block-end: 2px; }
 html[data-theme=dark] :is(.side-drawer, .payroll-drawer) {
