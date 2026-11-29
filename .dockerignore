@@ -23,3 +23,4 @@
 !mysql-us-east-1-bundle.pem
 !ops/
 !ops/mysql-lightsail-bridge.mjs
+!recruitment.mjs
