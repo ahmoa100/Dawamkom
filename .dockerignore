@@ -19,3 +19,7 @@
 
 !attendance-summary-mail.mjs
 !document-suggestions.mjs
+!mysql-storage.mjs
+!mysql-us-east-1-bundle.pem
+!ops/
+!ops/mysql-lightsail-bridge.mjs
