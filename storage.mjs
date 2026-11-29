@@ -1,5 +1,12 @@
 import {assertRuntimeWrite} from './runtime-mode.mjs';
 export async function openStorage() {
+  if (process.env.DAWAMAK_STATE_BACKEND === 'mysql') {
+    const {openMysqlStorage} = await import('./mysql-storage.mjs');
+    return openMysqlStorage();
+  }
+  if (process.env.DAWAMAK_STATE_BACKEND && process.env.DAWAMAK_STATE_BACKEND !== 's3') {
+    throw new Error('Invalid Dawamkom state backend.');
+  }
   const Bucket = process.env.DAWAMAK_STORAGE_BUCKET;
   if (!Bucket) return null;
   const { S3Client, GetObjectCommand, PutObjectCommand } = await import('@aws-sdk/client-s3');
