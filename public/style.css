@@ -2624,7 +2624,7 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
     border-block-start:3px solid #2c775c;border-radius:20px;min-height:104px;
   }
   html[data-theme=dark] #nav a[aria-current=page] {
-    background:#173b35;border-inline-start:3px solid #39b67f;border-radius:12px;color:#f4fffb;font-weight:700;
+    background:#245049;border-inline-start:3px solid #39b67f;border-radius:12px;color:#f4fffb;font-weight:700;
   }
   html[data-theme=dark] #nav a[aria-current=page] span[aria-hidden=true] {color:#39b67f;}
 }
