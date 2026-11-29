@@ -2047,9 +2047,11 @@ function mountSettingsSearch() {
 }
 function settings() {
   const sections = Object.entries(settingsSections).filter(([path]) => path !== 'settings/leave-types' && (!superAdmin || path === 'settings/organization'));
-  return '<h1>' + t('Settings') + '</h1>' + (state.isCompanyOwner && !superAdmin && canResumeSetupGuide(state) ? '<p><button type="button" class="button secondary" id="restart-setup-guide">' + t('Resume / restart setup tour') + '</button></p>' : '') + '<label class="settings-search-label">' + L('ابحث في الإعدادات','Search settings') +
-    '<input type="search" id="settings-search" placeholder="' + L('مثال: الإجازات الرسمية، تنبيهات الرواتب','For example: public holidays, payroll notifications') +
-    '"></label><p id="settings-search-status" role="status"></p><div id="settings-search-results" class="settings-grid" hidden></div>' +
+  return '<div class="settings-page-header"><h1>' + t('Settings') + '</h1>' +
+    '<input type="search" id="settings-search" aria-label="' + L('ابحث في الإعدادات','Search settings') +
+    '" placeholder="' + L('ابحث في الإعدادات','Search settings') + '"></div>' +
+    (state.isCompanyOwner && !superAdmin && canResumeSetupGuide(state) ? '<p><button type="button" class="button secondary" id="restart-setup-guide">' + t('Resume / restart setup tour') + '</button></p>' : '') +
+    '<p id="settings-search-status" role="status"></p><div id="settings-search-results" class="settings-grid" hidden></div>' +
     '<div class="settings-grid" id="settings-search-tiles">' +
     sections.map(([path, [name, description, icon]]) =>
       '<a class="settings-tile' + (path === 'settings/requests' ? ' settings-tile-requests' : '') + '" href="#' + path + '"><span class="settings-icon" aria-hidden="true">' + icon + '</span>' +

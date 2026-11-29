@@ -2707,8 +2707,9 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
   border-block-start: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
   margin: 3px 12px;
 }
-.settings-search-label { display: grid; gap: 6px; width: min(100%, 380px); margin-block-end: 16px; }
-.settings-search-label input { width: 100%; }
+.settings-page-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 16px; }
+.settings-page-header h1 { margin: 0; }
+.settings-page-header input { width: min(48%, 380px); min-width: 0; }
 #settings-search-status:empty, #settings-search-tiles[hidden], #settings-search-results[hidden] { display: none; }
 @media (max-width: 760px) {
   #nav .sidebar-group-divider { border-block-start: 0; border-inline-start: 1px solid var(--line); margin: 3px; }
