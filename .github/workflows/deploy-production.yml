@@ -1,7 +1,8 @@
 name: Deploy Dawamkom
 on:
   push:
-    branches: ['codex/manager-design-preview']
+    branches: ['codex/manager-design-preview', 'codex/mysql-production-candidate']
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -12,8 +13,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  browser-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Install browser test dependencies
+        working-directory: tests/browser
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Run Dawamkom browser checks
+        working-directory: tests/browser
+        run: npm test
   deploy:
-    if: github.ref == 'refs/heads/codex/manager-design-preview'
+    needs: browser-checks
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/codex/manager-design-preview'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
