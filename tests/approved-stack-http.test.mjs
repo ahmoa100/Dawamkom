@@ -749,3 +749,28 @@ test('HTTP burst punches persist once per employee before acknowledgment and res
    account:{browser:credential,sessionHash:credential,employeeSessionExpires:Date.now()+60000}});
  }
 }));
+
+test('HTTP recruitment persists candidate history and campaign stages behind explicit grants',async()=>fixture(async({call,today})=>{
+ const path='/api/recruitment';
+ let data=(await call(path,'owner')).data;
+ const save=async(body,who='owner')=>{
+  const result=await call(path,who,{version:data.version,...body});
+  if(result.status===200)data=result.data;
+  return result;
+ };
+ assert.equal((await call(path,'s')).status,401);
+ assert.equal((await call(path,'m')).status,403);
+ const candidate={operation:'candidate',name:'Fictional Candidate',phone:'0501234567',source:'jadarat',specialty:'Teaching',language:'Advanced',experience:'3 years',availability:'January'};
+ assert.equal((await save(candidate)).status,200);
+ assert.equal(data.candidates[0].number,undefined);
+ assert.equal((await save({...candidate,phone:'+966501234567'})).status,400);
+ assert.equal((await save({operation:'campaign',source:'jadarat',job:'English Teacher',title:'Fictional January',branch:'a',deadline:today,criteria:'Teaching'})).status,200);
+ const campaignId=data.campaigns[0].id, candidateId=data.candidates[0].id;
+ assert.equal((await save({operation:'add',campaignId,members:[{id:candidateId,stage:'hr'}]})).status,200);
+ const review={operation:'review',campaignId,candidateId,stage:'language',priority:'high',outcome:'later',rating:'اجتاز',note:'Fictional interview'};
+ assert.equal((await save(review,'hr')).status,400);
+ assert.equal((await save(review)).status,200);
+ assert.equal((await call(path,'owner')).data.campaigns[0].members[0].reviews[0].note,'Fictional interview');
+ assert.equal((await call('/api/state','owner')).data.recruitment,undefined);
+ assert.equal((await call('/api/state','m')).data.recruitment,undefined);
+},workspace=>{workspace.rolePermissions.HR.values.recruitmentView=true;workspace.rolePermissions.HR.values.recruitmentEdit=true;}));

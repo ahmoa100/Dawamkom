@@ -4,6 +4,7 @@ import {monthlyEmployeeSummary} from './monthly-employee-mail.mjs';
 import {documentAlerts} from './public/document-alerts.js';
 import {documentMaxBytes,documentDisplayName} from './public/document-reader.js';
 import {documentSuggestionTextLimit,suggestDocument} from './document-suggestions.mjs';
+import { recruitmentState, updateRecruitment } from './recruitment.mjs';
 import {hasAdministration,hasRolePermission,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
 import {enrichmentPatch} from './public/employee-enrichment.js';
 import {followUpItems,followUpCommentAlerts,followUpReminderDeferred,eligibleFollowUpAssignees,assignFollowUp,assignFollowUpBatch,receiveFollowUp,updateFollowUp,publicFollowUpRecords,createFollowUpTicket,deleteFollowUpTicket,materializeRecurringFollowUps} from './public/follow-up.js';
@@ -82,6 +83,7 @@ const files = new Map([
   ['/official-holidays.js', ['official-holidays.js', 'text/javascript']],
   ['/bank-payroll.js', ['bank-payroll.js', 'text/javascript']],
   ['/payroll.js', ['payroll.js', 'text/javascript']],
+  ['/recruitment.js', ['recruitment.js', 'text/javascript']],
   ['/payroll-model.js', ['payroll-model.js', 'text/javascript']],
   ['/device-interface.js', ['device-interface.js', 'text/javascript']],
   ['/setup-guide.js', ['setup-guide.js', 'text/javascript']],
@@ -1890,6 +1892,7 @@ function punchDeviceDetails(req) {
 }
 const publicState = workspace => ({
   ...workspace,
+  recruitment: undefined,
   pendingApprovals: undefined,
   approvalQueueFailures: undefined,
   rejectedPunchAttempts: undefined,
@@ -2548,6 +2551,14 @@ export async function handleRequest(req, res, punchBatch) {
       await persistPlatform(partners.map(item => item.id === partner.id ? { ...item, ...(path==='/api/organization/name'?{name:next.company}:{}), workspace: next } : item), platformProfile);
     };
     const admin = partner ? true : isAdmin(req);
+    const recruitmentAccess = {view: Boolean(signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentView')),
+      edit: Boolean(signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentEdit')),
+      decide: Boolean(signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentDecide'))};
+    const recruitmentPayload = source => {
+      const data = recruitmentState(source);
+      return {...data, candidates:data.candidates.map(({number,...candidate})=>candidate),
+        access:recruitmentAccess, branches:(source.locations??[]).map(({id,name})=>({id,name}))};
+    };
     const approvalActor = signedIntoCompany ? 'account-owner' : branchManager?.id;
     if (hostedDemo && !admin && path.startsWith('/api/') && !path.startsWith('/api/employee/')) ({ demo, cookie } = demoWorkspace(req));
     if (req.method === 'GET' && path === '/api/account') {
@@ -2558,6 +2569,10 @@ export async function handleRequest(req, res, punchBatch) {
     if (req.method === 'GET' && path === '/api/approval-queue') {
       if (!partner || !approvalActor) return send(403,{error:'Administrator access required.'});
       return send(200,approvalQueueSnapshot(workspace,approvalActor));
+    }
+    if (req.method === 'GET' && path === '/api/recruitment') {
+      if (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view) return send(403,{error:'لا تملك صلاحية الاطلاع على التوظيف.'});
+      return send(200,recruitmentPayload(workspace));
     }
     if (req.method === 'GET' && path === '/api/state') return send(200, {
       ...publicState(visibleWorkspace(demo?.state ?? workspace)), admin, isCompanyOwner: Boolean(signedIntoCompany), canManageCompany });
@@ -2872,6 +2887,16 @@ export async function handleRequest(req, res, punchBatch) {
       return send(409, { error: 'تغيّرت بيانات الشركة. أعد المحاولة.' });
     }
     if (!body || typeof body !== 'object' || Array.isArray(body)) return send(400, { error: 'Invalid request.' });
+    if (path === '/api/recruitment') {
+      if (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view || !recruitmentAccess.edit)
+        return send(403,{error:'لا تملك صلاحية تعديل التوظيف.'});
+      const next = {...workspace, recruitment: structuredClone(recruitmentState(workspace))};
+      const actor = signedIntoCompany ? partner.contactName || partner.name : employee.nameAr || employee.name;
+      try { updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess); }
+      catch (error) { return send(400,{error:error.message}); }
+      await saveWorkspace(next);
+      return send(200,recruitmentPayload(next));
+    }
     if (path === '/api/approval-queue') {
       if (!partner || !approvalActor) return send(403,{error:'Administrator access required.'});
       const jobs = [...(workspace.pendingApprovals ?? [])];

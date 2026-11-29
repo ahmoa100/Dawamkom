@@ -8,6 +8,10 @@ export const rolePermissionGroups=[
   ['periods','إضافة الفترات وتعديلها وحذفها','Manage work periods'],['schedules','إسناد الفترات وطرق الحضور','Assign schedules and attendance methods']]],
  ['الطلبات والمتابعة','Requests and follow-up',[
   ['requests','قبول الطلبات ورفضها ضمن سلسلة الموافقات','Approve and reject assigned requests'],['tasks','مركز المتابعة — استلام وإسناد وإغلاق المهام','Follow-up centre — receive, assign and close tasks']]],
+ ['التوظيف','Recruitment',[
+  ['recruitmentView','الاطلاع على التوظيف (جميع الفروع)','View recruitment (all branches)'],
+  ['recruitmentEdit','تعديل المتقدمين والترشيحات','Manage candidates and campaigns'],
+  ['recruitmentDecide','تسجيل قرارات التوظيف والاستبعاد','Record hiring and exclusion decisions']]],
  ['محفظة المستندات','Document wallet',[
   ['documents','عرض ورفع وتجديد وحذف جميع مستندات المنشأة','View, upload, renew and delete all company documents']]],
  ['مسير الرواتب والتقارير','Payroll and reports',[
@@ -22,7 +26,7 @@ export function permissionsFor(workspace,role){
  const defaults=role==='Manager';
  const saved=workspace.rolePermissions?.[role]?.values??{};
  return Object.fromEntries(rolePermissionKeys.map(key=>[key,typeof saved[key]==='boolean'?saved[key]:
-  ['staffSalary','payrollView'].includes(key)?salaryRoles.has(String(role??'').trim().toLowerCase()):defaults&&!['approvalChains','documents'].includes(key)]));
+  ['staffSalary','payrollView'].includes(key)?salaryRoles.has(String(role??'').trim().toLowerCase()):defaults&&!['approvalChains','documents','recruitmentView','recruitmentEdit','recruitmentDecide'].includes(key)]));
 }
 export const hasRolePermission=(workspace,person,key)=>Boolean(person&&permissionsFor(workspace,person.role)[key]);
 export const payrollNoticeEligible = (workspace, person) => person?.status === 'Active' &&
