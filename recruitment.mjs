@@ -46,6 +46,17 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     require(intakeStatuses.includes(intakeStatus),'اختر حالة تسجيل صالحة.');
     data.candidates.push({id:randomUUID(),...details,number,source,createdOn:today,intakeStatus});
   };
+  const readScorecard = (rows, previous = []) => {
+    const library = recruitmentCriteria(data);
+    require(Array.isArray(rows) && rows.length <= library.length &&
+      new Set(rows.map(row => row?.id)).size === rows.length &&
+      rows.every(row => row && Number.isInteger(row.weight) && row.weight >= 0 &&
+        library.some(item => item.id === row.id)) &&
+      (!rows.length || rows.reduce((total,row) => total + row.weight,0) === 1000),
+      'وزّع ١٠ نقاط على المعايير المختارة.');
+    return rows.map(({id,weight}) => ({id,weight,addedAt:
+      previous.find(item => item.id === id)?.addedAt ?? (campaign ? today : '')}));
+  };
   if (body.operation === 'candidate' || body.operation === 'import') {
     require(access.edit && Object.hasOwn(sources,body.source),'تحقق من الصلاحيات ومصدر التقديم.');
     const rows = body.operation==='candidate'?[body]:body.rows;
@@ -85,19 +96,12 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       new Set(requirements.map(row=>row?.category)).size===requirements.length &&
       requirements.every(row=>row && validScore(row.category,row.minimum) && typeof row.required==='boolean'),'تحقق من درجات متطلبات الترشيح.');
     data.campaigns.push({ id: randomUUID(), title: field(body.title, 120, true), job: field(body.job, 120, true),
-      source: body.source, branch: body.branch, deadline: body.deadline, criteria: field(body.criteria, 500), requirements, members: [],
+      source: body.source, branch: body.branch, deadline: body.deadline, criteria: field(body.criteria, 500), requirements, scorecard: readScorecard(body.scorecard??[]), members: [],
       stages: stages.map(id => ({ id })) });
   } else {
     require(access.edit && campaign, 'الترشيح غير متاح أو لا تملك صلاحية تعديله.');
     if (body.operation === 'scorecard') {
-      const criteria = body.scorecard;
-      require(Array.isArray(criteria) && criteria.length > 0 && criteria.length <= 100 &&
-        new Set(criteria.map(row => row?.id)).size === criteria.length &&
-        criteria.every(row => row && Number.isInteger(row.weight) && row.weight > 0 &&
-          recruitmentCriteria(data).some(item => item.id === row.id)) &&
-        criteria.reduce((total,row) => total + row.weight,0) === 1000,'وزّع ١٠ نقاط على المعايير المختارة.');
-      campaign.scorecard = criteria.map(row => ({...row, addedAt:
-        campaign.scorecard?.find(item => item.id === row.id)?.addedAt ?? (campaign.members.length ? today : '')}));
+      campaign.scorecard = readScorecard(body.scorecard,campaign.scorecard);
     } else if (body.operation === 'stages') {
       require(Array.isArray(body.stages) && body.stages.length >= 1 && body.stages.length <= 12, 'أضف مرحلة واحدة على الأقل.');
       const ids = new Set();

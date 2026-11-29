@@ -277,6 +277,54 @@ async function persistPlatform(nextPartners, profile, nextDemoStatus = demoCompa
   demoCompanyStatus = nextDemoStatus;
 }
 const demoSeed = structuredClone({ ...state, locations: [] });
+function samplePreview(now) {
+  const preview = structuredClone(demoSeed);
+  preview.company = 'شركة أفق التجريبية';
+  preview.organization = { name: preview.company, nameEn: 'Horizon Demo Company' };
+  preview.site = 'فرع الرياض';
+  preview.locations = [{id:'demo-riyadh',name:'فرع الرياض'},{id:'demo-jeddah',name:'فرع جدة'}];
+  const names = [
+    ['سارة أحمد','Sara Ahmed','sara'], ['عمر خالد','Omar Khalid','omar'],
+    ['نورة علي','Noura Ali','noura'], ['ريم صالح','Reem Saleh','reem'],
+    ['خالد حسن','Khalid Hassan','khalid'], ['ليان محمد','Layan Mohammed','layan'],
+    ['فيصل إبراهيم','Faisal Ibrahim','faisal'], ['هند عبدالله','Hind Abdullah','hind'],
+  ];
+  preview.staff = names.map(([nameAr,nameEn,username],index)=>({
+    id:index===0?'demo':username,name:nameEn,nameAr,nameEn,email:username+'@dawamkom.example',
+    phone:'+1 202 555 '+String(100+index).padStart(4,'0'),employeeNumber:String(101+index),
+    branchId:preview.locations[index<4?0:1].id,role:index===1?'Manager':'Employee',
+    status:'Active',managerId:index===1?undefined:'omar',
+  }));
+  const localDay = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',dateStyle:'short'}).format(now);
+  const dayAt = offset => new Date(Date.parse(localDay+'T00:00:00Z')+offset*dayMilliseconds).toISOString().slice(0,10);
+  const riyadhClock = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Riyadh',timeStyle:'short'}).format(now);
+  for(let offset=-20;offset<=0;offset++){
+    const day=dayAt(offset);
+    if (offset!==0 && new Date(day+'T00:00:00Z').getUTCDay()===5) continue;
+    for(const [index,person] of preview.staff.entries()){
+      if ((index+offset+20)%11===0) continue;
+      const late = (index+offset+20)%5===0;
+      const arrival = late?'09:17':'08:'+String(51+index).padStart(2,'0');
+      const site=preview.locations.find(branch=>branch.id===person.branchId).name;
+      const add = (kind,time) => preview.punches.push({staffId:person.id,kind,date:day,
+        time:day+'T'+time+':00+03:00',site,device:index%2?'Android':'iPhone'});
+      if(offset<0 || arrival<=riyadhClock) add('in',arrival);
+      if((index+offset+20)%13!==0 && (offset<0 || '17:05'<=riyadhClock)) add('out','17:05');
+    }
+  }
+  const request = (id,staffId,type,offset,status,note,details={})=>({
+    id,staffId,type,date:dayAt(offset),end:dayAt(offset),status,note,submittedOn:localDay,
+    submittedAt:new Date(now).toISOString(),...details,
+  });
+  preview.requests = [
+    request('demo-excuse','noura','Attendance excuse',0,'Pending','موعد شخصي',{excuseType:'Early departure',excuseTime:'15:30',reason:'Personal'}),
+    request('demo-excuse-approved','reem','Attendance excuse',-2,'Approved','موعد طبي',{excuseType:'During work',excuseTime:'13:30',reason:'Medical'}),
+    request('demo-correction','khalid','Missed punch',-1,'Pending','نسيت تسجيل الانصراف',{proposedOut:'17:05',reason:'Forgot to punch'}),
+    request('demo-leave','hind','Annual leave',2,'Approved','إجازة سنوية',{end:dayAt(3)}),
+    request('demo-leave-pending','layan','Annual leave',5,'Pending','إجازة شخصية'),
+  ];
+  return preview;
+}
 const demos = new Map();
 function demoWorkspace(req) {
   const now = Date.now();
@@ -287,7 +335,7 @@ function demoWorkspace(req) {
   if (demos.has(id)) return { demo: demos.get(id) };
   if (demos.size >= 250) demos.delete(demos.keys().next().value);
   const newId = randomUUID();
-  const demo = { state: structuredClone(demoSeed), expires: now + previewLifetime * 1000 };
+  const demo = { state: samplePreview(now), expires: now + previewLifetime * 1000 };
   demos.set(newId, demo);
   return { demo, cookie: `dawamak_demo=${newId}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${previewLifetime}${host === '127.0.0.1' ? '' : '; Secure'}` };
 }
@@ -2527,6 +2575,7 @@ export async function handleRequest(req, res, punchBatch) {
       return res.end();
     }
     if (req.method === 'GET' && files.has(path)) {
+      if (path === '/demo') ({ cookie } = demoWorkspace(req));
       const [file, type] = files.get(path);
       return send(200, staticResponses.get(path)?.raw ?? readFileSync(new URL('./public/' + file, import.meta.url)), type);
     }
@@ -2560,7 +2609,7 @@ export async function handleRequest(req, res, punchBatch) {
         access:recruitmentAccess, branches:(source.locations??[]).map(({id,name})=>({id,name}))};
     };
     const approvalActor = signedIntoCompany ? 'account-owner' : branchManager?.id;
-    if (hostedDemo && !admin && path.startsWith('/api/') && !path.startsWith('/api/employee/')) ({ demo, cookie } = demoWorkspace(req));
+    if (!partner && !admin && (hostedDemo || /(?:^|;\s*)dawamak_demo=/.test(req.headers.cookie??'')) && path.startsWith('/api/') && !path.startsWith('/api/employee/')) ({ demo, cookie } = demoWorkspace(req));
     if (req.method === 'GET' && path === '/api/account') {
       if (!signedIntoCompany && !employee) return send(401, { error: 'سجّل الدخول أولًا.' });
       return send(200, signedIntoCompany ? { name: partner.contactName || partner.name, email: partner.email, owner: true, photo: partner.account.photo || '' } :

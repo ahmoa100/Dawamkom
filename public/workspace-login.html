@@ -47,6 +47,20 @@
     </form>
     <p id="search-status" role="status"></p>
     <div id="search-results"></div>
+    <form id="workspace-password" hidden>
+      <button id="workspace-back" class="button secondary" type="button">تغيير الشركة</button>
+      <h2 id="workspace-company-name"></h2>
+      <label class="sr-only">البريد الإلكتروني<input name="email" type="email" autocomplete="username" readonly></label>
+      <label><span id="workspace-password-label">كلمة المرور</span>
+        <input name="password" type="password" autocomplete="current-password" maxlength="128" required>
+      </label>
+      <label class="workspace-save-password"><input type="checkbox" name="savePassword">
+        <span id="workspace-save-label">حفظ كلمة المرور على هذا الجهاز</span>
+      </label>
+      <button id="workspace-password-submit" class="button primary" type="submit">دخول</button>
+      <button id="workspace-browser-change" class="button secondary" type="button" hidden>طلب تغيير المتصفح</button>
+      <p id="workspace-password-status" role="status"></p>
+    </form>
     <p><a href="/forgot-password" id="workspace-forgot">نسيت كلمة المرور؟</a></p>
     <a id="workspace-demo" class="workspace-login-demo" href="/demo">معاينة لوحة التحكم التجريبية ←</a>
     <p class="hint"><a href="/support">الدعم / Support</a> · <a href="/privacy">سياسة الخصوصية / Privacy</a></p>

@@ -2779,18 +2779,13 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .recruitment-icon-library label { padding:.5rem; border:1px solid currentColor; border-radius:.5rem; }
 
 .recruitment-criterion-badge {
-  display: inline-grid;
-  place-items: center;
+  display: inline-block;
+  flex: none;
   vertical-align: middle;
-  position: relative;
   width: 2rem;
   height: 2.375rem;
-  color: #111;
-  font-weight: 800;
-  line-height: 1;
 }
-.recruitment-criterion-badge svg { width: 100%; height: 100%; fill: #fff; stroke: #111; stroke-width: 2; }
-.recruitment-criterion-badge > span { position: absolute; inset-block-start: .62rem; }
+.recruitment-criterion-badge svg { display: block; width: 100%; height: 100%; }
 .recruitment-criteria-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
@@ -2799,3 +2794,18 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
   padding: 0;
 }
 .recruitment-criteria-list li { display: flex; align-items: center; gap: .5rem; }
+.recruitment-criteria-picker { min-inline-size: 0; border: 0; padding: 0; margin: 0; }
+.recruitment-criteria-picker legend { font-weight: 800; }
+.recruitment-criteria-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .65rem; }
+.recruitment-criterion-option { padding: .65rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--panel); }
+.recruitment-criterion-option:has(input:checked) { border-color: var(--ui-accent, var(--forest)); }
+.recruitment-criterion-option > label { display: flex; flex-direction: row; align-items: center; gap: .4rem; margin: 0; }
+.recruitment-criterion-option input[type=checkbox] { width: 1rem; flex: none; accent-color: var(--ui-accent, var(--forest)); }
+.recruitment-criterion-option input[type=range] { flex: 1; min-width: 0; padding: 0; accent-color: var(--ui-accent, var(--forest)); }
+.recruitment-criterion-weight output { min-width: 2.25em; text-align: end; font-variant-numeric: tabular-nums; }
+.workspace-login-main #workspace-search[hidden],
+.workspace-login-main #search-results[hidden],
+.workspace-login-main #workspace-password[hidden] { display: none; }
+.workspace-login-main .workspace-save-password { display: flex; flex-direction: row; align-items: center; gap: .55rem; }
+.workspace-login-main .workspace-save-password input { width: 1rem; min-height: 0; accent-color: var(--forest); }
+#workspace-password-status:empty { display: none; }

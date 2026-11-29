@@ -22,20 +22,92 @@ let message = '';
 let searchedEmail = '';
 let search;
 
+const passwordForm = $('workspace-password');
+const browserChange = $('workspace-browser-change');
+const passwordStatus = $('workspace-password-status');
+const passwordSubmit = $('workspace-password-submit');
+const back = $('workspace-back');
+let selectedCompany;
+
+function chooseCompany(company) {
+  selectedCompany = company;
+  form.hidden = status.hidden = results.hidden = Boolean(company);
+  passwordForm.hidden = !company;
+  browserChange.hidden = true;
+  passwordStatus.textContent = '';
+  passwordForm.reset();
+  $('workspace-forgot').href = company
+    ? '/forgot-password?company='+company.prefix.split('/').at(-1)+'&kind=all' : '/forgot-password';
+  if (company) {
+    $('workspace-company-name').textContent = company.name;
+    passwordForm.elements.email.value = searchedEmail;
+    passwordForm.elements.password.focus();
+  } else results.querySelector('button')?.focus();
+}
+
+async function authenticate(requestChange = false) {
+  const company = selectedCompany;
+  if (!company || !passwordForm.reportValidity()) return;
+  const {email,password,savePassword} = passwordForm.elements;
+  const credentials = {email:email.value,password:password.value};
+  const shouldSave = savePassword.checked;
+  passwordSubmit.disabled = browserChange.disabled = back.disabled = true;
+  passwordStatus.textContent = '';
+  const post = url => fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({...credentials,requestChange})});
+  try {
+    let response = company.admin && !requestChange ? await post(company.prefix+'/access') : null;
+    const employee = company.employee && (!response || response.status === 401);
+    if (employee) response = await post(company.prefix+'/api/employee/login');
+    if (!response) return;
+    const result = await response.json();
+    if (result.changeRequired) {
+      browserChange.hidden = false;
+      passwordStatus.textContent = language==='ar' ? 'هذا المتصفح غير معتمد. قدّم طلب تغيير المتصفح.' : 'This browser needs approval. Request a browser change.';
+      return;
+    }
+    if (!response.ok) throw new Error(result.error);
+    const destination = company.prefix + (employee ? '/employee' : '/');
+    const remember = shouldSave && (!employee || result.approved);
+    try {
+      if (remember) localStorage.setItem('dawamkom-remembered-workspace',destination);
+      else localStorage.removeItem('dawamkom-remembered-workspace');
+    } catch {}
+    if (remember && window.PasswordCredential && navigator.credentials?.store) {
+      try {
+        await navigator.credentials.store(new PasswordCredential({id:credentials.email,password:credentials.password,name:company.name}));
+      } catch {}
+    }
+    location.assign(destination);
+  } catch (error) {
+    passwordStatus.textContent = error.message || messages[language].error;
+  } finally {
+    passwordSubmit.disabled = browserChange.disabled = back.disabled = false;
+  }
+}
+
+back.onclick = () => chooseCompany(null);
+passwordForm.onsubmit = event => { event.preventDefault(); void authenticate(); };
+browserChange.onclick = () => void authenticate(true);
+
 function renderResults() {
-  const copy = messages[language];
-  status.textContent = copy[message] ?? '';
+  status.textContent = messages[language][message] ?? '';
   results.replaceChildren();
-  const companies = new Map(matches.map(match => [match.url.replace(/\/(login|employee)$/, ''), match.name]));
-  for (const [prefix, name] of companies) {
-    const link = document.createElement('a');
-    link.className = 'button secondary';
-    link.href = prefix + '/access';
-    link.textContent = name;
-    link.addEventListener('click', () => {
-      try { sessionStorage.setItem('dawamkom-login-email:' + prefix + '/access', searchedEmail); } catch {}
-    });
-    results.append(link);
+  const companies = new Map();
+  for (const match of matches) {
+    const prefix = match.url.match(/^(\/company\/[a-f0-9-]{36})\/(login|employee)$/)?.[1];
+    if (!prefix) continue;
+    const company = companies.get(prefix) ?? {prefix,name:match.name};
+    company[match.role === 'admin' ? 'admin' : 'employee'] = true;
+    companies.set(prefix,company);
+  }
+  for (const company of companies.values()) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'button secondary';
+    button.textContent = company.name;
+    button.onclick = () => chooseCompany(company);
+    results.append(button);
   }
 }
 
@@ -65,6 +137,11 @@ function render() {
   const appearance=document.querySelector('.workspace-login-appearance');
   appearance.setAttribute('aria-label',localize('المظهر','Appearance'));
   appearance.querySelectorAll('span').forEach((item,index)=>{item.textContent=localize(...[['داكن','Dark'],['فاتح','Light'],['متوسط','Medium']][index]);});
+  back.textContent=localize('تغيير الشركة','Change company');
+  $('workspace-password-label').textContent=localize('كلمة المرور','Password');
+  $('workspace-save-label').textContent=localize('حفظ كلمة المرور على هذا الجهاز','Save password on this device');
+  passwordSubmit.textContent=localize('دخول','Sign in');
+  browserChange.textContent=localize('طلب تغيير المتصفح','Request browser change');
   $('workspace-demo').textContent=localize('معاينة لوحة التحكم التجريبية ←','Preview the demo dashboard →');
   renderResults();
 }
@@ -122,7 +199,7 @@ form.onsubmit = async event => {
     if (search === request) {
       submit.disabled = false;
       renderResults();
-      results.querySelector('a')?.focus();
+      results.querySelector('button')?.focus();
     }
   }
 };
