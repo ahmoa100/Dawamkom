@@ -22,6 +22,18 @@ const aliases = {
 const normalizeHeader = value => lookup(value).replace(/[\u064b-\u065f\u0640]/g,'').replace(/[ة]/g,'ه').replace(/[^\p{L}\p{N}]/gu,'');
 const phoneKey = phone => String(phone??'').normalize('NFKC').replace(/[٠-٩۰-۹]/g,digit=>String(digit.charCodeAt(0)%16)).replace(/[^0-9]/g,'').replace(/^(?:00966|966|0)(?=5\d{8}$)/,'');
 const stageNames = { hr: 'مقابلة الموارد البشرية', language: 'اختبار اللغة', manager: 'مقابلة المدير العام', decision: 'مراجعة القرار' };
+const intakeStatuses = {contact:'تواصل أولي',form:'النموذج مكتمل',pool:'بنك المرشحين'};
+const criterionIcons = {E:'اللغة الإنجليزية','👔':'الزي المهني','💬':'وضوح التواصل','📚':'العرض التدريسي','🎓':'المعرفة بالتخصص','🤝':'التعامل المهني','🗓':'التفرغ','🧩':'حل المشكلات','💻':'المهارات الرقمية','★':'معيار آخر'};
+const scoreLabels = {english:'اللغة الإنجليزية',teaching:'التدريس التجريبي',communication:'التواصل داخل الفصل'};
+const scoreChoices = {english:{1:'A1',2:'A2',3:'B1',4:'B2',5:'C1',6:'C2'},
+  teaching:{1:'1 / 5',2:'2 / 5',3:'3 / 5',4:'4 / 5',5:'5 / 5'},
+  communication:{1:'1 / 5',2:'2 / 5',3:'3 / 5',4:'4 / 5',5:'5 / 5'}};
+const scoreText = (category,value) => scoreLabels[category]+': '+scoreChoices[category]?.[value];
+const scoreFields = (prefix,requirement=false) => Object.entries(scoreLabels).map(([key,label])=>
+  '<label>'+label+'<select name="'+prefix+key+'">'+options({'':'—',...scoreChoices[key]},'')+'</select></label>'+
+  (requirement?'<label><input type="checkbox" name="required-'+key+'" checked> شرط أساسي</label>':'')).join('');
+const readScores = (values,prefix) => Object.fromEntries(Object.keys(scoreLabels).filter(key=>values.get(prefix+key))
+  .map(key=>[key,Number(values.get(prefix+key))]));
 const priorities = { high: 'عالية', medium: 'متوسطة', low: 'منخفضة' };
 const outcomes = { active: 'قيد الترشيح', later: 'مناسب لفرصة لاحقة', excluded: 'مستبعد من الترشيح', hired: 'تم التوظيف' };
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
@@ -32,7 +44,7 @@ const button = (name, action, primary = false) => '<button type="button" class="
 const submit = name => '<button class="button primary" type="submit">'+name+'</button>';
 const lookup = text => String(text ?? '').normalize('NFKC').toLowerCase().replace(/[أإآ]/g,'ا').trim();
 const personDetails = ({specialty,language,experience,availability}) => [specialty,language,experience,availability].filter(Boolean);
-let source = 'jadarat', mode = 'landing', campaignId = '', query = '';
+let source = 'jadarat', mode = 'landing', campaignId = '', query = '', poolFilter = 'all';
 const selected = new Map();
 
 export function recruitmentMarkup() {
@@ -57,15 +69,32 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const campaign = () => data.campaigns.find(item => item.id === campaignId);
   const person = id => data.candidates.find(item => item.id === id);
   const history = id => data.campaigns.flatMap(item => item.members.filter(member => member.candidateId === id).map(member => ({campaign:item,member})));
+  const isActive = id => history(id).some(({campaign:old,member})=>member.outcome==='active' && old.deadline >= data.today);
+  const poolPeople = () => data.candidates.filter(item => item.source===source &&
+    (poolFilter==='all' || (poolFilter==='active' ? isActive(item.id) : (item.intakeStatus??'pool')===poolFilter)) &&
+    lookup(item.name+' '+item.phone).includes(lookup(query)));
+  const latestScores = id => {
+    const reviews = history(id).flatMap(({member})=>member.reviews).reverse().sort((a,b)=>(b.at??b.date).localeCompare(a.at??a.date));
+    const latest = {};
+    for(const review of reviews) for(const [key,value] of Object.entries(review.scores??{}))
+      if(!Object.hasOwn(latest,key)) latest[key]={value,date:review.date,by:review.by};
+    return latest;
+  };
   const suggested = (item, current) => {
     const previous = history(item.id);
     const evidence = personDetails(item).join(' ') + ' ' + previous.flatMap(({member}) => member.reviews.map(review => review.rating)).join(' ');
     const terms = current.criteria.split(/[,،\n]+/).map(lookup).filter(Boolean);
     const matched = terms.filter(term => lookup(evidence).includes(term));
     const missing = terms.filter(term => !matched.includes(term));
-    if (item.excluded || current.members.some(member => member.candidateId === item.id) || (terms.length && !matched.length)) return null;
+    const scores=latestScores(item.id);
+    for(const {category,minimum,required} of current.requirements??[]){
+      const actual=scores[category]?.value;
+      if(actual>=minimum) matched.push(scoreText(category,actual));
+      else if(required) missing.push(actual ? scoreText(category,actual)+'، المطلوب '+scoreChoices[category][minimum] : scoreLabels[category]+' — لا يوجد تقييم');
+    }
+    if (item.excluded || item.doNotContact || (item.intakeStatus??'pool')!=='pool' || current.members.some(member => member.candidateId === item.id) || (terms.length && !current.requirements?.length && !matched.length)) return null;
     const reviews = previous.filter(({campaign:old}) => lookup(old.job) === lookup(current.job)).flatMap(({member}) => member.reviews);
-    const stage = current.stages.find(stage => missing.length || !reviews.some(review => review.stage === stage.id && ['اجتاز','مرتفع','متقدم'].includes(review.rating))) ?? current.stages.at(-1);
+    const stage = current.stages.find(stage => missing.length || stage.id==='manager' || !reviews.some(review => review.stage === stage.id && ['اجتاز','مرتفع','متقدم'].includes(review.rating))) ?? current.stages.at(-1);
     return {item, stage, matched, missing};
   };
   const drawer = (title, content, onSubmit) => {
@@ -91,13 +120,13 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const tabs = (items, chosen, action) => '<div class="recruitment-tabs" role="group">'+Object.entries(items).map(([id,label]) =>
     '<button type="button" class="button secondary" data-recruit="'+action+'" data-id="'+id+'" aria-pressed="'+(id===chosen)+'">'+esc(label)+'</button>').join('')+'</div>';
   const pool = () => {
-    const people = data.candidates.filter(item => item.source === source && lookup(item.name+' '+item.phone).includes(lookup(query)));
+    const people = poolPeople();
     return '<section class="card"><div class="recruitment-toolbar recruitment-pool-toolbar">'+field('query','بحث بالاسم أو الجوال',false,'search')+
-      (data.access.edit?'<div class="recruitment-pool-actions">'+button('إضافة شخص','candidate',true)+button('إضافة من ملف','import')+'</div>':'')+'</div><div id="recruitment-pool-table">'+poolTable(people)+'</div></section>';
+      (data.access.edit?'<div class="recruitment-pool-actions">'+button('إضافة شخص','candidate',true)+button('إضافة من ملف','import')+'</div>':'')+'</div>'+tabs({all:'الكل',...intakeStatuses,active:'في ترشيح نشط'},poolFilter,'pool-filter')+'<div id="recruitment-pool-table">'+poolTable(people)+'</div></section>';
   };
-  const poolTable = people => '<div class="table-wrap"><table><thead><tr><th>الاسم</th><th>المصدر</th><th>تاريخ التسجيل</th><th>المدينة</th></tr></thead><tbody>'+
+  const poolTable = people => '<div class="table-wrap"><table><thead><tr><th>الاسم</th><th>المصدر</th><th>تاريخ التسجيل</th><th>المدينة</th><th>حالة التسجيل</th></tr></thead><tbody>'+
     people.map(item => '<tr><td><button type="button" class="table-action" data-recruit="person" data-id="'+esc(item.id)+'">'+esc(item.name)+'</button></td><td>'+esc(sources()[item.source])+'</td><td>'+esc(dateText(item.createdOn))+'</td><td>'+
-    esc(item.city || 'غير مذكور')+'</td></tr>').join('')+
+    esc(item.city || 'غير مذكور')+'</td><td>'+esc(intakeStatuses[item.intakeStatus??'pool'])+(item.doNotContact?' · عدم التواصل':'')+'</td></tr>').join('')+
     '</tbody></table></div>'+(people.length?'':'<p class="empty">لا توجد أسماء مطابقة.</p>');
   const list = () => '<section class="card"><div class="recruitment-toolbar"><h2>الترشيحات</h2>'+
     (data.access.edit?button('ترشيح جديد','campaign',true):'')+'</div>'+campaignsForSource().map(item =>
@@ -107,13 +136,14 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const matches = data.candidates.map(item => suggested(item,current)).filter(Boolean).sort((a,b)=>b.matched.length-a.matched.length);
     return '<div class="recruitment-toolbar"><div><h2>'+esc(current.title)+'</h2><p>'+esc(current.job)+'</p></div>'+
       (data.access.edit?button('تعديل المراحل','stages'):'')+'</div>'+
-      '<div class="recruitment-opportunity"><section class="card"><h2>معايير الفرصة</h2><p>الفرع · '+esc(current.branch==='all'?'كل الفروع':data.branches.find(branch=>branch.id===current.branch)?.name)+'</p><p>تاريخ الإغلاق · '+esc(dateText(current.deadline))+'</p><p>'+esc(current.criteria || 'جميع المتقدمين المتاحين')+'</p></section>'+
-      '<section class="card"><h2>أسماء مقترحة من القاعدة</h2><div class="table-wrap"><table><thead><tr><th>الاسم</th><th>المصدر</th><th>سبب الاقتراح</th><th>المرحلة المقترحة</th></tr></thead><tbody>'+
+      '<div class="recruitment-opportunity"><section class="card"><h2>معايير الفرصة</h2>'+(data.access.edit?button('معايير تقييم الحملة','scorecard',true):'')+'<p>الفرع · '+esc(current.branch==='all'?'كل الفروع':data.branches.find(branch=>branch.id===current.branch)?.name)+'</p><p>تاريخ الإغلاق · '+esc(dateText(current.deadline))+'</p><p>'+esc(current.criteria || 'جميع المتقدمين المتاحين')+'</p>'+ (current.requirements??[]).map(rule=>'<p>'+esc(scoreText(rule.category,rule.minimum)+(rule.required?' · أساسي':' · تفضيل'))+'</p>').join('')+'</section>'+
+      '<section class="card"><h2>أسماء مقترحة من القاعدة</h2><div class="table-wrap"><table><thead><tr><th>الاسم</th><th>المصدر</th><th>سبب الاقتراح</th><th>المرحلة المقترحة</th><th>مرحلة الدخول</th></tr></thead><tbody>'+
       matches.map(({item,stage,matched,missing}) => '<tr><td>'+(data.access.edit?'<input type="checkbox" data-pick="'+esc(item.id)+'" aria-label="تحديد '+esc(item.name)+'"'+(selected.has(item.id)?' checked':'')+'> ':'')+
       '<button type="button" class="table-action" data-recruit="person" data-id="'+esc(item.id)+'">'+esc(item.name)+'</button></td><td>'+esc(sources()[item.source])+
-      '</td><td>'+esc(matched.join(' · ') || 'مسجّل في القاعدة')+(missing.length?'<small>يحتاج تحقق: '+esc(missing.join(' · '))+'</small>':'')+'</td><td>'+esc(stageName(current.stages.find(value=>value.id===selected.get(item.id))??stage))+'</td></tr>').join('')+
+      '</td><td>'+esc(matched.join(' · ') || 'مسجّل في القاعدة')+(missing.length?'<small>يحتاج تحقق: '+esc(missing.join(' · '))+'</small>':'')+'</td><td>'+esc(stageName(stage))+'</td><td>'+(data.access.edit&&selected.has(item.id)?'<select data-entry-stage="'+esc(item.id)+'" aria-label="مرحلة دخول '+esc(item.name)+'">'+options({'':'اختر المرحلة',...Object.fromEntries(current.stages.map(value=>[value.id,stageName(value)]))},selected.get(item.id))+'</select>':'—')+'</td></tr>').join('')+
       '</tbody></table></div>'+(matches.length?'':'<p class="empty">لا توجد أسماء مطابقة.</p>')+(data.access.edit?button('إضافة المحددين','add',true):'')+'</section></div>'+
-      '<div class="recruitment-board">'+current.stages.map(stage=>'<section class="card"><h3>'+esc(stageName(stage))+'</h3>'+
+      '<div class="recruitment-board">'+current.stages.map(stage=>'<section class="card" data-board-stage="'+esc(stage.id)+'"><div class="recruitment-stage-heading"><h3>'+esc(stageName(stage))+'</h3>'+
+      (data.access.edit?'<span class="recruitment-stage-grip" data-stage-grip title="اسحب لتغيير ترتيب المرحلة" aria-hidden="true">⠿</span>':'')+'</div>'+
       current.members.filter(member=>member.stage===stage.id).map(member=>'<button type="button" class="recruitment-person priority-'+esc(member.priority)+'" data-recruit="person" data-id="'+esc(member.candidateId)+'"><strong>'+esc(person(member.candidateId)?.name)+'</strong><small>أولوية '+esc(priorities[member.priority])+' · '+esc(outcomes[member.outcome])+'</small></button>').join('')+'</section>').join('')+'</div>';
   };
   function draw() {
@@ -133,47 +163,87 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const sourcesBar = (mode==='pool'||mode==='campaigns') ? '<div class="recruitment-toolbar">'+tabs(sources(),source,'source')+
       (mode==='pool'&&data.access.edit?button('+','new-source'):'')+'</div>' : '';
     const criteria = '<section class="card"><h2>معايير الاختيار</h2><p>'+esc(data.criteria || 'لم تُضف معايير بعد.')+'</p>'+
-      (data.access.edit?button('تعديل المعايير','edit-criteria',true):'')+'</section>';
+      '<ul>'+ (data.criteriaLibrary??[]).map(item=>'<li>'+esc(item.icon+' · '+item.label)+'</li>').join('')+'</ul>'+
+      (data.access.edit?button('إضافة معيار','add-criterion')+button('تعديل المعايير','edit-criteria',true):'')+'</section>';
     host.innerHTML = back+sourcesBar+
       (mode==='landing'?home:mode==='criteria'?criteria:mode==='pool'?pool():campaign()?campaignView(campaign()):list())+'<p role="alert" data-recruit-error></p>';
     const input = host.querySelector('[name=query]');
     if (input) {
       input.value = query;
       input.oninput = () => { query = input.value; host.querySelector('#recruitment-pool-table').innerHTML =
-        poolTable(data.candidates.filter(item=>item.source===source&&lookup(item.name+' '+item.phone).includes(lookup(query)))); };
+        poolTable(poolPeople()); };
     }
     const add = host.querySelector('[data-recruit=add]');
-    if(add) add.disabled = !selected.size;
+    if(add) add.disabled = !selected.size || [...selected.values()].some(stage=>!stage);
   }
   host.onchange = event => {
-    const id = event.target.dataset.pick;
-    if (!id) return;
-    if (event.target.checked) selected.set(id,suggested(person(id),campaign()).stage.id);
-    else selected.delete(id);
-    host.querySelector('[data-recruit=add]').disabled = !selected.size;
+    const {pick,entryStage} = event.target.dataset;
+    if (pick) {
+      if (event.target.checked) selected.set(pick,'');
+      else selected.delete(pick);
+      draw();
+      host.querySelector(event.target.checked?'[data-entry-stage="'+CSS.escape(pick)+'"]':'[data-pick="'+CSS.escape(pick)+'"]')?.focus();
+    } else if (entryStage) {
+      selected.set(entryStage,event.target.value);
+      host.querySelector('[data-recruit=add]').disabled=!selected.size || [...selected.values()].some(stage=>!stage);
+    }
   };
   const form = html => '<form>'+html+'<p role="alert"></p>'+submit('حفظ')+'</form>';
+  const editIntake = item => {
+      drawer('حالة التسجيل',form('<label>حالة التسجيل<select name="intakeStatus">'+options(intakeStatuses,item.intakeStatus??'pool')+'</select></label><label><input type="checkbox" name="doNotContact"'+(item.doNotContact?' checked':'')+'> عدم التواصل</label>'),async values=>update({operation:'intake',candidateId:item.id,intakeStatus:values.get('intakeStatus'),doNotContact:values.has('doNotContact')}));
+
+  };
+  const campaignScores = (current,record) => {
+    const rows = (current?.scorecard??[]).map(rule=>{
+      const criterion = data.criteriaLibrary.find(item=>item.id===rule.id);
+      const ratings = new Map();
+      for(const review of record?.reviews??[]){
+        const score = review.criteriaScores?.[rule.id];
+        if(Number.isInteger(score)) ratings.set(review.actorId??review.by,{...review,score});
+      }
+      const reviews = [...ratings.values()];
+      const average = reviews.length ? reviews.reduce((sum,review)=>sum+review.score,0)/reviews.length : null;
+      return {...rule,criterion,reviews,average,points:average===null?null:average*rule.weight/1000};
+    });
+    if(!rows.length) return '';
+    const number = value => new Intl.NumberFormat('ar-SA',{maximumFractionDigits:2}).format(value);
+    const complete = rows.every(row=>row.average!==null);
+    const total = rows.reduce((sum,row)=>sum+(row.points??0),0);
+    return '<section class="card"><h3>تقييم الحملة · '+(complete?number(total)+' من ١٠':'غير مكتمل')+'</h3><div class="recruitment-icon-library">'+rows.map(row=>
+      '<details class="card"><summary title="'+esc(row.reviews.map(review=>review.by+' · '+number(review.score)+' من ١٠').join('، ')||'يحتاج تقييم')+'"><strong>'+esc(row.criterion.icon)+'</strong>'+
+      (row.addedAt?' <span title="أُضيف بعد الإطلاق">⚠</span>':'')+'<br>'+esc(row.criterion.label)+'<br>'+
+      (row.average===null?'يحتاج تقييم':number(row.average)+' من ١٠ · '+(row.reviews.length===1?esc(row.reviews[0].by):'متوسط '+number(row.reviews.length)+' تقييمات'))+
+      '</summary><p>الوزن '+number(row.weight/100)+' من ١٠'+(row.points===null?'':' · المساهمة '+number(row.points))+'</p>'+
+      (row.addedAt?'<p>أُضيف بعد الإطلاق · '+esc(dateText(row.addedAt))+'</p>':'')+
+      row.reviews.map(review=>'<p>'+esc(review.by)+' · '+number(review.score)+' من ١٠ · '+esc(dateText(review.date))+'<br>'+esc(review.note)+'</p>').join('')+'</details>').join('')+'</div></section>';
+  };
   const details = item => {
     const current = campaign(), record = current?.members.find(member=>member.candidateId===item.id);
     const match = current && suggested(item,current);
     const reviews = history(item.id).map(({campaign:old,member})=>'<section class="card"><h3>'+esc(old.title)+'</h3><p>'+esc(outcomes[member.outcome])+'</p>'+
       member.reviews.map(review=>'<p><strong>'+esc(review.label||stageNames[review.stage])+'</strong> · '+esc(review.by)+' · '+esc(dateText(review.date))+
-      '</p><p>'+esc([review.rating,review.note].filter(Boolean).join(' · '))+'</p>').join('')+'</section>').join('');
+      '</p><p>'+esc([review.rating,review.note,...Object.entries(review.scores??{}).map(([key,value])=>scoreText(key,value))].filter(Boolean).join(' · '))+'</p>').join('')+'</section>').join('');
     const stages = Object.fromEntries(current?.stages.map(stage=>[stage.id,stageName(stage)])??[]);
-    drawer('بطاقة '+item.name,'<p>'+esc(item.phone)+' · '+esc(sources()[item.source])+'</p><p>'+esc(personDetails(item).join(' · '))+'</p>'+
+    drawer('بطاقة '+item.name,'<p>'+esc(intakeStatuses[item.intakeStatus??'pool'])+(item.doNotContact?' · عدم التواصل':'')+'</p>'+(data.access.edit?'<button type="button" class="button secondary" data-intake-edit>تعديل حالة التسجيل</button>':'')+'<p>'+esc(item.phone)+' · '+esc(sources()[item.source])+'</p><p>'+esc(personDetails(item).join(' · '))+'</p>'+
       '<dl class="request-detail-fields">'+Object.entries(candidateLabels).filter(([key])=>
         !['name','phone'].includes(key)&&(key!=='accommodation'||data.access.edit)).map(([key,label])=>
           '<div><dt>'+label+'</dt><dd>'+esc(item[key] || 'غير مذكور')+'</dd></div>').join('')+
-      '</dl><h3>التقييمات السابقة</h3>'+(reviews||'<p class="hint">لا توجد تقييمات سابقة.</p>')+
+      '</dl>'+campaignScores(current,record)+'<h3>آخر الدرجات</h3>'+Object.entries(latestScores(item.id)).map(([key,result])=>'<p>'+esc(scoreText(key,result.value)+' · '+dateText(result.date)+' · '+result.by)+'</p>').join('')+'<h3>التقييمات السابقة</h3>'+(reviews||'<p class="hint">لا توجد تقييمات سابقة.</p>')+
       (match?'<section class="card"><h3>المرحلة المقترحة: '+esc(stageName(match.stage))+'</h3><p>'+esc(match.matched.join(' · '))+'</p>'+(match.missing.length?'<p>يحتاج تحقق: '+esc(match.missing.join(' · '))+'</p>':'')+'</section>':'')+
       (record && data.access.edit && !item.excluded?form('<label>المرحلة<select name="stage">'+options(stages,record.stage)+'</select></label><label>الأولوية<select name="priority">'+options(priorities,record.priority)+'</select></label>'+
       (data.access.decide?'<label>النتيجة<select name="outcome">'+options(outcomes,record.outcome)+'</select></label><label><input type="checkbox" name="excludeFuture"> استبعاد من الترشيحات المستقبلية</label>':'')+
-      '<label>نتيجة التقييم<select name="rating">'+options({'':'—','اجتاز':'اجتاز','متقدم':'متقدم','مرتفع':'مرتفع','متوسط':'متوسط','منخفض':'منخفض'},'')+'</select></label><label>ملاحظات التقييم<textarea name="note" maxlength="1000"></textarea></label>'):
-      match && data.access.edit?form('<label>مرحلة الدخول<select name="stage">'+options(stages,selected.get(item.id)??match.stage.id)+'</select></label>'):''),
+      '<label>نتيجة التقييم<select name="rating">'+options({'':'—','اجتاز':'اجتاز','متقدم':'متقدم','مرتفع':'مرتفع','متوسط':'متوسط','منخفض':'منخفض'},'')+'</select></label>'+scoreFields('score-')+(current.scorecard??[]).map(rule=>
+        '<label>'+esc(data.criteriaLibrary.find(item=>item.id===rule.id).label)+' (من ١٠)<input type="number" min="0" max="10" step="1" name="criterion-'+esc(rule.id)+'"></label>').join('')+'<label>ملاحظات التقييم<textarea name="note" maxlength="1000"></textarea></label>'):
+      match && data.access.edit?form('<label>مرحلة الدخول<select name="stage" required>'+options({'':'اختر المرحلة',...stages},selected.get(item.id)??'')+'</select></label>'):''),
       async values => {
-        if (record) await update({operation:'review',campaignId,candidateId:item.id,outcome:record.outcome,...Object.fromEntries(values),excludeFuture:values.has('excludeFuture')});
+        if (record) await update({operation:'review',campaignId,candidateId:item.id,outcome:record.outcome,...Object.fromEntries(values),excludeFuture:values.has('excludeFuture'),scores:readScores(values,'score-'),criteriaScores:Object.fromEntries([...values].filter(([key,value])=>key.startsWith('criterion-')&&value!=='').map(([key,value])=>[key.slice(10),Number(value)]))});
         else selected.set(item.id,values.get('stage'));
       });
+    const card=document.querySelector('dialog.recruitment-drawer[open]');
+    card.querySelector('[data-intake-edit]')?.addEventListener('click',async()=>{
+      await bindSideDrawer(card)();
+      editIntake(item);
+    });
   };
   const openImport = () => {
     drawer('إضافة من ملف · '+sources()[source],form('<label>ملف Excel أو CSV<input type="file" accept=".xlsx,.csv,.tsv" required></label><div data-import-sheets></div><div data-import-mapping></div><div data-import-results></div>'),async (_,element)=>{
@@ -264,12 +334,53 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       }catch(e){if(current===revision)error.textContent=e.message;}
     };
   };
+  let drag, reordering = false;
+  const clearStageDrag = () => {
+    drag = undefined;
+    host.querySelector('.stage-drop-target')?.classList.remove('stage-drop-target');
+  };
+  const stageAt = event => document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-board-stage]');
+  host.onpointerdown = event => {
+    const grip = event.target.closest('[data-stage-grip]');
+    if (!grip || reordering || event.button !== 0) return;
+    drag = {id:grip.closest('[data-board-stage]').dataset.boardStage,pointer:event.pointerId,x:event.clientX,y:event.clientY};
+    grip.setPointerCapture(event.pointerId);
+  };
+  host.onpointermove = event => {
+    if (drag?.pointer !== event.pointerId || Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<5) return;
+    const target=stageAt(event);
+    host.querySelector('.stage-drop-target')?.classList.remove('stage-drop-target');
+    if (target && target.dataset.boardStage!==drag.id) target.classList.add('stage-drop-target');
+  };
+  host.onpointercancel = clearStageDrag;
+  host.onpointerup = async event => {
+    if (drag?.pointer !== event.pointerId) return;
+    const id=drag.id, target=stageAt(event);
+    clearStageDrag();
+    if (!target || target.dataset.boardStage===id || reordering) return;
+    const current = campaign();
+    const stages = current.stages.map(stage => ({id:stage.id,label:stageName(stage)}));
+    const from = stages.findIndex(stage => stage.id === id);
+    const to = stages.findIndex(stage => stage.id === target.dataset.boardStage);
+    if (from < 0 || to < 0 || from === to) return;
+    stages.splice(to, 0, stages.splice(from, 1)[0]);
+    reordering = true;
+    try { await update({operation:'stages',campaignId:current.id,stages}); draw(); }
+    catch (error) { host.querySelector('[data-recruit-error]').textContent=error.message; }
+    finally { reordering = false; }
+  };
   host.onclick = async event => {
     const control = event.target.closest('[data-recruit]');
     if (!control) return;
     const {recruit:action,id} = control.dataset;
-    if(action==='home'){mode='landing';campaignId='';selected.clear();draw();}
+    if(action==='pool-filter'){poolFilter=id;draw();}
+    else if(action==='home'){mode='landing';campaignId='';selected.clear();draw();}
     else if(action==='new-source'){drawer('إضافة مصدر',form(field('label','اسم المصدر',true)),async values=>{await update({operation:'source',label:values.get('label')});source=Object.keys(data.sources).at(-1);});}
+    else if(action==='add-criterion'){
+      drawer('إضافة معيار',form(field('label','اسم المعيار',true)+'<fieldset><legend>اختر أيقونة</legend><div class="recruitment-icon-library">'+
+        Object.entries(criterionIcons).map(([icon,label])=>'<label><input type="radio" name="icon" required value="'+esc(icon)+'"><strong>'+esc(icon)+'</strong> '+esc(label)+'</label>').join('')+
+        '</div></fieldset>'),async values=>update({operation:'add-criterion',...Object.fromEntries(values)}));
+    }
     else if(action==='edit-criteria'){drawer('معايير الاختيار',form('<label>المعايير الافتراضية<textarea name="criteria" maxlength="500">'+esc(data.criteria)+'</textarea></label>'),async values=>update({operation:'criteria',criteria:values.get('criteria')}));}
     else if (action==='source' || action==='mode') {
       if(action==='source') source=id; else mode=id;
@@ -282,14 +393,27 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       openImport();
     } else if (action==='candidate') {
       drawer('إضافة شخص',form(field('name','الاسم',true)+field('phone','الجوال',true,'tel')+
-        '<label>المصدر<select name="source">'+options(sources(),source)+'</select></label>'+Object.entries(candidateLabels).filter(([key])=>!['name','phone'].includes(key)).map(([key,label])=>field(key,label)).join('')),async values=>{
+        '<label>المصدر<select name="source">'+options(sources(),source)+'</select></label><label>حالة التسجيل<select name="intakeStatus">'+options(intakeStatuses,'contact')+'</select></label>'+Object.entries(candidateLabels).filter(([key])=>!['name','phone'].includes(key)).map(([key,label])=>field(key,label)).join('')),async values=>{
         await update({operation:'candidate',...Object.fromEntries(values)});source=values.get('source');query='';
       });
     } else if (action==='campaign') {
       drawer('ترشيح جديد',form(field('title','اسم الترشيح',true)+field('job','الوظيفة',true)+
         '<label>الفرع<select name="branch" required>'+options({all:'كل الفروع',...Object.fromEntries(data.branches.map(item=>[item.id,item.name]))},data.branches[0]?.id??'all')+'</select></label>'+
-        field('deadline','تاريخ الإغلاق',true,'date')+'<label>معايير الفرصة<textarea name="criteria" maxlength="500" placeholder="مثال: تدريس، متقدم">'+esc(data.criteria)+'</textarea></label>'),
-        async values=>{await update({operation:'campaign',source,...Object.fromEntries(values)});campaignId=data.campaigns.at(-1).id;});
+        field('deadline','تاريخ الإغلاق',true,'date')+'<label>معايير الفرصة<textarea name="criteria" maxlength="500" placeholder="مثال: تدريس، متقدم">'+esc(data.criteria)+'</textarea></label><fieldset><legend>درجات مطلوبة للترشيح</legend>'+scoreFields('minimum-',true)+'</fieldset>'),
+        async values=>{const requirements=Object.entries(readScores(values,'minimum-')).map(([category,minimum])=>({category,minimum,required:values.has('required-'+category)}));await update({operation:'campaign',source,...Object.fromEntries(values),requirements});campaignId=data.campaigns.at(-1).id;});
+    } else if (action==='scorecard') {
+      const library=data.criteriaLibrary??[];
+      const saved=new Map((campaign().scorecard??[]).map(row=>[row.id,row.weight]));
+      drawer('معايير تقييم الحملة',form('<p class="hint">اختر المعايير. اترك كل الأوزان فارغة لتوزيع النقاط بالتساوي، أو اكتب وزن كل معيار بإجمالي ١٠.</p>'+
+        (library.length?library.map(item=>'<div class="recruitment-stage-edit"><label><input type="checkbox" name="criterion" value="'+esc(item.id)+'"'+(saved.has(item.id)?' checked':'')+'> '+esc(item.icon+' '+item.label)+'</label><label>الوزن<input type="number" min=".01" max="10" step=".01" name="weight-'+esc(item.id)+'" value="'+(saved.has(item.id)?saved.get(item.id)/100:'')+'"></label></div>').join(''):'<p>أضف المعايير من «معايير الاختيار» أولًا.</p>')),
+        async values=>{
+          const ids=values.getAll('criterion');
+          const weights=ids.map(id=>values.get('weight-'+id));
+          const equal=weights.every(value=>value==='');
+          if(!equal && weights.some(value=>value==='')) throw new Error('حدّد وزن كل معيار مختار.');
+          await update({operation:'scorecard',campaignId,scorecard:ids.map((id,index)=>({id,weight:equal?
+            Math.floor(1000/ids.length)+(index<1000%ids.length?1:0):Math.round(Number(weights[index])*100)}))});
+        });
     } else if (action==='stages') {
       const row = stage => '<div class="recruitment-stage-edit" data-stage="'+esc(stage.id)+'"><input aria-label="اسم المرحلة" required maxlength="70" value="'+esc(stage.id?stageName(stage):'')+'"><button type="button" class="button secondary compact" data-up aria-label="نقل لأعلى">↑</button><button type="button" class="button secondary compact" data-remove aria-label="حذف">×</button></div>';
       drawer('تعديل مسار الترشيح',form('<div data-stages>'+campaign().stages.map(row).join('')+'</div><button type="button" class="button secondary" data-stage-new>إضافة مرحلة</button>'),

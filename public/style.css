@@ -2769,3 +2769,11 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .recruitment-breadcrumbs button { border:0; padding:2px 0; background:none; color:var(--mint); font:inherit; text-decoration:underline; }
 .recruitment-pool-toolbar > label { margin:0; }
 .recruitment-pool-actions { display:flex; flex-wrap:wrap; gap:8px; margin-right:auto; }
+
+.recruitment-stage-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.recruitment-stage-grip { color:var(--muted); font-size:1.3rem; cursor:grab; user-select:none; touch-action:none; }
+.recruitment-stage-grip:active { cursor:grabbing; }
+.recruitment-board .stage-drop-target { outline:1px solid var(--mint); outline-offset:-2px; }
+
+.recruitment-icon-library { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:.5rem; }
+.recruitment-icon-library label { padding:.5rem; border:1px solid currentColor; border-radius:.5rem; }

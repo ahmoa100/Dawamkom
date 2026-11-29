@@ -5,13 +5,28 @@ export const candidateFields = ['name','phone','email','city','nationality','age
 export const candidatePhone = phone => String(phone ?? '').normalize('NFKC')
   .replace(/[٠-٩۰-۹]/g,digit=>String(digit.charCodeAt(0)%16)).replace(/[^0-9]/g,'')
   .replace(/^(?:00966|966|0)(?=5\d{8}$)/,'');
+const intakeStatuses = ['contact','form','pool'];
+const scoreLimits = {english:6,teaching:5,communication:5};
+const validScore = (key,value) => Object.hasOwn(scoreLimits,key) && Number.isInteger(value) && value>=1 && value<=scoreLimits[key];
+const defaultCriteria = [
+  ['english','اللغة الإنجليزية','E'],
+  ['attire','الالتزام بالزي المهني','👔'],
+  ['communication','وضوح التواصل','💬'],
+  ['teaching','العرض التدريسي','📚'],
+  ['specialty','المعرفة بالتخصص','🎓'],
+  ['professional','التعامل المهني','🤝'],
+  ['availability','التفرغ','🗓'],
+  ['problem-solving','حل المشكلات','🧩'],
+  ['digital','المهارات الرقمية','💻'],
+].map(([id,label,icon])=>({id,label,icon}));
+export const recruitmentCriteria = data => [...defaultCriteria,...(data.criteriaLibrary??[])];
 const priorities = ['high', 'medium', 'low'];
 const outcomes = ['active', 'later', 'excluded', 'hired'];
 const stages = ['hr', 'language', 'manager', 'decision'];
 
 export const recruitmentState = workspace => workspace.recruitment ?? { version: 0, candidates: [], campaigns: [] };
 
-export function updateRecruitment(data, body, actor, today, branches, access) {
+export function updateRecruitment(data, body, actor, today, branches, access, actorId = actor) {
   const require = (condition, message) => { if (!condition) throw new Error(message); };
   const field = (value, limit, required = false) => {
     require(typeof value === 'string' && value.trim().length <= limit && (!required || value.trim()), 'تحقق من الحقول المطلوبة.');
@@ -27,7 +42,9 @@ export function updateRecruitment(data, body, actor, today, branches, access) {
     const number = candidatePhone(details.phone);
     require(number.length>=8 && number.length<=15 && !existing.has(number),'رقم الجوال غير صحيح أو مسجّل مسبقًا.');
     existing.add(number);
-    data.candidates.push({id:randomUUID(),...details,number,source,createdOn:today});
+    const intakeStatus=row.intakeStatus ?? 'contact';
+    require(intakeStatuses.includes(intakeStatus),'اختر حالة تسجيل صالحة.');
+    data.candidates.push({id:randomUUID(),...details,number,source,createdOn:today,intakeStatus});
   };
   if (body.operation === 'candidate' || body.operation === 'import') {
     require(access.edit && Object.hasOwn(sources,body.source),'تحقق من الصلاحيات ومصدر التقديم.');
@@ -38,11 +55,23 @@ export function updateRecruitment(data, body, actor, today, branches, access) {
       require(row && typeof row==='object' && !Array.isArray(row),'سجل غير صالح.');
       addCandidate(row,body.source,existing);
     }
+  } else if (body.operation === 'intake') {
+    require(access.edit && candidate && intakeStatuses.includes(body.intakeStatus) && typeof body.doNotContact==='boolean',
+      'تحقق من حالة التسجيل والصلاحيات.');
+    candidate.intakeStatus=body.intakeStatus;
+    candidate.doNotContact=body.doNotContact;
   } else if (body.operation === 'source') {
     require(access.edit,'تحتاج صلاحية تعديل التوظيف.');
     const label=field(body.label,60,true);
     require(!Object.values(sources).some(name=>name.toLowerCase()===label.toLowerCase()),'هذا المصدر موجود.');
     (data.sources??={})[randomUUID()]=label;
+  } else if (body.operation === 'add-criterion') {
+    require(access.edit,'تحتاج صلاحية تعديل التوظيف.');
+    const label = field(body.label,70,true);
+    require(['E','👔','💬','📚','🎓','🤝','🗓','🧩','💻','★'].includes(body.icon),'اختر أيقونة من المكتبة.');
+    const library = data.criteriaLibrary ?? [];
+    require(library.length < 100 && !recruitmentCriteria(data).some(item => item.label === label),'المعيار موجود أو وصلت المكتبة للحد الأقصى.');
+    data.criteriaLibrary = [...library,{id:randomUUID(),label,icon:body.icon}];
   } else if (body.operation === 'criteria') {
     require(access.edit,'تحتاج صلاحية تعديل التوظيف.');
     data.criteria=field(body.criteria,500);
@@ -51,12 +80,25 @@ export function updateRecruitment(data, body, actor, today, branches, access) {
     require(typeof body.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.deadline) &&
       Number.isFinite(Date.parse(body.deadline)) && new Date(body.deadline).toISOString().slice(0, 10) === body.deadline &&
       body.deadline >= today, 'اختر تاريخ إغلاق صحيحًا.');
+    const requirements=body.requirements??[];
+    require(Array.isArray(requirements) && requirements.length<=3 &&
+      new Set(requirements.map(row=>row?.category)).size===requirements.length &&
+      requirements.every(row=>row && validScore(row.category,row.minimum) && typeof row.required==='boolean'),'تحقق من درجات متطلبات الترشيح.');
     data.campaigns.push({ id: randomUUID(), title: field(body.title, 120, true), job: field(body.job, 120, true),
-      source: body.source, branch: body.branch, deadline: body.deadline, criteria: field(body.criteria, 500), members: [],
+      source: body.source, branch: body.branch, deadline: body.deadline, criteria: field(body.criteria, 500), requirements, members: [],
       stages: stages.map(id => ({ id })) });
   } else {
     require(access.edit && campaign, 'الترشيح غير متاح أو لا تملك صلاحية تعديله.');
-    if (body.operation === 'stages') {
+    if (body.operation === 'scorecard') {
+      const criteria = body.scorecard;
+      require(Array.isArray(criteria) && criteria.length > 0 && criteria.length <= 100 &&
+        new Set(criteria.map(row => row?.id)).size === criteria.length &&
+        criteria.every(row => row && Number.isInteger(row.weight) && row.weight > 0 &&
+          recruitmentCriteria(data).some(item => item.id === row.id)) &&
+        criteria.reduce((total,row) => total + row.weight,0) === 1000,'وزّع ١٠ نقاط على المعايير المختارة.');
+      campaign.scorecard = criteria.map(row => ({...row, addedAt:
+        campaign.scorecard?.find(item => item.id === row.id)?.addedAt ?? (campaign.members.length ? today : '')}));
+    } else if (body.operation === 'stages') {
       require(Array.isArray(body.stages) && body.stages.length >= 1 && body.stages.length <= 12, 'أضف مرحلة واحدة على الأقل.');
       const ids = new Set();
       const edited = body.stages.map(stage => {
@@ -73,7 +115,7 @@ export function updateRecruitment(data, body, actor, today, branches, access) {
       require(campaign.deadline >= today, 'انتهت فترة الترشيح.');
       require(Array.isArray(body.members) && body.members.length > 0 && body.members.length <= 100, 'حدد الأسماء التي تريد إضافتها.');
       for (const row of body.members) {
-        require(row && data.candidates.some(item => item.id === row.id && !item.excluded) &&
+        require(row && data.candidates.some(item => item.id === row.id && !item.excluded && !item.doNotContact && (item.intakeStatus??'pool')==='pool') &&
           campaign.stages.some(stage => stage.id === row.stage), 'تحقق من المتقدم والمرحلة.');
         if (!campaign.members.some(item => item.candidateId === row.id))
           campaign.members.push({ candidateId: row.id, stage: row.stage, priority: 'medium', outcome: 'active', reviews: [] });
@@ -86,8 +128,14 @@ export function updateRecruitment(data, body, actor, today, branches, access) {
       require(!body.excludeFuture || body.outcome === 'excluded', 'اختر الاستبعاد لتطبيقه على الترشيحات المستقبلية.');
       require(body.outcome !== 'excluded' || note, 'اكتب سبب الاستبعاد.');
       const rating = field(body.rating, 40);
-      if (note || rating) member.reviews.push({ stage: member.stage, label: campaign.stages.find(stage => stage.id === member.stage)?.label,
-        note, rating, by: actor, date: today });
+      const scores=body.scores??{};
+      require(scores && typeof scores==='object' && !Array.isArray(scores) && Object.entries(scores).every(([key,value])=>validScore(key,value)),'أدخل درجات صحيحة.');
+      const criteriaScores = body.criteriaScores ?? {};
+      require(criteriaScores && typeof criteriaScores === 'object' && !Array.isArray(criteriaScores) &&
+        Object.entries(criteriaScores).every(([id,value]) => campaign.scorecard?.some(row => row.id === id) &&
+          Number.isInteger(value) && value >= 0 && value <= 10),'أدخل درجة بين ٠ و١٠.');
+      if (note || rating || Object.keys(scores).length || Object.keys(criteriaScores).length) member.reviews.push({ stage: member.stage, label: campaign.stages.find(stage => stage.id === member.stage)?.label,
+        note, rating, scores, criteriaScores, actorId, by: actor, date: today, at: new Date().toISOString() });
       member.stage = body.stage;
       member.priority = body.priority;
       member.outcome = body.outcome;

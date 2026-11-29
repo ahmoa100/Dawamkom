@@ -4,7 +4,7 @@ import {monthlyEmployeeSummary} from './monthly-employee-mail.mjs';
 import {documentAlerts} from './public/document-alerts.js';
 import {documentMaxBytes,documentDisplayName} from './public/document-reader.js';
 import {documentSuggestionTextLimit,suggestDocument} from './document-suggestions.mjs';
-import { recruitmentState, updateRecruitment, recruitmentSources } from './recruitment.mjs';
+import { recruitmentCriteria, recruitmentState, updateRecruitment, recruitmentSources } from './recruitment.mjs';
 import {hasAdministration,hasRolePermission,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
 import {enrichmentPatch} from './public/employee-enrichment.js';
 import {followUpItems,followUpCommentAlerts,followUpReminderDeferred,eligibleFollowUpAssignees,assignFollowUp,assignFollowUpBatch,receiveFollowUp,updateFollowUp,publicFollowUpRecords,createFollowUpTicket,deleteFollowUpTicket,materializeRecurringFollowUps} from './public/follow-up.js';
@@ -2556,7 +2556,7 @@ export async function handleRequest(req, res, punchBatch) {
       decide: Boolean(signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentDecide'))};
     const recruitmentPayload = source => {
       const data = recruitmentState(source);
-      return {...data, sources:{...recruitmentSources,...data.sources}, candidates:data.candidates.map(({number,accommodation,...candidate})=>recruitmentAccess.edit?{...candidate,accommodation}:candidate),
+      return {...data, criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates:data.candidates.map(({number,accommodation,...candidate})=>recruitmentAccess.edit?{...candidate,accommodation}:candidate),
         access:recruitmentAccess, branches:(source.locations??[]).map(({id,name})=>({id,name}))};
     };
     const approvalActor = signedIntoCompany ? 'account-owner' : branchManager?.id;
@@ -2892,7 +2892,7 @@ export async function handleRequest(req, res, punchBatch) {
         return send(403,{error:'لا تملك صلاحية تعديل التوظيف.'});
       const next = {...workspace, recruitment: structuredClone(recruitmentState(workspace))};
       const actor = signedIntoCompany ? partner.contactName || partner.name : employee.nameAr || employee.name;
-      try { updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess); }
+      try { updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,signedIntoCompany ? `company:${partner.id}` : `employee:${employee.id}`); }
       catch (error) { return send(400,{error:error.message}); }
       await saveWorkspace(next);
       return send(200,recruitmentPayload(next));
