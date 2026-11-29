@@ -579,7 +579,6 @@ function showHomeTab(tab) {
   const pending = $('#employee-team-pending-section');
   if (preview && personal) $('#employee-personal-home').prepend(pending);
   else $('#employee-team-home').prepend(pending);
-  $('#manager-preview-attention').hidden = !preview || !personal;
   if (mobileAttendanceCard()) {
     const weekday = new Intl.DateTimeFormat(employeeLanguage === 'ar' ? 'ar-SA' : employeeLanguage, {weekday:'long',timeZone:'UTC'}).format(Date.parse(session.today));
     $('#manager-preview-date').textContent = weekday+' '+dateText(session.today);
@@ -930,7 +929,6 @@ function renderTeamHome() {
  const metricPanel=$('#manager-preview-summary');
  if (preview && homeTab === 'personal') metricPanel.append(metrics);
  else $('#employee-team-attendance-section').append(metrics);
- const attention=$('#manager-preview-attention');
  const items=$('#manager-attendance-attention');
  items.replaceChildren();
  if (preview) {
@@ -944,7 +942,6 @@ function renderTeamHome() {
      items.append(button);
    }
  }
- attention.hidden=!preview||homeTab==='team';
  metrics.replaceChildren();
  for (const [value,label,open] of [
    [summary?.staff,L('موظفًا','Employees')],
