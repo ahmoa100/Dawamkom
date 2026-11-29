@@ -371,7 +371,10 @@ function fillHistory(panel, rows, empty) {
 const employeeScroll = new Map();
 let restoringEmployeeHistory=false;
 let employeeSalaryVisible = false;
-function showEmployeeView(page, attendanceScope = 'own') {
+let selectedAttendanceScope = 'own';
+let selectedTeamAttendanceDay;
+let reloadTeamAttendance;
+function showEmployeeView(page, attendanceScope = selectedAttendanceScope) {
   if(page==='more'&&!managerPreview())page='profile';
   if(page==='profile-salary')page='profile-personal';
   const previous=employeeView;
@@ -448,9 +451,10 @@ function showManagerAttendance(scope) {
   for (const button of tabs.querySelectorAll('button')) {
     button.setAttribute('aria-pressed', String(button.dataset.managerAttendance === (team ? 'team' : 'own')));
   }
-  if (!team) { panel.replaceChildren(); return loadAttendanceCalendar(); }
+  selectedAttendanceScope = team ? 'team' : 'own';
+  if (!team) { reloadTeamAttendance = undefined; panel.replaceChildren(); return loadAttendanceCalendar(); }
   panel.replaceChildren();
-  showPresentStaff(session.teamSummary ?? { punches: [] }, L, panel);
+  showPresentStaff(L, panel);
 }
 
 $('#manager-attendance-tabs').onclick = event => {
@@ -608,7 +612,7 @@ function requestSamples() {
   ];
 }
 
-function showPresentStaff(summary, L, panel) {
+function showPresentStaff(L, panel) {
   const dialog = panel ?? employeeActionDialog(L('سجّلوا حضورًا اليوم','Clocked in today'),tr('إغلاق'),'employee-present-staff');
   const today = session.today;
   const toolbar = document.createElement('div');
@@ -677,6 +681,7 @@ function showPresentStaff(summary, L, panel) {
   const select = async day => {
     if (!day || day > today) { picker.value = selected; return; }
     selected = picker.value = day;
+    if (panel) selectedTeamAttendanceDay = day;
     const title = day === today ? L('سجّلوا حضورًا اليوم','Clocked in today') : L('سجل الحضور','Attendance history');
     if (!panel) {
       dialog.querySelector('h2').textContent = title;
@@ -686,10 +691,10 @@ function showPresentStaff(summary, L, panel) {
     const request = ++load;
     attendance = null;
     content.replaceChildren();
-    status.hidden = day === today;
+    status.hidden = false;
     status.textContent = status.hidden ? '' : L('جارٍ تحميل الحضور…','Loading attendance…');
     try {
-      const result = day === today ? summary : await api('team-attendance?date=' + encodeURIComponent(day));
+      const result = await api('team-attendance?date=' + encodeURIComponent(day));
       if (request !== load || !isVisible()) return;
       if (result.ok === false) throw new Error('Could not load team attendance');
       status.hidden = true;
@@ -708,7 +713,8 @@ function showPresentStaff(summary, L, panel) {
   next.onclick = () => step(1);
   picker.onchange = () => void select(picker.value);
   if (!panel) dialog.showModal();
-  void select(today);
+  if (panel) reloadTeamAttendance = () => select(selected);
+  void select(panel && selectedTeamAttendanceDay && selectedTeamAttendanceDay <= today ? selectedTeamAttendanceDay : today);
 }
 
 function renderManagerTeamCards(content, summary, L, filter, filters, branchId) {
@@ -934,7 +940,7 @@ function renderTeamHome() {
      button.type='button';
      button.innerHTML='<bdi>'+absent.size+'</bdi><span><strong>'+L('لم يسجل الحضور بعد','No clock-in yet')+
        '</strong><small>'+L('بعد انتهاء نافذة الحضور','Clock-in window ended')+'</small></span><span aria-hidden="true">‹</span>';
-     button.onclick=()=>showPresentStaff(summary,L);
+     button.onclick=()=>showPresentStaff(L);
      items.append(button);
    }
  }
@@ -944,7 +950,7 @@ function renderTeamHome() {
    [summary?.staff,L('موظفًا','Employees')],
    [summary?.present,L('سجّلوا حضورًا','Clocked in today'),preview
      ? () => showEmployeeView('attendance','team')
-     : Array.isArray(summary?.punches) ? () => showPresentStaff(summary,L) : null],
+     : Array.isArray(summary?.punches) ? () => showPresentStaff(L) : null],
    [pending.length,L('بانتظارك','Awaiting you')],
  ]) {
    const item = document.createElement('div');
@@ -2159,6 +2165,7 @@ async function refreshVisibleSession(afterPunch = false) {
     if (changed) renderEmployeeRequests();
     if(leaveChanged){renderPersonalProfile();if(employeeView==='profile-leaves')renderEmployeeLeaveProfile();}
     if (scheduleChanged) renderScheduledPeriods();
+    if (teamChanged && employeeView === 'attendance' && selectedAttendanceScope === 'team') void reloadTeamAttendance?.();
     if (teamChanged||tasksChanged||documentsChanged) {
       showHomeTab(homeTab);
       renderTeamHome();
