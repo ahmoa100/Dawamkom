@@ -2256,15 +2256,18 @@ function scheduleAssignmentDialog() {
 function focusScheduleCell({ staffId, date }) {
   $('[data-schedule-staff="' + CSS.escape(staffId) + '"][data-schedule-date="' + date + '"].schedule-add')?.focus({ preventScroll: true });
 }
+function refreshScheduleCell(cell) {
+  const scroll = $('.weekly-schedule .table-wrap');
+  if (!scroll) return;
+  const position = { top: scroll.scrollTop, left: scroll.scrollLeft };
+  render();
+  $('.weekly-schedule .table-wrap')?.scrollTo(position);
+  focusScheduleCell(cell);
+}
 function closeScheduleAssignment() {
   const cell = selectedScheduleCell;
-  const scroll = $('.weekly-schedule .table-wrap');
-  const position = scroll && { top: scroll.scrollTop, left: scroll.scrollLeft };
   selectedScheduleCell = undefined;
-  render();
-  if (position) $('.weekly-schedule .table-wrap')?.scrollTo(position);
-  focusScheduleCell(cell);
-  return cell;
+  refreshScheduleCell(cell);
 }
 const normalizeScheduleSearch = value => String(value).normalize('NFKC').toLocaleLowerCase()
   .replace(/[\u064b-\u065f\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/\s+/g, '');
@@ -4799,8 +4802,8 @@ $('#main').addEventListener('click', (event) => {
       const lastOverride = overrides.length === 1 && overrides[0].periodId === removeAssignment;
       if (lastOverride && !window.confirm(t('Dawamkom will use the default period in the employee profile for this date.'))) return;
       run(target, async () => {
-        await save('work-assignments', { staffId, date, removePeriodId: removeAssignment });
-        focusScheduleCell({ staffId, date });
+        await save('work-assignments', { staffId, date, removePeriodId: removeAssignment }, { refreshView: false });
+        refreshScheduleCell({ staffId, date });
       }, 'Schedule updated.');
     } else {
       const scroll = $('.weekly-schedule .table-wrap');
@@ -5358,7 +5361,9 @@ $('#main').addEventListener('submit', async (event) => {
         state = current;
       }
       if (selectedScheduleCell === cell) {
-        closeScheduleAssignment();
+        const dialog = form.closest('dialog');
+        if (dialog?.open) await bindSideDrawer(dialog)();
+        else closeScheduleAssignment();
         const selector = '[data-schedule-staff="' + CSS.escape(cell.staffId) + '"][data-schedule-date="' + cell.date + '"].schedule-add';
         const cellButton = $(selector);
         if (cellButton) {
@@ -5372,8 +5377,9 @@ $('#main').addEventListener('submit', async (event) => {
       }
       say('Schedule updated.');
     } catch (error) {
-      const feedback = $('#schedule-assignment-error');
-      if (feedback) feedback.textContent = t(error.message);
+      const feedback = form.querySelector('#schedule-assignment-error');
+      if (feedback?.isConnected) feedback.textContent = t(error.message);
+      else say(error.message, true);
     } finally {
       event.submitter.disabled = false;
     }
