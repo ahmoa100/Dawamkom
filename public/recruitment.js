@@ -24,6 +24,10 @@ const phoneKey = phone => String(phone??'').normalize('NFKC').replace(/[٠-٩۰-
 const stageNames = { hr: 'مقابلة الموارد البشرية', language: 'اختبار اللغة', manager: 'مقابلة المدير العام', decision: 'مراجعة القرار' };
 const intakeStatuses = {contact:'تواصل أولي',form:'النموذج مكتمل',pool:'بنك المرشحين'};
 const criterionIcons = {E:'اللغة الإنجليزية','👔':'الزي المهني','💬':'وضوح التواصل','📚':'العرض التدريسي','🎓':'المعرفة بالتخصص','🤝':'التعامل المهني','🗓':'التفرغ','🧩':'حل المشكلات','💻':'المهارات الرقمية','★':'معيار آخر'};
+const criterionSymbols = {E:'E','👔':'زي','💬':'ت','📚':'د','🎓':'خ','🤝':'م','🗓':'ف','🧩':'ح','💻':'ر','★':'★'};
+const criterionBadge = icon => '<span class="recruitment-criterion-badge" aria-hidden="true">'+
+  '<svg viewBox="0 0 32 38" focusable="false"><path d="M16 2C12 6 7 7 3 8v8c0 9 5 14 13 20 8-6 13-11 13-20V8C25 7 20 6 16 2Z"/></svg>'+
+  '<span>'+esc(criterionSymbols[icon]??icon)+'</span></span>';
 const scoreLabels = {english:'اللغة الإنجليزية',teaching:'التدريس التجريبي',communication:'التواصل داخل الفصل'};
 const scoreChoices = {english:{1:'A1',2:'A2',3:'B1',4:'B2',5:'C1',6:'C2'},
   teaching:{1:'1 / 5',2:'2 / 5',3:'3 / 5',4:'4 / 5',5:'5 / 5'},
@@ -162,8 +166,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       '</nav>' : '';
     const sourcesBar = (mode==='pool'||mode==='campaigns') ? '<div class="recruitment-toolbar">'+tabs(sources(),source,'source')+
       (mode==='pool'&&data.access.edit?button('+','new-source'):'')+'</div>' : '';
-    const criteria = '<section class="card"><h2>معايير الاختيار</h2><p>'+esc(data.criteria || 'لم تُضف معايير بعد.')+'</p>'+
-      '<ul>'+ (data.criteriaLibrary??[]).map(item=>'<li>'+esc(item.icon+' · '+item.label)+'</li>').join('')+'</ul>'+
+    const criteria = '<section class="card"><h2>معايير الاختيار</h2><p>'+esc(data.criteria || '')+'</p>'+
+      '<ul class="recruitment-criteria-list">'+ (data.criteriaLibrary??[]).map(item=>'<li>'+criterionBadge(item.icon)+' '+esc(item.label)+'</li>').join('')+'</ul>'+
       (data.access.edit?button('إضافة معيار','add-criterion')+button('تعديل المعايير','edit-criteria',true):'')+'</section>';
     host.innerHTML = back+sourcesBar+
       (mode==='landing'?home:mode==='criteria'?criteria:mode==='pool'?pool():campaign()?campaignView(campaign()):list())+'<p role="alert" data-recruit-error></p>';
@@ -210,7 +214,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const complete = rows.every(row=>row.average!==null);
     const total = rows.reduce((sum,row)=>sum+(row.points??0),0);
     return '<section class="card"><h3>تقييم الحملة · '+(complete?number(total)+' من ١٠':'غير مكتمل')+'</h3><div class="recruitment-icon-library">'+rows.map(row=>
-      '<details class="card"><summary title="'+esc(row.reviews.map(review=>review.by+' · '+number(review.score)+' من ١٠').join('، ')||'يحتاج تقييم')+'"><strong>'+esc(row.criterion.icon)+'</strong>'+
+      '<details class="card"><summary title="'+esc(row.reviews.map(review=>review.by+' · '+number(review.score)+' من ١٠').join('، ')||'يحتاج تقييم')+'">'+criterionBadge(row.criterion.icon)+
       (row.addedAt?' <span title="أُضيف بعد الإطلاق">⚠</span>':'')+'<br>'+esc(row.criterion.label)+'<br>'+
       (row.average===null?'يحتاج تقييم':number(row.average)+' من ١٠ · '+(row.reviews.length===1?esc(row.reviews[0].by):'متوسط '+number(row.reviews.length)+' تقييمات'))+
       '</summary><p>الوزن '+number(row.weight/100)+' من ١٠'+(row.points===null?'':' · المساهمة '+number(row.points))+'</p>'+
@@ -378,7 +382,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     else if(action==='new-source'){drawer('إضافة مصدر',form(field('label','اسم المصدر',true)),async values=>{await update({operation:'source',label:values.get('label')});source=Object.keys(data.sources).at(-1);});}
     else if(action==='add-criterion'){
       drawer('إضافة معيار',form(field('label','اسم المعيار',true)+'<fieldset><legend>اختر أيقونة</legend><div class="recruitment-icon-library">'+
-        Object.entries(criterionIcons).map(([icon,label])=>'<label><input type="radio" name="icon" required value="'+esc(icon)+'"><strong>'+esc(icon)+'</strong> '+esc(label)+'</label>').join('')+
+        Object.entries(criterionIcons).map(([icon,label])=>'<label><input type="radio" name="icon" required value="'+esc(icon)+'">'+criterionBadge(icon)+' '+esc(label)+'</label>').join('')+
         '</div></fieldset>'),async values=>update({operation:'add-criterion',...Object.fromEntries(values)}));
     }
     else if(action==='edit-criteria'){drawer('معايير الاختيار',form('<label>المعايير الافتراضية<textarea name="criteria" maxlength="500">'+esc(data.criteria)+'</textarea></label>'),async values=>update({operation:'criteria',criteria:values.get('criteria')}));}

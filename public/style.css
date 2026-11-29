@@ -2777,3 +2777,25 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 
 .recruitment-icon-library { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:.5rem; }
 .recruitment-icon-library label { padding:.5rem; border:1px solid currentColor; border-radius:.5rem; }
+
+.recruitment-criterion-badge {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  position: relative;
+  width: 2rem;
+  height: 2.375rem;
+  color: #111;
+  font-weight: 800;
+  line-height: 1;
+}
+.recruitment-criterion-badge svg { width: 100%; height: 100%; fill: #fff; stroke: #111; stroke-width: 2; }
+.recruitment-criterion-badge > span { position: absolute; inset-block-start: .62rem; }
+.recruitment-criteria-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: .5rem;
+  list-style: none;
+  padding: 0;
+}
+.recruitment-criteria-list li { display: flex; align-items: center; gap: .5rem; }
