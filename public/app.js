@@ -443,6 +443,50 @@ function canDecideInboxRequest(request, session, employee) {
   if (!request.approvalSteps) return employee?.managerId === reviewerId;
   return (request.approverIds ?? [request.approverId]).includes(reviewerId);
 }
+function requestDetailTemplate(item, employee, approver, attachment) {
+  const date = item.date ? [item.date, ...(item.end && item.end !== item.date ? [item.end] : [])].map(dateText).join(' – ') : '';
+  const noCheckout = L('لم يُطلب تعديل الانصراف','No check-out change requested');
+  const periods = item.periodCorrections?.length ? item.periodCorrections : [item];
+  const times = periods.flatMap(period => {
+    const shift = period.shiftStart && period.shiftEnd ? ' · ' + period.shiftStart + '–' + period.shiftEnd : '';
+    return [
+      [L('وقت الحضور المطلوب','Requested check-in time') + shift, period.proposedIn],
+      [L('وقت الانصراف المطلوب','Requested check-out time') + shift, period.proposedOut || (item.type === 'Missed punch' ? noCheckout : '')],
+    ];
+  });
+  const rows = [
+    [t('Request number'), item.id],
+    [t('Staff member'), employee ? staffName(employee) : item.name],
+    [t('Status'), t(item.status)],
+    [t('Request day'), dateText(item.submittedOn)],
+    [t('Date'), date],
+    [t('Approver'), approver],
+    ...times,
+    [L('السبب','Reason'), t(item.correctionReason || item.reason || item.excuseType || '')],
+    [L('الملاحظة','Note'), item.note],
+    [t('Rejection notes'), item.rejectionNote],
+    [t('Cancellation reason'), item.cancellationReason],
+  ];
+  return '<template data-request-detail><header><h2>' + esc(t(item.type)) + '</h2><button type="button" class="button secondary compact" data-close-request-detail aria-label="' +
+    esc(t('Close')) + '">×</button></header><dl class="request-detail-fields">' +
+    rows.filter(([,value]) => value).map(([label,value]) => '<div><dt>' + esc(label) + '</dt><dd>' + esc(value) + '</dd></div>').join('') +
+    '</dl>' + attachment + '</template>';
+}
+document.addEventListener('click', event => {
+  const target = event.target;
+  const row = target.closest('#manager-device-requests .requests-overview tbody tr');
+  const trigger = row?.querySelector('[data-open-request-detail]');
+  if (!trigger || target.closest('a, button, input, select, textarea, label') && !target.closest('[data-open-request-detail]')) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'catalog-dialog';
+  dialog.append(row.querySelector('[data-request-detail]').content.cloneNode(true));
+  dialog.querySelector('h2').id = 'request-detail-title';
+  dialog.setAttribute('aria-labelledby', 'request-detail-title');
+  document.body.append(dialog);
+  const close = bindSideDrawer(dialog, () => { dialog.remove(); if (trigger.isConnected) trigger.focus(); });
+  dialog.querySelector('[data-close-request-detail]').onclick = close;
+  dialog.showModal();
+});
 function requestInbox(session) {
   const browser = [...(session?.deviceHistory ?? []),
     ...(session?.deviceRequests ?? []).map(item => ({ ...item, status: 'Pending' }))].map(item => ({
@@ -487,7 +531,9 @@ function requestInbox(session) {
         (decision === 'approve' ? 'Approved' : 'Declined') + '" data-id="' + esc(item.id)) + '">' +
         (decision === 'approve' ? '✓ ' : '× ') + label + '</button>';
     }).join('') + '</div>';
-    return ['<bdi>' + esc(item.id.slice(0, 8)) + '</bdi>', '<div class="request-chips">' + tags.map(tag =>
+    return ['<button type="button" class="request-detail-trigger" data-open-request-detail aria-haspopup="dialog" aria-label="' +
+      esc(L('عرض تفاصيل الطلب','View request details') + ' ' + item.id.slice(0, 8)) + '"><bdi>' + esc(item.id.slice(0, 8)) +
+      '</bdi></button>' + requestDetailTemplate(item, employee, nextApprover, attachment), '<div class="request-chips">' + tags.map(tag =>
       '<span>' + esc(t(tag)) + '</span>').join('') + '</div><small>' + esc(employee ? staffName(employee) : (item.name ?? '')) +
       (item.note ? ' · ' + esc(item.note) : '') + '</small>' +
       (item.rejectionNote ? '<small>' + t('Rejection notes') + ' · ' + esc(item.rejectionNote) + '</small>' : '') + attachment,

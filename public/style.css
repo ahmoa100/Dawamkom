@@ -2731,3 +2731,15 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* A hand cursor identifies controls that can be activated. */
+:is(a[href], button, summary, select, [role="button"], [role="tab"], [role="switch"],
+    label:has(input:is([type="checkbox"], [type="radio"]):enabled),
+    input:is([type="button"], [type="submit"], [type="checkbox"], [type="radio"], [type="file"])),
+#manager-device-requests .requests-overview tbody tr { cursor: pointer; }
+:is(button, select, input):disabled, [aria-disabled="true"] { cursor: default; }
+.request-detail-trigger { border: 0; padding: 4px; background: transparent; color: inherit; font: inherit; }
+.request-detail-fields { display: grid; gap: 0; margin-block: 0 16px; }
+.request-detail-fields > div { padding-block: 10px; border-block-end: 1px solid var(--line); }
+.request-detail-fields dt { color: var(--muted); font-size: .875rem; }
+.request-detail-fields dd { margin: 4px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
