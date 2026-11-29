@@ -3985,8 +3985,7 @@ function render() {
   const followUpBadge=pendingFollowUps?'<span class="nav-follow-up-badge" role="img" aria-label="'+esc((language==='ar'?'مهام متابعة غير مكتملة: ':'Pending follow-ups: ')+new Intl.NumberFormat(language).format(pendingFollowUps))+'"><bdi>'+esc(pendingFollowUps>99?'99+':new Intl.NumberFormat(language).format(pendingFollowUps))+'</bdi></span>':'';
   $('#nav').innerHTML = sidebarGroups.map(group => group.filter(key => key !== 'payroll' || state.canViewPayroll !== false).map(key => {
     const [name, icon] = pages[key];
-    return
-    '<a href="#' + key + '"' + (navPage === key ? ' aria-current="page"' : '') + '><span aria-hidden="true">' +
+    return '<a href="#' + key + '"' + (navPage === key ? ' aria-current="page"' : '') + '><span aria-hidden="true">' +
     icon + '</span>' + t(name) + (key === 'documents' ? documentAlert : key==='followup'?followUpBadge:'') + '</a>';
   }).join('')).join('<span class="sidebar-group-divider" aria-hidden="true"></span>');
   $('#main').innerHTML = section
