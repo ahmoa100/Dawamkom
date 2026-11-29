@@ -355,8 +355,17 @@ async function openDesktopRequest(profilePerson) {
       if(rev!==timingRevision||!dialog.open)return;
       periods=result.periods??[];
       if(result.correctionLimitReached){timingFailed=true;status.textContent=L('بلغ الموظف الحد الشهري للتصحيحات المعتمدة.','The employee reached the monthly correction limit.');return;}
-      times.innerHTML=(periods.length>1?periods:[{}]).map((period,i)=>'<fieldset>'+(period.name?'<legend>'+esc(period.name)+'</legend>':'')+
-        '<div class="fields">'+input('proposedIn'+i,t('Check in'),'text')+input('proposedOut'+i,t('Check out'),'text')+'</div></fieldset>').join('');
+      const clock = new Intl.DateTimeFormat(language==='ar'?'ar-SA-u-nu-latn':language, {
+        timeZone:'Asia/Riyadh',hour:'2-digit',minute:'2-digit',hourCycle:'h23',
+      });
+      const timeField=(name,label,punch)=>{
+        const value=Date.parse(punch?.time);
+        const recorded=Number.isFinite(value)?'<bdi>'+esc(clock.format(value))+'</bdi>':esc(L('لا يوجد سجل','No punch recorded'));
+        return '<label>'+esc(label)+'<small class="hint">'+esc(L('السجل الحالي: ','Current record: '))+recorded+'</small>'+
+          '<input name="'+name+'" type="text" aria-label="'+esc(label+' — '+L('الوقت المقترح','Proposed time'))+'"></label>';
+      };
+      times.innerHTML=(periods.length>1?periods:[result]).map((period,i)=>'<fieldset>'+(period.name?'<legend>'+esc(period.name)+'</legend>':'')+
+        '<div class="fields">'+timeField('proposedIn'+i,t('Check in'),period.arrival)+timeField('proposedOut'+i,t('Check out'),period.departure)+'</div></fieldset>').join('');
       for(const control of times.querySelectorAll('input')) configureCorrectionTime(control);
     }catch(error){if(rev===timingRevision){timingFailed=true;status.textContent=t(error.message);}}
     finally{if(rev===timingRevision){loadingTimes=false;updateSubmit();}}
