@@ -101,12 +101,18 @@ export function payrollEntries(workspace, month, now = Date.now()) {
     (person.status !== 'Removed' || person.termination) && stillOnPayroll(person) &&
     (!person.joinDate || person.joinDate <= end)).map(person=>payrollEntry(person,month)), workspace.loanSchedules, month);
 }
+export function nextPayrollMonth(month) {
+  const date = new Date(month + '-01T00:00:00Z');
+  date.setUTCMonth(date.getUTCMonth() + 1);
+  return date.toISOString().slice(0,7);
+}
 export function payrollMonths(workspace) {
   const current = workspace.today.slice(0,7);
   const dates = [current, ...(workspace.payrollRuns ?? []).map(run => run.month),
     ...workspace.staff.filter(person => person.status !== 'Removed').map(person => person.joinDate?.slice(0,7)).filter(value => value && value <= current)];
   const first = dates.sort()[0], result = [];
-  const cursor = new Date(current + '-01T00:00:00Z');
+  const latest = (workspace.payrollRuns ?? []).reduce((last, run) => run.month > last ? run.month : last, current);
+  const cursor = new Date(latest + '-01T00:00:00Z');
   while (cursor.toISOString().slice(0,7) >= first) {
     result.push(cursor.toISOString().slice(0,7)); cursor.setUTCMonth(cursor.getUTCMonth()-1);
   }

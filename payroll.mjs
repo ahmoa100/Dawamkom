@@ -2,7 +2,7 @@ import { managesBranch, roleBranches } from './public/branch-roles.js';
 import { hasRolePermission, payrollNoticeEligible } from './public/role-permissions.js';
 import { randomUUID } from 'node:crypto';
 import { bankPayrollRows } from './public/bank-payroll.js';
-import { payrollBanks, payrollCategories, payrollEntry, payrollEntries, payrollExportEntries, payrollMoney, payrollMonthBounds, payrollReportRows, gosiRates, resolvedPayrollAbsenceIds, isPayrollAbsence } from './public/payroll-model.js';
+import { payrollBanks, payrollCategories, payrollEntry, payrollEntries, payrollExportEntries, payrollMoney, payrollMonthBounds, nextPayrollMonth, payrollReportRows, gosiRates, resolvedPayrollAbsenceIds, isPayrollAbsence } from './public/payroll-model.js';
 const requireValue = (condition, message) => { if (!condition) throw new Error(message); };
 export function canApprovePayrollRun(workspace, run, manager) {
   if (!manager || !hasRolePermission(workspace, manager, 'payrollView') ||
@@ -54,10 +54,11 @@ export function syncDraftPayrollSalary(workspace, person, previous) {
 export function mutatePayroll(workspace, body, { owner, manager, now = new Date().toISOString() }) {
   const {month, operation} = body;
   const bounds = payrollMonthBounds(month);
-  requireValue(month <= new Date(Date.parse(now) + 3*60*60*1000).toISOString().slice(0,7), 'Future payroll months cannot be prepared.');
+  const currentMonth = new Date(Date.parse(now) + 3*60*60*1000).toISOString().slice(0,7);
   requireValue(['prepare','salary','payment','adjustment','edit-adjustment','remove-adjustment','approve','export','bank','employment-support','employment-support-receipt'].includes(operation), 'Invalid payroll action.');
   const runs = workspace.payrollRuns ??= [];
   let run = runs.find(item => item.month === month);
+  requireValue(month <= currentMonth || (run?.createdFromApproval && operation !== 'approve' && operation !== 'export'), 'Future payroll months cannot be prepared, approved or exported.');
   if (!run) { run = {id:randomUUID(),month,status:'Draft',createdAt:now,entries:payrollEntries(workspace,month)}; runs.push(run); }
   const permitted = entry => owner || (managesBranch(manager ?? {}, entry.branchId) && workspace.staff.some(person => person.id === entry.staffId && managesBranch(manager, person.branchId)));
   requireValue(owner || roleBranches(manager ?? {}).length, 'This action is outside your branch permissions.');
@@ -190,7 +191,12 @@ export function mutatePayroll(workspace, body, { owner, manager, now = new Date(
     const noticeIds = payrollNoticeRecipients(workspace, run);
     if (noticeIds.length) run.payrollNotice = {ids:noticeIds, inApp:workspace.payrollNotificationSettings.inApp,
       email:workspace.payrollNotificationSettings.email};
-    run.status='Approved'; run.approvedAt=now; run.approvedBy=owner?'account-administrator':manager.id; run.version=(run.version??0)+1; return;
+    run.status='Approved'; run.approvedAt=now; run.approvedBy=owner?'account-administrator':manager.id; run.version=(run.version??0)+1;
+    const nextMonth = nextPayrollMonth(month);
+    if (!runs.some(item => item.month === nextMonth)) {
+      runs.push({id:randomUUID(),month:nextMonth,status:'Draft',createdAt:now,createdFromApproval:run.id,entries:payrollEntries(workspace,nextMonth,Date.parse(now))});
+    }
+    return;
   }
   requireValue(body.expectedVersion === (run.version ?? 0), 'Payroll changed. Review it again before editing.');
   const entry = run.entries.find(item => item.staffId === body.staffId);

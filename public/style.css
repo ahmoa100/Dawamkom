@@ -2688,3 +2688,9 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
  .payroll-heading.payroll-summary-header { grid-template-columns: 1fr auto; }
  .payroll-summary-actions { grid-column: 1 / -1; justify-content: flex-start; }
 }
+
+.payroll-table-filters :is(#payroll-branch,#payroll-search) { min-block-size: 42px; margin: 0; }
+.payroll-table-filters .payroll-branch-control { display: inline-flex; align-items: center; }
+.payroll-summary-actions .report-export { align-self: center; margin: 0; }
+.payroll-summary-actions :is([data-payroll-eye],.report-export > summary) { align-self: center; margin: 0; box-sizing: border-box; }
+.payroll-month-nav button { direction: ltr; unicode-bidi: isolate; }
