@@ -326,12 +326,13 @@ function samplePreview(now) {
   return preview;
 }
 const demos = new Map();
+const demoSessionId = req => req.headers.cookie?.match(/(?:^|;\s*)dawamak_demo=([a-f0-9-]{36})(?:;|$)/)?.[1];
 function demoWorkspace(req) {
   const now = Date.now();
   for (const [id, demo] of demos) {
     if (demo.expires <= now) demos.delete(id);
   }
-  const id = req.headers.cookie?.match(/(?:^|;\s*)dawamak_demo=([a-f0-9-]{36})(?:;|$)/)?.[1];
+  const id = demoSessionId(req);
   if (demos.has(id)) return { demo: demos.get(id) };
   if (demos.size >= 250) demos.delete(demos.keys().next().value);
   const newId = randomUUID();
@@ -2559,7 +2560,9 @@ export async function handleRequest(req, res, punchBatch) {
       }
       return send(200, { matches });
     }
-    if (!companyRoute && demoCompanyStatus !== 'active' && (path === '/demo' || path === '/employee' || path.startsWith('/api/'))) {
+    const previewRequest = !companyRoute && !isAdmin(req) && path.startsWith('/api/') &&
+      !path.startsWith('/api/employee/') && (demos.get(demoSessionId(req))?.expires ?? 0) > Date.now();
+    if (!companyRoute && !previewRequest && demoCompanyStatus !== 'active' && (path === '/employee' || path.startsWith('/api/'))) {
       const deleted = demoCompanyStatus === 'deleted';
       const message = deleted ? 'تم حذف الشركة التجريبية.' : 'تم إيقاف الشركة التجريبية.';
       if (path.startsWith('/api/')) return send(deleted ? 404 : 403, { error: message });
@@ -2609,7 +2612,7 @@ export async function handleRequest(req, res, punchBatch) {
         access:recruitmentAccess, branches:(source.locations??[]).map(({id,name})=>({id,name}))};
     };
     const approvalActor = signedIntoCompany ? 'account-owner' : branchManager?.id;
-    if (!partner && !admin && (hostedDemo || /(?:^|;\s*)dawamak_demo=/.test(req.headers.cookie??'')) && path.startsWith('/api/') && !path.startsWith('/api/employee/')) ({ demo, cookie } = demoWorkspace(req));
+    if (!partner && !admin && (hostedDemo || previewRequest) && path.startsWith('/api/') && !path.startsWith('/api/employee/')) ({ demo, cookie } = demoWorkspace(req));
     if (req.method === 'GET' && path === '/api/account') {
       if (!signedIntoCompany && !employee) return send(401, { error: 'سجّل الدخول أولًا.' });
       return send(200, signedIntoCompany ? { name: partner.contactName || partner.name, email: partner.email, owner: true, photo: partner.account.photo || '' } :
