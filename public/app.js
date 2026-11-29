@@ -3854,23 +3854,6 @@ function applyLanguage() {
   $('#language').textContent = language === 'ar' ? 'English' : 'العربية';
   $('#language').lang = language === 'ar' ? 'en' : 'ar';
 }
-function mountBreadcrumbs(page) {
-  const main = $('#main');
-  const heading = main.querySelector('h1');
-  if (!heading || page === 'home') return;
-  const [section, detail] = page.split('/');
-  if (!detail) return;
-  const parents = {settings:'Settings', reports:'Reports', staff:'Staff', payroll:'Payroll', account:'Account'};
-  if (!Object.hasOwn(parents, section)) return;
-  const nav = document.createElement('nav');
-  nav.className = 'workspace-breadcrumbs';
-  nav.setAttribute('aria-label', L('مسار التنقل','Breadcrumb'));
-  const current = heading.textContent.trim();
-  nav.innerHTML = '<ol><li><a href="#home">'+esc(L('الرئيسية','Home'))+'</a></li><li><a href="#'+section+'">'+esc(t(parents[section]))+'</a></li><li aria-current="page">'+esc(current)+'</li></ol>';
-  const back = [...main.querySelectorAll('.settings-back')].find(link=>link.getAttribute('href')==='#'+section);
-  if (back) back.replaceWith(nav); else heading.before(nav);
-}
-
 function render() {
   clearTimeout(activationExpiryTimer);
   staffActivationObserver?.disconnect();
@@ -3925,7 +3908,6 @@ function render() {
           icon + '</span><strong>' + t(label) + '</strong></a>';
       }).join('') + '</div>';
     $('#main').setAttribute('aria-busy', 'false');
-    mountBreadcrumbs(page);
     mountManagerUX({ state, superAdmin, language, save, companyPrefix, staffName, t, scheduleWeek, accountIdentity, bindSideDrawer });
     return;
   }
@@ -4245,7 +4227,6 @@ function render() {
     period.showModal();
   }
   $('#main').setAttribute('aria-busy', 'false');
-  mountBreadcrumbs(page);
   mountManagerUX({ state, superAdmin, language, save, companyPrefix, staffName, t, scheduleWeek, accountIdentity, bindSideDrawer });
   mountSetupGuide({ state, superAdmin, language, save });
   updateApprovalRowFeedback();

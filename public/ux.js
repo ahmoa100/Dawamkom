@@ -187,7 +187,7 @@ function mountDocuments(options) {
       dialog.showModal();
     };
   }
-  mountWalletCards(root,entries,companyPrefix+':manager',(ar,en)=>words(en,ar),controls??root);
+  mountWalletCards(root,entries,(ar,en)=>words(en,ar),controls??root);
 }
 
 export function mountRequestFilters(options = latest) {

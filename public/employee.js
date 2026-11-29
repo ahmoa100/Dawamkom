@@ -1009,8 +1009,76 @@ function managerApprovalCard(request,L,preview=true,tag='li',own=false) {
   return item;
 }
 
+const queuedTeamDecisions = new Map();
+const hiddenTeamDecisions = new Set();
+const teamDecisionDelay = 5000;
+
+function queueTeamDecision(request, decision, dialog) {
+ if (queuedTeamDecisions.has(request.id) || hiddenTeamDecisions.has(request.id)) return;
+ const notice = document.createElement('div');
+ notice.className = 'employee-decision-countdown';
+ const status = document.createElement('span');
+ status.setAttribute('role','status');
+ const undo = document.createElement('button');
+ undo.type = 'button';
+ undo.className = 'button secondary compact';
+ undo.textContent = L('تراجع','Undo');
+ notice.append(status,undo);
+ let queue = document.querySelector('.employee-decision-queue');
+ if (!queue) {
+  queue = document.createElement('div');
+  queue.className = 'employee-decision-queue';
+  document.body.append(queue);
+ }
+ queue.append(notice);
+ const deadline = Date.now()+teamDecisionDelay;
+ const update = () => {
+  const seconds = Math.max(0,Math.ceil((deadline-Date.now())/1000));
+  const text = L('إرسال القرار خلال ','Sending decision in ')+seconds+L(' ث','s');
+  if (status.textContent!==text) status.textContent=text;
+ };
+ update();
+ const tick = setInterval(update,250);
+ const cleanup = () => {
+  clearInterval(tick);
+  queuedTeamDecisions.delete(request.id);
+  notice.remove();
+  if (!queue.childElementCount) queue.remove();
+ };
+ const submit = async () => {
+  cleanup();
+  hiddenTeamDecisions.add(request.id);
+  renderTeamHome();
+  renderTeamRequestPage();
+  let message;
+  try { message = await decision(); }
+  catch {
+   hiddenTeamDecisions.delete(request.id);
+   renderTeamHome();
+   renderTeamRequestPage();
+   employeeToast('تعذّر إكمال الإجراء. حاول مرة أخرى.','error');
+   return;
+  }
+  if (message) employeeToast(message);
+  try { if (!sampleRequestPreview) await show(); }
+  finally {
+   hiddenTeamDecisions.delete(request.id);
+   renderTeamHome();
+   renderTeamRequestPage();
+  }
+ };
+ const timer = setTimeout(() => void submit().catch(() => {}),teamDecisionDelay);
+ queuedTeamDecisions.set(request.id,timer);
+ undo.onclick=()=>{
+  clearTimeout(timer);
+  cleanup();
+  employeeToast(L('أُلغي إرسال القرار.','Decision canceled.'));
+ };
+ dialog?.close();
+}
+
 function pendingTeamRequests(requests=session.teamRequests??[]) {
- return requests.filter(r=>r.status==='Pending').concat((sampleRequestPreview?[]:session.deviceRequests??[]).map(r=>({id:r.requestId,staffId:r.staffId,employee:r.name,type:tr('طلب تغيير الجوال'),status:'Pending',submittedOn:r.submittedOn,browser:true,approvalIndex:r.approvalIndex,approvalCount:r.approvalCount})));
+ return requests.filter(r=>r.status==='Pending').concat((sampleRequestPreview?[]:session.deviceRequests??[]).map(r=>({id:r.requestId,staffId:r.staffId,employee:r.name,type:tr('طلب تغيير الجوال'),status:'Pending',submittedOn:r.submittedOn,browser:true,approvalIndex:r.approvalIndex,approvalCount:r.approvalCount}))).filter(r=>!hiddenTeamDecisions.has(r.id));
 }
 
 function openTeamApproval(request) {
@@ -1024,8 +1092,6 @@ function teamApprovalActions(request,dialog) {
  panel.className='employee-approval-controls';
  const actions=document.createElement('div');
  actions.className='employee-team-actions';
- const feedback=document.createElement('p');
- feedback.setAttribute('role','status');
  const form=document.createElement('form');
  form.hidden=true;
  const label=document.createElement('label');
@@ -1047,31 +1113,28 @@ function teamApprovalActions(request,dialog) {
   reject.setAttribute('aria-expanded',String(open));
   if(open)note.focus();else reject.focus();
  };
- const decide=(control,status)=>run(control,async()=>{
-  const controls=[approve,reject,confirm,cancel,note];
-  controls.forEach(element=>{element.disabled=true;});
-  try{
+ const decide=status=>{
+  const approved=status==='Approved';
+  const comment=approved?{}:{rejectionNote:note.value.trim()};
+  queueTeamDecision(request,async()=>{
    if(sampleRequestPreview){
-    reviewedSamples.add(request.id);dialog?.close();renderTeamHome();renderTeamRequestPage();return;
+    reviewedSamples.add(request.id);
+    return '';
    }
-   const approved=status==='Approved';
-   const comment=approved?{}:{rejectionNote:note.value.trim()};
    const result=request.browser?
     await api('device-approval',{staffId:request.staffId,requestId:request.id,decision:approved?'approve':'reject',...comment}):
     await api('team-decision',{id:request.id,status,...comment});
    if(!result.ok)throw Error(result.error);
-   dialog?.close();
-   await show();
-   employeeToast(result.forwarded?'تم تحويل الطلب لمسؤول الموافقة التالي.':approved?'تم اعتماد الطلب.':'تم رفض الطلب.');
-  }finally{controls.forEach(element=>{element.disabled=false;});}
- },feedback);
- approve.onclick=()=>decide(approve,'Approved');
+   return result.forwarded?'تم تحويل الطلب لمسؤول الموافقة التالي.':approved?'تم اعتماد الطلب.':'تم رفض الطلب.';
+  },dialog);
+ };
+ approve.onclick=()=>decide('Approved');
  reject.onclick=()=>setReject(form.hidden);
  cancel.onclick=()=>setReject(false);
- form.onsubmit=event=>{event.preventDefault();void decide(confirm,'Declined');};
+ form.onsubmit=event=>{event.preventDefault();decide('Declined');};
  form.append(label,confirm,cancel);
  actions.append(approve,reject);
- panel.append(actions,form,feedback);
+ panel.append(actions,form);
  return panel;
 }
 
@@ -1163,7 +1226,7 @@ function renderTeamRequestPage() {
   button.onclick=()=>{requestScope=button.dataset.requestScope;teamRequestFilter='pending';renderTeamRequestPage();};
  }
  if(!mobileOwn&&requestScope!=='team')return;
- const history=mobileOwn?(session.ownRequests??[]):(session.teamRequestHistory??[]);
+ const history=mobileOwn?(session.ownRequests??[]):(session.teamRequestHistory??[]).filter(r=>!hiddenTeamDecisions.has(r.id));
  const pending=mobileOwn ? history.filter(r=>r.status==='Pending') : pendingTeamRequests(sampleRequestPreview?requestSamples().filter(r=>!reviewedSamples.has(r.id)):undefined);
  const approvedCount=history.filter(r=>r.status==='Approved').length;
  const declinedCount=history.filter(r=>r.status==='Declined').length;

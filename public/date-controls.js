@@ -173,6 +173,119 @@ function attachDateWheel(picker,original,commit){
  return open;
 }
 
+function attachCalendar(wrapper,picker,original,commit){
+ const panel=document.createElement('div');
+ panel.className='date-calendar';
+ panel.setAttribute('popover','auto');
+ const arabic=()=>document.documentElement.lang==='ar';
+ const words=(ar,en)=>employeeText(document.documentElement.lang, ar, en);
+ const button=(text,label=text)=>{
+  const item=document.createElement('button');
+  item.type='button';item.textContent=text;item.setAttribute('aria-label',label);
+  return item;
+ };
+ let month;
+ const step=offset=>{
+  month.setUTCMonth(month.getUTCMonth()+offset);
+  draw();
+  panel.querySelector(offset<0?'[data-prev]':'[data-next]').focus();
+ };
+ const bound=iso=>(!original.min||iso>=original.min)&&(!original.max||iso<=original.max);
+ const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Riyadh'}).format(new Date());
+ const choose=iso=>{
+  panel.hidePopover();
+  picker.focus();
+  commit(iso);
+ };
+ function draw(){
+  const locale=arabic() ? 'ar-SA' : document.documentElement.lang === 'zh-CN' ? 'zh-CN' : 'en-GB';
+  const format=options=>new Intl.DateTimeFormat(locale,{timeZone:'UTC',calendar:'gregory',...options});
+  const prev=button('‹',words('الشهر السابق','Previous month')),next=button('›',words('الشهر التالي','Next month'));
+  prev.dataset.prev='';next.dataset.next='';
+  prev.onclick=()=>step(-1);next.onclick=()=>step(1);
+  const title=document.createElement('button');
+  title.type='button';
+  title.className='date-calendar-month';
+  title.setAttribute('aria-expanded','false');
+  title.setAttribute('aria-live','polite');
+  title.textContent=format({month:'long',year:'numeric'}).format(month);
+  title.onclick=()=>{
+   const expanded=title.getAttribute('aria-expanded')==='true';
+   title.setAttribute('aria-expanded',String(!expanded));
+   monthChooser.hidden=expanded;
+   if(!expanded) monthSelect.focus();
+  };
+  const monthChooser=document.createElement('div');
+  monthChooser.className='date-calendar-month-chooser';
+  monthChooser.hidden=true;
+  const monthSelect=document.createElement('select');
+  monthSelect.setAttribute('aria-label',words('الشهر','Month'));
+  for(let i=0;i<12;i++){
+   const option=document.createElement('option');
+   option.value=String(i);
+   option.textContent=format({month:'long'}).format(new Date(Date.UTC(2024,i,1)));
+   monthSelect.append(option);
+  }
+  monthSelect.value=String(month.getUTCMonth());
+  const year=document.createElement('input');
+  year.type='number';year.min='1';year.max='9999';year.value=String(month.getUTCFullYear());
+  year.setAttribute('aria-label',words('السنة','Year'));
+  const go=button(words('انتقال','Go'));
+  go.onclick=()=>{
+   if(!year.value||!year.validity.valid)return;
+   month.setUTCFullYear(Number(year.value),Number(monthSelect.value),1);
+   draw();
+   panel.querySelector('.date-calendar-month').focus();
+  };
+  monthChooser.append(monthSelect,year,go);
+  const header=document.createElement('div');
+  header.className='date-calendar-header';header.append(title,prev,next);
+  const grid=document.createElement('div');grid.className='date-calendar-grid';
+  for(let i=0;i<7;i++){
+   const weekday=document.createElement('span');
+   weekday.textContent=format({weekday:'narrow'}).format(new Date(Date.UTC(2024,0,7+i)));
+   grid.append(weekday);
+  }
+  const todayIso=today();
+  for(let i=0;i<42;i++){
+   const date=new Date(month);
+   date.setUTCDate(1-month.getUTCDay()+i);
+   const iso=date.toISOString().slice(0,10);
+   const day=button(String(date.getUTCDate()),format({dateStyle:'full'}).format(date));
+   day.disabled=!bound(iso);
+   day.classList.toggle('date-calendar-adjacent',date.getUTCMonth()!==month.getUTCMonth());
+   day.setAttribute('aria-pressed',String(original.value===iso));
+   if(iso===todayIso)day.setAttribute('aria-current','date');
+   day.onclick=()=>choose(iso);
+   grid.append(day);
+  }
+  const now=button(words('اليوم','Today'));now.disabled=!bound(todayIso)||original.value===todayIso;
+  now.onclick=()=>choose(todayIso);
+  panel.dir=arabic() ? 'rtl' : 'ltr';
+  now.className='date-calendar-today';
+  panel.replaceChildren(header,monthChooser,now,grid);
+  if(wrapper.classList.contains('date-control-calendar-only') && !original.required && original.value){
+   const clear=button(words('مسح التاريخ','Clear date'));
+   clear.onclick=()=>choose('');
+   panel.append(clear);
+  }
+ }
+ wrapper.append(panel);
+ function open(){
+  if(!panel.showPopover||original.disabled||original.readOnly)return;
+  if(panel.matches(':popover-open')){panel.hidePopover();return;}
+  month=new Date((original.value||today()).slice(0,7)+'-01T00:00:00Z');
+  draw();
+  panel.showPopover();
+  const rect=picker.getBoundingClientRect(),size=panel.getBoundingClientRect();
+  panel.style.left=Math.max(8,Math.min(rect.right-size.width,innerWidth-size.width-8))+'px';
+  panel.style.top=Math.max(8,rect.bottom+size.height+8<=innerHeight?rect.bottom+4:rect.top-size.height-4)+'px';
+  (panel.querySelector('[aria-pressed=true]:enabled')??panel.querySelector('[data-prev]')).focus();
+ }
+ picker.onclick=open;
+ if(!panel.showPopover){picker.hidden=true;wrapper.classList.add('date-control-text-only');}
+ return open;
+}
 export function mountDateControls(root=document){
  for(const original of root.querySelectorAll('input[type=date]')){
   if(installed.has(original)||original.dataset.nativeDate==='true')continue;installed.add(original);
@@ -184,7 +297,7 @@ export function mountDateControls(root=document){
   original.before(wrapper);wrapper.append(display,original,picker);original.classList.add('date-control-native');original.tabIndex=-1;original.setAttribute('aria-hidden','true');
   const nativeValue=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');
   const employeeDate = original.closest('.employee-portal') !== null;
-  const supportsCalendar = typeof HTMLDialogElement.prototype.showModal === 'function';
+  const supportsCalendar = typeof HTMLElement.prototype.showPopover === 'function';
   const calendarOnly = employeeDate || (supportsCalendar && original.dataset.calendarOnly === 'true');
   if (employeeDate) {
    wrapper.classList.add('date-control-calendar-only');
@@ -220,7 +333,9 @@ export function mountDateControls(root=document){
    display.value=dateText(iso);
    commit('change');
   };
-  const openCalendar=attachDateWheel(picker,original,chooseDate);
+  const openCalendar=employeeDate
+   ? attachDateWheel(picker,original,chooseDate)
+   : attachCalendar(wrapper,picker,original,chooseDate);
   if(calendarOnly){
    display.inputMode='none';
    display.addEventListener('click',openCalendar);

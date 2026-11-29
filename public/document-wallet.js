@@ -62,9 +62,9 @@ async function walletArchive(files) {
   return new File([...local,...central,end],'documents.zip',{type:'application/zip'});
 }
 
-export function mountWalletCards(root, entries, scope, L, toolbar = root) {
+export function mountWalletCards(root, entries, L, toolbar = root) {
   if (!entries.length) return;
-  const selection = new Map(), groups = new Map();
+  const selection = new Map();
   const actionBar = document.createElement('div');
   actionBar.className='wallet-card-toolbar';
   const share=document.createElement('button'), output=document.createElement('output');
@@ -110,9 +110,6 @@ export function mountWalletCards(root, entries, scope, L, toolbar = root) {
   refresh();
   for(const entry of entries){
     const {row,file}=entry;
-    const group=row.parentElement;
-    if(!groups.has(group))groups.set(group,[]);
-    groups.get(group).push(entry);
     row.classList.add('wallet-document-card');
     row.dataset.walletId=file.id;
     const controls=document.createElement(row.tagName==='TR'?'td':'div');
@@ -125,62 +122,8 @@ export function mountWalletCards(root, entries, scope, L, toolbar = root) {
       row.classList.toggle('wallet-selected',check.checked);
       refresh();
     };
-    const grip=document.createElement('button');
-    grip.type='button';grip.className='wallet-reorder-handle';
-    grip.textContent='⠿';
-    grip.setAttribute('aria-label',L('ترتيب ','Reorder ')+file.name);
-    grip.title=L('اضغط مطولًا واسحب','Hold and drag');
-    controls.append(check,grip);
+    controls.append(check);
     row.append(controls);
-    entry.grip=grip;
-  }
-  for(const [group,items] of groups){
-    const key='dawamkom-wallet-order:'+scope+':'+(items[0].file.branchId||'');
-    let order=[];
-    try{const saved=JSON.parse(localStorage.getItem(key));if(Array.isArray(saved))order=saved;}catch{}
-    const rank=new Map(order.map((id,i)=>[id,i]));
-    items.sort((a,b)=>(rank.get(a.file.id)??Infinity)-(rank.get(b.file.id)??Infinity));
-    for(const {row} of items)group.append(row);
-    const persist=()=>{try{localStorage.setItem(key,JSON.stringify([...group.children].filter(row=>row.dataset.walletId).map(row=>row.dataset.walletId)));}catch{}};
-    for(const {row,grip} of items){
-      grip.addEventListener('keydown',event=>{
-        if(!['ArrowUp','ArrowDown'].includes(event.key))return;
-        const sibling=event.key==='ArrowUp'?row.previousElementSibling:row.nextElementSibling;
-        if(!sibling?.dataset.walletId || sibling.hidden)return;
-        event.preventDefault();
-        event.key==='ArrowUp'?sibling.before(row):sibling.after(row);
-        grip.focus();persist();
-      });
-      let pointer,timer,target,after;
-      function clear(){
-        clearTimeout(timer);row.classList.remove('wallet-dragging');
-        target?.classList.remove('wallet-drop-before','wallet-drop-after');
-        pointer=target=undefined;
-      }
-      grip.onpointerdown=event=>{
-        if(event.button!==0)return;
-        pointer=event.pointerId;
-        grip.setPointerCapture(pointer);
-        timer=setTimeout(()=>row.classList.add('wallet-dragging'),300);
-      };
-      grip.onpointermove=event=>{
-        if(event.pointerId!==pointer||!row.classList.contains('wallet-dragging'))return;
-        target?.classList.remove('wallet-drop-before','wallet-drop-after');
-        const next=document.elementFromPoint(event.clientX,event.clientY)?.closest('.wallet-document-card');
-        target=next?.parentElement===group&&next!==row?next:null;
-        if(target){
-          const rect=target.getBoundingClientRect();after=event.clientY>rect.top+rect.height/2;
-          target.classList.add(after?'wallet-drop-after':'wallet-drop-before');
-        }
-      };
-      grip.onpointerup=event=>{
-        if(pointer!==event.pointerId)return;
-        if(target){after?target.after(row):target.before(row);persist();}
-        clear();
-      };
-      grip.onpointercancel=grip.onlostpointercapture=clear;
-      grip.oncontextmenu=event=>event.preventDefault();
-    }
   }
 }
 
@@ -467,7 +410,7 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage 
     }
     update();
     status.replaceWith(intro,panel);
-    mountWalletCards(panel, entries, endpoint, L);
+    mountWalletCards(panel, entries, L);
   } catch {
     status.textContent = L('تعذّر تحميل المستندات.','Could not load documents.');
   }
