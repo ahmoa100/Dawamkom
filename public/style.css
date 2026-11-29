@@ -2630,3 +2630,22 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
   }
   html[data-theme=dark] #nav a[aria-current=page] span[aria-hidden=true] {color:#39b67f;}
 }
+.employee-appearance-row { flex-wrap: wrap; gap: 8px; }
+.employee-portal :is(.employee-home-tabs, .employee-request-filters, .employee-team-attendance-filters, .employee-notification-filters) button { border-radius: 10px; }
+
+.payroll-summary.payroll-summary-support { grid-template-columns: repeat(6,minmax(0,1fr)); gap: 12px; margin-block: 14px; }
+.payroll-summary-support .card { padding: 14px; min-width: 0; }
+.payroll-summary-support strong { font-size: clamp(15px,1.5vw,23px); }
+.payroll-support-total { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.payroll-support-pie { width: 30px; aspect-ratio: 1; border-radius: 50%; background: conic-gradient(#48a987 var(--support-share),#557284 0); }
+.payroll-amounts-hidden :is(.payroll-summary bdi,.payroll-table bdi,.payroll-months-table bdi,.payroll-drawer bdi,.payroll-net,.payroll-support-pie) { filter: blur(6px); user-select: none; }
+@media (max-width:1100px) { .payroll-summary.payroll-summary-support { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (max-width:600px) { .payroll-summary.payroll-summary-support { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+
+.staff-support { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.staff-support-dot { width: 8px; height: 8px; border-radius: 50%; background: #45af7e; }
+.staff-support-dot.stopped { background: #cf5c63; }
+.payroll-support-entry { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin-block: 8px; }
+.payroll-support-entry input { min-width: 0; }
+.payroll-heading .actions .payroll-heading { margin: 0; }
+@media (max-width:600px) { .payroll-support-entry { grid-template-columns: 1fr; } }

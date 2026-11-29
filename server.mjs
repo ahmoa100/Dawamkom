@@ -1742,7 +1742,7 @@ function branchWorkspace(workspace, manager) {
     canManagePayrollNotices,
     payrollNotificationSettings:canManagePayrollNotices ? workspace.payrollNotificationSettings : undefined,
     canViewPayroll,
-    payrollRuns: canViewPayroll ? (workspace.payrollRuns ?? []).map(run => ({ ...run, bank: run.banks?.[manager.branchId] ?? run.bank, banks: undefined, canApprove: run.status === 'Draft' && canApprovePayrollRun(workspace, run, manager), entries: run.entries.filter(entry => ids.has(entry.staffId)) })) : [],
+    payrollRuns: canViewPayroll ? (workspace.payrollRuns ?? []).map(run => ({ ...run, bank: run.banks?.[manager.branchId] ?? run.bank, banks: undefined, employmentSupport: Object.fromEntries(Object.entries(run.employmentSupport ?? {}).filter(([branchId]) => managesBranch(manager, branchId)).map(([branchId, invoice]) => [branchId, { ...invoice, rows: invoice.rows.filter(row => ids.has(row.staffId)) }])), canApprove: run.status === 'Draft' && canApprovePayrollRun(workspace, run, manager), entries: run.entries.filter(entry => ids.has(entry.staffId)) })) : [],
     locations: workspace.locations.filter(site => managesBranch(manager, site.id)),
     workPeriods: workspace.workPeriods.filter(period=>!Array.isArray(period.branchIds) || period.branchIds.some(id=>managesBranch(manager,id))),
     requests: workspace.requests.filter(request => ids.has(request.staffId)),

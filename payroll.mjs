@@ -55,7 +55,7 @@ export function mutatePayroll(workspace, body, { owner, manager, now = new Date(
   const {month, operation} = body;
   const bounds = payrollMonthBounds(month);
   requireValue(month <= new Date(Date.parse(now) + 3*60*60*1000).toISOString().slice(0,7), 'Future payroll months cannot be prepared.');
-  requireValue(['prepare','salary','payment','adjustment','edit-adjustment','remove-adjustment','approve','export','bank'].includes(operation), 'Invalid payroll action.');
+  requireValue(['prepare','salary','payment','adjustment','edit-adjustment','remove-adjustment','approve','export','bank','employment-support'].includes(operation), 'Invalid payroll action.');
   const runs = workspace.payrollRuns ??= [];
   let run = runs.find(item => item.month === month);
   if (!run) { run = {id:randomUUID(),month,status:'Draft',createdAt:now,entries:payrollEntries(workspace,month)}; runs.push(run); }
@@ -68,6 +68,48 @@ export function mutatePayroll(workspace, body, { owner, manager, now = new Date(
       const additional = payrollEntries({ ...workspace, payrollRuns: [] }, month).filter(entry => !ids.has(entry.staffId));
       if (additional.length) { run.entries.push(...additional); run.version=(run.version??0)+1; }
     }
+    return;
+  }
+  if (operation === 'employment-support') {
+    requireValue(owner, 'Only the company account owner can record support invoices.');
+    requireValue(body.expectedVersion === (run.version ?? 0), 'Payroll changed. Refresh before saving.');
+    const branchId = body.branchId;
+    requireValue(workspace.locations.some(branch => branch.id === branchId), 'Choose a branch.');
+    requireValue(Array.isArray(body.rows) && body.rows.length <= workspace.staff.length, 'Invalid support invoice.');
+    const eligible = new Set(workspace.staff.filter(person => person.branchId === branchId && person.nationality === 'SA').map(person => person.id));
+    const seen = new Set();
+    const rows = body.rows.map(({ staffId, amount }) => {
+      requireValue(eligible.has(staffId) && !seen.has(staffId) && Number.isFinite(amount) &&
+        amount >= 0.01 && amount <= 1000000, 'Enter one valid support amount per Saudi employee.');
+      seen.add(staffId);
+      return { staffId, amount: payrollMoney(amount) };
+    });
+    run.employmentSupport = { ...run.employmentSupport, [branchId]: { rows, updatedAt: now } };
+    const overrides = body.dates ?? [];
+    requireValue(Array.isArray(overrides) && overrides.length <= eligible.size, 'Invalid support dates.');
+    const dates = new Map();
+    const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+      Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
+    for (const {staffId, start, end} of overrides) {
+      requireValue(eligible.has(staffId) && !dates.has(staffId) && (!start || validDate(start)) &&
+        (!end || validDate(end)) && (!start || !end || end >= start), 'Enter valid support dates.');
+      dates.set(staffId, { start: start || '', end: end || '' });
+    }
+    const invoices = runs.filter(item => item.employmentSupport?.[branchId]).sort((a,b)=>a.month.localeCompare(b.month));
+    for (const person of workspace.staff.filter(person => eligible.has(person.id))) {
+      const matches = invoices.filter(item => item.employmentSupport[branchId].rows.some(row => row.staffId === person.id));
+      const first = matches[0]?.month;
+      const last = matches.at(-1)?.month;
+      const missing = last && invoices.find(item => item.month > last)?.month;
+      const manual = dates.get(person.id) ?? person.employmentSupport?.manual;
+      if (first || manual?.start || manual?.end) {
+        const start = manual?.start || (first ? first + '-01' : '');
+        const end = manual?.end || (missing ? missing + '-01' : '');
+        requireValue(!start || !end || end >= start, 'Support end date must follow the start date.');
+        person.employmentSupport = { start, end, manual };
+      } else delete person.employmentSupport;
+    }
+    run.version = (run.version ?? 0) + 1;
     return;
   }
   if (operation === 'bank') {

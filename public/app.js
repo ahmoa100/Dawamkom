@@ -1036,8 +1036,12 @@ function staffProfile() {
       ['Date of birth (Gregorian)', person.birthDate],
       ['Date of birth (Hijri)', person.birthDate ? hijriBirthDate(Date.parse(person.birthDate)) : ''],
       ['Status', person.termination?L('منتهية الخدمة','Employment ended'):t(person.status)]];
+    const support = person.nationality==='SA' && person.employmentSupport;
+    const supportMarkup = support ? '<div class="staff-support"><span class="staff-support-dot '+(support.end&&support.end<=state.today?'stopped':'')+'"></span>'+
+      (language==='ar'?(support.end&&support.end<=state.today?'توقف دعم صندوق الموارد':'مدعوم من صندوق الموارد'):(support.end&&support.end<=state.today?'HRDF support ended':'HRDF supported'))+
+      ' <bdi>'+esc(dateText(support.start)||'—')+' – '+esc(dateText(support.end)||'—')+'</bdi></div>' : '';
     content = '<dl class="staff-profile-fields">' + fields.map(([label, value]) =>
-      '<div><dt>' + t(label) + '</dt><dd>' + esc(dateText(value) || '—') + '</dd></div>').join('') + '</dl>';
+      '<div><dt>' + t(label) + '</dt><dd>' + esc(dateText(value) || '—') + (label==='Email'?supportMarkup:'') + '</dd></div>').join('') + '</dl>';
     const viewer = state.staff.find(item => item.id === accountIdentity?.id);
     if (person.status !== 'Removed' && (state.isCompanyOwner || !companyPrefix || (viewer && permissionsFor(state,viewer.role).staffEdit))) {
       content = '<div class="actions"><button type="button" class="button secondary" data-edit-staff="' +
