@@ -16,8 +16,24 @@
 <body class="workspace-login">
   <header class="workspace-login-header">
     <button id="login-language" type="button" lang="en">◎ EN</button>
+    <fieldset class="workspace-login-appearance" aria-label="المظهر">
+      <label><input type="radio" name="appearance" value="dark" data-theme-option><span>داكن</span></label>
+      <label><input type="radio" name="appearance" value="light" data-theme-option><span>فاتح</span></label>
+      <label><input type="radio" name="appearance" value="medium" data-theme-option><span>متوسط</span></label>
+    </fieldset>
   </header>
-  <main class="workspace-login-main">
+  <main class="workspace-login-layout">
+    <section class="workspace-login-intro" aria-labelledby="login-intro-title">
+      <p class="workspace-login-kicker">منصة الحضور والموارد البشرية</p>
+      <h2 id="login-intro-title">كل وردية وطلب ومسير راتب بوضوح كامل.</h2>
+      <p id="login-intro-description">سجّل الدخول ببريدك الوظيفي المعتمد لفتح لوحة الإدارة أو بوابة الموظف في دوامكم بسهولة وأمان.</p>
+      <ul>
+        <li>تحقق جغرافي دقيق للفروع واعتماد آمن للأجهزة</li>
+        <li>اعتماد فوري للإجازات وتصحيح البصمة وسلاسل الموافقات</li>
+        <li>مسيرات الرواتب وأرصدة الإجازات وتنبيهات انتهاء المستندات</li>
+      </ul>
+    </section>
+    <section class="workspace-login-main" aria-labelledby="login-brand">
     <div class="workspace-login-brand">
       <span class="mark" aria-hidden="true"></span>
       <h1 id="login-brand">دوامكم</h1>
@@ -25,14 +41,16 @@
     <p class="session-loading" role="status">جارٍ فتح حسابك… / Opening your account…</p>
     <form id="workspace-search">
       <label><span id="search-label">تسجيل الدخول بالبريد الإلكتروني</span>
-        <input id="search-input" type="email" autocomplete="email" maxlength="254" placeholder="example@gmail.com" required>
+        <input id="search-input" type="email" autocomplete="email" maxlength="254" placeholder="name@company.sa" required>
       </label>
       <button id="search-submit" class="button primary" type="submit">متابعة</button>
     </form>
     <p id="search-status" role="status"></p>
     <div id="search-results"></div>
     <p><a href="/forgot-password" id="workspace-forgot">نسيت كلمة المرور؟</a></p>
+    <a id="workspace-demo" class="workspace-login-demo" href="/demo">معاينة لوحة التحكم التجريبية ←</a>
     <p class="hint"><a href="/support">الدعم / Support</a> · <a href="/privacy">سياسة الخصوصية / Privacy</a></p>
+    </section>
   </main>
 </body>
 </html>

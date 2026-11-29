@@ -293,8 +293,8 @@ function home() {
   const nameParts = accountDisplayName().trim().split(/\s+/).filter(Boolean);
   const name = nameParts.length > 1 ? nameParts[0] + ' ' + nameParts.at(-1) : nameParts[0];
   const greeting = language === 'ar' ? (name ? 'أهلًا بك يا ' : 'أهلًا بك') : (name ? 'Welcome, ' : 'Welcome');
-  return '<section class="hero"><div><h1>' + greeting + (name ? '<bdi>' + esc(name) + '</bdi>' : '') + '</h1></div><span>' +
-    esc(state.today) + '</span></section><div class="metrics">' + metrics.map(([label, count, route]) =>
+  return '<section class="hero workspace-home-hero"><div><h1>' + greeting + (name ? '<bdi>' + esc(name) + '</bdi>' : '') + '</h1></div><span>' +
+    esc(dateText(state.today)) + '</span></section><div class="metrics">' + metrics.map(([label, count, route]) =>
       '<a class="metric" href="#' + route + '"><span>' + t(label) + '</span><strong>' + count + '</strong></a>').join('') +
     '</div>' + card(language==='ar'?'تحتاج انتباهك':'Needs your attention', '<div id="home-review-cards">'+homeReviewCards()+'</div>') + card(t('Awaiting approval'), requestTable(pending, true));
 }

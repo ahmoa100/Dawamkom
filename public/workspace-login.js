@@ -50,6 +50,22 @@ function render() {
   $('search-label').textContent = copy.email;
   submit.textContent = copy.submit;
   $('workspace-forgot').textContent=language==='ar'?'نسيت كلمة المرور؟':'Forgot your password?';
+  const arabic = language === 'ar';
+  const localize = (ar, en) => arabic ? ar : en;
+  const intro = document.querySelector('.workspace-login-intro');
+  intro.querySelector('.workspace-login-kicker').textContent=localize('منصة الحضور والموارد البشرية','Attendance and HR platform');
+  $('login-intro-title').textContent=localize('كل وردية وطلب ومسير راتب بوضوح كامل.','Every shift, request and payroll run in one place.');
+  $('login-intro-description').textContent=localize('سجّل الدخول ببريدك الوظيفي المعتمد لفتح لوحة الإدارة أو بوابة الموظف في دوامكم بسهولة وأمان.','Sign in with your work email to open the dashboard or employee portal.');
+  const benefits=[
+    ['تحقق جغرافي دقيق للفروع واعتماد آمن للأجهزة','Branch location checks and secure device approvals'],
+    ['اعتماد فوري للإجازات وتصحيح البصمة وسلاسل الموافقات','Leave approvals, punch corrections and approval chains'],
+    ['مسيرات الرواتب وأرصدة الإجازات وتنبيهات انتهاء المستندات','Payroll, leave balances and document expiry reminders'],
+  ];
+  intro.querySelectorAll('li').forEach((item,index)=>{item.textContent=localize(...benefits[index]);});
+  const appearance=document.querySelector('.workspace-login-appearance');
+  appearance.setAttribute('aria-label',localize('المظهر','Appearance'));
+  appearance.querySelectorAll('span').forEach((item,index)=>{item.textContent=localize(...[['داكن','Dark'],['فاتح','Light'],['متوسط','Medium']][index]);});
+  $('workspace-demo').textContent=localize('معاينة لوحة التحكم التجريبية ←','Preview the demo dashboard →');
   renderResults();
 }
 

@@ -2568,3 +2568,63 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
  color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:12px;
  box-shadow:0 4px 14px #0004;
 }
+
+.workspace-login-layout {display:flex;flex:1;flex-direction:column;justify-content:center;width:100%;max-width:none;padding:0;margin:0;}
+.workspace-login-intro,.workspace-login-appearance,.workspace-login-demo {display:none;}
+.session-restoring .workspace-login-intro {display:none;}
+@media (min-width:900px) {
+  html:not([data-dawamkom-app]) .workspace-login-header {
+    width:min(1050px,calc(100% - 48px));margin-inline:auto;padding:0;padding:20px 0 0;
+    flex-direction:row-reverse;justify-content:flex-start;align-items:center;gap:10px;
+  }
+  html:not([data-dawamkom-app]) .workspace-login-header button {
+    border-color:var(--line);border-radius:22px;color:var(--text);background:var(--panel);min-height:36px;
+  }
+  html:not([data-dawamkom-app]) .workspace-login-layout {
+    width:min(1050px,calc(100% - 48px));margin-inline:auto;padding:0;
+    display:grid;grid-template-columns:minmax(0,1.16fr) minmax(0,1fr);align-content:center;align-items:center;
+    gap:clamp(24px,3.6vw,56px);
+  }
+  html:not([data-dawamkom-app]) .workspace-login-main {width:100%;margin:0;padding:38px;border-radius:26px;}
+  html:not([data-dawamkom-app]) .workspace-login-main p {margin-block:3px;}
+  html:not([data-dawamkom-app]) .workspace-login-main #search-submit {min-height:48px;}
+  html:not([data-dawamkom-app]) .workspace-login-appearance {
+    display:flex;gap:2px;align-items:center;margin:0;padding:3px;
+    border:1px solid var(--line);border-radius:22px;background:var(--panel);
+  }
+  .workspace-login-appearance label {position:relative;margin:0;cursor:pointer;}
+  .workspace-login-appearance input {position:absolute;opacity:0;inline-size:1px;block-size:1px;}
+  .workspace-login-appearance span {display:block;padding:5px 10px;border-radius:18px;font-size:.75rem;color:var(--muted);}
+  .workspace-login-appearance input:checked+span {background:#39b67f;color:#10251e;font-weight:700;}
+  .workspace-login-appearance input:focus-visible+span {outline:2px solid currentColor;}
+  html:not([data-dawamkom-app],.session-restoring) .workspace-login-intro {
+    display:block;padding:44px;border-radius:26px;color:#f4fffb;
+    background:linear-gradient(135deg,#163a42,#205b57 56%,#298967);box-shadow:0 20px 40px #08151640;
+  }
+  .workspace-login-intro h2 {color:inherit;font-size:clamp(25px,2.1vw,34px);line-height:1.4;margin-block:22px 12px;}
+  .workspace-login-intro p {line-height:1.85;}
+  .workspace-login-intro .workspace-login-kicker {
+    display:inline-block;margin:0;padding:4px 12px;border-radius:24px;background:#ffffff24;font-weight:700;font-size:.85rem;
+  }
+  .workspace-login-intro ul {display:grid;gap:11px;list-style:none;padding:0;margin:24px 0 0;}
+  .workspace-login-intro li {display:flex;align-items:center;gap:9px;padding:10px 13px;border:1px solid #ffffff25;border-radius:15px;background:#ffffff18;font-size:.9rem;font-weight:700;}
+  .workspace-login-intro li::before {content:'✓';display:grid;place-items:center;flex:none;width:23px;height:23px;border-radius:50%;background:#39b67f;color:#10251e;}
+  html:not([data-dawamkom-app]) .workspace-login-demo {
+    display:block;text-align:center;margin-block-start:16px;padding:9px;border:1px dashed var(--line);border-radius:10px;font-weight:700;font-size:.88rem;
+  }
+  html.session-restoring .workspace-login-demo {display:none!important;}
+  html.session-restoring:not([data-dawamkom-app]) .workspace-login-layout {display:flex;}
+  html:not([data-dawamkom-app]) .workspace-login::after {display:none;}
+  html[data-theme=dark]:not([data-dawamkom-app]) .workspace-login {
+    background:radial-gradient(ellipse at 86% 12%,#13352c,transparent 44%),radial-gradient(ellipse at 12% 95%,#102628,transparent 44%),#0d171b;
+  }
+  html[data-theme=dark]:not([data-dawamkom-app]) .workspace-login-main #search-submit {background:#39b67f;color:#10251e;}
+  html[data-theme=dark] .workspace-home-hero {min-height:170px;background:linear-gradient(110deg,#163a42,#205b57 58%,#298967);border:1px solid #4e8b7366;border-radius:20px;}
+  html[data-theme=dark] .workspace-home-hero + .metrics .metric {
+    border-block-start:3px solid #2c775c;border-radius:20px;min-height:104px;
+  }
+  html[data-theme=dark] #nav a[aria-current=page] {
+    background:#173b35;border-inline-start:3px solid #39b67f;border-radius:12px;color:#f4fffb;font-weight:700;
+  }
+  html[data-theme=dark] #nav a[aria-current=page] span[aria-hidden=true] {color:#39b67f;}
+}
