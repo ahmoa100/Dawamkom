@@ -1641,7 +1641,9 @@ html[data-theme="light"] .employee-card-icon{background:#d8e1d6;color:#337768}ht
 .employee-present-staff td:last-child bdi { white-space:nowrap; }
 .employee-present-staff td:last-child small { margin-top:2px; }
 .employee-present-staff td { vertical-align:middle; }
-#manager-attendance-tabs:not([hidden]) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0; margin-block:12px 16px; }
+.employee-attendance-heading { display:flex;align-items:center;justify-content:space-between;gap:12px;margin-block:0 12px; }
+.employee-attendance-heading h2 { margin:0; }
+#manager-attendance-tabs:not([hidden]) { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;inline-size:min(50%,220px);margin:0; }
 #manager-attendance-tabs .button { width:100%; min-height:44px; }
 #manager-team-attendance { display:grid; gap:12px; }
 #manager-team-attendance[hidden] { display:none; }
