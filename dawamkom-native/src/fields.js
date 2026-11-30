@@ -3,6 +3,7 @@ import {Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, Vie
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Path, Rect} from 'react-native-svg';
 import {Picker} from '@react-native-picker/picker';
+import {MenuView} from '@react-native-menu/menu';
 import DateTimePicker, {DateTimePickerAndroid} from '@react-native-community/datetimepicker';
 import {c, face, t} from './theme';
 import {Button} from './cards';
@@ -29,6 +30,18 @@ export function Select({value, options, onChange, placeholder, label, disabled, 
   const [draft, setDraft] = React.useState(value);
   const current = options.find(option => option.value === value);
   const all = placeholder != null ? [{value: '', label: placeholder}, ...options] : options;
+  const box = (press) => <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={press}
+    style={[st.box, {height: 46, flexDirection: 'row', alignItems: 'center'}, invalid && st.invalid, disabled && {opacity: 0.6}]}>
+    <Chevron/>
+    <Text numberOfLines={1} style={[t(16, 650), {flex: 1, marginRight: 4}]}>{current?.label ?? placeholder ?? ''}</Text>
+  </Pressable>;
+  // iPhone: the system pop-up menu, the same one Safari shows for a <select>.
+  if (Platform.OS === 'ios') return <MenuView title={label} shouldOpenOnLongPress={false} isAnchoredToRight
+    onPressAction={({nativeEvent}) => { const next = all[Number(nativeEvent.event)]; if (next && next.value !== value) onChange(next.value); }}
+    actions={all.map((option, i) => ({id: String(i), title: option.label, state: option.value === value ? 'on' : 'off',
+      attributes: option.disabled ? {disabled: true} : undefined}))}>
+    {box(undefined)}
+  </MenuView>;
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled}
       onPress={() => { setDraft(value || all.find(o => !o.disabled)?.value || ''); setOpen(true); }}
@@ -65,6 +78,13 @@ export function DateField({value, onChange, min, max, label, disabled, invalid})
       DateTimePickerAndroid.open({value: toDate(value), mode: 'date', ...limits, onChange: (event, date) => event.type === 'set' && date && onChange(toDay(date))});
     } else { setDraft(toDate(value)); setOpen(true); }
   };
+  if (Platform.OS === 'ios') return <View style={[st.box, {height: 44, paddingRight: 36, paddingLeft: 8, justifyContent: 'center'}, invalid && st.invalid, disabled && {opacity: 0.6}]}>
+    <Text style={[t(16, 650, c.text, {textAlign: 'center', writingDirection: 'ltr'}), {fontFamily: 'Inter_700Bold'}]}>{value ? dateText(value) : ''}</Text>
+    <View style={st.calendar}><CalendarIcon/></View>
+    {/* The iPhone's own calendar: its compact picker sits invisibly over the field and opens the system pop-up. */}
+    <DateTimePicker value={toDate(value)} mode="date" display="compact" themeVariant="dark" accentColor={c.mint} disabled={disabled} {...limits}
+      accessibilityLabel={label} style={st.nativeOver} onChange={(event, date) => event.type !== 'dismissed' && date && onChange(toDay(date))}/>
+  </View>;
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={press}
       style={[st.box, {height: 44, paddingRight: 36, paddingLeft: 8, justifyContent: 'center'}, invalid && st.invalid, disabled && {opacity: 0.6}]}>
@@ -135,6 +155,16 @@ export function TimeField({value, onChange, label}) {
   const parse = v => { const [h, m] = /^\d{2}:\d{2}$/.test(v ?? '') ? v.split(':').map(Number) : [0, 0]; return {h: (h % 12 || 12) - 1, m, pm: h >= 12 ? 1 : 0}; };
   const [pick, setPick] = React.useState(parse(value));
   const choose = () => { const h24 = (pick.h + 1) % 12 + (pick.pm ? 12 : 0); onChange(String(h24).padStart(2, '0') + ':' + minutes[pick.m]); setOpen(false); };
+  if (Platform.OS === 'ios') {
+    const now = new Date(); const [h, m] = /^\d{2}:\d{2}$/.test(value ?? '') ? value.split(':').map(Number) : [now.getHours(), now.getMinutes()];
+    const at = new Date(2000, 0, 1, h, m);
+    // The iPhone's own time wheel, opened from the button by the system compact picker laid over it.
+    return <View>
+      <Button label={value || label} onPress={() => {}} style={{borderRadius: 8}}/>
+      <DateTimePicker value={at} mode="time" display="compact" themeVariant="dark" accentColor={c.mint} accessibilityLabel={label} style={st.nativeOver}
+        onChange={(event, date) => event.type !== 'dismissed' && date && onChange(String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0'))}/>
+    </View>;
+  }
   return <>
     <Button label={value || label} onPress={() => { setPick(parse(value)); setOpen(true); }} style={{borderRadius: 8}}/>
     <BottomSheet visible={open} onClose={() => setOpen(false)} title={label}>
@@ -160,5 +190,7 @@ const st = StyleSheet.create({
   sheet: {backgroundColor: c.panel, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 18, paddingTop: 18, gap: 0},
   sheetHead: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: c.line, marginBottom: 4},
   wheels: {flexDirection: 'row', marginVertical: 12},
+  // Stretched so a tap anywhere on the field lands on the system picker's button.
+  nativeOver: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: 0.02, transform: [{scaleX: 3}, {scaleY: 1.4}]},
   band: {position: 'absolute', left: 0, right: 0, top: 66, height: 44, borderRadius: 22, backgroundColor: c.inset},
 });
