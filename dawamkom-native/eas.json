@@ -26,12 +26,28 @@
       "env": {
         "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://www.dawamkom.net"
       }
+    },
+    "production": {
+      "distribution": "store",
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://www.dawamkom.net",
+        "DAWAMKOM_RELEASE": "production"
+      },
+      "android": {
+        "buildType": "app-bundle"
+      }
     }
   },
   "submit": {
     "testflight": {
       "ios": {
         "ascAppId": "6840294341"
+      }
+    },
+    "production": {
+      "ios": {
+        "ascAppId": "6835782637"
       }
     }
   }
