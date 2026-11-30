@@ -1,8 +1,10 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Animated, Image, Pressable, ScrollView, StatusBar, StyleSheet, Text, View} from 'react-native';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {Animated, AppState, Image, Pressable, ScrollView, StatusBar, StyleSheet, Text, View} from 'react-native';
 import {SafeAreaProvider, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useFonts} from 'expo-font';
 import * as Location from 'expo-location';
+import * as Crypto from 'expo-crypto';
+import {createPunchQueue} from './src/punch-queue.mjs';
 import {employeeRequest} from './api';
 import {punchTiming} from './punch-timing';
 import {c, fontFiles, t} from './src/theme';
@@ -24,7 +26,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {confirmFace, faceIdEnabled} from './src/faceid';
 import {onOpenNotification, pushToken, registerPush} from './src/push';
 import {employeeNotices} from './src/notices';
-import {punchMessages, submitPunch} from './src/punch-feedback';
+import {punchMessages, queuedPunchRejection, submitPunch} from './src/punch-feedback';
 
 const brandMark = require('./assets/brand-mark.png');
 // Tab order as it appears on the phone, right to left.
@@ -176,11 +178,47 @@ function EmployeeApp() {
     return () => clearInterval(timer);
   }, [workspace, session, reload]);
 
+  const queueAccount = pilotEnabled && session?.queuedPunchEnabled && workspace && session.staffId
+    ? workspace.prefix + ':' + session.staffId : null;
+  const punchQueue = useMemo(() => queueAccount ? createPunchQueue(AsyncStorage, queueAccount) : null, [queueAccount]);
+  const [pendingPunch,setPendingPunch] = useState(null);
+  const flushPunches = useCallback(async () => {
+    if (!punchQueue || AppState.currentState !== 'active') return;
+    let processed = false;
+    await punchQueue.flush(async item => {
+      const result = await employeeRequest(workspace, 'punch', {
+        punchId:item.id, capturedAt:item.capturedAt, kind:item.kind,
+        latitude:item.latitude, longitude:item.longitude, accuracy:item.accuracy,
+      });
+      if (result.receipt) processed = true;
+      return result.receipt;
+    }, receipt => setToast({message:translate(...queuedPunchRejection(receipt.error)),tone:'error',at:Date.now()}));
+    if (processed) {
+      const refreshed = await reload().then(() => true, () => false);
+      if (refreshed) {
+        const tail=await punchQueue.last();
+        setPendingPunch(tail?{account:queueAccount,kind:tail.kind}:null);
+      }
+    }
+  }, [punchQueue,workspace,reload,translate,queueAccount]);
+  useEffect(() => {
+    if (!punchQueue) return;
+    const sync = () => { void flushPunches().catch(() => {}); };
+    let active=true;
+    void punchQueue.last().then(tail=>{
+      if(active&&tail)setPendingPunch({account:queueAccount,kind:tail.kind});
+    }).catch(()=>{});
+    sync();
+    const timer = setInterval(sync, 5000);
+    const sub = AppState.addEventListener('change', state => { if (state === 'active') sync(); });
+    return () => { active=false;clearInterval(timer); sub.remove(); };
+  }, [punchQueue,flushPunches,queueAccount]);
+
   if (!session || !workspace) return <Login restoring={restoring} onSignedIn={async space => { setWorkspace(space); await reload(space); }}/>;
 
   const now = tick + session.clockOffset;
   // Decisions being sent (or waiting out their 5-second undo) disappear from every list straight away.
-  const visible = {...session, teamRequests: (session.teamRequests ?? []).filter(r => !hidden.has(r.id)),
+  const visible = {...session, ...(pendingPunch?.account===queueAccount&&pendingPunch ? {timingKind:pendingPunch.kind==='in'?'out':'in'} : {}), teamRequests: (session.teamRequests ?? []).filter(r => !hidden.has(r.id)),
     deviceRequests: (session.deviceRequests ?? []).filter(r => !hidden.has(r.requestId)),
     teamRequestHistory: (session.teamRequestHistory ?? []).filter(r => !hidden.has(r.id))};
   const unread = employeeNotices(session, now, language).filter(item => !read.has(item.id));
@@ -191,15 +229,44 @@ function EmployeeApp() {
     inFlight.current = true;
     setBusy(true);
     try {
-      const timing = punchTiming(session.punchWindows ?? [], now, session.nextPunch, session.openShiftStart, session.lastFlexiblePunch);
+      const capturedAt=Date.now()+session.clockOffset;
+      const nextKind=pendingPunch?.account===queueAccount ? (pendingPunch.kind==='in'?'out':'in') : session.nextPunch;
+      const timing = punchTiming(session.punchWindows ?? [], capturedAt, nextKind, session.openShiftStart, session.lastFlexiblePunch);
+      const locate=async()=>{
+        const permission=await Location.requestForegroundPermissionsAsync();
+        if(!permission.granted)throw {code:1};
+        let timer;
+        try {
+          const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject({code:3}),15000);});
+          return await Promise.race([Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High}),timeout]);
+        } finally {clearTimeout(timer);}
+      };
+      if(punchQueue){
+        let coords={};
+        if(!session.punchFromAnywhere){
+          if(!session.hasLocations){feedback(punchMessages.noLocation,'error');return;}
+          feedback(punchMessages.locating,'pending');
+          try {({coords}=await locate());}
+          catch(error){
+            feedback(punchMessages[error?.code===1?'locationDenied':error?.code===3?'locationTimeout':'locationUnavailable'],'error');
+            return;
+          }
+        }
+        const kind=pendingPunch?.account===queueAccount?nextKind:timing.kind;
+        try {
+          await punchQueue.enqueue({id:Crypto.randomUUID(),capturedAt,kind,latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy});
+        } catch {
+          feedback(['تعذّر حفظ البصمة على الجهاز. حاول مجددًا.','Could not save the punch on this device. Try again.','无法在本机保存打卡，请重试。'],'error');
+          return;
+        }
+        setPendingPunch({account:queueAccount,kind});
+        feedback(['تم حفظ البصمة','Punch saved','打卡已保存'],'success');
+        void flushPunches().catch(()=>{});
+        return;
+      }
       const result = await submitPunch({
         timing, nextPunch: session.nextPunch, hasLocations: session.hasLocations, anywhere: session.punchFromAnywhere, online: true,
-        locate: async () => {
-          const permission = await Location.requestForegroundPermissionsAsync();
-          if (!permission.granted) throw {code: 1};
-          const timeout = new Promise((_, reject) => setTimeout(() => reject({code: 3}), 15000));
-          return Promise.race([Location.getCurrentPositionAsync({accuracy: Location.Accuracy.High}), timeout]);
-        },
+        locate,
         send: async values => { const r = await employeeRequest(workspace, 'punch', values); return {...r, httpStatus: r.status}; },
         feedback,
       });

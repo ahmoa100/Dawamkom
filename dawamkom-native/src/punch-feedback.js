@@ -66,3 +66,12 @@ export async function submitPunch({timing, nextPunch, hasLocations, anywhere, on
   report(timing.kind === 'in' ? 'savedIn' : nextPunch !== 'out' ? 'savedOutMissingIn' : 'savedOut','success');
   return result;
 }
+
+export function queuedPunchRejection(error) {
+  const reason=rejectionMessages[error];
+  return punchMessages[reason] ?? reason ?? [
+    'لم تُعتمد البصمة. راجع سجل الحضور أو قدّم طلب تصحيح.',
+    'Your punch wasn’t accepted. Check attendance or submit a correction.',
+    '打卡未被接受，请检查考勤或提交更正。',
+  ];
+}
