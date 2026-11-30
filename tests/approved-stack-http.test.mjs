@@ -1,5 +1,6 @@
 import {canReviewBrowserRequest} from '../public/browser-approval.js';
 import {rolePermissionKeys} from '../public/role-permissions.js';
+import {createServer} from 'node:http';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {spawn} from 'node:child_process';import {createHash,scryptSync} from 'node:crypto';
 async function fixture(run,configure,extraEnv={}){
  const root=path.resolve(import.meta.dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'dawamkom-approved-ux-'));
@@ -20,6 +21,49 @@ async function fixture(run,configure,extraEnv={}){
  await run({call,read:()=>JSON.parse(fs.readFileSync(file)).partners[0].workspace,edit:fn=>{const state=JSON.parse(fs.readFileSync(file));fn(state.partners[0].workspace);fs.writeFileSync(file,JSON.stringify(state));},hash,tokens,today,yesterday,base});
  }finally{child.kill();await new Promise(resolve=>child.once('close',resolve));assert.equal(path.dirname(path.resolve(dir)),path.resolve(os.tmpdir()));assert.match(path.basename(dir),/^dawamkom-approved-ux-/);fs.rmSync(dir,{recursive:true,force:true});}
 }
+test('HTTP termination checks the initiating party and records the selected ground',async()=>fixture(async({call,read,today})=>{
+ const route='/api/staff/remove';
+ const body={staffId:'s',terminationParty:'management',terminationReason:'worker-81',details:'Recorded by HR'};
+ assert.equal((await call(route,'owner',body)).status,400);
+ assert.equal(read().staff[0].status,'Active');
+ const result=await call(route,'owner',{...body,terminationReason:'employer-80'});
+ assert.equal(result.status,200,JSON.stringify(result.data));
+ assert.deepEqual(read().staff[0].termination,{date:today,details:'Recorded by HR',party:'management',reason:'employer-80'});
+}));
+test('HTTP first ticket mention sends one private email after the comment is saved',async()=>{
+ const received=[];
+ const webhook=createServer(async(req,res)=>{
+   let body='';
+   for await(const chunk of req)body+=chunk;
+   received.push(JSON.parse(body));
+   res.writeHead(204).end();
+ });
+ await new Promise(resolve=>webhook.listen(0,'127.0.0.1',resolve));
+ try {
+   await fixture(async({call,read,today})=>{
+     const requestId='490194de-0a4c-4813-a28d-3817c0618380';
+     const created=await call('/api/follow-up/create','m',{requestId,name:'Private ticket',branchId:'a',assigneeId:'hr',dueOn:today,text:'Initial comment'});
+     assert.equal(created.status,200,JSON.stringify(created.data));
+     const itemId='ticket:'+requestId;
+     const body={operation:'comment',itemId,expectedVersion:1,text:'Private comment for @Other',mentionIds:['other']};
+     const route='/api/employee/follow-up/tickets';
+     assert.equal((await call(route,'hr',body)).status,200);
+     assert.ok(read().followUpAssignments.find(record=>record.itemId===itemId).mentionIds.includes('other'));
+     assert.equal((await call(route,'hr',{...body,expectedVersion:2,text:'Mention again'})).status,200);
+     const deadline=Date.now()+2000;
+     while(!received.some(message=>message.to==='other@example.com')&&Date.now()<deadline)
+       await new Promise(resolve=>setTimeout(resolve,20));
+     const mentions=received.filter(message=>message.to==='other@example.com');
+     assert.equal(mentions.length,1);
+     assert.ok(mentions[0].subject.includes(created.data.ticketNumber));
+     assert.ok(mentions[0].text.includes('/company/11111111-1111-4111-8111-111111111111/#followup'));
+     assert.doesNotMatch(JSON.stringify(mentions[0]),/Private ticket|Private comment/);
+   },undefined,{
+     DAWAMAK_MAIL_WEBHOOK:'http://127.0.0.1:'+webhook.address().port,
+     DAWAMAK_PUBLIC_ORIGIN:'https://www.dawamkom.net',
+   });
+ } finally { await new Promise(resolve=>webhook.close(resolve)); }
+});
 test('HTTP employment termination preserves the employee profile and punches and revokes employee access',async()=>fixture(async({call,read,today})=>{
  const before=read();
  assert.equal((await call('/api/staff/remove','owner',{staffId:'s',details:'  '})).status,400);

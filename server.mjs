@@ -15,7 +15,7 @@ import {runtime, assertRuntimeWrite} from './runtime-mode.mjs';
 import {effectiveNotificationPreferences,effectiveNotificationSettings,documentReminderDays,documentExpiryStatus} from './public/notification-preferences.js';
 import {applyPunchCorrection, correctionPeriods, periodPunches} from './public/punch-correction.js';
 import {requestRecovery,consumeRecovery,RecoveryThrottle,recoveryMessage} from './password-recovery.mjs';
-import {accountEmail,payrollApprovedEmail,followUpAssignmentEmail,activationEmailSent,recordActivationEmail} from './public/account-email.js';
+import {accountEmail,payrollApprovedEmail,followUpAssignmentEmail,followUpMentionEmail,activationEmailSent,recordActivationEmail} from './public/account-email.js';
 import { normalizeIban, validSaudiIban } from './public/saudi-iban.js';
 import {claimMonthlyMessages, finishMonthlyMessage} from './monthly-employee-mail.mjs';
 import { attendanceReminders, recordAttendanceReminder, visibleAttendanceReminders } from './attendance-reminders.mjs';
@@ -39,7 +39,7 @@ import { notifyAttendance, validExpoPushToken, notifyApproval, pushPublicKey, pu
 import { allowsScheduledPunchAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, defaultPeriodIds, effectivePeriodIds, flexibleDayTotals, isDefaultRestDay, isFlexiblePeriod, isScheduleRestDay, nextPeriodColor, periodColors, periodDisplayColor,
   periodBounds, periodOnDay, periodSchedule, punchTiming, punchSession, canRecordUnpairedCheckout, scheduleWeekday, periodActiveOn, validPeriodColor, reassignShiftPunches, periodDurationMinutes, periodsOverlap, periodAvailableFor, assignedStaffForPeriod } from './public/work-schedule.js';
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './public/staff-options.js';
-import { staffRoles } from './public/staff-options.js';
+import { staffRoles, terminationReasons } from './public/staff-options.js';
 
 const releaseDigest = createHash('sha256');
 for (const file of ['attendance-summary-mail.mjs', 'document-suggestions.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'company-credentials.mjs', ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
@@ -1432,11 +1432,15 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       const person = next.staff.find(item => item.id === body.staffId && item.status !== 'Removed');
       demand(person, 'Employee not found.');
       const { id, name, nameAr, nameEn, role } = person;
-      if (Object.hasOwn(body, 'details')) {
+      const structured=Object.hasOwn(body,'terminationParty') || Object.hasOwn(body,'terminationReason');
+      if (Object.hasOwn(body, 'details') || structured) {
         const details = string(body.details).trim();
-        demand(details && details.length <= 1000, 'Enter the employment end details.');
+        const {terminationParty:party,terminationReason:reason}=body;
+        demand(!structured || (['employee','management'].includes(party) &&
+          terminationReasons.some(([id,,,side])=>id===reason && (!side || side===party))), 'Choose a valid termination party and reason.');
+        demand((structured || details) && details.length <= 1000, 'Enter the employment end details.');
         const { account, ...profile } = person;
-        next.staff[next.staff.indexOf(person)] = { ...profile, status: 'Removed', termination: { date: date(), details } };
+        next.staff[next.staff.indexOf(person)] = { ...profile, status: 'Removed', termination: { date: date(), details, ...(structured?{party,reason}:{}) } };
       } else {
         next.staff[next.staff.indexOf(person)] = { id, name, nameAr, nameEn, role, status: 'Removed' };
       }
@@ -2128,11 +2132,25 @@ function followUpMailSettings(workspace, branchId) {
   return {enabled:true,reassignments:true,...workspace.followUpMailSettings,...workspace.branchFollowUpMailSettings?.[branchId]};
 }
 
-async function notifyFollowUpAssignments(previous, workspace) {
+async function notifyFollowUpAssignments(previous, workspace, companyPrefix) {
   if (!runtime.delivery || !(process.env.DAWAMAK_SES_FROM || process.env.DAWAMAK_MAIL_WEBHOOK)) return;
   const oldAssignments=new Map((previous?.followUpAssignments??[]).filter(record=>!record.waitsForTicket).map(record=>[record.itemId,record.assigneeId]));
+  const oldMentions=new Map((previous?.followUpAssignments??[]).filter(record=>record.mentionIds?.length).map(record=>[record.itemId,new Set(record.mentionIds)]));
   const staff=new Map(workspace.staff.map(person=>[person.id,person]));
+  const origin=process.env.DAWAMAK_PUBLIC_ORIGIN;
+  const url=origin?new URL(workspace.slug?'/company/'+encodeURIComponent(workspace.slug)+'/#followup':'/#followup',origin).href:undefined;
+  const mentionUrl=new URL((companyPrefix??'')+'/#followup',origin||'https://www.dawamkom.net').href;
   for (const record of workspace.followUpAssignments??[]) {
+    if (record.status!=='completed' && record.snapshot?.number) {
+      for (const id of record.mentionIds??[]) {
+        if (oldMentions.get(record.itemId)?.has(id)) continue;
+        const person=staff.get(id);
+        const to=person?.email?.trim();
+        if (person?.status!=='Active' || !to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) || !hasRolePermission(workspace,person,'tasks')) continue;
+        const result=await deliverMonthlyEmployeeMail({to,...followUpMentionEmail({person,number:record.snapshot.number,url:mentionUrl})});
+        if (!result.sent) console.error('Follow-up mention mail unavailable:',result.error);
+      }
+    }
     const oldAssignee=oldAssignments.get(record.itemId);
     if (record.waitsForTicket || !record.assigneeId || oldAssignee===record.assigneeId || record.status==='completed') continue;
     const settings=followUpMailSettings(workspace,record.snapshot?.branchId);
@@ -2140,8 +2158,6 @@ async function notifyFollowUpAssignments(previous, workspace) {
     const person=staff.get(record.assigneeId);
     const to=person?.email?.trim();
     if (person?.status!=='Active' || !to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) continue;
-    const origin = process.env.DAWAMAK_PUBLIC_ORIGIN;
-    const url = origin ? new URL(workspace.slug ? '/company/' + encodeURIComponent(workspace.slug) + '/#followup' : '/#followup', origin).href : undefined;
     const message = followUpAssignmentEmail({
       name: person.nameAr || person.nameEn || person.name,
       number: record.snapshot?.number,
@@ -3320,7 +3336,7 @@ export async function handleRequest(req, res, punchBatch) {
           else return send(400,{error:'Choose a valid follow-up operation.'});
         }catch(error){return send(400,{error:error.message});}
         await saveWorkspace(next);
-        void notifyFollowUpAssignments(workspace,next);
+        void notifyFollowUpAssignments(workspace,next,companyPrefix);
         return send(200,{saved:true,number:record.snapshot.number});
       }
       if(path==='/api/employee/follow-up/update'){
@@ -3329,7 +3345,7 @@ export async function handleRequest(req, res, punchBatch) {
         if(!item||!['completed',item.status].includes(body.status))return send(400,{error:'Receive the task before starting it.'});
         try{updateFollowUp(next,{itemId:body.itemId,expectedVersion:body.expectedVersion,operation:'details',assigneeId:body.assigneeId,status:body.status,dueOn:item.dueOn??null},employee,date());}catch(error){return send(400,{error:error.message});}
         await saveWorkspace(next);
-        void notifyFollowUpAssignments(workspace,next);
+        void notifyFollowUpAssignments(workspace,next,companyPrefix);
         return send(200,{saved:true});
       }
       if(path==='/api/employee/follow-up/receive'){
@@ -3481,7 +3497,7 @@ export async function handleRequest(req, res, punchBatch) {
       let ticket;
       try{ticket=createFollowUpTicket(next,body,branchManager,date());}catch(error){return send(400,{error:error.message});}
       if(demo)demo.state=next;else await saveWorkspace(next);
-      if(!demo)void notifyFollowUpAssignments(workspace,next);
+      if(!demo)void notifyFollowUpAssignments(workspace,next,companyPrefix);
       return send(200,{...publicState(visibleWorkspace(next)),admin,isCompanyOwner:Boolean(signedIntoCompany),canManageCompany,ticketNumber:ticket.snapshot.number});
     }
     if(path==='/api/follow-up/delete'){
@@ -3551,7 +3567,7 @@ export async function handleRequest(req, res, punchBatch) {
     if(['/api/follow-up/assign','/api/follow-up/assign-bulk','/api/follow-up/update'].includes(path)){
       try{(path.endsWith('/assign-bulk')?assignFollowUpBatch:path.endsWith('/assign')?assignFollowUp:updateFollowUp)(next,body,branchManager??null,date());}catch(error){return send(400,{error:error.message});}
       if(demo)demo.state=next;else await saveWorkspace(next);
-      if(!demo)void notifyFollowUpAssignments(workspace,next);
+      if(!demo)void notifyFollowUpAssignments(workspace,next,companyPrefix);
       return send(200,{...publicState(visibleWorkspace(next)),admin,isCompanyOwner:Boolean(signedIntoCompany),canManageCompany});
     }
     if (path === '/api/payroll-notification-settings' && !signedIntoCompany && !demo && !canConfigurePayrollNotices(workspace, branchManager))

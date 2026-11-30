@@ -26,7 +26,7 @@ import ar from './ar.js';
 import { downloadReport } from './report-files.js';
 import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
 import { correctionPeriods, periodPunches } from './punch-correction.js';
-import { staffRoles as roleOptions } from './staff-options.js';
+import { staffRoles as roleOptions, terminationReasons } from './staff-options.js';
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './staff-options.js';
 
 let language = 'ar';
@@ -1133,7 +1133,11 @@ function staffProfile() {
       (terminate?'<button type="button" class="button secondary" data-profile-terminate>'+L('إنهاء خدمة موظف','End employment')+'</button>':'')+
       '</div></details>':'')+'</div>';
   if (person.termination && profileTab === 'overview') content += '<p>'+L('تاريخ إنهاء الخدمة','Employment end date')+' · '+esc(dateText(person.termination.date))+'</p>'+
-    ((owner||grants.staffRemove)?'<p>'+esc(person.termination.details)+'</p>':'');
+    ((owner||grants.staffRemove)?'<p>'+esc([
+      person.termination.party==='employee'?L('الموظف','Employee'):person.termination.party==='management'?L('الإدارة','Management'):'',
+      terminationReasons.find(([id])=>id===person.termination.reason)?.[language==='ar'?1:2],
+      person.termination.details,
+    ].filter(Boolean).join(' · '))+'</p>':'');
   return '<a class="settings-back" href="#staff">' + t('Staff') + '</a><h1>' + esc(staffName(person)) +
     '</h1><div class="staff-profile-toolbar"><nav class="schedule-tabs staff-profile-tabs" aria-label="' + t('Personal profile') + '">' +
     tabs.map(([key, label]) => '<a href="#staff/' + esc(person.id) + '/' + key + '"' +
@@ -1162,7 +1166,11 @@ function openStaffProfileAction(person, action) {
   dialog.setAttribute('aria-labelledby','staff-action-title');
   dialog.innerHTML = '<form><header><h2 id="staff-action-title">'+label+'</h2><button type="button" class="button secondary" aria-label="'+t('Close')+'">×</button></header>'+
     '<p>'+esc(staffName(person))+'</p>'+
-    (termination ? '<label>'+L('تفاصيل إنهاء الخدمة','Employment end details')+'<textarea name="details" maxlength="1000" required></textarea></label>'
+    (termination ? '<label>'+L('طرف الإنهاء','Initiating party')+'<select name="terminationParty" required><option value="">'+
+      L('اختر الطرف','Choose a party')+'</option><option value="employee">'+L('الموظف','Employee')+
+      '</option><option value="management">'+L('الإدارة','Management')+'</option></select></label>'+
+      '<label>'+L('بند الإنهاء','Termination ground')+'<select name="terminationReason" required disabled></select></label>'+
+      '<label>'+L('تعليقات','Comments')+'<textarea name="details" maxlength="1000"></textarea></label>'
       : recovery ? '<p>'+esc(person.email)+'</p>'
       : '<label>'+t('New password')+'<input type="password" name="password" minlength="10" maxlength="128" autocomplete="new-password" required></label>'+
         '<p class="hint">'+t('Use 10–128 characters with uppercase, lowercase, a number and a symbol.')+'</p>'+
@@ -1171,6 +1179,22 @@ function openStaffProfileAction(person, action) {
     '<button class="button secondary" type="button" data-cancel>'+L('إلغاء','Cancel')+'</button></div></form>';
   const form = dialog.querySelector('form'), feedback = form.querySelector('[role=status]');
   const confirm = form.querySelector('[type=submit]');
+  const setEndingFields = busy => {
+    form.elements.terminationParty.disabled=busy;
+    form.elements.terminationReason.disabled=busy||!form.elements.terminationParty.value;
+    form.elements.details.readOnly=busy;
+  };
+  if (termination) {
+    const fillReasons=()=>{
+      const party=form.elements.terminationParty.value;
+      const options=party?terminationReasons.filter(([, , , side])=>!side||side===party):[];
+      form.elements.terminationReason.replaceChildren(new Option(L('اختر البند','Choose a ground'),''),
+        ...options.map(([id,arLabel,enLabel])=>new Option(L(arLabel,enLabel),id)));
+      setEndingFields(false);
+    };
+    form.elements.terminationParty.onchange=fillReasons;
+    fillReasons();
+  }
   let timer, sending = false;
   const close = () => { if (!sending) dialog.close(); };
   for (const control of form.querySelectorAll('[type=button]')) control.onclick = close;
@@ -1190,7 +1214,7 @@ function openStaffProfileAction(person, action) {
     } catch(error) {
       feedback.textContent=t(error.message);
       confirm.disabled=false;
-      if(termination)form.elements.details.readOnly=false;
+      if(termination)setEndingFields(false);
     } finally {sending=false;}
   };
   form.onsubmit=event=>{
@@ -1199,9 +1223,13 @@ function openStaffProfileAction(person, action) {
     const values=Object.fromEntries(new FormData(form));
     if(!termination){void commit(values);return;}
     values.details=values.details.trim();
-    if(!values.details){feedback.textContent=L('اكتب تفاصيل إنهاء الخدمة.','Enter the employment end details.');return;}
-    confirm.disabled=true;form.elements.details.readOnly=true;
-    const deadline=performance.now()+10000;
+    if(!values.terminationParty||!values.terminationReason)return;
+    if(!window.confirm(L('إنهاء خدمة الموظف في دوامكم غير قابل للتراجع. هل تريد المتابعة؟',
+      'Ending employment in Dawamkom cannot be undone. Continue?')))return;
+    delete form.dataset.uxDirty;
+    form.querySelector('.ux-unsaved')?.remove();
+    confirm.disabled=true;setEndingFields(true);
+    const deadline=performance.now()+5000;
     const tick=()=>{
       if(!dialog.open){clearInterval(timer);return;}
       const seconds=Math.max(0,Math.ceil((deadline-performance.now())/1000));

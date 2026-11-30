@@ -23,6 +23,18 @@ export function followUpAssignmentEmail({name, number, task, dueOn, url}) {
     html: accountEmail({title: subject, name, text: details.join('\n'), url, button: 'فتح مركز المتابعة'}),
   };
 }
+export function followUpMentionEmail({person,number,url}) {
+  const language=person.account?.notificationLanguage==='en'?'en':'ar';
+  const english=language==='en';
+  const subject=(english?'You were mentioned in a Dawamkom ticket':'تمت الإشارة إليك في تذكرة على دوامكم')+
+    (number?' · '+number:'');
+  const text=english?'Sign in to Dawamkom and open Follow-up to view the ticket and join the conversation.':
+    'سجّل الدخول إلى دوامكم وافتح مركز المتابعة للاطلاع على التذكرة والمشاركة في المحادثة.';
+  const name=(english?person.nameEn:person.nameAr)||person.name;
+  return {subject,text:[text,url].filter(Boolean).join('\n\n'),html:accountEmail({
+    title:subject,name,text,url,language,button:english?'Open Follow-up':'فتح مركز المتابعة',
+  })};
+}
 export function activationEmailSent(account,email) {
   const receipt=account?.activationEmail;
   return Boolean(!account?.passwordHash && account?.activationHash && receipt?.status==='sent' && receipt.hash===account.activationHash && receipt.email===String(email).trim().toLowerCase());
