@@ -1577,7 +1577,7 @@ let requestApplicantId='', requestApplicantOptions, requestApplicantPending=fals
 const requestOptions=()=>requestApplicantOptions??session;
 function fillRequestOptions(types, options) {
   requestForm.elements.punchSiteId.replaceChildren(new Option(L('اختر مكان التحضير','Choose attendance location'),''),
-    ...(options.availablePunchSites??[]).map(site=>new Option(site.name,site.id)));
+    ...(options.availablePunchSites??[]).map(site=>new Option(site.id==='anywhere'?L('أي مكان','Anywhere'):site.name,site.id)));
   requestForm.elements.leaveRequestId.replaceChildren(new Option(tr('اختر الإجازة'), ''),
     ...(options.cancellableLeaves??[]).map(item=>new Option(employeeRequestLabel(item.type)+' · '+item.date+' — '+(item.end??item.date),item.id)));
   requestForm.elements.periodId.replaceChildren(new Option(tr('اختر الفترة'), ''),

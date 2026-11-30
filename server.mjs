@@ -163,11 +163,11 @@ const defaultLeaveSettings = Object.fromEntries(leavePolicies.map(([name, maxDay
   [name, { maxDays, active, description }]));
 const activeLeaveTypes = (workspace,person) => workspace.leaveTypes.filter(name => employeeRequestEnabled(workspace,person,name));
 const punchSiteChange = 'Punch location change';
-const requestPunchSites = workspace => schedulePunchSites(workspace).map(({branch,site}) => ({
+const requestPunchSites = workspace => [...schedulePunchSites(workspace).map(({branch,site}) => ({
   id:site.id, name:site.id===branch.id ? branch.name : branch.name+' · '+site.name,
-}));
+})), {id:'anywhere',name:'أي مكان'}];
 const requestAttendanceTypes = (workspace,person,sitePicker=false) => [...attendanceTypes,'Leave cancellation'].filter(type=>
-  employeeRequestEnabled(workspace,person,type) && (type!==punchSiteChange || sitePicker && requestPunchSites(workspace).length));
+  employeeRequestEnabled(workspace,person,type) && (type!==punchSiteChange || sitePicker));
 const requestPeriods = (workspace,person) => workspace.workPeriods.filter(period=>periodAvailableFor(period,person)).map(({id,name,nameEn,start,end,kind,duration})=>({id,name,nameEn,start,end,kind,duration}));
 const requestCancellableLeaves = (workspace,person,today,now) => {
   const own=workspace.requests.filter(item=>item.staffId===person.id);
@@ -1236,6 +1236,22 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       else next.locations.push({ id: randomUUID(), ...details });
       break;
     }
+    case '/api/locations/remove-geofence': {
+      const branch = next.locations.find(site=>site.id===body.id);
+      const site = branch && (body.additionalId===undefined ? branch :
+        branch.additionalLocations?.find(item=>item.id===body.additionalId));
+      demand(site && schedulePunchSites(next).some(entry=>entry.site===site), 'Workplace location not found.');
+      demand(!next.workAssignments.some(assignment=>assignment.punchSiteId===site.id && assignment.date>=date()),
+        'Reassign this location in current and future schedules before removing it.');
+      if (site!==branch) branch.additionalLocations=branch.additionalLocations.filter(item=>item!==site);
+      else {
+        delete branch.latitude;
+        delete branch.longitude;
+        delete branch.radius;
+        delete branch.attendanceStaffOverrides;
+      }
+      break;
+    }
     case '/api/locations/remove': {
       const index = next.locations.findIndex((site) => site.id === body.id);
       demand(index !== -1, 'Workplace location not found.');
@@ -1695,7 +1711,11 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
         next.workAssignments = next.workAssignments.filter(item=>item.staffId!==person.id || item.date!==request.date);
         for (const periodId of periodIds) {
           const assignment = existing.find(item=>item.periodId===periodId);
-          next.workAssignments.push({...assignment,staffId:person.id,date:request.date,periodId,punchSiteId:request.punchSiteId,punchAnywhere:false});
+          const anywhere=request.punchSiteId==='anywhere';
+          const updated={...assignment,staffId:person.id,date:request.date,periodId,punchAnywhere:anywhere};
+          if (anywhere) delete updated.punchSiteId;
+          else updated.punchSiteId=request.punchSiteId;
+          next.workAssignments.push(updated);
         }
       }
       if (body.status === 'Approved' && request.type === 'Shift change') {
@@ -1959,7 +1979,7 @@ function authorizeBranchAction(workspace, manager, path, body) {
     demand(manager.branchId, error);
     return;
   }
-  if (path === '/api/locations') {
+  if (path === '/api/locations' || path === '/api/locations/remove-geofence') {
     demand(managesBranch(manager, body.id), error);
     demand(!body.staffIds || body.staffIds.every(id => permitted.has(id)), error);
     return;

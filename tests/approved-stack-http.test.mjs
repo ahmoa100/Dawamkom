@@ -827,7 +827,7 @@ test('employee location change lists configured sites across branches and applie
    headers:{Cookie:'dawamkom_employee='+tokens.s+'; dawamkom_employee_session='+tokens.s,'X-Dawamkom-Request-Sites':'1'},
  }).then(response=>response.json());
  assert.ok(session.attendanceTypes.includes(type));
- assert.deepEqual(session.availablePunchSites,[{id:'a',name:'A'},{id:'remote-b',name:'B · Annex'}]);
+ assert.deepEqual(session.availablePunchSites,[{id:'a',name:'A'},{id:'remote-b',name:'B · Annex'},{id:'anywhere',name:'أي مكان'}]);
  assert.ok(!(await call('/api/employee/session','s')).data.attendanceTypes.includes(type));
  const payload={type,date:today,note:'Cover another site',punchSiteId:'remote-b'};
  assert.equal((await call('/api/employee/requests','s',{...payload,punchSiteId:'unknown'})).status,400);
@@ -839,6 +839,16 @@ test('employee location change lists configured sites across branches and applie
  const result=await call('/api/decision','owner',{id:request.id,status:'Approved'});
  assert.equal(result.status,200,JSON.stringify(result.data));
  assert.deepEqual(read().workAssignments,[{staffId:'s',date:today,periodId:'day',punchSiteId:'remote-b',punchAnywhere:false}]);
+ assert.equal(read().staff[0].branchId,'a');
+ assert.equal((await call('/api/locations/remove-geofence','owner',{id:'b',additionalId:'remote-b'})).status,400);
+ const anywhere=await call('/api/employee/requests','s',{...payload,punchSiteId:'anywhere'});
+ assert.equal(anywhere.status,200,JSON.stringify(anywhere.data));
+ const latest=read().requests.at(-1);
+ assert.equal((await call('/api/decision','owner',{id:latest.id,status:'Approved'})).status,200);
+ assert.deepEqual(read().workAssignments,[{staffId:'s',date:today,periodId:'day',punchAnywhere:true}]);
+ assert.equal((await call('/api/locations/remove-geofence','owner',{id:'b',additionalId:'remote-b'})).status,200);
+ assert.equal((await call('/api/locations/remove-geofence','owner',{id:'a'})).status,200);
+ assert.deepEqual(read().locations.map(site=>[site.id,site.latitude,site.additionalLocations?.length]),[['a',undefined,undefined],['b',undefined,0]]);
  assert.equal(read().staff[0].branchId,'a');
 },workspace=>{
  Object.assign(workspace.locations[0],{latitude:28,longitude:36,radius:100});

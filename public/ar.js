@@ -435,6 +435,7 @@ export default {
   "Assigned workplace": "الموقع المعيّن",
   "Use employee workplace settings": "حسب إعدادات موقع الموظف",
   "Choose an available workplace location.": "اختر موقع تحضير متاحًا.",
+  "Reassign this location in current and future schedules before removing it.": "غيّر موقع التحضير في جداول اليوم والأيام القادمة قبل حذف الموقع.",
   "Default work periods": "فترات الدوام الافتراضية",
   "Number of working days": "عدد أيام العمل",
   "Repeat from the selected date and skip rest days.": "يبدأ التكرار من التاريخ المحدد ويتجاوز أيام الراحة.",

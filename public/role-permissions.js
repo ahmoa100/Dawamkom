@@ -67,7 +67,7 @@ export function actionPermission(path,body={}){
  if(path==='/api/staff/remove')return 'staffRemove';
  if(['/api/staff/password','/api/staff/recovery-link','/api/staff/activation-link'].includes(path))return 'staffAccess';
  if(path.startsWith('/api/work-periods'))return 'periods';
- if(['/api/work-assignments','/api/work-schedule','/api/attendance-methods','/api/locations','/api/locations/anywhere','/api/locations/branch'].includes(path))return 'schedules';
+ if(['/api/work-assignments','/api/work-schedule','/api/attendance-methods','/api/locations','/api/locations/anywhere','/api/locations/branch','/api/locations/remove-geofence'].includes(path))return 'schedules';
  if(path==='/api/decision')return 'requests';
  if(path.startsWith('/api/follow-up/'))return 'tasks';
  if(path==='/api/payroll')return body.operation==='approve'?'payrollApprove':body.operation==='export'?'payrollExport':['bank','payment'].includes(body.operation)?'payrollPayment':'payrollEdit';

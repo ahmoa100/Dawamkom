@@ -407,7 +407,7 @@ async function openDesktopRequest(profilePerson) {
       fill('type',[...data.leaveTypes,...data.attendanceTypes].map(type=>[type,t(type)]),L('اختر نوع الطلب','Choose request type'));
       const available=data.availablePeriods.map(period=>[period.id,period.name]);
       fill('periodId',available,L('اختر الفترة','Choose shift'));fill('secondPeriodId',available,'—');
-      fill('punchSiteId',(data.availablePunchSites??[]).map(site=>[site.id,site.name]),L('اختر مكان التحضير','Choose attendance location'));
+      fill('punchSiteId',(data.availablePunchSites??[]).map(site=>[site.id,site.id==='anywhere'?L('أي مكان','Anywhere'):site.name]),L('اختر مكان التحضير','Choose attendance location'));
       fill('leaveRequestId',data.cancellableLeaves.map(leave=>[leave.id,t(leave.type)+' · '+dateText(leave.date)]),L('اختر الإجازة','Choose leave'));
       updateFields();
     }catch(error){if(rev===revision)status.textContent=t(error.message);}
@@ -2888,11 +2888,16 @@ function punchLocations() {
   const adding = additionalLocationId === null && Boolean(branch);
   const editing = adding ? null : additionalLocationId ? branch?.additionalLocations?.find(site => site.id === additionalLocationId) : branch;
   const staff = state.staff.filter(person => person.status !== 'Removed');
+  const removeSiteButton = (site, parent) => hasLocationCoordinates(site) ?
+    ' <button type="button" class="button secondary compact" data-remove-geofence="' + esc((parent ?? site).id) + '"' +
+    (parent ? ' data-additional-location="' + esc(site.id) + '"' : '') +
+    ' aria-label="' + esc(L('حذف موقع التحضير','Delete attendance location') + ' — ' + site.name) + '">' +
+    esc(t('Delete')) + '</button>' : '';
   const row = (site, parent) => [
     '<strong>' + esc(site.name) + '</strong>' + (parent ? '<br><small>' + esc(parent.name) + '</small>' : ''),
     hasLocationCoordinates(site) ? '<bdi>' + esc(site.latitude + ', ' + site.longitude) + '</bdi>' : '—',
     esc(site.radius ?? '—'),
-    parent ? '<button type="button" class="button secondary compact" data-edit-location="' + esc(parent.id) + '" data-additional-location="' + esc(site.id) + '" aria-label="' + esc(t('Edit') + ' — ' + site.name) + '">✎</button>' : editLocationButton(site, 'data-edit-location'),
+    (parent ? '<button type="button" class="button secondary compact" data-edit-location="' + esc(parent.id) + '" data-additional-location="' + esc(site.id) + '" aria-label="' + esc(t('Edit') + ' — ' + site.name) + '">✎</button>' : editLocationButton(site, 'data-edit-location')) + removeSiteButton(site, parent),
   ];
   const rows = state.locations.flatMap(site => [row(site), ...(site.additionalLocations ?? []).map(extra => row(extra, site))]);
   const addLocation = state.locations.length
@@ -5089,6 +5094,18 @@ $('#main').addEventListener('click', (event) => {
       await save('work-periods/duplicate', { id: target.dataset.duplicatePeriod });
       $('[data-duplicate-period="' + CSS.escape(target.dataset.duplicatePeriod) + '"]')?.focus();
     }, 'Period duplicated.');
+    return;
+  }
+  if (target.dataset.removeGeofence) {
+    const id = target.dataset.removeGeofence;
+    const additionalId = target.dataset.additionalLocation;
+    const branch = state.locations.find(site => site.id === id);
+    const site = additionalId ? branch?.additionalLocations?.find(location => location.id === additionalId) : branch;
+    if (!site || !window.confirm(L('حذف موقع التحضير؟','Delete this attendance location?') + '\n' + site.name)) return;
+    run(target, async () => {
+      await save('locations/remove-geofence', {id,additionalId});
+      $('[data-edit-location="' + CSS.escape(id) + '"]')?.focus();
+    }, 'Location removed.');
     return;
   }
   if (target.dataset.removeLocation) {
