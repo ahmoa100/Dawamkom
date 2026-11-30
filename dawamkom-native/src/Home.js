@@ -1,11 +1,13 @@
 import React from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {BottomSheet} from './fields';
 import {Image, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {c, t} from './theme';
 import {Badge, Gradient, IconButton, SectionHeading} from './ui';
 import {Icon, requestIcon} from './icons';
 import {clock, clockRange, dateText, hhmm, requestDates, riyadhHour, weekdayOf} from './format';
 import {requestLabel, status as statusLabel} from './labels';
-import {ApprovalCard} from './cards';
+import {ApprovalCard, Button} from './cards';
 
 const fingerprint = require('../assets/fingerprint.png');
 
@@ -45,7 +47,11 @@ export function shortcuts(session) {
     type === 'leave' ? (session.leaveTypes ?? []).length : types.includes(type));
 }
 
-export default function Home({session, now, punches, busy, onPunch, onOpenTeamAttendance, onOpenRequests, onShortcut, onOpenRequest, onCustomize, onDecide}) {
+function shortcutDetails(type) {
+  return shortcutMeta[type] ?? [requestLabel(type), requestIcon(type)];
+}
+
+export default function Home({session, shortcutAccount, now, punches, busy, onPunch, onOpenTeamAttendance, onOpenRequests, onShortcut, onOpenRequest, onDecide}) {
   const firstName = (session.nameAr || session.name || '').trim().split(/\s+/u)[0];
   const greeting = (riyadhHour(now) < 12 ? 'صباح الخير،' : 'مساء الخير،') + (firstName ? ' ' + firstName : '');
   const {elapsed, logs, label} = attendanceState(session, now, punches);
@@ -56,7 +62,38 @@ export default function Home({session, now, punches, busy, onPunch, onOpenTeamAt
   const flexibleOrWindows = (session.punchWindows ?? []).length || session.lastFlexiblePunch;
   const kind = session.timingKind ?? session.nextPunch;
   const punchLabel = flexibleOrWindows ? (kind === 'out' ? 'تسجيل خروج' : 'تسجيل حضور') : (kind === 'out' ? 'تسجيل الانصراف' : 'تسجيل البصمة');
-  const quick = shortcuts(session);
+  const storageKey = 'dawamkom-native-shortcuts:' + shortcutAccount;
+  const defaults = shortcuts(session);
+  const choices = [...new Set([...defaults, ...(session.leaveTypes ?? []), ...(session.attendanceTypes ?? [])])];
+  const [saved, setSaved] = React.useState(null);
+  const [draft, setDraft] = React.useState(null);
+  const [saving, setSaving] = React.useState(false);
+  const [saveError, setSaveError] = React.useState('');
+  React.useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(storageKey).then(value => {
+      const selected = JSON.parse(value);
+      if (active) setSaved({storageKey, selected: Array.isArray(selected) ? selected : null});
+    }).catch(() => {
+      if (active) setSaved({storageKey, selected: null});
+    });
+    return () => { active = false; };
+  }, [storageKey]);
+  const quick = (saved?.storageKey === storageKey ? saved.selected ?? defaults : defaults)
+    .filter(type => choices.includes(type));
+  const saveShortcuts = async () => {
+    setSaving(true);
+    setSaveError('');
+    try {
+      await AsyncStorage.setItem(storageKey, JSON.stringify(draft));
+      setSaved({storageKey, selected: draft});
+      setDraft(null);
+    } catch {
+      setSaveError('تعذّر حفظ الاختصارات.');
+    } finally {
+      setSaving(false);
+    }
+  };
   const scroller = React.useRef(null);
   return <View>
     <Text accessibilityRole="header" style={t(21, 700, c.text, {lineHeight: 27.3})}>{greeting}</Text>
@@ -104,16 +141,32 @@ export default function Home({session, now, punches, busy, onPunch, onOpenTeamAt
       </View>
     </View>}
 
+    <BottomSheet visible={draft !== null} onClose={() => { if (!saving) setDraft(null); }} title="إضافة اختصارات">
+      <ScrollView style={{maxHeight: 320}}>
+        {choices.map(type => {
+          const selected = draft?.includes(type) ?? false;
+          return <Pressable key={type} accessibilityRole="checkbox" accessibilityState={{checked: selected, disabled: saving}}
+            disabled={saving} style={st.shortcutOption}
+            onPress={() => setDraft(items => items === null ? items : items.includes(type) ? items.filter(item => item !== type) : [...items, type])}>
+            <Text style={t(15, 650)}>{shortcutDetails(type)[0]}</Text>
+            <Text style={t(17, 700, c.mint)}>{selected ? '✓' : '○'}</Text>
+          </Pressable>;
+        })}
+      </ScrollView>
+      {saveError ? <Text accessibilityLiveRegion="polite" style={t(13, 650)}>{saveError}</Text> : null}
+      <Button label="حفظ" disabled={saving || draft === null} onPress={saveShortcuts}/>
+    </BottomSheet>
+
     <View style={{marginTop: 22}}>
       <View style={st.headRow}>
         <Text accessibilityRole="header" style={t(19, 700)}>عمليات سريعة</Text>
-        <IconButton label="إضافة اختصارات" onPress={onCustomize}><Text style={{fontFamily: 'Tajawal_700Bold', fontSize: 25, lineHeight: 25, color: c.text}}>+</Text></IconButton>
+        {choices.length > 0 && saved?.storageKey === storageKey && <IconButton label="إضافة اختصارات" onPress={() => { setSaveError(''); setDraft(quick); }}><Text style={{fontFamily: 'Tajawal_700Bold', fontSize: 25, lineHeight: 25, color: c.text}}>+</Text></IconButton>}
       </View>
       <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} style={{marginTop: 12}}
         contentContainerStyle={{flexDirection: 'row-reverse', gap: 7}}
         onContentSizeChange={() => scroller.current?.scrollToEnd({animated: false})}>
         {quick.map(type => {
-          const [name, icon] = shortcutMeta[type];
+          const [name, icon] = shortcutDetails(type);
           return <Pressable key={type} accessibilityRole="button" onPress={() => onShortcut(type)} style={({pressed}) => [st.quick, pressed && {opacity: 0.8}]}>
             <View style={st.quickHighlight}/>
             {icon ? <Icon name={icon} size={30}/> : <View style={st.iconBox}><Icon name="cardRequest" size={24} color={c.mint} width={2.4}/></View>}
@@ -148,6 +201,7 @@ export function RequestRow({request, onPress}) {
 }
 
 const st = StyleSheet.create({
+  shortcutOption: {minHeight: 44, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8},
   card: {marginTop: 16, padding: 16, gap: 10},
   cardHead: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', height: 25},
   pill: {backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 16, paddingHorizontal: 9, paddingVertical: 4},

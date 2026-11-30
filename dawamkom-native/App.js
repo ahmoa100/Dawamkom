@@ -242,9 +242,9 @@ function EmployeeApp() {
       onScroll={Animated.event([{nativeEvent: {contentOffset: {y: scrollY}}}], {useNativeDriver: true})}>
       {/* body: linear-gradient(#142b30, #101c21 340px), starting under the 69 px top bar */}
       <Gradient from="#13282d" to={c.page} style={st.pageGlow}/>
-      {tab === 'home' && <Home session={visible} now={now} punches={punches} busy={busy}
+      {tab === 'home' && <Home session={visible} shortcutAccount={workspace.prefix + ':' + visible.staffId} now={now} punches={punches} busy={busy}
         onPunch={punch} onOpenTeamAttendance={() => openTab('attendance')} onOpenRequests={() => openTab('requests')}
-        onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? openTab('more') : setForm(type)} onOpenRequest={(request, approval) => setDetail({request, approval})} onCustomize={() => {}} onDecide={decide}/>}
+        onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? openTab('more') : setForm(type)} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
       {tab === 'requests' && <Requests session={visible} filter={requestFilter} onFilter={setRequestFilter}
         onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
       {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)}
