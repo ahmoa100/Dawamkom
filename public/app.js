@@ -3954,7 +3954,8 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
   field.addEventListener('keydown',event=>{
    if(event.key==='Escape'&&!menu.hidden){event.preventDefault();event.stopPropagation();menu.hidden=true;}
   });
-  field.addEventListener('input',()=>{
+  field.addEventListener('input',event=>{
+   if(!event.isTrusted)return;
    const caret=field.selectionStart;
    const match=field.value.slice(0,caret).match(/(?:^|\s)@([^@\n]*)$/);
    menu.replaceChildren();menu.hidden=true;
