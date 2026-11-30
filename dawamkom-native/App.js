@@ -261,7 +261,8 @@ function EmployeeApp() {
         onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
       {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)}
         onCorrection={date => setForm({kind: 'Missed punch', date})}/>}
-      {tab === 'more' && <More key={moreTool ?? 'grid'} session={visible} workspace={workspace} initialTool={moreTool} onChange={() => reload().catch(() => {})} onLogout={logout}/>}
+      {tab === 'more' && <More key={moreTool ?? 'grid'} session={visible} workspace={workspace} initialTool={moreTool}
+        onNavigate={() => scroller.current?.scrollTo({y: 0, animated: false})} onChange={() => reload().catch(() => {})} onLogout={logout}/>}
     </Animated.ScrollView>
     <BottomNav tab={tab} onTab={openTab}/>
     <RequestDetails request={detail?.request} onClose={() => setDetail(null)}>

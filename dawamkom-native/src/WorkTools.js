@@ -1,10 +1,10 @@
 import React from 'react';
-import {ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
+import {StyleSheet, Text, TextInput, View} from 'react-native';
 import {Directory, File, Paths} from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import {employeeRequest, origin, request} from '../api';
 import {Button} from './cards';
-import {BottomSheet, Select} from './fields';
+import {Select} from './fields';
 import {dateText} from './format';
 import {c, useLayout} from './theme';
 import {useLanguage} from './language';
@@ -36,7 +36,7 @@ async function downloadDocument(workspace, item) {
 }
 const errorLabel = 'Could not complete the action.';
 
-export default function WorkTools({kind, workspace, staffId, onClose, onChange}) {
+export default function WorkTools({kind, workspace, staffId, onChange}) {
   const {label, language} = useLanguage();
   const {type: t, row, text} = useLayout();
   const documents = kind === 'documents';
@@ -133,8 +133,7 @@ export default function WorkTools({kind, workspace, staffId, onClose, onChange})
     .some(value => String(value ?? '').toLocaleLowerCase(language).includes(query))) : byStatus;
   const delivery = operation => change('tickets', {itemId: task.itemId, expectedVersion: task.version, operation});
 
-  return <BottomSheet visible onClose={onClose} title={documents ? label("محفظة المستندات", "Documents", "文档") : label("مركز المتابعة", "Follow-up centre", "跟进中心")}>
-    <ScrollView style={styles.list}>
+  return <View style={styles.list}>
       {error ? <Text accessibilityLiveRegion="polite" style={t(14, 650)}>{label('تعذّر إكمال الإجراء. حاول مرة أخرى.', 'Could not complete the action. Try again.', '操作未完成，请重试。')}</Text> : null}
       {!items && !error ? <Text style={t(14, 400)}>{label("جارٍ التحميل…", "Loading…", "加载中…")}</Text> : null}
       <Button label={label("تحديث", "Refresh", "刷新")} disabled={busy} onPress={() => run(load)}/>
@@ -188,12 +187,11 @@ export default function WorkTools({kind, workspace, staffId, onClose, onChange})
         </>}
       </View>)}
       {shown?.length === 0 ? <Text style={t(14, 400)}>{documents ? label("لا توجد مستندات.", "No documents.", "暂无文档。") : label("لا توجد مهام متابعة.", "No follow-up tasks.", "暂无跟进任务。")}</Text> : null}
-    </ScrollView>
-  </BottomSheet>;
+  </View>;
 }
 
 const styles = StyleSheet.create({
-  list: {maxHeight: 440},
+  list: {gap: 4},
   input: {padding: 10, marginTop: 8, borderWidth: 1, borderColor: c.line, borderRadius: 8, color: c.text},
   actions: {flexDirection: 'row-reverse', gap: 8},
   card: {padding: 12, marginTop: 8, gap: 8, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.inset},

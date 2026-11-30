@@ -93,20 +93,24 @@ function PickerButton({label, value, icon, onPress, disabled, invalid}) {
 }
 
 export function DateField({value, onChange, min, max, label, disabled, invalid}) {
-  const {label: translate, language, rtl} = useLanguage();
-  const [open, setOpen] = React.useState(false);
+  const {label: translate, language} = useLanguage();
+  const [draft, setDraft] = React.useState(null);
   const initial = localPickerDate(value);
   const limits = {minimumDate: min ? localPickerDate(min) : undefined, maximumDate: max ? localPickerDate(max) : undefined};
   const press = () => {
     if (Platform.OS === 'android') {
       DateTimePickerAndroid.open({value: initial, mode: 'date', ...limits, onChange: (event, date) => event.type === 'set' && date && onChange(pickerDay(date))});
-    } else setOpen(true);
+    } else {
+      const {minimumDate, maximumDate} = limits;
+      setDraft(minimumDate && initial < minimumDate ? minimumDate : maximumDate && initial > maximumDate ? maximumDate : initial);
+    }
   };
   return <>
     <PickerButton label={label} value={dateText(value)} disabled={disabled} invalid={invalid} onPress={press} icon={<CalendarIcon/>}/>
-    {Platform.OS === 'ios' && <BottomSheet visible={open} onClose={() => setOpen(false)} title={label || translate('التاريخ', 'Date')} centered>
-      <DateTimePicker value={initial} mode="date" display="inline" locale={language === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB'} themeVariant="dark" {...limits}
-        onValueChange={(_, selected) => { setOpen(false); onChange(pickerDay(selected)); }}/>
+    {Platform.OS === 'ios' && draft && <BottomSheet visible onClose={() => setDraft(null)} title={label || translate('التاريخ', 'Date')} centered>
+      <DateTimePicker value={draft} mode="date" display="spinner" locale={language === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB'} themeVariant="dark" {...limits}
+        onValueChange={(_, selected) => setDraft(selected)}/>
+      <Button tone="teal" label={translate('تم', 'Done')} onPress={() => { onChange(pickerDay(draft)); setDraft(null); }}/>
     </BottomSheet>}
   </>;
 }
@@ -228,7 +232,7 @@ const st = StyleSheet.create({
   overlay: {flex: 1, justifyContent: 'flex-end'},
   centeredOverlay: {justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12},
   centeredSheet: {width: '100%', maxWidth: 380, borderRadius: 20, paddingBottom: 18},
-  backdrop: {...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(8,18,22,0.72)'},
+  backdrop: {...StyleSheet.absoluteFill, backgroundColor: 'rgba(8,18,22,0.72)'},
   sheet: {backgroundColor: c.panel, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 18, paddingTop: 18, gap: 0},
   sheetHead: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: c.line, marginBottom: 4},
   wheels: {flexDirection: 'row', marginVertical: 12},

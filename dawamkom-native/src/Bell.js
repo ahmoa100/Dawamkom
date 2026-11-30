@@ -60,7 +60,7 @@ export default function Bell({visible, items, read, onRead, onClose, onOpen}) {
 
 const st = StyleSheet.create({
   overlay: {flex: 1},
-  backdrop: {...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(8,18,22,0.72)'},
+  backdrop: {...StyleSheet.absoluteFill, backgroundColor: 'rgba(8,18,22,0.72)'},
   panel: { backgroundColor: c.panel, borderBottomLeftRadius: 20, borderBottomRightRadius: 20,
     borderWidth: 1, borderTopWidth: 0, borderColor: c.line, paddingHorizontal: 14, paddingBottom: 16},
   head: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10},

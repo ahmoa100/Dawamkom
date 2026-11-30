@@ -3,22 +3,20 @@ import {Image, Linking, Pressable, StyleSheet, Switch, Text, View} from 'react-n
 import {origin} from '../api';
 import {c, useLayout} from './theme';
 import {Icon} from './icons';
-import {IconButton} from './ui';
-import {BottomSheet, Select} from './fields';
+import {BottomSheet} from './fields';
 import {languages, languageNames, useLanguage} from './language';
 import {dateText} from './format';
-import {requestLabel, requestStatus} from './labels';
 import {confirmFace, faceIdAvailable, faceIdEnabled, setFaceId} from './faceid';
 import {savedLogin} from './Login';
 import WorkTools from './WorkTools';
+import LeaveDetails, {AccountPageHeader, availableLeave} from './LeaveDetails';
 
 // المزيد (manager-preview-more-grid): a 2×2 grid of cards, and الإعدادات opens حسابي.
 const jobTitles = {'General Manager': 'مدير عام', Manager: 'مدير', Employee: 'موظف', Supervisor: 'مشرف'};
-const availableLeave = b => Number.isFinite(b?.available) ? b.available : Number.isFinite(b?.current) && Number.isFinite(b?.opening) ? b.current + b.opening : null;
 const days = (n, language) => Number.isFinite(n) ? new Intl.NumberFormat(language, {style: 'unit', unit: 'day', unitDisplay: 'long', maximumFractionDigits: 2}).format(n) : '—';
 const open = path => Linking.openURL(new URL(path, origin).href);
 
-export default function More({session, workspace, onLogout, onChange, initialTool}) {
+export default function More({session, workspace, onLogout, onChange, initialTool, onNavigate}) {
   const {label, rtl} = useLanguage();
   const {type: t, row} = useLayout();
   const [view, setView] = React.useState('grid');
@@ -29,11 +27,20 @@ export default function More({session, workspace, onLogout, onChange, initialToo
     ['follow-up', label('مركز المتابعة', 'Follow-up centre', '跟进中心'), 'cardFollowUp', session.canManageFollowUp],
     ['settings', label('الإعدادات', 'Settings', '设置'), 'profile', true],
   ].filter(card => card[3]);
-  if (view === 'settings') return <Settings session={session} onBack={() => setView('grid')} onLogout={onLogout}/>;
+  if (view === 'settings') return <Settings session={session} onBack={() => { setView('grid'); onNavigate(); }} onLogout={onLogout} onNavigate={onNavigate}/>;
+  if (sheet === 'documents' && session.canViewDocuments || sheet === 'follow-up' && session.canManageFollowUp) {
+    const title = sheet === 'documents' ? label('محفظة المستندات', 'Documents') : label('مركز المتابعة', 'Follow-up centre');
+    const close = () => { setSheet(null); onNavigate(); };
+    return <View>
+      <AccountPageHeader title={title} onBack={close}/>
+      <WorkTools kind={sheet} workspace={workspace} staffId={session.staffId} onChange={onChange}/>
+    </View>;
+  }
   return <View style={st.layout}>
     <View style={[st.grid, row]}>
       {cards.map(([key, label, icon]) => <Pressable key={key} accessibilityRole="button" accessibilityLabel={label}
-        onPress={() => key === 'settings' ? setView('settings') : setSheet(key)} style={({pressed}) => [st.card, {alignItems: rtl ? 'flex-end' : 'flex-start'}, pressed && {opacity: 0.85}]}>
+        onPress={() => { if (key === 'settings') setView('settings'); else setSheet(key); if (key !== 'tasks') onNavigate(); }}
+        style={({pressed}) => [st.card, {alignItems: rtl ? 'flex-end' : 'flex-start'}, pressed && {opacity: 0.85}]}>
         <View style={st.cardHighlight}/>
         <Icon name={icon} size={21} color={c.mint}/>
         <Text style={t(16, 700, c.text, {lineHeight: 24})}>{label}</Text>
@@ -46,8 +53,6 @@ export default function More({session, workspace, onLogout, onChange, initialToo
       </View>)}
       {!(session.assignedTasks ?? []).some(task => task.status !== 'completed') && <Text style={[t(14, 400, c.muted), {paddingVertical: 12}]}>{label('لا توجد مهام مسندة لك.', 'No tasks assigned to you.', '暂无分配给您的任务。')}</Text>}
     </BottomSheet>
-    {sheet === 'documents' && session.canViewDocuments || sheet === 'follow-up' && session.canManageFollowUp ?
-      <WorkTools kind={sheet} workspace={workspace} staffId={session.staffId} onClose={() => setSheet(null)} onChange={onChange}/> : null}
   </View>;
 }
 
@@ -60,19 +65,20 @@ function Row({icon, title, subtitle, onPress, children, last, danger}) {
       <Text style={t(14, 700, danger ? 'rgb(237,171,162)' : c.text, {lineHeight: 21})}>{title}</Text>
       {subtitle ? <Text style={t(11, 400, c.muted, {lineHeight: 16})}>{subtitle}</Text> : null}
     </View>
-    {children ?? (onPress ? <Text style={{fontSize: 20, color: c.muted}}>{rtl ? '‹' : '›'}</Text> : null)}
+    {children ? <View style={st.rowControl}>{children}</View> : onPress ? <Text style={{fontSize: 20, color: c.muted}}>{rtl ? '‹' : '›'}</Text> : null}
   </>;
   const style = [st.row, row, !last && st.rowLine];
   return onPress ? <Pressable accessibilityRole="button" onPress={onPress} style={({pressed}) => [...style, pressed && {opacity: 0.8}]}>{body}</Pressable> :
     <View style={style}>{body}</View>;
 }
 
-function Settings({session, onBack, onLogout}) {
+function Settings({session, onBack, onLogout, onNavigate}) {
   const {language, label, change, rtl} = useLanguage();
   const {type: t, row, text} = useLayout();
   const [languageError, setLanguageError] = React.useState(false);
   const selectLanguage = next => {
     setLanguageError(false);
+    setSheet(null);
     change(next).catch(() => setLanguageError(true));
   };
   const [sheet, setSheet] = React.useState(null);
@@ -95,13 +101,11 @@ function Settings({session, onBack, onLogout}) {
   const title = (language === 'ar' ? jobTitles[session.jobTitle] : language === 'zh-CN' ?
     {'General Manager': '总经理', Manager: '经理', Employee: '员工', Supervisor: '主管'}[session.jobTitle] : null) ?? session.jobTitle ?? '—';
   const name = rtl ? session.nameAr || session.name : session.nameEn || session.name || session.nameAr;
-  const leaves = (session.ownRequests ?? []).filter(r => /leave/i.test(r.type));
-  const details = [[label('المسمى الوظيفي', 'Job title', '职位'), title], [label('الشركة', 'Company', '公司'), session.company], [label('البريد الإلكتروني', 'Email', '电子邮箱'), session.email], [label('تاريخ الانضمام', 'Join date', '入职日期'), session.joinDate], [label('المدير المباشر', 'Direct manager', '直属经理'), session.manager]].filter(([, v]) => v);
+  const openPage = next => { setSheet(next); onNavigate(); };
+  if (sheet === 'leaves') return <LeaveDetails session={session} onBack={() => openPage(null)}/>;
+  if (sheet === 'info') return <PersonalDetails session={session} name={name} jobTitle={title} onBack={() => openPage(null)}/>;
   return <View>
-    <View style={[st.heading, row]}>
-      <Text accessibilityRole="header" style={t(18, 700, c.text, {lineHeight: 27})}>{label('حسابي', 'My account', '我的账户')}</Text>
-      <IconButton label={label('رجوع', 'Back', '返回')} onPress={onBack}><Text style={{fontSize: 25, lineHeight: 30, color: c.text}}>{rtl ? '›' : '‹'}</Text></IconButton>
-    </View>
+    <AccountPageHeader title={label('حسابي', 'My account')} onBack={onBack}/>
     <View style={[st.profile, row]}>
       {session.photo ? <Image source={{uri: session.photo}} style={st.avatar}/> :
         <View style={[st.avatar, st.avatarEmpty]}><Text style={t(24, 700, c.mint, {textAlign: 'center', lineHeight: 34})}>{Array.from(String(name ?? '').trim())[0] ?? '•'}</Text></View>}
@@ -120,18 +124,17 @@ function Settings({session, onBack, onLogout}) {
     </View>
     <Text style={[st.section, text]}>{label('بياناتي', 'My information', '我的信息')}</Text>
     <View style={st.menu}>
-      <Row icon="profile" title={label('المعلومات الشخصية', 'Personal information', '个人信息')} subtitle={label('الهوية والتواصل وبيانات العمل', 'Identity, contact and work details', '身份、联系方式和工作信息')} onPress={() => setSheet('info')}/>
-      <Row icon="cardLeave" title={label('الإجازات', 'Leave', '休假')} subtitle={label('الرصيد والحالية والسابقة', 'Balance and leave history', '余额和休假记录')} onPress={() => setSheet('leaves')} last/>
+      <Row icon="profile" title={label('المعلومات الشخصية', 'Personal information', '个人信息')} subtitle={label('الهوية والتواصل وبيانات العمل', 'Identity, contact and work details', '身份、联系方式和工作信息')} onPress={() => openPage('info')}/>
+      <Row icon="cardLeave" title={label('الإجازات', 'Leave', '休假')} subtitle={label('الرصيد والحالية والسابقة', 'Balance and leave history', '余额和休假记录')} onPress={() => openPage('leaves')} last/>
     </View>
     <Text style={[st.section, text]}>{label('تفضيلاتي', 'Preferences', '偏好设置')}</Text>
-    <Select label={label('اللغة', 'Language', '语言')} value={language} onChange={selectLanguage}
-      options={languages.map(value => ({value, label: languageNames[value]}))}/>
-    {languageError ? <Text accessibilityLiveRegion="polite" style={t(13, 400)}>{label('تعذّر حفظ اللغة.', 'Could not save the language.', '无法保存语言设置。')}</Text> : null}
     <View style={st.menu}>
+      <Row icon="globe" title={label('اللغة', 'Language', '语言')} subtitle={languageNames[language]} onPress={() => setSheet('language')}/>
       <Row icon="profile" title={label('الدخول ببصمة الوجه', 'Sign in with Face ID', '使用面容 ID 登录')} subtitle={face.available ? label('افتح حسابك ببصمة وجهك بدل كلمة المرور', 'Open your account with Face ID', '使用面容 ID 打开账户') : label('غير متاحة على هذا الجهاز', 'Unavailable on this device', '此设备不支持')} last>
         <Switch value={face.on} disabled={!face.available} onValueChange={toggleFace} trackColor={{true: c.mint, false: '#39545c'}} thumbColor="#fff" ios_backgroundColor="#39545c"/>
       </Row>
     </View>
+    {languageError ? <Text accessibilityLiveRegion="polite" style={t(13, 400)}>{label('تعذّر حفظ اللغة.', 'Could not save the language.', '无法保存语言设置。')}</Text> : null}
     {showFaceHint ? <Text style={[t(13, 400, '#ffe0a1', {lineHeight: 20}), {marginTop: 8}]}>{label('فعّل «حفظ كلمة المرور على هذا الجهاز» عند تسجيل الدخول أولًا، ثم شغّل بصمة الوجه.', 'Enable Save password on this device when signing in, then enable Face ID.', '请登录时先在此设备上保存密码，然后启用面容 ID。')}</Text> : null}
     <Text style={[st.section, text]}>{label('الأمان والمساعدة', 'Security and help', '安全与帮助')}</Text>
     <View style={st.menu}>
@@ -143,23 +146,47 @@ function Settings({session, onBack, onLogout}) {
       style={({pressed}) => [st.logout, (pressed || busy) && {opacity: 0.7}]}>
       <Text style={t(16, 700, 'rgb(237,171,162)', {textAlign: 'center', lineHeight: 24})}>{busy ? '…' : label('تسجيل الخروج', 'Sign out', '退出登录')}</Text>
     </Pressable>
-    <BottomSheet visible={sheet === 'info'} onClose={() => setSheet(null)} title={label('المعلومات الشخصية', 'Personal information', '个人信息')}>
-      {details.map(([k, v]) => <View key={k} style={st.detail}>
-        <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{k}</Text>
-        <Text style={t(15, 700, c.text, {lineHeight: 22})}>{v}</Text>
-      </View>)}
+    <BottomSheet visible={sheet === 'language'} onClose={() => setSheet(null)} title={label('اللغة', 'Language', '语言')}>
+      {languages.map((value, index) => <Pressable key={value} accessibilityRole="button" accessibilityState={{selected: value === language}}
+        onPress={() => selectLanguage(value)} style={[st.row, row, index < languages.length - 1 && st.rowLine]}>
+        <Text style={[t(15, 700), {flex: 1}]}>{languageNames[value]}</Text>
+        {value === language && <Text style={t(16, 700, c.mint)}>✓</Text>}
+      </Pressable>)}
     </BottomSheet>
-    <BottomSheet visible={sheet === 'leaves'} onClose={() => setSheet(null)} title={label('الإجازات', 'Leave', '休假')}>
-      <View style={st.detail}>
-        <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{label('الرصيد المتاح', 'Available balance', '可用余额')}</Text>
-        <Text style={t(17, 700, c.text, {lineHeight: 25})}>{days(availableLeave(session.leaveBalance), language)}</Text>
-      </View>
-      {leaves.map(r => <View key={r.id} style={st.detail}>
-        <Text style={t(14, 700, c.text, {lineHeight: 21})}>{requestLabel(r.type, language)}</Text>
-        <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{[r.end && r.end !== r.date ? dateText(r.date) + ' — ' + dateText(r.end) : dateText(r.date), requestStatus(r.status, language)].filter(Boolean).join(' · ')}</Text>
+  </View>;
+}
+
+function PersonalDetails({session, name, jobTitle, onBack}) {
+  const {label, language} = useLanguage();
+  const {type: t, row} = useLayout();
+  const profile = session.profile ?? {};
+  const nationality = profile.nationality;
+  const country = typeof Intl.DisplayNames === 'function' && /^[A-Z]{2}$/.test(nationality ?? '') ?
+    new Intl.DisplayNames([language], {type: 'region'}).of(nationality) : nationality;
+  const gender = {Male: label('ذكر', 'Male'), Female: label('أنثى', 'Female')}[profile.gender] ?? profile.gender;
+  const resident = Boolean(nationality && nationality !== 'SA');
+  const sections = [
+    [label('المعلومات الشخصية', 'Personal information'), [
+      [label('الاسم', 'Name'), name], [label('البريد الإلكتروني', 'Email'), session.email, true],
+      [label('الجوال', 'Mobile'), profile.phone, true], [label('تاريخ الميلاد', 'Date of birth'), dateText(profile.birthDate), true],
+      [label('الجنس', 'Gender'), gender]]],
+    [label('الهوية', 'Identity'), [
+      [resident ? label('رقم الإقامة', 'Residence permit number') : label('رقم الهوية', 'National ID'), profile.identityNumber, true],
+      ...(resident ? [[label('تاريخ انتهاء الإقامة', 'Residence permit expiry'), dateText(profile.residencyExpiryDate), true]] : []),
+      [label('الجنسية', 'Nationality'), country]]],
+    [label('بيانات العمل', 'Work details'), [
+      [label('المسمى الوظيفي', 'Job title'), jobTitle], [label('الشركة', 'Company'), session.company],
+      [label('تاريخ الانضمام', 'Join date'), dateText(session.joinDate), true], [label('المدير المباشر', 'Direct manager'), session.manager]]],
+  ];
+  return <View>
+    <AccountPageHeader title={label('شخصي', 'Personal')} onBack={onBack}/>
+    {sections.map(([heading, fields]) => <View key={heading} style={st.infoCard}>
+      <Text accessibilityRole="header" style={t(19, 700)}>{heading}</Text>
+      {fields.map(([caption, value, numeric]) => <View key={caption} style={[st.infoRow, row]}>
+        <Text style={[t(14, 400, c.muted), st.infoLabel]}>{caption}</Text>
+        <Text style={[t(14, 400, c.text, numeric ? {writingDirection: 'ltr'} : undefined), st.infoValue]}>{value || '—'}</Text>
       </View>)}
-      {!leaves.length && <Text style={[t(14, 400, c.muted), {paddingVertical: 8}]}>{label('لا توجد إجازات مسجلة.', 'No recorded leave.', '暂无休假记录。')}</Text>}
-    </BottomSheet>
+    </View>)}
   </View>;
 }
 
@@ -170,16 +197,19 @@ const st = StyleSheet.create({
     padding: 14, justifyContent: 'space-between', alignItems: 'flex-end', overflow: 'hidden'},
   cardHighlight: {position: 'absolute', top: 0, left: 0, right: 0, height: 2, backgroundColor: 'rgba(115,201,166,0.34)'},
   taskRow: {paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: c.line, gap: 3},
-  heading: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, marginBottom: 12},
   profile: {flexDirection: 'row-reverse', alignItems: 'center', gap: 14, marginBottom: 14},
   avatar: {width: 56, height: 60, borderRadius: 14},
   avatarEmpty: {backgroundColor: c.inset, alignItems: 'center', justifyContent: 'center'},
   leave: {flexDirection: 'row-reverse', alignItems: 'center', gap: 14, height: 94, paddingHorizontal: 16, borderRadius: 15, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel},
   section: {fontFamily: 'Tajawal_500Medium', fontSize: 12, lineHeight: 18, color: c.muted, textAlign: 'right', marginTop: 18, marginBottom: 8},
   menu: {borderRadius: 14, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, paddingHorizontal: 12},
-  row: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, minHeight: 56},
+  row: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 8},
+  rowControl: {alignSelf: 'stretch', justifyContent: 'center'},
   rowLine: {borderBottomWidth: 1, borderBottomColor: c.line},
   rowIcon: {width: 34, height: 34, borderRadius: 10, backgroundColor: c.inset, alignItems: 'center', justifyContent: 'center'},
   logout: {minHeight: 52, marginTop: 18, borderRadius: 14, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
-  detail: {paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: c.line, gap: 2},
+  infoCard: {borderRadius: 14, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, padding: 20, marginBottom: 14, gap: 9},
+  infoRow: {alignItems: 'flex-start', gap: 10},
+  infoLabel: {width: '40%'},
+  infoValue: {flex: 1, minWidth: 0},
 });
