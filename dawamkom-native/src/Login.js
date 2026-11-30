@@ -1,5 +1,5 @@
 import React from 'react';
-import {ActivityIndicator, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {LinearGradient} from 'expo-linear-gradient';
 import * as SecureStore from 'expo-secure-store';
@@ -7,6 +7,7 @@ import Svg, {Path} from 'react-native-svg';
 import {employeeRequest, employeeWorkspaces, origin} from '../api';
 import {c, face, t} from './theme';
 import {Button} from './cards';
+import {confirmFace, faceIdAsked, faceIdAvailable, faceIdEnabled, setFaceId} from './faceid';
 
 // The login the App Store app shows: workspace-login (email → اختر المؤسسة) then the company access page (password).
 const KEY = 'dawamkom-login';
@@ -14,11 +15,13 @@ const copy = {
   ar: {email: 'تسجيل الدخول بالبريد الإلكتروني', submit: 'متابعة', select: 'اختر المؤسسة', change: 'تغيير الشركة', password: 'كلمة المرور',
     remember: 'حفظ كلمة المرور على هذا الجهاز', login: 'دخول', forgot: 'نسيت كلمة المرور؟', brand: 'دوامكم', toggle: 'EN',
     empty: 'لم نجد مؤسسة مفعّلة تطابق البيانات المدخلة.', error: 'تعذّر البحث. حاول مرة أخرى.', failed: 'تعذّر تسجيل الدخول.',
-    device: 'هذا الجهاز يحتاج اعتمادًا من حسابك الحالي.', opening: 'جارٍ فتح حسابك…'},
+    device: 'هذا الجهاز يحتاج اعتمادًا من حسابك الحالي.', opening: 'جارٍ فتح حسابك…', face: 'الدخول ببصمة الوجه',
+    offer: 'تفعيل الدخول ببصمة الوجه؟', offerBody: 'ادخل في المرة القادمة ببصمة وجهك بدل كتابة كلمة المرور.', yes: 'تفعيل', no: 'لاحقًا'},
   en: {email: 'Sign in by email', submit: 'Continue', select: 'Choose your organization', change: 'Change company', password: 'Password',
     remember: 'Save password on this device', login: 'Sign in', forgot: 'Forgot your password?', brand: 'Dawamkom', toggle: 'العربية',
     empty: 'No active organization matches your search.', error: 'Search failed. Please try again.', failed: 'Could not sign in.',
-    device: 'This device needs approval from your current account.', opening: 'Opening your account…'},
+    device: 'This device needs approval from your current account.', opening: 'Opening your account…', face: 'Sign in with Face ID',
+    offer: 'Turn on Face ID sign-in?', offerBody: 'Next time, sign in with your face instead of typing your password.', yes: 'Turn on', no: 'Not now'},
 };
 
 export async function savedLogin() {
@@ -29,10 +32,11 @@ export async function forgetLogin() {
 }
 async function remember(value) { try { await SecureStore.setItemAsync(KEY, JSON.stringify(value)); } catch {} }
 
-// Signs in with the saved password, if the person chose to keep it. Returns the workspace or null.
-export async function autoLogin() {
+// Signs in with the saved password, if the person chose to keep it (after Face ID when it is on). Returns the workspace or null.
+export async function autoLogin({face = true} = {}) {
   const saved = await savedLogin();
   if (!saved?.workspace || !saved.password) return null;
+  if (face && await faceIdEnabled() && !await confirmFace()) return null;
   const result = await employeeRequest(saved.workspace, 'login', {email: saved.email, password: saved.password}).catch(() => null);
   return result?.approved ? saved.workspace : null;
 }
@@ -55,7 +59,13 @@ export default function Login({onSignedIn, restoring}) {
   const align = {textAlign: rtl ? 'right' : 'left', writingDirection: rtl ? 'rtl' : 'ltr'};
   const row = rtl ? 'row-reverse' : 'row';
 
-  React.useEffect(() => { savedLogin().then(saved => { if (saved?.email) setEmail(saved.email); }); }, []);
+  const [faceReady, setFaceReady] = React.useState(false);
+  React.useEffect(() => {
+    savedLogin().then(async saved => {
+      if (saved?.email) setEmail(saved.email);
+      if (saved?.password && saved.workspace) setFaceReady(await faceIdEnabled());
+    });
+  }, []);
 
   const run = async action => {
     if (busy) return;
@@ -75,7 +85,18 @@ export default function Login({onSignedIn, restoring}) {
     if (!result.approved) throw new Error(result.changeRequired ? text.device : result.error || text.failed);
     await remember(keep ? {email: address, workspace, password} : {email: address, workspace});
     setPassword('');
+    if (!keep) await setFaceId(false);
+    else if (!await faceIdAsked() && await faceIdAvailable()) await new Promise(done => Alert.alert(text.offer, text.offerBody, [
+      {text: text.no, style: 'cancel', onPress: () => setFaceId(false).then(done)},
+      {text: text.yes, onPress: () => confirmFace().then(ok => setFaceId(ok)).then(done)},
+    ], {cancelable: false}));
     await onSignedIn(workspace);
+  });
+  const faceLogin = () => run(async () => {
+    if (!await confirmFace()) return;
+    const space = await autoLogin({face: false});
+    if (!space) throw new Error(text.failed);
+    await onSignedIn(space);
   });
   const open = path => Linking.openURL(new URL(path, origin).href);
 
@@ -99,6 +120,7 @@ export default function Login({onSignedIn, restoring}) {
             {restoring ? <View style={{alignItems: 'center', gap: 12, paddingVertical: 12}}>
               <ActivityIndicator color={c.mint}/><Text style={t(16, 400, c.muted)}>{text.opening}</Text>
             </View> : !workspace ? <>
+              {faceReady && <Button tone="teal" label={text.face} disabled={busy} onPress={faceLogin} style={{marginBottom: 18}}/>}
               <Text style={[t(14, 700, c.text, {lineHeight: 21}), align]}>{text.email}</Text>
               <TextInput value={email} onChangeText={value => { setEmail(value); setMatches(null); setMessage(''); }} editable={!busy}
                 autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" keyboardType="email-address"

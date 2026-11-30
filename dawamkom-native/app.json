@@ -11,7 +11,10 @@
       "supportsTablet": false,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
-      }
+      },
+      "associatedDomains": [
+        "webcredentials:www.dawamkom.net"
+      ]
     },
     "android": {
       "package": "net.dawamkom.app.nativepreview",
@@ -28,6 +31,12 @@
         "expo-location",
         {
           "locationWhenInUsePermission": "يستخدم دوامكم موقعك للتحقق من موقع العمل عند تسجيل الحضور أو الانصراف."
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "يستخدم دوامكم بصمة الوجه لفتح حسابك بدل كتابة كلمة المرور."
         }
       ]
     ],

@@ -1,9 +1,9 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {ActivityIndicator, Animated, Image, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Animated, Image, Pressable, ScrollView, StatusBar, StyleSheet, Text, View} from 'react-native';
 import {SafeAreaProvider, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useFonts} from 'expo-font';
 import * as Location from 'expo-location';
-import {employeeRequest, employeeWorkspaces} from './api';
+import {employeeRequest} from './api';
 import {punchTiming} from './punch-timing';
 import {c, fontFiles, t} from './src/theme';
 import {Gradient, IconButton} from './src/ui';
@@ -13,7 +13,10 @@ import Requests from './src/Requests';
 import {ApprovalActions, Button} from './src/cards';
 import {RequestDetails} from './src/RequestSheet';
 import RequestForm from './src/RequestForm';
-import Login, {autoLogin, savedLogin} from './src/Login';
+import Login, {autoLogin, forgetLogin, savedLogin} from './src/Login';
+import Attendance from './src/Attendance';
+import More from './src/More';
+import {confirmFace, faceIdEnabled} from './src/faceid';
 import {employeeNotices} from './src/notices';
 import {punchMessages, submitPunch} from './src/punch-feedback';
 
@@ -80,10 +83,6 @@ function Toast({toast}) {
   </Animated.View>;
 }
 
-function Placeholder({title}) {
-  return <View style={{paddingTop: 40}}><Text style={t(20, 700, c.text, {textAlign: 'center'})}>{title}</Text></View>;
-}
-
 function EmployeeApp() {
   const insetsBottom = useSafeAreaInsets().bottom;
   const [workspace, setWorkspace] = useState(null);
@@ -120,6 +119,15 @@ function EmployeeApp() {
     (async () => {
       const saved = await savedLogin();
       if (!saved?.workspace) return;
+      // With Face ID on, the account opens only after the face check, even when the old sign-in is still valid.
+      if (await faceIdEnabled()) {
+        if (!await confirmFace()) return;
+        const back = await reload(saved.workspace).then(() => true, () => false);
+        if (back) { setWorkspace(saved.workspace); return; }
+        const space = await autoLogin({face: false});
+        if (space && await reload(space).then(() => true, () => false)) setWorkspace(space);
+        return;
+      }
       const opened = await reload(saved.workspace).then(() => true, () => false);
       if (opened) { setWorkspace(saved.workspace); return; }
       const space = await autoLogin();
@@ -201,6 +209,12 @@ function EmployeeApp() {
     feedback('أُلغي إرسال القرار.');
   };
 
+  const logout = async () => {
+    const result = await employeeRequest(workspace, 'logout', {}).catch(() => null);
+    if (result && result.ok === false) { feedback(result.error || 'تعذّر تسجيل الخروج.', 'error'); return; }
+    await forgetLogin();
+    setSession(null); setWorkspace(null); setPunches(null); setTab('home'); setForm(null);
+  };
   const openTab = key => { setTab(key); scroller.current?.scrollTo({y: 0, animated: false}); };
 
   return <View style={{flex: 1, backgroundColor: c.page}}>
@@ -213,8 +227,9 @@ function EmployeeApp() {
         onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? openTab('more') : setForm(type)} onOpenRequest={(request, approval) => setDetail({request, approval})} onCustomize={() => {}} onDecide={decide}/>}
       {tab === 'requests' && <Requests session={visible} filter={requestFilter} onFilter={setRequestFilter}
         onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
-      {tab === 'attendance' && <Placeholder title="الحضور"/>}
-      {tab === 'more' && <Placeholder title="المزيد"/>}
+      {tab === 'attendance' && <Attendance session={visible} api={(action, data) => employeeRequest(workspace, action, data)}
+        onCorrection={date => setForm({kind: 'Missed punch', date})}/>}
+      {tab === 'more' && <More session={visible} onLogout={logout}/>}
     </ScrollView>
     <BottomNav tab={tab} onTab={openTab}/>
     <RequestDetails request={detail?.request} onClose={() => setDetail(null)}>
@@ -226,7 +241,7 @@ function EmployeeApp() {
         <Button label="تراجع" onPress={() => undo(item)} style={{minHeight: 36, paddingVertical: 4}}/>
       </View>)}
     </View> : null}
-    {form ? <RequestForm kind={form} session={visible} api={(action, data) => employeeRequest(workspace, action, data)}
+    {form ? <RequestForm kind={form.kind ?? form} date={form.date} session={visible} api={(action, data) => employeeRequest(workspace, action, data)}
       onClose={() => setForm(null)} onSent={() => { setForm(null); feedback('تم إرسال الطلب.'); reload().catch(() => {}); }}/> : null}
     <Toast toast={toast}/>
   </View>;
@@ -250,9 +265,4 @@ const st = StyleSheet.create({
   queue: {position: 'absolute', left: 12, right: 12, alignItems: 'center', gap: 6},
   countdown: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: c.panel,
     borderWidth: 1, borderColor: c.line, borderRadius: 12, shadowColor: '#000', shadowOpacity: 0.27, shadowRadius: 7, shadowOffset: {width: 0, height: 4}, elevation: 6},
-  loginCard: {backgroundColor: c.panel, borderWidth: 1, borderColor: c.line, borderRadius: 16, padding: 16, gap: 12},
-  input: {minHeight: 48, borderWidth: 1, borderColor: c.line, borderRadius: 10, backgroundColor: c.inset, color: c.text, paddingHorizontal: 12,
-    fontFamily: 'Tajawal_400Regular', fontSize: 16, textAlign: 'right', writingDirection: 'rtl'},
-  primary: {minHeight: 48, borderRadius: 10, backgroundColor: c.teal, alignItems: 'center', justifyContent: 'center'},
-  secondary: {minHeight: 48, borderRadius: 10, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center'},
 });

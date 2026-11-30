@@ -29,13 +29,13 @@ const overlaps = (a, b) => {
 };
 
 // The website's openRequest() form (طلب جديد), field for field.
-export default function RequestForm({kind, session, api, onClose, onSent}) {
+export default function RequestForm({kind, date, session, api, onClose, onSent}) {
   const insets = useSafeAreaInsets();
   const [applicant, setApplicant] = React.useState({mode: '', branches: [], branch: '', staffId: '', options: null, pending: false});
   const options = applicant.options ?? session;
   const allTypes = [...(options.leaveTypes ?? []), ...(options.attendanceTypes ?? [])];
   const types = kind === 'all' ? allTypes : kind === 'leave' ? (options.leaveTypes ?? []) : [kind].filter(type => allTypes.includes(type));
-  const blank = {type: kind === 'all' || kind === 'leave' ? '' : kind, date: kind === 'Missed punch' || kind === 'Leave cancellation' ? '' : session.today, end: '', note: '',
+  const blank = {type: kind === 'all' || kind === 'leave' ? '' : kind, date: date ?? (kind === 'Missed punch' || kind === 'Leave cancellation' ? '' : session.today), end: '', note: '',
     excuseType: '', reason: '', excuseTime: '', correctionReason: '', periodId: '', secondPeriodId: '', leaveRequestId: '', loanAmount: '', repaymentInstallments: '1', attachment: null};
   const [v, setV] = React.useState(blank);
   const [dirty, setDirty] = React.useState(false);

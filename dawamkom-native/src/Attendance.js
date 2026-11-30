@@ -1,0 +1,293 @@
+import React from 'react';
+import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {c, t} from './theme';
+import {Gradient} from './ui';
+import {Icon} from './icons';
+import {DateField, Select} from './fields';
+import {shortName} from './cards';
+import {clock, dateText, monthLabel, recordedDuration, weekdays} from './format';
+
+// The الحضور tab in manager-preview mode: أنا (own calendar) / فريقي (team cards), measured at 375 px.
+const SCOPE_KEY = 'dawamkom-attendance-scope';
+
+// CSS color-mix(in srgb, a p%, b)
+function mix(a, p, b) {
+  const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const x = rgb(a), y = rgb(b);
+  return '#' + x.map((v, i) => Math.round(v * p + y[i] * (1 - p)).toString(16).padStart(2, '0')).join('');
+}
+const glow = {complete: '#25cb83', issue: '#ed5265', missing: '#e3ab48'};
+const attendanceLabels = {complete: 'حضور مكتمل', issue: 'بصمة ناقصة أو غياب', missing: 'بصمة ناقصة', off: 'لا يلزم الحضور', pending: 'الفترة لم تكتمل بعد'};
+const shiftTime = (day, hm) => Date.parse(day + 'T' + hm + ':00+03:00');
+const toMinutes = hm => { const [h, m] = String(hm).split(':').map(Number); return h * 60 + m; };
+const periodDuration = p => p.flexible ? p.duration : (toMinutes(p.end) - toMinutes(p.start) + 1440) % 1440;
+const addMonth = (month, delta) => { const d = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7) - 1 + delta, 1)); return d.toISOString().slice(0, 7); };
+const addDay = (day, delta) => new Date(Date.parse(day + 'T12:00:00Z') + delta * 86400000).toISOString().slice(0, 10);
+const indic = value => String(value).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]);
+const teamDuration = minutes => { const m = Math.max(0, Math.round(minutes || 0)); return indic(Math.floor(m / 60)) + ' س ' + indic(m % 60) + ' د'; };
+
+export default function Attendance({session, api, onCorrection}) {
+  const manager = Boolean(session.canReviewTeam);
+  const [scope, setScope] = React.useState(manager ? 'team' : 'own');
+  React.useEffect(() => {
+    if (!manager) return;
+    AsyncStorage.getItem(SCOPE_KEY).then(v => { if (v === 'own' || v === 'team') setScope(v); }).catch(() => {});
+  }, [manager]);
+  const choose = value => { setScope(value); AsyncStorage.setItem(SCOPE_KEY, value).catch(() => {}); };
+  return <View>
+    <View style={st.heading}>
+      <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>الحضور</Text>
+      {manager && <View style={st.tabs} accessibilityRole="tablist">
+        {[['own', 'أنا'], ['team', 'فريقي']].map(([key, label]) => {
+          const on = scope === key;
+          return <Pressable key={key} accessibilityRole="tab" accessibilityState={{selected: on}} onPress={() => choose(key)}
+            style={({pressed}) => [st.tab, on && st.tabOn, pressed && {opacity: 0.85}]}>
+            {!on && <Gradient from="rgba(255,255,255,0.08)" to="rgba(255,255,255,0.02)" angle={165} radius={9} style={StyleSheet.absoluteFill}/>}
+            <Text style={t(16, 650, on ? '#092b26' : c.text, {textAlign: 'center', lineHeight: 24})}>{label}</Text>
+          </Pressable>;
+        })}
+      </View>}
+    </View>
+    {scope === 'team' && manager ? <Team session={session} api={api}/> : <Own session={session} api={api} onCorrection={onCorrection}/>}
+  </View>;
+}
+
+function Own({session, api, onCorrection}) {
+  const today = session.today;
+  const [month, setMonth] = React.useState(today.slice(0, 7));
+  const [days, setDays] = React.useState(null);
+  const [error, setError] = React.useState('');
+  const [selected, setSelected] = React.useState(today);
+  const [width, setWidth] = React.useState(0);
+  React.useEffect(() => {
+    let live = true;
+    setDays(null); setError('');
+    api('calendar?month=' + month).then(result => {
+      if (!live) return;
+      if (result.ok === false || !Array.isArray(result.days)) throw Error();
+      setDays(result.days);
+    }).catch(() => live && setError('تعذّر تحميل التقويم.'));
+    return () => { live = false; };
+  }, [month]); // eslint-disable-line react-hooks/exhaustive-deps
+  const go = delta => { const next = addMonth(month, delta); setMonth(next); setSelected(next === today.slice(0, 7) ? today : next + '-01'); };
+  const first = new Date(month + '-01T12:00:00Z').getUTCDay();
+  const count = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).getUTCDate();
+  const cell = width ? (width - 30) / 7 : 46;
+  const byDate = new Map((days ?? []).map(d => [d.date, d]));
+  const day = byDate.get(selected);
+  return <View>
+    <View style={st.calHeader}>
+      <MonthButton label="›" a11y="الشهر السابق" onPress={() => go(-1)}/>
+      <Text style={t(16, 700, c.text, {textAlign: 'center'})}>{monthLabel(month)}</Text>
+      <MonthButton label="‹" a11y="الشهر التالي" onPress={() => go(1)}/>
+    </View>
+    <View style={st.grid} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
+      {weekdays.map(w => <Text key={w} style={[t(13.33, 400, c.muted, {textAlign: 'center', lineHeight: 20}), {width: cell}]}>{w}</Text>)}
+      {Array.from({length: first}, (_, i) => <View key={'b' + i} style={{width: cell, height: 44}}/>)}
+      {Array.from({length: count}, (_, i) => {
+        const date = month + '-' + String(i + 1).padStart(2, '0');
+        const d = byDate.get(date);
+        const status = d?.missingPunchKinds?.length && d.status !== 'complete' ? 'missing' : d?.status;
+        const g = glow[status] ?? '#8ca8b6';
+        const on = date === selected;
+        return <Pressable key={date} accessibilityRole="button" accessibilityState={{selected: on}} accessibilityLabel={dateText(date)}
+          onPress={() => setSelected(date)} style={[st.dayWrap, {width: cell}]}>
+          {on && <View pointerEvents="none" style={st.dayOn}/>}
+          <Gradient from={mix(g, 0.38, '#172c34')} to="#20313c" angle={0} radius={11} style={[st.day, {borderColor: mix(g, 0.6, '#31454e')}]}>
+            <Gradient from="rgba(255,255,255,0.094)" to="rgba(255,255,255,0)" angle={165} radius={10} style={StyleSheet.absoluteFill}/>
+            <Text style={{fontFamily: 'Inter_700Bold', fontSize: 16, color: '#f5fcfa', textAlign: 'center'}}>{i + 1}</Text>
+            {status === 'missing' && <View style={st.flag}><Text style={st.flagText}>!</Text></View>}
+          </Gradient>
+        </Pressable>;
+      })}
+    </View>
+    {!days && !error && <ActivityIndicator color={c.mint} style={{marginTop: 20}}/>}
+    {error ? <Text style={[t(14, 400, '#ffb4ad'), {marginTop: 16}]}>{error}</Text> : null}
+    {day && <DaySummary day={day} today={today} timeFormat={session.timeFormat}
+      canCorrect={day.date <= today && (session.attendanceTypes ?? []).includes('Missed punch')} onCorrection={onCorrection}/>}
+  </View>;
+}
+
+function MonthButton({label, a11y, onPress}) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={a11y} onPress={onPress} style={({pressed}) => [st.monthButton, pressed && {opacity: 0.8}]}>
+    <Text style={{fontSize: 25, lineHeight: 30, color: c.text, textAlign: 'center'}}>{label}</Text>
+  </Pressable>;
+}
+
+function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
+  const punches = day.punches ?? [];
+  const ins = punches.filter(p => p.kind === 'in'), outs = punches.filter(p => p.kind === 'out');
+  const holiday = Array.isArray(day.officialHoliday) ? day.officialHoliday[0] : day.officialHoliday;
+  const missing = day.missingPunchKinds?.length > 0;
+  const label = holiday?.name ?? (typeof holiday === 'string' ? holiday : null) ?? (day.date > today ? 'مستقبلية' : day.leave ? 'إجازة معتمدة' :
+    missing ? 'بصمة ناقصة' : day.status === 'issue' && !punches.length ? 'غائب' : attendanceLabels[day.status] ?? '');
+  const tone = missing ? ['#51401f', '#ffe0a1'] : day.status === 'complete' ? ['#204b3d', '#b6f1d1'] : day.status === 'issue' ? ['#553136', '#ffd2cf'] : ['#122329', c.muted];
+  const periods = day.periods ?? [];
+  const required = periods.reduce((sum, p) => sum + periodDuration(p), 0);
+  const worked = day.workedMinutes ?? 0;
+  const showDiff = required > 0 && day.date <= today && day.status !== 'pending' && day.status !== 'off';
+  const diff = worked - required;
+  const tiles = [
+    ['أول حضور', ins.length ? clock(Date.parse(ins[0].time), timeFormat) : '—'],
+    ['آخر انصراف', outs.length ? clock(Date.parse(outs.at(-1).time), timeFormat) : '—'],
+    ['مدة العمل', punches.length ? recordedDuration(worked) : '—'],
+    ['الفرق', showDiff ? (diff < 0 ? '−' : '') + recordedDuration(Math.abs(diff)) : '—', showDiff && diff < 0],
+  ];
+  return <View style={{marginTop: 20}}>
+    <View style={st.summaryHead}>
+      <Text accessibilityRole="header" style={t(15, 700)}>{'ملخص ' + dateText(day.date)}</Text>
+      {label ? <View style={[st.badge, {backgroundColor: tone[0]}]}><Text style={t(12, 650, tone[1], {lineHeight: 18, textAlign: 'center'})}>{label}</Text></View> : null}
+    </View>
+    {periods.map((p, i) => <View key={i} style={st.shift}>
+      <Text style={t(13, 700, c.text, {lineHeight: 19.5})}>{p.name}</Text>
+      <Text style={[t(13, 400, c.text, {lineHeight: 19.5, textAlign: 'center'}), st.shiftTime]}>{clock(shiftTime(day.date, p.start), timeFormat) + ' — ' + clock(shiftTime(day.date, p.end), timeFormat)}</Text>
+      <Text style={t(10.8, 400, c.muted, {lineHeight: 16})}>{recordedDuration(periodDuration(p))}</Text>
+    </View>)}
+    {!punches.length && day.date <= today && <Text style={[t(13, 400, c.muted), {marginTop: 8, paddingHorizontal: 4}]}>لا يوجد سجل</Text>}
+    <View style={st.tiles}>
+      {tiles.map(([name, value, deficit]) => <View key={name} style={st.tile}>
+        <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{name}</Text>
+        <Text style={t(12, 700, deficit ? 'rgb(239,120,131)' : c.text, {lineHeight: 18})}>{value}</Text>
+      </View>)}
+    </View>
+    {canCorrect && <Pressable accessibilityRole="button" onPress={() => onCorrection(day.date)} style={({pressed}) => [st.correction, pressed && {opacity: 0.8}]}>
+      <Icon name="cardCorrection" size={23} color={c.mint}/>
+      <Text style={t(12, 400, c.mint, {lineHeight: 18})}>توجد مشكلة؟ قدّم طلب تصحيح</Text>
+    </Pressable>}
+  </View>;
+}
+
+// Team view: date toolbar, branch, status chips and one card per person.
+const tones = {present: '#71c998', late: '#e6af51', incomplete: '#e48e67', absent: '#e17279'};
+const pills = {present: ['rgb(36,72,56)', 'rgb(166,230,191)'], absent: ['rgb(84,46,40)', 'rgb(255,192,171)'],
+  incomplete: ['rgb(99,63,50)', 'rgb(255,208,180)'], late: ['rgb(80,59,31)', 'rgb(255,210,147)']};
+const statusNames = {present: 'حاضر', late: 'متأخر', incomplete: 'غير مكتمل', absent: 'لم يسجل بعد'};
+
+function personStatus(rows) {
+  const punches = rows.filter(r => r.kind === 'in' || r.kind === 'out');
+  if (!punches.length) return 'absent';
+  if (rows.some(r => r.shiftClosed && (r.shiftStatus === 'absent' || r.shiftStatus === 'incomplete'))) return 'incomplete';
+  if (rows.some(r => r.lateArrival)) return 'late';
+  return punches.some(r => r.kind === 'in') ? 'present' : 'incomplete';
+}
+
+function Team({session, api}) {
+  const today = session.today;
+  const [date, setDate] = React.useState(today);
+  const [branch, setBranch] = React.useState('');
+  const [filter, setFilter] = React.useState('all');
+  const [data, setData] = React.useState(null);
+  const [error, setError] = React.useState('');
+  React.useEffect(() => {
+    let live = true;
+    setData(null); setError('');
+    api('team-attendance?date=' + encodeURIComponent(date)).then(result => {
+      if (!live) return;
+      if (result.ok === false) throw Error();
+      setData(result);
+    }).catch(() => live && setError('تعذّر تحميل الحضور لهذا اليوم.'));
+    return () => { live = false; };
+  }, [date]); // eslint-disable-line react-hooks/exhaustive-deps
+  const name = r => r.nameAr || r.name || r.nameEn || '';
+  const rows = data ? [...(data.punches ?? []), ...(data.absentShifts ?? []), ...(data.scheduledShifts ?? [])]
+    .filter(r => !branch || r.branchId === branch) : [];
+  const people = [...rows.reduce((map, r) => map.set(r.staffId, [...(map.get(r.staffId) ?? []), r]), new Map()).values()]
+    .map(list => ({id: list[0].staffId, name: name(list[0]), rows: list, status: personStatus(list)}))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const counts = Object.fromEntries(Object.keys(statusNames).map(k => [k, people.filter(p => p.status === k).length]));
+  const shown = filter === 'all' ? people : people.filter(p => p.status === filter);
+  const branches = data?.branches ?? [];
+  return <View>
+    <Text style={[t(14, 650, c.text, {lineHeight: 21}), {marginBottom: 7}]}>تاريخ الحضور</Text>
+    <View style={st.datebar}>
+      <StepButton label="السابق" onPress={() => setDate(addDay(date, -1))}/>
+      <View style={{flex: 1}}><DateField value={date} max={today} label="تاريخ الحضور" onChange={setDate}/></View>
+      <StepButton label="التالي" disabled={date >= today} onPress={() => setDate(addDay(date, 1))}/>
+    </View>
+    {branches.length > 1 && <View style={{marginTop: 12, gap: 7}}>
+      <Text style={t(14, 650, c.text, {lineHeight: 21})}>الفرع</Text>
+      <Select label="الفرع" value={branch} placeholder="كل الفروع" options={branches.map(b => ({value: b.id, label: b.name}))} onChange={setBranch}/>
+    </View>}
+    <View style={st.chips}>
+      {[...Object.entries(statusNames), ['all', 'الكل']].map(([key, label]) => {
+        const on = filter === key;
+        const n = key === 'all' ? people.length : counts[key];
+        return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
+          style={({pressed}) => [st.chip, on && st.tabOn, pressed && {opacity: 0.85}]}>
+          <Text style={t(12, 650, on ? '#092b26' : c.text, {textAlign: 'center', lineHeight: 18})}>{label + ' ' + (data ? n : '')}</Text>
+        </Pressable>;
+      })}
+    </View>
+    {!data && !error && <ActivityIndicator color={c.mint} style={{marginTop: 20}}/>}
+    {error ? <Text style={[t(14, 400, '#ffb4ad'), {marginTop: 12}]}>{error}</Text> : null}
+    {data && !shown.length && <Text style={[t(13, 400, c.muted), {paddingVertical: 12}]}>لا توجد سجلات بهذا الاختيار.</Text>}
+    {shown.map(p => <TeamCard key={p.id} person={p} worked={data.workedMinutesByStaff?.[p.id]} timeFormat={session.timeFormat}/>)}
+  </View>;
+}
+
+function StepButton({label, onPress, disabled}) {
+  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={({pressed}) => [st.step, (pressed || disabled) && {opacity: disabled ? 0.5 : 0.8}]}>
+    <Text style={t(12, 650, c.text, {textAlign: 'center', lineHeight: 18})}>{label}</Text>
+  </Pressable>;
+}
+
+function TeamCard({person, worked, timeFormat}) {
+  const tone = tones[person.status];
+  const [pillBg, pillFg] = pills[person.status] ?? pills.late;
+  const rows = person.rows;
+  const first = rows.find(r => r.kind === 'in'), last = rows.filter(r => r.kind === 'out').at(-1);
+  const shift = rows.find(r => Number.isFinite(r.scheduledStart) && Number.isFinite(r.scheduledEnd));
+  const statuses = rows.map(r => r.shiftStatus).filter(Boolean);
+  const pill = person.status === 'present' && statuses.length && statuses.every(s => s === 'complete') ? 'مكتمل' : statusNames[person.status];
+  const total = worked ?? (first && last ? (Date.parse(last.time) - Date.parse(first.time)) / 60000 : 0);
+  return <View style={[st.card, {backgroundColor: mix(tone, 0.13, '#192b32'), borderColor: mix(tone, 0.36, '#39545c')}]}>
+    <View style={st.cardTop}>
+      <View style={st.initial}><Text style={t(15, 700, c.mint, {textAlign: 'center', lineHeight: 22})}>{Array.from(person.name.trim())[0] ?? '•'}</Text></View>
+      <View style={{flex: 1}}>
+        <Text numberOfLines={1} style={t(16, 700, c.text, {lineHeight: 24})}>{shortName(person.name)}</Text>
+        {shift && <Text style={t(11, 400, c.muted, {lineHeight: 16})}>{clock(shift.scheduledStart, timeFormat) + ' – ' + clock(shift.scheduledEnd, timeFormat)}</Text>}
+      </View>
+      <View style={[st.pill, {backgroundColor: pillBg}]}><Text style={t(10, 650, pillFg, {lineHeight: 15, textAlign: 'center'})}>{pill}</Text></View>
+    </View>
+    <View style={st.dl}>
+      {[['حضور', first ? clock(Date.parse(first.time), timeFormat) : '—'], ['انصراف', last ? clock(Date.parse(last.time), timeFormat) : '—'],
+        ['إجمالي', first ? teamDuration(total) : '—']].map(([dt, dd]) => <View key={dt} style={st.dd}>
+        <Text style={t(11, 400, c.muted, {lineHeight: 16})}>{dt}</Text>
+        <Text style={t(12, 700, c.text, {lineHeight: 18})}>{dd}</Text>
+      </View>)}
+    </View>
+  </View>;
+}
+
+const st = StyleSheet.create({
+  heading: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, marginBottom: 12},
+  tabs: {flexDirection: 'row-reverse', gap: 4},
+  tab: {width: 88, height: 44, borderRadius: 10, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden'},
+  tabOn: {backgroundColor: c.mint, borderColor: c.mint},
+  calHeader: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginVertical: 12},
+  monthButton: {width: 44, height: 44, borderRadius: 8, borderWidth: 1, borderColor: 'rgb(88,198,194)', backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
+  grid: {flexDirection: 'row-reverse', flexWrap: 'wrap', columnGap: 5, rowGap: 5},
+  dayWrap: {height: 44, borderRadius: 13},
+  dayOn: {position: 'absolute', top: -4, left: -4, right: -4, bottom: -4, borderWidth: 2, borderColor: 'rgb(175,242,220)', borderRadius: 15},
+  day: {flex: 1, borderWidth: 1, alignItems: 'center', justifyContent: 'center'},
+  flag: {position: 'absolute', top: 3, left: 4, width: 14, height: 14, borderRadius: 7, backgroundColor: '#edbb60', alignItems: 'center', justifyContent: 'center'},
+  flagText: {fontFamily: 'Tajawal_800ExtraBold', fontSize: 11, lineHeight: 14, color: '#34280e', textAlign: 'center'},
+  summaryHead: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingTop: 10, marginBottom: 8},
+  badge: {borderRadius: 20, paddingHorizontal: 9, paddingVertical: 3},
+  shift: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-around', backgroundColor: c.panel, borderRadius: 12, paddingVertical: 6, paddingHorizontal: 8, marginBottom: 4},
+  shiftTime: {borderLeftWidth: 1, borderRightWidth: 1, borderColor: c.line, paddingHorizontal: 8},
+  tiles: {flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 4, marginTop: 4},
+  tile: {width: '49%', flexGrow: 1, paddingVertical: 5, paddingHorizontal: 7, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel},
+  correction: {flexDirection: 'row-reverse', alignItems: 'center', gap: 6, minHeight: 44, marginTop: 4},
+  datebar: {flexDirection: 'row-reverse', alignItems: 'center', gap: 8},
+  step: {width: 59, height: 44, borderRadius: 8, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
+  chips: {flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 4, marginTop: 12, marginBottom: 2},
+  chip: {height: 44, paddingHorizontal: 9, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
+  card: {padding: 12, marginTop: 10, borderRadius: 15, borderWidth: 1},
+  cardTop: {flexDirection: 'row-reverse', alignItems: 'center', gap: 10},
+  initial: {width: 34, height: 34, borderRadius: 17, backgroundColor: '#122329', alignItems: 'center', justifyContent: 'center'},
+  pill: {borderRadius: 20, paddingVertical: 4, paddingHorizontal: 7},
+  dl: {flexDirection: 'row-reverse', gap: 7, marginTop: 10},
+  dd: {flex: 1, backgroundColor: '#101c21', borderRadius: 10, paddingVertical: 6, paddingHorizontal: 8},
+});
