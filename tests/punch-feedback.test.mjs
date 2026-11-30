@@ -8,6 +8,25 @@ const fixture=(extra={})=>{
  send:async()=>{sends++;return {ok:true,saved:true};},feedback:(message,tone)=>messages.push({message,tone}),...extra};
  return {options,messages,sends:()=>sends};
 };
+test('buffered punches save before a network request, with the same message online and offline',async()=>{
+ for(const online of [true,false]){
+   const entries=[];
+   const x=fixture({online,enqueue:entry=>entries.push(entry)});
+   assert.deepEqual(await submitPunch(x.options),{queued:true});
+   assert.deepEqual(entries,[{latitude:28,longitude:36,accuracy:5,kind:'in'}]);
+   assert.equal(x.sends(),0);
+   assert.deepEqual(x.messages.at(-1),{message:['تم حفظ البصمة','Punch saved'],tone:'success'});
+ }
+});
+test('buffered punches preserve GPS errors and report a failed local write',async()=>{
+ const unavailable=fixture({online:false,locate:async()=>{throw {code:3};},enqueue:()=>assert.fail('GPS failed')});
+ assert.equal(await submitPunch(unavailable.options),undefined);
+ assert.deepEqual(unavailable.messages.at(-1),{message:punchMessages.locationTimeout,tone:'error'});
+ const storage=fixture({enqueue:()=>{throw new Error('Storage full');}});
+ assert.equal(await submitPunch(storage.options),undefined);
+ assert.equal(storage.messages.at(-1).tone,'error');
+ assert.equal(storage.sends(),0);
+});
 test('confirmed server save gives success, with progress and explicit coordinate properties',async()=>{
  let body;
  const coords=Object.create({latitude:28,longitude:36,accuracy:5});

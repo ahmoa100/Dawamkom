@@ -136,7 +136,8 @@ const hostedDemo = host !== '127.0.0.1';
 const previewLifetime = 8 * 60 * 60;
 const digest = (value) => createHash('sha256').update(value).digest();
 const date = (at = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', dateStyle: 'short' }).format(new Date(at));
-const queuedPunchEnabled = employee => Boolean(employee && process.env.DAWAMAK_QUEUED_PUNCH_TEST_EMAIL && employee.email?.toLowerCase() === process.env.DAWAMAK_QUEUED_PUNCH_TEST_EMAIL.toLowerCase());
+const queuedPunchEnabled = employee => Boolean(employee && (!process.env.DAWAMAK_QUEUED_PUNCH_TEST_EMAIL ||
+  employee.email?.toLowerCase() === process.env.DAWAMAK_QUEUED_PUNCH_TEST_EMAIL.toLowerCase()));
 const acceptsGzip = req => (req.headers['accept-encoding'] ?? '').split(',').some(item => {
   const [encoding, ...params] = item.trim().toLowerCase().split(';');
   return encoding === 'gzip' && !params.some(param => /^\s*q\s*=\s*0(?:\.0*)?\s*$/.test(param));
@@ -3345,6 +3346,8 @@ export async function handleRequest(req, res, punchBatch) {
       let queuedPunch = null;
       if(action==='/api/punch'&&Object.hasOwn(body,'punchId')){
         if(!queuedPunchEnabled(employee))return send(403,{error:'Buffered punches are not enabled for this account.'});
+        if(Object.hasOwn(body,'queuedStaffId') && body.queuedStaffId!==employee.id)
+          return send(403,{error:'This punch belongs to a different employee.'});
         const id=body.punchId, capturedAt=body.capturedAt, receivedAt=new Date().toISOString();
         if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))
           return send(400,{error:'Invalid punch identifier.'});

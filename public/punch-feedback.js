@@ -25,9 +25,16 @@ const rejectionMessages = {
   'Location accuracy is too low. Move closer to the workplace centre and try again.': ['لم تُسجل البصمة: دقة الموقع غير كافية. اقترب من مركز موقع العمل وحاول مجددًا.', 'Punch not recorded: location accuracy is too low. Move closer to the workplace centre and try again.'],
   'You have already clocked in.': ['لم تُسجل بصمة جديدة: لديك بصمة حضور مسجلة مسبقًا. راجع سجل الحضور.', 'No new punch recorded: you have already clocked in. Check your attendance record.'],
 };
-export async function submitPunch({timing, nextPunch, hasLocations, anywhere, online, locate, send, feedback}) {
+export function queuedPunchRejection(error) {
+  const reason = rejectionMessages[error];
+  return punchMessages[reason] ?? reason ?? [
+    'لم تُعتمد البصمة. راجع سجل الحضور وقدّم طلب تصحيح إذا لزم.',
+    'The punch was not accepted. Check Attendance and request a correction if needed.',
+  ];
+}
+export async function submitPunch({timing, nextPunch, hasLocations, anywhere, online, locate, send, enqueue, feedback}) {
   const report = (key, tone='error') => feedback(punchMessages[key] ?? key, key === 'cooldown' ? 'notice' : tone);
-  if (!online) { report('offline'); return; }
+  if (!online && !enqueue) { report('offline'); return; }
   let coords = {};
   let locationIssue = !anywhere && !hasLocations ? 'noLocation' : undefined;
   if (!anywhere && hasLocations) {
@@ -35,9 +42,23 @@ export async function submitPunch({timing, nextPunch, hasLocations, anywhere, on
     try { ({coords} = await locate()); }
     catch(error) { locationIssue = error?.code === 1 ? 'locationDenied' : error?.code === 3 ? 'locationTimeout' : 'locationUnavailable'; }
   }
+  const values = {latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy,kind:timing.kind};
+  if (enqueue) {
+    if (locationIssue) { report(locationIssue); return; }
+    if (!anywhere && ![values.latitude, values.longitude, values.accuracy].every(Number.isFinite)) {
+      report('locationUnavailable'); return;
+    }
+    try { enqueue(values); }
+    catch {
+      report(['تعذّر حفظ البصمة على هذا الجهاز. حاول مجددًا.', 'Could not save the punch on this device. Try again.']);
+      return;
+    }
+    report(['تم حفظ البصمة', 'Punch saved'], 'success');
+    return {queued:true};
+  }
   report('sending','pending');
   let result;
-  try { result = await send({latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy,kind:timing.kind}); }
+  try { result = await send(values); }
   catch { report('uncertain'); return; }
   if (!result.ok) {
     if (result.httpStatus >= 500) report('uncertain');

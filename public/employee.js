@@ -6,14 +6,14 @@ import {futureAnnualLeave} from './leave-balance.js';
 import {documentAlertPresenter} from './document-alert-popup.js';
 import {dateText,dateFormatter} from './date-format.js';
 import {createPickerWheel} from './date-controls.js';
-import {submitPunch,punchMessages} from './punch-feedback.js';
+import {submitPunch,punchMessages,queuedPunchRejection} from './punch-feedback.js';
 import './ux.js';
 import { displayProfileAvatar } from './profile-avatar.js';
 document.addEventListener('profile-avatar-updated',event=>{if(session)session.photo=event.detail;});
 import { isMobileDevice } from './device-interface.js';
 import ar from './ar.js';
 import { pickEmployeeGreeting } from './employee-greetings.js';
-import { punchTiming, periodDurationMinutes, periodsOverlap } from './work-schedule.js';
+import { punchSession, punchTiming, periodDurationMinutes, periodsOverlap } from './work-schedule.js';
 
 const $ = selector => document.querySelector(selector);
 // Explicit presentation-only preview; server authorization remains unchanged.
@@ -1560,7 +1560,16 @@ function updateTime() {
   }
 }
 function currentPunchTiming() {
-  return punchTiming(session.punchWindows ?? [], Date.now() + (session.clockOffset ?? 0),
+  const windows = session.punchWindows ?? [];
+  const now = Date.now() + (session.clockOffset ?? 0);
+  const pending = pendingWebPunches(session).at(-1)?.punch;
+  if (pending && pending.capturedAt >= Date.parse(session.today + 'T00:00:00+03:00')) {
+    const recent = {kind:pending.kind,time:new Date(pending.capturedAt).toISOString(),
+      shiftStart:pending.shiftStart,shiftEnd:pending.shiftEnd,flexible:pending.flexible};
+    const projected = punchSession([recent], windows, now, session.today);
+    return punchTiming(windows, now, projected.nextPunch, projected.openPunch?.shiftStart, projected.openPunch);
+  }
+  return punchTiming(windows, now,
     session.nextPunch, session.openShiftStart, session.lastFlexiblePunch);
 }
 
@@ -2481,6 +2490,48 @@ document.addEventListener('visibilitychange',()=>void updatePunchAreaWatch());
 setInterval(() => {
   if (punchAreaWatch === null && canShowPunchArea()) void refreshPunchArea();
 }, 15000);
+const webPunchKey = employee => 'dawamkom:web-punch:' + location.pathname.replace(/\/$/, '') + ':' + employee.staffId + ':';
+function pendingWebPunches(employee) {
+  if (!employee?.queuedPunchEnabled || !employee.staffId) return [];
+  try {
+    const prefix = webPunchKey(employee);
+    return Object.keys(localStorage).filter(key => key.startsWith(prefix)).flatMap(key => {
+      try {
+        const punch = JSON.parse(localStorage.getItem(key));
+        return punch?.punchId === key.slice(prefix.length) && Number.isSafeInteger(punch.capturedAt) ? [{key,punch}] : [];
+      } catch { return []; }
+    }).sort((left,right) => left.punch.capturedAt - right.punch.capturedAt);
+  } catch { return []; }
+}
+let syncingWebPunches = false;
+async function syncWebPunches() {
+  const employee = session;
+  if (syncingWebPunches || navigator.onLine === false || !employee?.queuedPunchEnabled) return;
+  const pending = pendingWebPunches(employee);
+  if (!pending.length) return;
+  syncingWebPunches = true;
+  let accepted = false;
+  try {
+    for (const {key,punch} of pending) {
+      if (session !== employee) break;
+      const result = await api('punch', punch, 20000);
+      const receipt = result.receipt;
+      if (!result.ok || receipt?.id !== punch.punchId || !['accepted','rejected'].includes(receipt.status)) break;
+      if (session !== employee) break;
+      localStorage.removeItem(key);
+      if (receipt.status === 'accepted') accepted = true;
+      else showPunchFeedback(queuedPunchRejection(receipt.error),'error');
+    }
+  } catch {
+    // Retry the same identifier after reconnecting or when the page is active again.
+  } finally {
+    try { if (accepted && session === employee) await refreshVisibleSession(true); }
+    finally { syncingWebPunches = false; }
+  }
+}
+window.addEventListener('online', () => void syncWebPunches());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void syncWebPunches(); });
+window.setInterval(() => { if (!document.hidden) void syncWebPunches(); }, 5000);
 punch.onclick = async () => {
   if (punchInFlight) return;
   punchInFlight = true;
@@ -2488,6 +2539,15 @@ punch.onclick = async () => {
   punch.setAttribute('aria-busy', 'true');
   try {
     const timing = currentPunchTiming();
+    const employee = session;
+    const capturedAt = Date.now() + (employee.clockOffset ?? 0);
+    const queued = employee.queuedPunchEnabled && employee.staffId;
+    const previous = pendingWebPunches(employee).at(-1)?.punch;
+    if (queued && previous?.kind === timing.kind && previous.shiftStart === timing.shiftStart &&
+        previous.capturedAt >= Date.parse(employee.today + 'T00:00:00+03:00')) {
+      showPunchFeedback(['تم حفظ هذه البصمة مسبقًا.', 'This punch has already been saved.'], 'notice');
+      return;
+    }
     const result = await submitPunch({
       timing, nextPunch: session.nextPunch,
       hasLocations: session.hasLocations, anywhere: session.punchFromAnywhere,
@@ -2500,9 +2560,20 @@ punch.onclick = async () => {
         try { navigator.geolocation.getCurrentPosition(finish(position => { resolve(position); void refreshPunchArea(position); }), finish(reject), {enableHighAccuracy:true,timeout:15000,maximumAge:0}); }
         catch(error) { clearTimeout(timer); reject(error); }
       }),
+      enqueue: queued ? values => {
+        if (session !== employee) throw new Error('Employee session changed');
+        const punchId = crypto.randomUUID();
+        localStorage.setItem(webPunchKey(employee) + punchId, JSON.stringify({
+          ...values, punchId, capturedAt, queuedStaffId:employee.staffId,
+          shiftStart:timing.shiftStart,shiftEnd:timing.shiftEnd,flexible:timing.flexible,
+        }));
+      } : undefined,
       send: values => api('punch', values, 20000), feedback: showPunchFeedback,
     });
-    if (result?.saved) {
+    if (result?.queued) {
+      updateTime();
+      void syncWebPunches();
+    } else if (result?.saved) {
       // A failed dashboard refresh must never replace a confirmed saved result.
       await refreshVisibleSession(true);
       if (result.showEncouragement === true) showPunchGreeting(timing.kind);
