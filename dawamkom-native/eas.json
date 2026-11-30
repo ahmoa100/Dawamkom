@@ -32,7 +32,8 @@
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://www.dawamkom.net",
-        "DAWAMKOM_RELEASE": "production"
+        "DAWAMKOM_RELEASE": "production",
+        "EXPO_PUBLIC_DAWAMKOM_PUNCH_QUEUE": "1"
       },
       "android": {
         "buildType": "app-bundle"

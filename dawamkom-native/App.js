@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Animated, AppState, Image, Pressable, ScrollView, StatusBar, StyleSheet, Text, View} from 'react-native';
+import {Animated, AppState, Image, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View} from 'react-native';
 import {SafeAreaProvider, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useFonts} from 'expo-font';
 import * as Location from 'expo-location';
@@ -38,6 +38,7 @@ const tabs = [
 ];
 
 const pilotEnabled=process.env.EXPO_PUBLIC_DAWAMKOM_PUNCH_PILOT==='1';
+const productionPunchQueue=Platform.OS==='ios' && process.env.EXPO_PUBLIC_DAWAMKOM_PUNCH_QUEUE==='1';
 function AppEntry(){
   const [pilot,setPilot]=useState(false);
   const {label}=useLanguage();
@@ -178,7 +179,7 @@ function EmployeeApp() {
     return () => clearInterval(timer);
   }, [workspace, session, reload]);
 
-  const queueAccount = pilotEnabled && session?.queuedPunchEnabled && workspace && session.staffId
+  const queueAccount = (productionPunchQueue || pilotEnabled) && session?.queuedPunchEnabled && workspace && session.staffId
     ? workspace.prefix + ':' + session.staffId : null;
   const punchQueue = useMemo(() => queueAccount ? createPunchQueue(AsyncStorage, queueAccount) : null, [queueAccount]);
   const [pendingPunch,setPendingPunch] = useState(null);
@@ -187,7 +188,7 @@ function EmployeeApp() {
     let processed = false;
     await punchQueue.flush(async item => {
       const result = await employeeRequest(workspace, 'punch', {
-        punchId:item.id, capturedAt:item.capturedAt, kind:item.kind,
+        punchId:item.id, capturedAt:item.capturedAt, kind:item.kind, queuedStaffId:session.staffId,
         latitude:item.latitude, longitude:item.longitude, accuracy:item.accuracy,
       });
       if (result.receipt) processed = true;
@@ -200,7 +201,7 @@ function EmployeeApp() {
         setPendingPunch(tail?{account:queueAccount,kind:tail.kind}:null);
       }
     }
-  }, [punchQueue,workspace,reload,translate,queueAccount]);
+  }, [punchQueue,workspace,reload,translate,queueAccount,session?.staffId]);
   useEffect(() => {
     if (!punchQueue) return;
     const sync = () => { void flushPunches().catch(() => {}); };
