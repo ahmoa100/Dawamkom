@@ -1,0 +1,194 @@
+import React from 'react';
+import {Image, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {c, t} from './theme';
+import {Badge, Gradient, IconButton, SectionHeading} from './ui';
+import {Icon, requestIcon} from './icons';
+import {clock, clockRange, dateText, hhmm, requestDates, riyadhHour, weekdayOf} from './format';
+import {requestLabel, status as statusLabel} from './labels';
+
+const fingerprint = require('../assets/fingerprint.png');
+
+export function pendingTeamRequests(session) {
+  return (session.teamRequests ?? []).filter(r => r.status === 'Pending').concat((session.deviceRequests ?? []).map(r => ({
+    id: r.requestId, staffId: r.staffId, employee: r.name, type: 'طلب تغيير الجوال', status: 'Pending', submittedOn: r.submittedOn,
+    browser: true, approvalIndex: r.approvalIndex, approvalCount: r.approvalCount})));
+}
+
+// Same rules as updateTime() in the website's employee.js.
+export function attendanceState(session, now, punches) {
+  const started = Date.parse(session.shiftStartsAt);
+  const outside = session.punchedOutToday || (session.shiftEndsAt != null && now >= session.shiftEndsAt);
+  const working = session.flexibleDay ? session.flexibleActiveSince != null :
+    Boolean(!outside && session.punchedInAt && (!Number.isFinite(started) || now >= started));
+  const dayStart = Date.parse(session.today + 'T00:00:00+03:00');
+  const active = session.flexibleActiveSince == null ? 0 : Math.max(0,
+    Math.min(now, session.flexibleActiveUntil ?? dayStart + 86400000) - session.flexibleActiveSince);
+  const elapsed = session.flexibleDay ? Math.floor(((session.flexibleCompletedMilliseconds ?? 0) + active) / 60000) :
+    working ? Math.max(0, Math.floor((now - Date.parse(session.punchedInAt)) / 60000)) : 0;
+  const logs = punches?.day === session.today ? punches : null;
+  const label = working ? 'في العمل' : logs?.departure ? 'خارج وقت العمل' : logs ? 'لم تسجل بعد' : '—';
+  return {working, elapsed, logs, label};
+}
+
+const shortcutMeta = {
+  'Missed punch': ['تصحيح البصمة', 'correction'],
+  leave: ['إجازة', 'leave'],
+  'Attendance excuse': ['الاستئذان', 'excuse'],
+  'document-wallet': ['محفظة المستندات', 'wallet'],
+  'follow-up': ['مركز المتابعة', null],
+};
+export function shortcuts(session) {
+  const types = session.attendanceTypes ?? [];
+  return ['Missed punch', 'leave', 'Attendance excuse', 'document-wallet', 'follow-up'].filter(type =>
+    type === 'document-wallet' ? session.canViewDocuments : type === 'follow-up' ? session.canManageFollowUp :
+    type === 'leave' ? (session.leaveTypes ?? []).length : types.includes(type));
+}
+
+export default function Home({session, now, punches, busy, onPunch, onOpenTeamAttendance, onOpenRequests, onShortcut, onOpenRequest, onCustomize}) {
+  const firstName = (session.nameAr || session.name || '').trim().split(/\s+/u)[0];
+  const greeting = (riyadhHour(now) < 12 ? 'صباح الخير،' : 'مساء الخير،') + (firstName ? ' ' + firstName : '');
+  const {elapsed, logs, label} = attendanceState(session, now, punches);
+  const display = value => value?.time ? clock(Date.parse(value.time), session.timeFormat) : '—';
+  const manager = Boolean(session.canReviewTeam);
+  const pending = pendingTeamRequests(session);
+  const summary = session.teamSummary;
+  const flexibleOrWindows = (session.punchWindows ?? []).length || session.lastFlexiblePunch;
+  const kind = session.timingKind ?? session.nextPunch;
+  const punchLabel = flexibleOrWindows ? (kind === 'out' ? 'تسجيل خروج' : 'تسجيل حضور') : (kind === 'out' ? 'تسجيل الانصراف' : 'تسجيل البصمة');
+  const quick = shortcuts(session);
+  const scroller = React.useRef(null);
+  return <View>
+    <Text accessibilityRole="header" style={t(21, 700, c.text, {lineHeight: 27.3})}>{greeting}</Text>
+    <Text style={[t(13, 400, c.muted, {lineHeight: 19.5}), {marginTop: 2}]}>{weekdayOf(session.today) + ' ' + dateText(session.today)}</Text>
+
+    <Gradient from="#1c4145" to="#315f60" angle={135} radius={20} style={st.card}>
+      <View style={st.cardHead}>
+        <Text style={t(16, 700)}>حضوري اليوم</Text>
+        <View style={st.pill}><Text style={t(11, 700, '#eef7f4', {lineHeight: 16.5})}>{label}</Text></View>
+      </View>
+      <Text style={st.timer}>{hhmm(Math.floor((now + 3 * 3600000) / 60000) % 1440)}</Text>
+      {(session.scheduledPeriods ?? []).map((period, i) => <View key={i} style={st.period}>
+        <Text style={t(13, 700, c.soft, {lineHeight: 19})}>{period.name}</Text>
+        <Text style={t(14, 400, c.muted, {lineHeight: 19})}>{clockRange(period.start, period.end, session.timeFormat)}</Text>
+      </View>)}
+      <View style={st.totals}>
+        {[['الحضور', display(logs?.arrival)], ['الانصراف', display(logs?.departure)], ['ساعات العمل', hhmm(elapsed)]].map(([name, value]) =>
+          <View key={name} style={st.total}>
+            <Text style={t(10, 400, c.soft, {lineHeight: 14})}>{name}</Text>
+            <Text style={[t(16, 700, c.text, {lineHeight: 24}), {marginTop: 3}]}>{value}</Text>
+          </View>)}
+      </View>
+      <Pressable accessibilityRole="button" disabled={busy} onPress={onPunch} style={({pressed}) => [st.punch, (pressed || busy) && {opacity: 0.75}]}>
+        <View style={st.punchHighlight}/>
+        <Image source={fingerprint} style={st.fingerprint}/>
+        <Text style={t(16, 700, c.white, {lineHeight: 24})}>{punchLabel}</Text>
+      </Pressable>
+    </Gradient>
+
+    {manager && <View style={st.metrics}>
+      {[[summary?.staff, 'موظفًا'], [summary?.present, 'سجّلوا حضورًا', onOpenTeamAttendance], [pending.length, 'بانتظارك']].map(([value, caption, open]) => {
+        const body = <>
+          <Text style={t(13, 700, c.muted, {lineHeight: 19, textAlign: 'center', textDecorationLine: open ? 'underline' : 'none'})}>{caption}</Text>
+          <Text style={t(24, 700, c.text, {lineHeight: 24, textAlign: 'center'})}>{Number.isFinite(value) ? String(value) : '—'}</Text>
+        </>;
+        return <View key={caption} style={st.metric}>{open ? <Pressable accessibilityRole="button" onPress={open} style={st.metricInner}>{body}</Pressable> : <View style={st.metricInner}>{body}</View>}</View>;
+      })}
+    </View>}
+
+    {manager && <View style={{marginTop: 16}}>
+      <SectionHeading title="بانتظار اعتمادك" action="عرض الكل" onAction={onOpenRequests}/>
+      <View style={{marginTop: 24, gap: 10}}>
+        {pending.length ? pending.map(request => <ApprovalCard key={request.id} request={request} onPress={() => onOpenRequest(request, true)}/>) :
+          <View style={st.empty}><Text style={t(14, 400, c.muted, {textAlign: 'center', lineHeight: 21})}>لا توجد طلبات بانتظار اعتمادك.</Text></View>}
+      </View>
+    </View>}
+
+    <View style={{marginTop: 22}}>
+      <View style={st.headRow}>
+        <Text accessibilityRole="header" style={t(19, 700)}>عمليات سريعة</Text>
+        <IconButton label="إضافة اختصارات" onPress={onCustomize}><Text style={{fontFamily: 'Tajawal_700Bold', fontSize: 25, lineHeight: 25, color: c.text}}>+</Text></IconButton>
+      </View>
+      <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} style={{marginTop: 12}}
+        contentContainerStyle={{flexDirection: 'row-reverse', gap: 7}}
+        onContentSizeChange={() => scroller.current?.scrollToEnd({animated: false})}>
+        {quick.map(type => {
+          const [name, icon] = shortcutMeta[type];
+          return <Pressable key={type} accessibilityRole="button" onPress={() => onShortcut(type)} style={({pressed}) => [st.quick, pressed && {opacity: 0.8}]}>
+            <View style={st.quickHighlight}/>
+            {icon ? <Icon name={icon} size={30}/> : <View style={st.iconBox}><Icon name="cardRequest" size={24} color={c.mint} width={2.4}/></View>}
+            <Text style={t(13.3, 700, c.text, {textAlign: 'center', lineHeight: 20})}>{name}</Text>
+          </Pressable>;
+        })}
+      </ScrollView>
+    </View>
+
+    <View style={{marginTop: 22}}>
+      <View style={[st.headRow, {alignItems: 'flex-start'}]}>
+        <Text accessibilityRole="header" style={[t(20, 700, c.text, {lineHeight: 29}), {marginTop: 2}]}>طلباتي</Text>
+        <Pressable accessibilityRole="button" onPress={onOpenRequests} style={[st.link, {width: 70}]}><Text style={t(12, 400, c.mint, {textAlign: 'center'})}>عرض الكل ‹</Text></Pressable>
+      </View>
+      <View style={{marginTop: 12, gap: 10}}>
+        {(session.homeRequests ?? []).slice(0, 3).map(request => <RequestRow key={request.id} request={request} onPress={() => onOpenRequest(request)}/>)}
+        {!(session.homeRequests ?? []).length && <View style={st.empty}><Text style={t(14, 400, c.muted, {textAlign: 'center'})}>لا توجد طلبات حالية.</Text></View>}
+      </View>
+    </View>
+  </View>;
+}
+
+export function RequestRow({request, onPress}) {
+  return <Pressable accessibilityRole="button" onPress={onPress} style={({pressed}) => [st.row, pressed && {opacity: 0.85}]}>
+    <View style={st.iconBox}><Icon name={requestIcon(request.type)} size={24} color={c.mint} width={2.4}/></View>
+    <View style={{flex: 1, marginRight: 10, marginLeft: 10}}>
+      <Text numberOfLines={1} style={t(14, 700, c.text, {lineHeight: 21})}>{requestLabel(request.type) + (request.periodName ? ' · ' + request.periodName : '')}</Text>
+      <Text numberOfLines={1} style={[t(12, 400, c.muted, {lineHeight: 17}), {marginTop: 5}]}>{requestDates(request)}</Text>
+    </View>
+    <Badge status={request.status} label={statusLabel[request.status] ?? request.status}/>
+  </Pressable>;
+}
+
+export function ApprovalCard({request, onPress}) {
+  const name = String(request.employee ?? '').trim();
+  const words = name.split(/\s+/);
+  const short = words.length > 2 ? words[0] + ' ' + words.at(-1) : name;
+  return <Pressable accessibilityRole="button" onPress={onPress} style={({pressed}) => [st.approval, pressed && {opacity: 0.85}]}>
+    <View style={st.approvalTop}>
+      <View style={{flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flex: 1}}>
+        <View style={st.initial}><Text style={t(15, 700, c.mint, {textAlign: 'center'})}>{Array.from(name)[0] ?? '•'}</Text></View>
+        <View style={{flex: 1}}>
+          <Text numberOfLines={1} style={t(14, 700)}>{short || requestLabel(request.type)}</Text>
+          <Text numberOfLines={1} style={t(12, 400, c.muted)}>{requestLabel(request.type)}</Text>
+        </View>
+      </View>
+      <Badge tone="amber" label="قيد المراجعة"/>
+    </View>
+    <Text style={[t(14, 700), {marginTop: 8}]}>{requestDates(request)}</Text>
+    {request.note ? <Text style={[t(13, 400, c.muted), {marginTop: 6}]}>{request.note}</Text> : null}
+  </Pressable>;
+}
+
+const st = StyleSheet.create({
+  card: {marginTop: 16, padding: 16, gap: 10},
+  cardHead: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', height: 25},
+  pill: {backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 16, paddingHorizontal: 9, paddingVertical: 4},
+  timer: {fontFamily: 'Inter_700Bold', fontSize: 34, lineHeight: 34, color: '#eef7f4', textAlign: 'right', writingDirection: 'ltr'},
+  period: {flexDirection: 'row-reverse', alignItems: 'center', gap: 5},
+  totals: {flexDirection: 'row-reverse', gap: 7},
+  total: {flex: 1, backgroundColor: 'rgba(255,255,255,0.098)', borderRadius: 11, paddingVertical: 6, paddingHorizontal: 8},
+  punch: {height: 54, borderRadius: 13, backgroundColor: '#2d6775', flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 10, overflow: 'hidden'},
+  punchHighlight: {position: 'absolute', top: 0, left: 0, right: 0, height: 1, backgroundColor: 'rgba(255,255,255,0.14)'},
+  fingerprint: {width: 30, height: 30, tintColor: '#ffffff'},
+  metrics: {marginTop: 16, flexDirection: 'row-reverse', gap: 10},
+  metric: {flex: 1, height: 78, backgroundColor: c.panel, borderWidth: 1, borderColor: c.line, borderRadius: 13, paddingVertical: 9, paddingHorizontal: 2},
+  metricInner: {flex: 1, alignItems: 'center', justifyContent: 'center', gap: 5},
+  empty: {borderWidth: 1, borderStyle: 'dashed', borderColor: c.line, backgroundColor: c.panel, borderRadius: 16, padding: 16, minHeight: 74, justifyContent: 'center'},
+  headRow: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', minHeight: 44},
+  link: {minHeight: 44, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center'},
+  quick: {width: 112, height: 94, backgroundColor: c.panel, borderWidth: 1, borderColor: c.quickBorder, borderRadius: 13,
+    paddingVertical: 8, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', gap: 8, overflow: 'hidden'},
+  quickHighlight: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 12, borderTopWidth: 2, borderTopColor: 'rgba(115,201,166,0.34)'},
+  iconBox: {width: 34, height: 34, borderRadius: 10, backgroundColor: c.inset, alignItems: 'center', justifyContent: 'center'},
+  row: {flexDirection: 'row-reverse', alignItems: 'center', backgroundColor: c.panel, borderWidth: 1, borderColor: c.line, borderRadius: 15, padding: 12},
+  approval: {backgroundColor: c.panel, borderWidth: 1, borderColor: c.line, borderRadius: 15, padding: 12},
+  approvalTop: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 8},
+  initial: {width: 34, height: 34, borderRadius: 17, backgroundColor: c.inset, alignItems: 'center', justifyContent: 'center'},
+});
