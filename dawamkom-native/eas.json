@@ -18,6 +18,14 @@
       "env": {
         "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://www.dawamkom.net"
       }
+    },
+    "simulator": {
+      "ios": {
+        "simulator": true
+      },
+      "env": {
+        "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://www.dawamkom.net"
+      }
     }
   },
   "submit": {
