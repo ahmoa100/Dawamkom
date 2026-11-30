@@ -17,6 +17,7 @@ import Login, {autoLogin, forgetLogin, savedLogin} from './src/Login';
 import Attendance from './src/Attendance';
 import More from './src/More';
 import {confirmFace, faceIdEnabled} from './src/faceid';
+import {onOpenNotification, pushToken, registerPush} from './src/push';
 import {employeeNotices} from './src/notices';
 import {punchMessages, submitPunch} from './src/punch-feedback';
 
@@ -135,6 +136,11 @@ function EmployeeApp() {
     })().catch(() => {}).finally(() => setRestoring(false));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Once signed in: ask for notification permission and register this phone with the server.
+  useEffect(() => { if (workspace) registerPush((action, data) => employeeRequest(workspace, action, data)); }, [workspace]);
+  // Tapping a notification opens the page it is about.
+  useEffect(() => onOpenNotification(key => setTab(key)), []);
+
   // The website refreshes the visible session every 30 seconds.
   useEffect(() => {
     if (!workspace || !session) return;
@@ -210,7 +216,7 @@ function EmployeeApp() {
   };
 
   const logout = async () => {
-    const result = await employeeRequest(workspace, 'logout', {}).catch(() => null);
+    const result = await employeeRequest(workspace, 'logout', {nativePushToken: pushToken() ?? undefined}).catch(() => null);
     if (result && result.ok === false) { feedback(result.error || 'تعذّر تسجيل الخروج.', 'error'); return; }
     await forgetLogin();
     setSession(null); setWorkspace(null); setPunches(null); setTab('home'); setForm(null);

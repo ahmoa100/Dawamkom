@@ -35,6 +35,12 @@
         {
           "faceIDPermission": "يستخدم دوامكم بصمة الوجه لفتح حسابك بدل كتابة كلمة المرور."
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "attendance"
+        }
       ]
     ],
     "extra": {
