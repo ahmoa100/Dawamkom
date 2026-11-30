@@ -70,7 +70,7 @@ export function Select({value, options, onChange, placeholder, label, disabled, 
 
 // The website's calendar-only date control: dd/mm/yyyy in the middle, calendar icon on the right.
 export function DateField({value, onChange, min, max, label, disabled, invalid}) {
-  const {label: translate} = useLanguage();
+  const {label: translate, language} = useLanguage();
   const [open, setOpen] = React.useState(false);
   const toDate = day => day ? new Date(day + 'T12:00:00Z') : new Date();
   const toDay = date => new Date(date.getTime() + 3 * 3600000).toISOString().slice(0, 10);
@@ -87,8 +87,8 @@ export function DateField({value, onChange, min, max, label, disabled, invalid})
       <Text style={[t(16, 650, c.text, {textAlign: 'center', writingDirection: 'ltr'}), {fontFamily: 'Inter_700Bold'}]}>{value ? dateText(value) : ''}</Text>
       <View style={st.calendar}><CalendarIcon/></View>
     </Pressable>
-    {Platform.OS !== 'android' && <BottomSheet visible={open} onClose={() => setOpen(false)}>
-      <DateTimePicker value={draft} mode="date" display="spinner" themeVariant="dark" textColor={c.text} {...limits}
+    {Platform.OS !== 'android' && <BottomSheet visible={open} onClose={() => setOpen(false)} title={label} centered={Platform.OS === 'ios'}>
+      <DateTimePicker value={draft} mode="date" display="spinner" locale={language === 'ar' ? 'ar-SA' : 'en-GB'} themeVariant="dark" textColor={c.text} {...limits}
         onChange={(event, date) => date && setDraft(date)}/>
       <Button tone="teal" label={translate("تم", "Done", "完成")} onPress={() => { setOpen(false); onChange(toDay(draft)); }}/>
     </BottomSheet>}
@@ -113,18 +113,19 @@ export function Checkbox({checked, onChange, label}) {
   </Pressable>;
 }
 
-// .employee-sheet.employee-time-picker: rises from the bottom with 20 px top corners.
-export function BottomSheet({visible, onClose, title, children}) {
-  const {label: translate} = useLanguage();
+export function BottomSheet({visible, onClose, title, children, centered = false}) {
+  const {label: translate, rtl} = useLanguage();
   const insets = useSafeAreaInsets();
-  return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-    <Pressable style={st.backdrop} onPress={onClose} accessibilityLabel={translate("إغلاق", "Close", "关闭")}/>
-    <View style={[st.sheet, {paddingBottom: Math.max(18, insets.bottom)}]}>
-      {title ? <View style={st.sheetHead}>
-        <Text accessibilityRole="header" style={[t(18, 700, c.text, {lineHeight: 26}), {flex: 1}]}>{title}</Text>
-        <Button label="×" onPress={onClose} style={{width: 44, paddingHorizontal: 0, borderRadius: 8}} textStyle={t(12, 400, c.text, {textAlign: 'center'})}/>
-      </View> : null}
-      {children}
+  return <Modal visible={visible} transparent animationType={centered ? 'fade' : 'slide'} onRequestClose={onClose} statusBarTranslucent>
+    <View style={[st.overlay, centered && st.centeredOverlay]}>
+      <Pressable style={st.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel={translate('إغلاق', 'Close')}/>
+      <View accessibilityViewIsModal style={[st.sheet, centered ? st.centeredSheet : {paddingBottom: Math.max(18, insets.bottom)}]}>
+        {title ? <View style={[st.sheetHead, {flexDirection: rtl ? 'row-reverse' : 'row'}]}>
+          <Text accessibilityRole="header" style={[t(18, 700, c.text, {lineHeight: 26, textAlign: rtl ? 'right' : 'left'}), {flex: 1}]}>{title}</Text>
+          <Button label="×" onPress={onClose} style={{width: 44, paddingHorizontal: 0, borderRadius: 8}} textStyle={t(12, 400, c.text, {textAlign: 'center'})}/>
+        </View> : null}
+        {children}
+      </View>
     </View>
   </Modal>;
 }
@@ -148,7 +149,7 @@ const hours = Array.from({length: 12}, (_, i) => String(i + 1));
 const minutes = Array.from({length: 60}, (_, i) => String(i).padStart(2, '0'));
 // Tap-to-pick time: hour, minute and AM/PM wheels, then اختيار الوقت. Returns HH:MM (24 h).
 export function TimeField({value, onChange, label}) {
-  const {label: translate} = useLanguage();
+  const {label: translate, language} = useLanguage();
   const [open, setOpen] = React.useState(false);
   const parse = v => { const [h, m] = /^\d{2}:\d{2}$/.test(v ?? '') ? v.split(':').map(Number) : [0, 0]; return {h: (h % 12 || 12) - 1, m, pm: h >= 12 ? 1 : 0}; };
   const [pick, setPick] = React.useState(parse(value));
@@ -158,8 +159,8 @@ export function TimeField({value, onChange, label}) {
     // The iPhone's own time wheel in a sheet, then اختيار الوقت.
     return <>
       <Button label={value || label} onPress={() => { setPick({at: new Date(2000, 0, 1, h, m)}); setOpen(true); }} style={{borderRadius: 8}}/>
-      <BottomSheet visible={open} onClose={() => setOpen(false)} title={label}>
-        <DateTimePicker value={pick.at ?? new Date(2000, 0, 1, h, m)} mode="time" display="spinner" themeVariant="dark" textColor={c.text}
+      <BottomSheet visible={open} onClose={() => setOpen(false)} title={label} centered>
+        <DateTimePicker value={pick.at ?? new Date(2000, 0, 1, h, m)} mode="time" display="spinner" locale={language === 'ar' ? 'ar-SA' : 'en-GB'} themeVariant="dark" textColor={c.text}
           onChange={(event, date) => date && setPick({at: date})}/>
         <Button tone="teal" label={translate("اختيار الوقت", "Choose time", "选择时间")} onPress={() => { const d = pick.at ?? new Date(2000, 0, 1, h, m);
           onChange(String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')); setOpen(false); }}/>
@@ -187,7 +188,10 @@ const st = StyleSheet.create({
   option: {minHeight: 48, paddingHorizontal: 18, justifyContent: 'center', borderBottomWidth: 1, borderBottomColor: c.line},
   check: {width: 19, height: 19, borderRadius: 3, borderWidth: 1, borderColor: '#8a8f93', backgroundColor: '#3b3b3b', alignItems: 'center', justifyContent: 'center'},
   checked: {backgroundColor: '#a8c7fa', borderColor: '#a8c7fa'},
-  backdrop: {flex: 1, backgroundColor: 'rgba(8,18,22,0.72)'},
+  overlay: {flex: 1, justifyContent: 'flex-end'},
+  centeredOverlay: {justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12},
+  centeredSheet: {width: '100%', maxWidth: 380, borderRadius: 20, paddingBottom: 18},
+  backdrop: {...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(8,18,22,0.72)'},
   sheet: {backgroundColor: c.panel, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 18, paddingTop: 18, gap: 0},
   sheetHead: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: c.line, marginBottom: 4},
   wheels: {flexDirection: 'row', marginVertical: 12},
