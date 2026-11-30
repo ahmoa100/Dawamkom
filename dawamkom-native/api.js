@@ -1,4 +1,4 @@
-const origin = process.env.EXPO_PUBLIC_DAWAMKOM_ORIGIN || 'https://www.dawamkom.net';
+export const origin = process.env.EXPO_PUBLIC_DAWAMKOM_ORIGIN || 'https://www.dawamkom.net';
 
 export async function request(path, data) {
   const response = await fetch(new URL(path, origin).href, {

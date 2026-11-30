@@ -13,6 +13,7 @@ import Requests from './src/Requests';
 import {ApprovalActions, Button} from './src/cards';
 import {RequestDetails} from './src/RequestSheet';
 import RequestForm from './src/RequestForm';
+import Login, {autoLogin, savedLogin} from './src/Login';
 import {employeeNotices} from './src/notices';
 import {punchMessages, submitPunch} from './src/punch-feedback';
 
@@ -113,6 +114,19 @@ function EmployeeApp() {
     return next;
   }, [workspace]);
 
+  // Reopen the last account: its cookie session first, then the saved password if the person kept it.
+  const [restoring, setRestoring] = useState(true);
+  useEffect(() => {
+    (async () => {
+      const saved = await savedLogin();
+      if (!saved?.workspace) return;
+      const opened = await reload(saved.workspace).then(() => true, () => false);
+      if (opened) { setWorkspace(saved.workspace); return; }
+      const space = await autoLogin();
+      if (space && await reload(space).then(() => true, () => false)) setWorkspace(space);
+    })().catch(() => {}).finally(() => setRestoring(false));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // The website refreshes the visible session every 30 seconds.
   useEffect(() => {
     if (!workspace || !session) return;
@@ -120,7 +134,7 @@ function EmployeeApp() {
     return () => clearInterval(timer);
   }, [workspace, session, reload]);
 
-  if (!session) return <Login onSignedIn={async space => { setWorkspace(space); await reload(space); }}/>;
+  if (!session) return <Login restoring={restoring} onSignedIn={async space => { setWorkspace(space); await reload(space); }}/>;
 
   const now = tick + session.clockOffset;
   // Decisions being sent (or waiting out their 5-second undo) disappear from every list straight away.
@@ -215,58 +229,6 @@ function EmployeeApp() {
     {form ? <RequestForm kind={form} session={visible} api={(action, data) => employeeRequest(workspace, action, data)}
       onClose={() => setForm(null)} onSent={() => { setForm(null); feedback('تم إرسال الطلب.'); reload().catch(() => {}); }}/> : null}
     <Toast toast={toast}/>
-  </View>;
-}
-
-function Login({onSignedIn}) {
-  const insets = useSafeAreaInsets();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [matches, setMatches] = useState([]);
-  const [workspace, setWorkspace] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
-  const run = async action => {
-    if (busy) return;
-    setBusy(true); setMessage('');
-    try { await action(); } catch (error) { setMessage(error.message || 'تعذّر إكمال الإجراء.'); } finally { setBusy(false); }
-  };
-  const lookup = () => run(async () => {
-    const address = email.trim().toLowerCase();
-    setEmail(address); setMatches([]);
-    const choices = await employeeWorkspaces(address);
-    if (!choices.length) throw new Error('لم نجد حساب موظف لهذا البريد.');
-    setMatches(choices);
-    if (choices.length === 1) setWorkspace(choices[0]);
-  });
-  const login = () => run(async () => {
-    const result = await employeeRequest(workspace, 'login', {email: email.trim().toLowerCase(), password});
-    if (!result.approved) throw new Error(result.changeRequired ? 'هذا الجهاز يحتاج اعتمادًا من حسابك الحالي.' : result.error || 'تعذّر تسجيل الدخول.');
-    setPassword('');
-    await onSignedIn(workspace);
-  });
-  return <View style={{flex: 1, backgroundColor: c.page}}>
-    <TopBar/>
-    <ScrollView contentContainerStyle={[st.content, {paddingTop: 24, paddingBottom: 24 + insets.bottom}]} keyboardShouldPersistTaps="handled">
-      <Gradient from="#13282d" to={c.page} style={st.pageGlow}/>
-      <View style={st.loginCard}>
-        <Text accessibilityRole="header" style={t(21, 700)}>{workspace?.name || 'تسجيل الدخول'}</Text>
-        {!workspace ? <TextInput style={st.input} value={email} onChangeText={value => { setEmail(value); setMatches([]); }}
-          autoCapitalize="none" autoCorrect={false} editable={!busy} autoComplete="email" keyboardType="email-address"
-          placeholder="البريد الإلكتروني" placeholderTextColor={c.muted} accessibilityLabel="البريد الإلكتروني"/> :
-          <TextInput style={st.input} value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password"
-            placeholder="كلمة المرور" placeholderTextColor={c.muted} accessibilityLabel="كلمة المرور"/>}
-        {!workspace && matches.length > 1 && matches.map(item => <Pressable key={item.prefix} style={st.secondary} onPress={() => setWorkspace(item)}>
-          <Text style={t(16, 700, c.text, {textAlign: 'center'})}>{item.name}</Text></Pressable>)}
-        <Pressable accessibilityRole="button" disabled={busy || (workspace ? !password : !email.trim())} onPress={workspace ? login : lookup}
-          style={({pressed}) => [st.primary, (pressed || busy) && {opacity: 0.8}]}>
-          {busy ? <ActivityIndicator color={c.white}/> : <Text style={t(16, 700, c.white, {textAlign: 'center'})}>{workspace ? 'دخول' : 'متابعة'}</Text>}
-        </Pressable>
-        {workspace && <Pressable accessibilityRole="button" onPress={() => { setWorkspace(null); setPassword(''); setMessage(''); }}>
-          <Text style={t(14, 400, c.mint, {textAlign: 'center'})}>تغيير البريد</Text></Pressable>}
-        {!!message && <Text accessibilityLiveRegion="polite" style={t(14, 400, '#ffd2cf', {textAlign: 'center'})}>{message}</Text>}
-      </View>
-    </ScrollView>
   </View>;
 }
 
