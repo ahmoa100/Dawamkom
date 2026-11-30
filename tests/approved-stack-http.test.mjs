@@ -1,7 +1,7 @@
 import {canReviewBrowserRequest} from '../public/browser-approval.js';
 import {rolePermissionKeys} from '../public/role-permissions.js';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {spawn} from 'node:child_process';import {createHash,scryptSync} from 'node:crypto';
-async function fixture(run,configure){
+async function fixture(run,configure,extraEnv={}){
  const root=path.resolve(import.meta.dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'dawamkom-approved-ux-'));
  for(const f of fs.readdirSync(root).filter(f=>f.endsWith('.mjs')))fs.copyFileSync(path.join(root,f),path.join(dir,f));fs.cpSync(path.join(root,'public'),path.join(dir,'public'),{recursive:true});
  const id='11111111-1111-4111-8111-111111111111',tokens={owner:'a'.repeat(64),s:'b'.repeat(64),m:'c'.repeat(64),hr:'d'.repeat(64),other:'e'.repeat(64)},hash=v=>createHash('sha256').update(v).digest('hex');
@@ -12,7 +12,7 @@ async function fixture(run,configure){
  configure?.(workspace,{today,yesterday});
  const file=path.join(dir,'.dawamkom-partners.json');fs.writeFileSync(file,JSON.stringify({partners:[{id,name:'Fictional',email:'owner@example.com',account:account(tokens.owner),workspace}],profile:{name:'Fictional'},demoCompanyStatus:'deleted'}));
  const env={...process.env,PORT:'0',DAWAMAK_HOST:'127.0.0.1',DAWAMAK_RUNTIME_MODE:'live'};for(const key of Object.keys(env))if(/AWS|STORAGE|SES|MAIL|OAUTH|GOOGLE|VAPID|PUSH|BOOTSTRAP|SAMPLE/.test(key)||key==='DAWAMAK_PORT')delete env[key];
- const child=spawn(process.execPath,['server.mjs'],{cwd:dir,env,stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,['server.mjs'],{cwd:dir,env:{...env,...extraEnv},stdio:['ignore','pipe','pipe']});
  try{
  const port=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('startup timeout')),15000);child.stdout.on('data',v=>{const m=String(v).match(/port (\d+)/);if(m){clearTimeout(timer);resolve(m[1]);}});child.on('exit',c=>reject(Error('exit '+c)));});
  const base=`http://127.0.0.1:${port}/company/${id}`,cookie=who=>who==='owner'?`dawamkom_company=${tokens.owner}`:`dawamkom_employee=${tokens[who]}; dawamkom_employee_session=${tokens[who]}`;
@@ -801,3 +801,22 @@ test('HTTP recruitment persists candidate history and campaign stages behind exp
  assert.equal((await call('/api/state','owner')).data.recruitment,undefined);
  assert.equal((await call('/api/state','m')).data.recruitment,undefined);
 },workspace=>{workspace.rolePermissions.HR.values.recruitmentView=true;workspace.rolePermissions.HR.values.recruitmentEdit=true;}));
+
+test('HTTP buffered punch preserves the tap time and returns one durable receipt for concurrent retries',async()=>fixture(async({call,read})=>{
+ const route='/api/employee/punch', capturedAt=Date.now()-20000;
+ const punchId='ce9d6ae4-1e09-4e4b-a49c-a8475b974bd3';
+ const payload={kind:'in',punchId,capturedAt};
+ assert.equal((await call(route,'other',payload)).status,403);
+ const [first,retry]=await Promise.all([call(route,'s',payload),call(route,'s',payload)]);
+ assert.equal(first.status,200,JSON.stringify(first.data));
+ assert.equal(first.data.receipt.status,'accepted',JSON.stringify(first.data));
+ assert.deepEqual(retry.data.receipt,first.data.receipt);
+ const matches=read().punches.filter(p=>p.punchId===punchId);
+ assert.equal(matches.length,1);
+ assert.equal(Date.parse(matches[0].time),capturedAt);
+ assert.ok(Date.parse(matches[0].receivedAt)>capturedAt);
+},workspace=>{
+ workspace.workPeriods=[];
+ workspace.staff[0].periodIds=[];
+ workspace.staff[0].attendanceMethods={anywhere:true};
+},{DAWAMAK_QUEUED_PUNCH_TEST_EMAIL:'s@example.com'}));

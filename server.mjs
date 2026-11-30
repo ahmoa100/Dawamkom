@@ -135,7 +135,8 @@ const host = process.env.DAWAMAK_HOST || '127.0.0.1';
 const hostedDemo = host !== '127.0.0.1';
 const previewLifetime = 8 * 60 * 60;
 const digest = (value) => createHash('sha256').update(value).digest();
-const date = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', dateStyle: 'short' }).format(new Date());
+const date = (at = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', dateStyle: 'short' }).format(new Date(at));
+const queuedPunchEnabled = employee => Boolean(employee && process.env.DAWAMAK_QUEUED_PUNCH_TEST_EMAIL && employee.email?.toLowerCase() === process.env.DAWAMAK_QUEUED_PUNCH_TEST_EMAIL.toLowerCase());
 const acceptsGzip = req => (req.headers['accept-encoding'] ?? '').split(',').some(item => {
   const [encoding, ...params] = item.trim().toLowerCase().split(';');
   return encoding === 'gzip' && !params.some(param => /^\s*q\s*=\s*0(?:\.0*)?\s*$/.test(param));
@@ -657,7 +658,7 @@ function applyLeaveCancellation(original, cancellation, cancelledFrom) {
   if (cancelledFrom <= original.date) original.status = 'Cancelled';
   else original.end = shiftDayBy(cancelledFrom, -1);
 }
-function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricted = false) {
+function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricted = false, queuedPunch = null) {
   switch (path) {
     case '/api/official-holidays': {
       demand(Object.hasOwn(officialHolidays,body.id) && typeof body.enabled==='boolean' &&
@@ -1425,8 +1426,8 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       demand(person, 'Employee not found.');
       const { latitude, longitude, accuracy, kind } = body;
       demand(['in', 'out'].includes(kind), 'Invalid punch type.');
-      const now = Date.now();
-      const today = date();
+      const now = queuedPunch?.capturedAt ?? Date.now();
+      const today = date(now);
       const windows = employeePunchWindows(next, person, today);
       const {openPunch: last, nextPunch} = punchSession(next.punches.filter(entry => entry.staffId === employeeId), windows, now, today);
       const timing = punchTiming(windows, now, nextPunch, openPunchShift(windows, last), last);
@@ -1436,6 +1437,7 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       const requirePunch = (condition, message, awaitingShiftReview = false) => {
         if (!condition) throw new PunchRejected(message, {
           staffId: employeeId, branchId: person.branchId, kind, date: today, time: new Date(now).toISOString(),
+          ...(queuedPunch ? {punchId:queuedPunch.id, receivedAt:queuedPunch.receivedAt} : {}),
           ...(location.site ? {site: location.site} : {}),
           ...(timing.shiftStart == null ? {} : {shiftStart: timing.shiftStart}),
           ...(timing.shiftEnd == null ? {} : {shiftEnd: timing.shiftEnd}),
@@ -1450,7 +1452,8 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       const unpairedCheckout = kind === 'out' && !last &&
         canRecordUnpairedCheckout(next.punches.filter(entry => entry.staffId === employeeId), windows, now, timing.shiftStart);
       requirePunch(kind === nextPunch || unpairedCheckout, kind === 'out' ? 'You have already clocked out.' : 'You have already clocked in.');
-      next.punches.push({ staffId: employeeId, kind, date: date(), time: new Date(now).toISOString(),
+      next.punches.push({ staffId: employeeId, kind, date: today, time: new Date(now).toISOString(),
+          ...(queuedPunch ? {punchId:queuedPunch.id, receivedAt:queuedPunch.receivedAt} : {}),
         ...(location.site ? { site: location.site } : {}),
         ...(timing.shiftStart == null ? {} : { shiftStart: timing.shiftStart }),
         ...(timing.shiftEnd == null ? {} : { shiftEnd: timing.shiftEnd }),
@@ -2868,6 +2871,7 @@ export async function handleRequest(req, res, punchBatch) {
         punchedOutToday: lastPunch?.kind === 'out' && lastPunch.date === today && (!shift || Date.parse(lastPunch.time) >= shift.start),
         documentAlerts:documentAlerts(workspace,today,employee),
         followUpCommentAlerts:followUpCommentAlerts(workspace,today,employee),
+        queuedPunchEnabled:queuedPunchEnabled(employee),
         assignedTasks:hasAdministration(workspace,employee)?followUpItems(workspace,today,employee).filter(item=>(item.assignment?.assigneeId===employee.id||item.assignment?.delivery?.state==='pending'&&item.assignment.delivery.reviewerId===employee.id)&&item.status!=='completed'&&(!followUpReminderDeferred(item)||item.assignment?.delivery?.state==='pending')).map(({id,name,kind,expiresOn,dueOn,status,overdue,assignment})=>({id,name,kind,expiresOn,dueOn,status,overdue,deliveryPending:assignment?.delivery?.state==='pending',version:assignment?.version??0})):[],
         ticketNotices:hasRolePermission(workspace,employee,'tasks')?followUpItems(workspace,today,employee).filter(item=>item.kind==='ticket'&&item.status!=='completed').flatMap(({id,name,assignment})=>{
           const mention=assignment.comments?.findLast(comment=>comment.mentionIds?.includes(employee.id));
@@ -3338,12 +3342,28 @@ export async function handleRequest(req, res, punchBatch) {
       if (!employee && !(signedIntoCompany&&delegated)) return send(401, { error: 'يلزم استخدام المتصفح المعتمد.' });
       const applicant=delegated?delegatedApplicant(body.onBehalfOf):employee;
       if(!applicant)return send(403,{error:'This action is outside your branch permissions.'});
+      let queuedPunch = null;
+      if(action==='/api/punch'&&Object.hasOwn(body,'punchId')){
+        if(!queuedPunchEnabled(employee))return send(403,{error:'Buffered punches are not enabled for this account.'});
+        const id=body.punchId, capturedAt=body.capturedAt, receivedAt=new Date().toISOString();
+        if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))
+          return send(400,{error:'Invalid punch identifier.'});
+        const existing=next.punches.find(p=>p.staffId===employee.id&&p.punchId===id);
+        if(existing)return send(200,{saved:true,receipt:{id,status:'accepted',receivedAt:existing.receivedAt}});
+        const rejected=next.rejectedPunchAttempts?.find(p=>p.staffId===employee.id&&p.punchId===id);
+        if(rejected)return send(200,{receipt:{id,status:'rejected',receivedAt:rejected.receivedAt,error:rejected.reason}});
+        if(!Number.isSafeInteger(capturedAt)||capturedAt<0||capturedAt>Date.now()+5000||Date.now()-capturedAt>86400000||
+           date(capturedAt)!==date()||next.punches.some(p=>p.staffId===employee.id&&Date.parse(p.time)>capturedAt))
+          return send(200,{receipt:{id,status:'rejected',receivedAt,error:'Use an attendance correction for this punch.'}});
+        queuedPunch={id,capturedAt,receivedAt};
+      }
       try { mutate(next, action, { ...body, device: deviceLabel(req), deviceDetails:punchDeviceDetails(req) }, applicant.id,
-        applicant.id===employee?.id||(!employee&&applicant.email?.toLowerCase()===partner?.email?.toLowerCase())?undefined:employee??{id:'account-owner'}); }
+        applicant.id===employee?.id||(!employee&&applicant.email?.toLowerCase()===partner?.email?.toLowerCase())?undefined:employee??{id:'account-owner'},false,queuedPunch); }
       catch (error) {
         if (!(error instanceof PunchRejected)) return send(400, { error: error.message });
         (next.rejectedPunchAttempts ??= []).push(error.attempt);
         await saveWorkspace(next);
+        if(queuedPunch)return send(200,{receipt:{id:queuedPunch.id,status:'rejected',receivedAt:queuedPunch.receivedAt,error:error.message}});
         if (error.attempt.awaitingShiftReview) return send(200, {saved:true, outsideTimeWindow:true});
         return send(400, { error: error.message, attemptRecorded: true });
       }
@@ -3360,7 +3380,7 @@ export async function handleRequest(req, res, punchBatch) {
         showEncouragement = decision.show;
       }
       await saveWorkspace(next);
-      return send(200, { saved: true, ...(showEncouragement === undefined ? {} : { showEncouragement }) });
+      return send(200, { saved: true, ...(queuedPunch?{receipt:{id:queuedPunch.id,status:'accepted',receivedAt:queuedPunch.receivedAt}}:{}), ...(showEncouragement === undefined ? {} : { showEncouragement }) });
     }
     const source = demo?.state ?? workspace;
     const compactPreference = path === '/api/request-preferences' && body.compact === true;
