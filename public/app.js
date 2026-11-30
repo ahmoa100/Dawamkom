@@ -1867,7 +1867,7 @@ function drawApprovalDialog() {
     '"' + (steps.length >= options.length ? ' disabled' : '') + '>+</button></div></fieldset>' +
     '<p class="hint">' + t('Approvers review each request in the order shown.') + ' ' + (language==='ar'?'تُستكمل كل مرحلة بموافقة أحد أصحاب الدور المخوّلين في فرع الموظف.':'Each role stage is completed by one authorized holder serving the employee’s branch.') + '</p>' + button(t('Save')) + '</form>';
   bindSideDrawer(dialog);
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open && !isDrawerSavePending(dialog)) dialog.showModal();
   bindApprovalDrag(dialog);
 }
 function moveApprovalStep(from, to) {
@@ -2781,6 +2781,7 @@ function openLeaveBalanceAdjustment(staffId) {
     event.preventDefault();
     const fields = new FormData(form);
     if (!String(fields.get('note')).trim()) {status.textContent = L('اكتب ملاحظة للتوثيق.', 'Enter an audit note.');return;}
+    const parked = parkSaveDrawer(event.submitter);
     for (const control of form.elements) control.disabled = true;
     try {
       await save('leave-balances/adjust', {staffId, requestId, operation:fields.get('operation'),
@@ -2790,7 +2791,8 @@ function openLeaveBalanceAdjustment(staffId) {
     } catch (error) {
       status.textContent = t(error.message);
       for (const control of form.elements) control.disabled = false;
-    }
+      if (parked) showDrawerSaveFailure(error, parked.restore);
+    } finally { parked?.finish(); }
   };
   const details = dialog.querySelector('details');
   details.addEventListener('toggle', async () => {
@@ -4272,7 +4274,7 @@ function render() {
     refreshRequestInbox(panel);
   }
   const branchDrawer = $('#branch-edit-drawer');
-  if (branchDrawer) {
+  if (branchDrawer && !isDrawerSavePending(branchDrawer)) {
     const close = bindSideDrawer(branchDrawer, () => {
       const branch = editingBranch;
       editingBranch = undefined;
@@ -4283,7 +4285,7 @@ function render() {
     branchDrawer.showModal();
   }
   const locationDrawer = $('#location-edit-drawer');
-  if (locationDrawer) {
+  if (locationDrawer && !isDrawerSavePending(locationDrawer)) {
     const close = bindSideDrawer(locationDrawer, () => {
       const branch = editingLocationId;
       editingLocationId = additionalLocationId = undefined;
@@ -4295,7 +4297,7 @@ function render() {
     mountLocationMap($('#location-form'));
   }
   const attendanceDialog = $('#attendance-method-dialog');
-  if (attendanceDialog) {
+  if (attendanceDialog && !isDrawerSavePending(attendanceDialog)) {
     const closeDrawer = bindSideDrawer(attendanceDialog, () => {
       const method = attendanceMethod;
       attendanceMethod = undefined;
@@ -4307,7 +4309,7 @@ function render() {
   }
   filterScheduleRows();
   const assignmentDialog = $('#schedule-assignment-dialog');
-  if (assignmentDialog) {
+  if (assignmentDialog && !isDrawerSavePending(assignmentDialog)) {
     const closeDrawer = bindSideDrawer(assignmentDialog, closeScheduleAssignment);
     assignmentDialog.querySelector('#close-schedule-assignment').onclick = closeDrawer;
     assignmentDialog.showModal();
@@ -4516,7 +4518,7 @@ function render() {
         return;
       }
     });
-    period.showModal();
+    if (!isDrawerSavePending(period)) period.showModal();
   }
   $('#main').setAttribute('aria-busy', 'false');
   mountManagerUX({ state, superAdmin, language, save, companyPrefix, staffName, t, scheduleWeek, accountIdentity, bindSideDrawer });
@@ -4531,11 +4533,95 @@ function locate() {
     { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
   ));
 }
+const pendingSaveDrawers = new Set();
+const isDrawerSavePending = drawer => [...pendingSaveDrawers].some(pending => pending.id && pending.id === drawer.id);
+function parkSaveDrawer(control) {
+  if (control?.type !== 'submit') return;
+  const drawer = control.closest('dialog.side-drawer[open]') ?? control.form?.closest('dialog.side-drawer[open]');
+  if (!drawer || pendingSaveDrawers.has(drawer) || drawer !== [...document.querySelectorAll('dialog[open]')].at(-1)) return;
+  const inline = $('#main').contains(drawer);
+  const originalHash = location.hash;
+  const snapshot = {
+    'branch-edit-drawer': () => { const branch = editingBranch; return {restore: () => { editingBranch = branch; }, clear: () => { if (editingBranch === branch) editingBranch = undefined; }}; },
+    'location-edit-drawer': () => {
+      const branch = editingLocationId, site = additionalLocationId;
+      return {
+        restore: () => {
+          editingLocationId = branch;
+          additionalLocationId = site;
+          const form = drawer.querySelector('#location-form');
+          if (form) mountLocationMap(form);
+        },
+        clear: () => {
+          if (editingLocationId === branch && additionalLocationId === site) editingLocationId = additionalLocationId = undefined;
+        },
+      };
+    },
+    'attendance-method-dialog': () => { const method = attendanceMethod; return {restore: () => { attendanceMethod = method; }, clear: () => { if (attendanceMethod === method) attendanceMethod = undefined; }}; },
+    'schedule-assignment-dialog': () => { const cell = selectedScheduleCell; return {restore: () => { selectedScheduleCell = cell; }, clear: () => { if (selectedScheduleCell === cell) selectedScheduleCell = undefined; }}; },
+    'period-dialog': () => { const period = editingPeriod; return {restore: () => { editingPeriod = period; addingPeriod = true; }, clear: () => { if (editingPeriod === period) addingPeriod = false; }}; },
+    'approval-dialog': () => { const draft = approvalDraft; return {restore: () => { approvalDraft = draft; }}; },
+  }[drawer.id]?.();
+  pendingSaveDrawers.add(drawer);
+  drawer.addEventListener('close', event => event.stopImmediatePropagation(), {capture:true, once:true});
+  drawer.close();
+  drawer.remove();
+  return {
+    finish() { snapshot?.clear?.(); pendingSaveDrawers.delete(drawer); },
+    restore() {
+      const open = () => {
+        if (drawer.id) document.getElementById(drawer.id)?.remove();
+        (inline ? $('#main') : document.body).append(drawer);
+        snapshot?.restore();
+        drawer.showModal();
+      };
+      if (inline && location.hash !== originalHash) {
+        window.addEventListener('hashchange', open, {once:true});
+        location.hash = originalHash;
+      } else open();
+    },
+  };
+}
+function showDrawerSaveFailure(error, restore) {
+  const notice = document.createElement('aside');
+  notice.className = 'drawer-save-failure';
+  const message = document.createElement('span');
+  message.setAttribute('role', 'alert');
+  message.textContent = t(error.message);
+  const edit = document.createElement('button');
+  edit.type = 'button';
+  edit.className = 'button secondary compact';
+  edit.textContent = L('الرجوع للتعديل', 'Return to editing');
+  edit.onclick = () => { notice.remove(); restore(); };
+  notice.append(message, edit);
+  let host = $('#drawer-save-failures');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'drawer-save-failures';
+    document.body.append(host);
+  }
+  host.append(notice);
+}
 async function run(control, action, success, onError = error => say(error.message, true)) {
   control.disabled = true;
-  try { await action(); if (success) say(success); }
-  catch (error) { actionError(t(error.message)); onError(error); }
-  finally { control.disabled = false; }
+  let parked;
+  let finished = false;
+  let parkTimer;
+  const continueInBackground = () => { if (!finished && !parked) parked = parkSaveDrawer(control); };
+  try {
+    const result = action(continueInBackground);
+    parkTimer = setTimeout(continueInBackground, 0);
+    await result;
+    if (success) say(success);
+  } catch (error) {
+    if (parked) showDrawerSaveFailure(error, parked.restore);
+    else { actionError(t(error.message)); onError(error); }
+  } finally {
+    finished = true;
+    clearTimeout(parkTimer);
+    parked?.finish();
+    control.disabled = false;
+  }
 }
 
 function savePayrollNoticeLanguage(preference) {
@@ -5555,6 +5641,7 @@ $('#main').addEventListener('submit', async (event) => {
           ...(periodIds.length && punchRule !== null ? {
             punchSiteId: punchRule.startsWith('site:') ? punchRule.slice(5) : '', punchAnywhere: punchRule === 'anywhere',
           } : {}) };
+    const parked = parkSaveDrawer(event.submitter);
     try {
       try {
         await save('work-assignments', { staffId: cell.staffId, date: cell.date, ...schedule }, { refreshView: false });
@@ -5584,9 +5671,11 @@ $('#main').addEventListener('submit', async (event) => {
       say('Schedule updated.');
     } catch (error) {
       const feedback = form.querySelector('#schedule-assignment-error');
-      if (feedback?.isConnected) feedback.textContent = t(error.message);
-      else say(error.message, true);
+      if (feedback) feedback.textContent = t(error.message);
+      if (parked) showDrawerSaveFailure(error, parked.restore);
+      else if (!feedback?.isConnected) say(error.message, true);
     } finally {
+      parked?.finish();
       event.submitter.disabled = false;
     }
     return;
@@ -5642,9 +5731,10 @@ $('#main').addEventListener('submit', async (event) => {
     const weekdays=fields.getAll('weekday').map(Number);
     if (!weekdays.length) { say('Choose at least one valid period weekday.', true); return; }
     const overtime = form.elements.overtimeEnabled.checked ? { mode: values.overtimeMode, minutes: Number(values.overtimeMinutes) } : null;
-    void run(event.submitter, async () => {
+    void run(event.submitter, async continueInBackground => {
       const applyFrom = periodId ? await choosePeriodEffectiveDate() : undefined;
       if (periodId && applyFrom === null) return;
+      continueInBackground();
       await save('work-periods', { id: periodId, applyFrom, overtime, name, nameEn: values.nameEn, color: values.color, weekdays, ...settings });
       addingPeriod = false;
       await setupGuideSaved('period');

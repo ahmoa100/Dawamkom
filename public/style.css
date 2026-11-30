@@ -2840,3 +2840,24 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
   border-color: #b27a47;
   pointer-events: auto;
 }
+
+#drawer-save-failures {
+  position: fixed;
+  inset-inline-end: 16px;
+  inset-block-end: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  z-index: 10000;
+  display: grid;
+  gap: 8px;
+  max-width: min(28rem, calc(100vw - 32px));
+}
+.drawer-save-failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #b27a47;
+  border-radius: 8px;
+  padding: 12px;
+  background: #172b32;
+  color: #eef8f7;
+}
