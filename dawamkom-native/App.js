@@ -9,6 +9,10 @@ import {c, fontFiles, t} from './src/theme';
 import {Gradient, IconButton} from './src/ui';
 import {Bell, Icon} from './src/icons';
 import Home from './src/Home';
+import Requests from './src/Requests';
+import {ApprovalActions, Button} from './src/cards';
+import {RequestDetails} from './src/RequestSheet';
+import RequestForm from './src/RequestForm';
 import {employeeNotices} from './src/notices';
 import {punchMessages, submitPunch} from './src/punch-feedback';
 
@@ -80,6 +84,7 @@ function Placeholder({title}) {
 }
 
 function EmployeeApp() {
+  const insetsBottom = useSafeAreaInsets().bottom;
   const [workspace, setWorkspace] = useState(null);
   const [session, setSession] = useState(null);
   const [punches, setPunches] = useState(null);
@@ -88,6 +93,11 @@ function EmployeeApp() {
   const [toast, setToast] = useState(null);
   const [tick, setTick] = useState(Date.now());
   const [read] = useState(() => new Set());
+  const [requestFilter, setRequestFilter] = useState('pending');
+  const [hidden, setHidden] = useState(() => new Set());
+  const [queue, setQueue] = useState([]);
+  const [detail, setDetail] = useState(null);
+  const [form, setForm] = useState(null);
   const scroller = useRef(null);
   const inFlight = useRef(false);
 
@@ -113,6 +123,10 @@ function EmployeeApp() {
   if (!session) return <Login onSignedIn={async space => { setWorkspace(space); await reload(space); }}/>;
 
   const now = tick + session.clockOffset;
+  // Decisions being sent (or waiting out their 5-second undo) disappear from every list straight away.
+  const visible = {...session, teamRequests: (session.teamRequests ?? []).filter(r => !hidden.has(r.id)),
+    deviceRequests: (session.deviceRequests ?? []).filter(r => !hidden.has(r.requestId)),
+    teamRequestHistory: (session.teamRequestHistory ?? []).filter(r => !hidden.has(r.id))};
   const unread = employeeNotices(session, now).filter(item => !read.has(item.id));
   const feedback = (pair, tone) => setToast({message: Array.isArray(pair) ? pair[0] : pair, tone, at: Date.now()});
 
@@ -142,6 +156,37 @@ function EmployeeApp() {
     }
   };
 
+  // queueTeamDecision(): wait 5 seconds with an Undo button, then send the decision.
+  const decide = (request, status, rejectionNote) => {
+    if (queue.some(item => item.id === request.id)) return;
+    const hide = on => setHidden(prev => { const next = new Set(prev); on ? next.add(request.id) : next.delete(request.id); return next; });
+    const send = async () => {
+      setQueue(items => items.filter(item => item.id !== request.id));
+      hide(true);
+      try {
+        const approved = status === 'Approved';
+        const comment = approved ? {} : {rejectionNote};
+        const result = request.browser ?
+          await employeeRequest(workspace, 'device-approval', {staffId: request.staffId, requestId: request.id, decision: approved ? 'approve' : 'reject', ...comment}) :
+          await employeeRequest(workspace, 'team-decision', {id: request.id, status, ...comment});
+        if (!result.ok) throw Error(result.error);
+        feedback(result.forwarded ? 'تم تحويل الطلب لمسؤول الموافقة التالي.' : approved ? 'تم اعتماد الطلب.' : 'تم رفض الطلب.');
+        await reload().catch(() => {});
+      } catch {
+        feedback('تعذّر إكمال الإجراء. حاول مرة أخرى.', 'error');
+      } finally { hide(false); }
+    };
+    const timer = setTimeout(send, 5000);
+    setQueue(items => [...items, {id: request.id, deadline: Date.now() + 5000, timer}]);
+    hide(true);
+  };
+  const undo = item => {
+    clearTimeout(item.timer);
+    setQueue(items => items.filter(x => x.id !== item.id));
+    setHidden(prev => { const next = new Set(prev); next.delete(item.id); return next; });
+    feedback('أُلغي إرسال القرار.');
+  };
+
   const openTab = key => { setTab(key); scroller.current?.scrollTo({y: 0, animated: false}); };
 
   return <View style={{flex: 1, backgroundColor: c.page}}>
@@ -149,14 +194,26 @@ function EmployeeApp() {
     <ScrollView ref={scroller} style={{flex: 1}} contentContainerStyle={st.content}>
       {/* body: linear-gradient(#142b30, #101c21 340px), starting under the 69 px top bar */}
       <Gradient from="#13282d" to={c.page} style={st.pageGlow}/>
-      {tab === 'home' && <Home session={session} now={now} punches={punches} busy={busy}
+      {tab === 'home' && <Home session={visible} now={now} punches={punches} busy={busy}
         onPunch={punch} onOpenTeamAttendance={() => openTab('attendance')} onOpenRequests={() => openTab('requests')}
-        onShortcut={() => openTab('requests')} onOpenRequest={() => {}} onCustomize={() => {}}/>}
-      {tab === 'requests' && <Placeholder title="الطلبات"/>}
+        onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? openTab('more') : setForm(type)} onOpenRequest={(request, approval) => setDetail({request, approval})} onCustomize={() => {}} onDecide={decide}/>}
+      {tab === 'requests' && <Requests session={visible} filter={requestFilter} onFilter={setRequestFilter}
+        onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
       {tab === 'attendance' && <Placeholder title="الحضور"/>}
       {tab === 'more' && <Placeholder title="المزيد"/>}
     </ScrollView>
     <BottomNav tab={tab} onTab={openTab}/>
+    <RequestDetails request={detail?.request} onClose={() => setDetail(null)}>
+      {detail?.approval ? <ApprovalActions request={detail.request} onDecide={(...args) => { setDetail(null); decide(...args); }}/> : null}
+    </RequestDetails>
+    {queue.length ? <View pointerEvents="box-none" style={[st.queue, {bottom: 78 + insetsBottom}]}>
+      {queue.map(item => <View key={item.id} style={st.countdown}>
+        <Text accessibilityLiveRegion="polite" style={t(16, 400)}>{'إرسال القرار خلال ' + Math.max(0, Math.ceil((item.deadline - tick) / 1000)) + ' ث'}</Text>
+        <Button label="تراجع" onPress={() => undo(item)} style={{minHeight: 36, paddingVertical: 4}}/>
+      </View>)}
+    </View> : null}
+    {form ? <RequestForm kind={form} session={visible} api={(action, data) => employeeRequest(workspace, action, data)}
+      onClose={() => setForm(null)} onSent={() => { setForm(null); feedback('تم إرسال الطلب.'); reload().catch(() => {}); }}/> : null}
     <Toast toast={toast}/>
   </View>;
 }
@@ -228,6 +285,9 @@ const st = StyleSheet.create({
   navSelected: {borderRadius: 0, borderTopColor: c.mint},
   toastWrap: {position: 'absolute', left: 12, right: 12, alignItems: 'center', zIndex: 10},
   toast: {paddingVertical: 12, paddingHorizontal: 18, borderRadius: 12, shadowColor: '#081216', shadowOpacity: 0.5, shadowRadius: 11, shadowOffset: {width: 0, height: 8}, elevation: 8},
+  queue: {position: 'absolute', left: 12, right: 12, alignItems: 'center', gap: 6},
+  countdown: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: c.panel,
+    borderWidth: 1, borderColor: c.line, borderRadius: 12, shadowColor: '#000', shadowOpacity: 0.27, shadowRadius: 7, shadowOffset: {width: 0, height: 4}, elevation: 6},
   loginCard: {backgroundColor: c.panel, borderWidth: 1, borderColor: c.line, borderRadius: 16, padding: 16, gap: 12},
   input: {minHeight: 48, borderWidth: 1, borderColor: c.line, borderRadius: 10, backgroundColor: c.inset, color: c.text, paddingHorizontal: 12,
     fontFamily: 'Tajawal_400Regular', fontSize: 16, textAlign: 'right', writingDirection: 'rtl'},

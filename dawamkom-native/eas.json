@@ -9,14 +9,14 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://www.eazyabcworld2.com"
+        "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://www.dawamkom.net"
       }
     },
     "testflight": {
       "distribution": "store",
       "autoIncrement": true,
       "env": {
-        "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://www.eazyabcworld2.com"
+        "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://www.dawamkom.net"
       }
     }
   },

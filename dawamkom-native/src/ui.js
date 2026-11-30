@@ -19,9 +19,13 @@ export function Gradient({from, to, angle = 180, radius = 0, style, children}) {
   </View>;
 }
 
-export function Badge({status, tone, label}) {
+// small: .employee-card-top .badge (11 px, 7 px corners); pill: .badge.neutral in lists (11 px, round).
+export function Badge({status, tone, label, small, pill}) {
   const [bg, fg] = badgeColors[status] ?? badgeColors[tone] ?? badgeColors.neutral;
-  return <View style={[s.badge, {backgroundColor: bg}]}><Text style={t(12, 650, fg, {lineHeight: 18, textAlign: 'center'})}>{label}</Text></View>;
+  const shape = small ? {borderRadius: 7, paddingHorizontal: 8, paddingVertical: 4} : pill ? {borderRadius: 20, paddingHorizontal: 9, paddingVertical: 5} : null;
+  return <View style={[s.badge, shape, {backgroundColor: bg}]}>
+    <Text style={t(small || pill ? 11 : 12, 650, fg, {lineHeight: small || pill ? 16.5 : 18, textAlign: 'center'})}>{label}</Text>
+  </View>;
 }
 
 // .button.secondary.employee-icon-button (44×44)

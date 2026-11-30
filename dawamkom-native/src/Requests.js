@@ -1,0 +1,56 @@
+import React from 'react';
+import {Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {c, face, t} from './theme';
+import {Gradient} from './ui';
+import {ApprovalCard, Button, HistoryCard} from './cards';
+import {pendingTeamRequests} from './Home';
+import {requestLabel} from './labels';
+
+// renderTeamRequestPage() in manager-preview mode: team requests with three filters and a search box.
+export default function Requests({session, filter, onFilter, onAdd, onOpenRequest, onDecide}) {
+  const [query, setQuery] = React.useState('');
+  const history = session.teamRequestHistory ?? [];
+  const pending = pendingTeamRequests(session);
+  const actionable = new Set(pending.map(r => r.id));
+  const all = [...new Map([...pending, ...history.filter(r => !actionable.has(r.id))].map(r => [r.id, r])).values()];
+  const counts = {pending: pending.length, approved: history.filter(r => r.status === 'Approved').length, declined: history.filter(r => r.status === 'Declined').length};
+  const rows = filter === 'approved' ? all.filter(r => r.status === 'Approved') : filter === 'declined' ? all.filter(r => r.status === 'Declined') : pending;
+  const q = query.trim().toLocaleLowerCase();
+  const shown = rows.filter(r => !q || [r.employee, requestLabel(r.type)].some(v => String(v ?? '').toLocaleLowerCase().includes(q)));
+  return <View>
+    <View style={st.heading}>
+      <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>الطلبات</Text>
+      <Button tone="teal" label="＋ إضافة طلب" onPress={onAdd} style={st.add} textStyle={t(12, 650, '#092b26', {lineHeight: 18, textAlign: 'center'})}/>
+    </View>
+    <View style={st.filters}>
+      {[['pending', 'بانتظار الاعتماد · ' + counts.pending], ['approved', 'معتمد ' + counts.approved], ['declined', 'مرفوض ' + counts.declined]].map(([key, label]) => {
+        const on = key === filter;
+        return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => onFilter(key)}
+          style={({pressed}) => [st.filter, on && st.filterOn, pressed && {opacity: 0.85}]}>
+          {!on && <Gradient from="rgba(255,255,255,0.08)" to="rgba(255,255,255,0.02)" angle={165} radius={9} style={StyleSheet.absoluteFill}/>}
+          <View style={st.highlight}/>
+          <Text style={t(16, 650, on ? '#092b26' : c.text, {textAlign: 'center', lineHeight: 24})}>{label}</Text>
+        </Pressable>;
+      })}
+    </View>
+    <TextInput value={query} onChangeText={setQuery} placeholder="ابحث باسم الموظف أو نوع الطلب" placeholderTextColor="#a9c2c9"
+      accessibilityLabel="ابحث باسم الموظف أو نوع الطلب" returnKeyType="search" style={st.search}/>
+    <View style={{gap: 10}}>
+      {shown.map(r => actionable.has(r.id) ?
+        <ApprovalCard key={r.id} request={r} onOpen={() => onOpenRequest(r, true)} onDecide={onDecide}/> :
+        <HistoryCard key={r.id} request={r} onOpen={() => onOpenRequest(r)}/>)}
+      {!shown.length && <Text style={[t(13, 400, c.muted, {lineHeight: 19.5}), {paddingVertical: 12}]}>لا توجد طلبات لعرضها.</Text>}
+    </View>
+  </View>;
+}
+
+const st = StyleSheet.create({
+  heading: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 8, height: 44, marginBottom: 12},
+  add: {minHeight: 44, height: 44, borderRadius: 8, paddingVertical: 4, paddingHorizontal: 10},
+  filters: {flexDirection: 'row-reverse', gap: 4, marginBottom: 12},
+  filter: {height: 44, paddingHorizontal: 8, borderRadius: 10, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden'},
+  filterOn: {backgroundColor: c.mint, borderColor: c.mint},
+  highlight: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 9, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.14)'},
+  search: {height: 44, marginTop: 0, marginBottom: 14, borderWidth: 1, borderColor: c.line, borderRadius: 8, backgroundColor: c.panel,
+    paddingVertical: 0, paddingHorizontal: 10, color: c.text, fontFamily: face(650), fontSize: 16, textAlign: 'right', writingDirection: 'rtl'},
+});

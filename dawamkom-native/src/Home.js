@@ -5,6 +5,7 @@ import {Badge, Gradient, IconButton, SectionHeading} from './ui';
 import {Icon, requestIcon} from './icons';
 import {clock, clockRange, dateText, hhmm, requestDates, riyadhHour, weekdayOf} from './format';
 import {requestLabel, status as statusLabel} from './labels';
+import {ApprovalCard} from './cards';
 
 const fingerprint = require('../assets/fingerprint.png');
 
@@ -44,7 +45,7 @@ export function shortcuts(session) {
     type === 'leave' ? (session.leaveTypes ?? []).length : types.includes(type));
 }
 
-export default function Home({session, now, punches, busy, onPunch, onOpenTeamAttendance, onOpenRequests, onShortcut, onOpenRequest, onCustomize}) {
+export default function Home({session, now, punches, busy, onPunch, onOpenTeamAttendance, onOpenRequests, onShortcut, onOpenRequest, onCustomize, onDecide}) {
   const firstName = (session.nameAr || session.name || '').trim().split(/\s+/u)[0];
   const greeting = (riyadhHour(now) < 12 ? 'صباح الخير،' : 'مساء الخير،') + (firstName ? ' ' + firstName : '');
   const {elapsed, logs, label} = attendanceState(session, now, punches);
@@ -98,7 +99,7 @@ export default function Home({session, now, punches, busy, onPunch, onOpenTeamAt
     {manager && <View style={{marginTop: 16}}>
       <SectionHeading title="بانتظار اعتمادك" action="عرض الكل" onAction={onOpenRequests}/>
       <View style={{marginTop: 24, gap: 10}}>
-        {pending.length ? pending.map(request => <ApprovalCard key={request.id} request={request} onPress={() => onOpenRequest(request, true)}/>) :
+        {pending.length ? pending.map(request => <ApprovalCard key={request.id} request={request} onOpen={() => onOpenRequest(request, true)} onDecide={onDecide}/>) :
           <View style={st.empty}><Text style={t(14, 400, c.muted, {textAlign: 'center', lineHeight: 21})}>لا توجد طلبات بانتظار اعتمادك.</Text></View>}
       </View>
     </View>}
@@ -146,26 +147,6 @@ export function RequestRow({request, onPress}) {
   </Pressable>;
 }
 
-export function ApprovalCard({request, onPress}) {
-  const name = String(request.employee ?? '').trim();
-  const words = name.split(/\s+/);
-  const short = words.length > 2 ? words[0] + ' ' + words.at(-1) : name;
-  return <Pressable accessibilityRole="button" onPress={onPress} style={({pressed}) => [st.approval, pressed && {opacity: 0.85}]}>
-    <View style={st.approvalTop}>
-      <View style={{flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flex: 1}}>
-        <View style={st.initial}><Text style={t(15, 700, c.mint, {textAlign: 'center'})}>{Array.from(name)[0] ?? '•'}</Text></View>
-        <View style={{flex: 1}}>
-          <Text numberOfLines={1} style={t(14, 700)}>{short || requestLabel(request.type)}</Text>
-          <Text numberOfLines={1} style={t(12, 400, c.muted)}>{requestLabel(request.type)}</Text>
-        </View>
-      </View>
-      <Badge tone="amber" label="قيد المراجعة"/>
-    </View>
-    <Text style={[t(14, 700), {marginTop: 8}]}>{requestDates(request)}</Text>
-    {request.note ? <Text style={[t(13, 400, c.muted), {marginTop: 6}]}>{request.note}</Text> : null}
-  </Pressable>;
-}
-
 const st = StyleSheet.create({
   card: {marginTop: 16, padding: 16, gap: 10},
   cardHead: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', height: 25},
@@ -188,7 +169,4 @@ const st = StyleSheet.create({
   quickHighlight: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 12, borderTopWidth: 2, borderTopColor: 'rgba(115,201,166,0.34)'},
   iconBox: {width: 34, height: 34, borderRadius: 10, backgroundColor: c.inset, alignItems: 'center', justifyContent: 'center'},
   row: {flexDirection: 'row-reverse', alignItems: 'center', backgroundColor: c.panel, borderWidth: 1, borderColor: c.line, borderRadius: 15, padding: 12},
-  approval: {backgroundColor: c.panel, borderWidth: 1, borderColor: c.line, borderRadius: 15, padding: 12},
-  approvalTop: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 8},
-  initial: {width: 34, height: 34, borderRadius: 17, backgroundColor: c.inset, alignItems: 'center', justifyContent: 'center'},
 });
