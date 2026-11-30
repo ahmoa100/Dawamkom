@@ -24,7 +24,7 @@ import { canResumeSetupGuide, mountSetupGuide, restartSetupGuide, setupGuideSave
 import { leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, annualLeaveRequired, futureAnnualLeave } from './leave-balance.js';
 import ar from './ar.js';
 import { downloadReport } from './report-files.js';
-import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
+import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
 import { correctionPeriods, periodPunches } from './punch-correction.js';
 import { staffRoles as roleOptions } from './staff-options.js';
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './staff-options.js';
@@ -2250,12 +2250,26 @@ function scheduleAssignmentDialog() {
   const selected = effectivePeriodIds(state, person, date);
   const restDay = isScheduleRestDay(state, person, date);
   const overridden = (state.workAssignments ?? []).some(item => item.staffId === staffId && item.date === date);
+  const sites = schedulePunchSites(state);
+  const assignedSites = sites.filter(({branch,site}) => assignedToPunchLocation(branch,site,person));
+  const preferred = assignedSites.find(({site}) => site.id === person.branchId) ?? assignedSites[0];
+  const savedSite = scheduledPunchSiteId(state, person, date);
+  const canChoose = allowsCompanyLocation(person) && !allowsAnywhere(state, person) &&
+    (!savedSite || sites.some(({site}) => site.id === savedSite));
+  const defaultLocation = preferred ? t('Default workplace') + ' · ' + preferred.site.name : t('Use employee workplace settings');
+  const locationOptions = '<option value="">' + esc(defaultLocation) + '</option>' + sites.map(({branch,site}) =>
+    '<option value="' + esc(site.id) + '"' + (site.id === savedSite ? ' selected' : '') + '>' +
+    esc(branch.id === site.id ? site.name : branch.name + ' · ' + site.name) + '</option>').join('');
   return '<dialog class="catalog-dialog" id="schedule-assignment-dialog" aria-labelledby="schedule-assignment-title">' +
     '<header><h2 id="schedule-assignment-title">' + t('Assign periods') + '</h2>' +
     '<button type="button" id="close-schedule-assignment" class="button secondary compact" aria-label="' + t('Close') + '">×</button></header>' +
     '<p>' + esc(staffName(person)) + ' · <bdi>' + esc(date) + '</bdi></p>' +
     '<form id="schedule-assignment-form"><fieldset class="schedule-assignment-fields"' + (restDay ? ' disabled' : '') +
     '>' + periodChoices(selected, 'periodId', periodId, person.branchId,date) + '</fieldset>' +
+    '<fieldset class="schedule-assignment-fields"' + (restDay ? ' disabled' : '') + '><label>' +
+    t('Punch location') + '<select name="punchSiteId"' + (canChoose ? '' : ' disabled') + '>' +
+    (canChoose ? locationOptions : '<option>' + esc(savedSite ? t('Assigned workplace') : t('Use employee workplace settings')) + '</option>') +
+    '</select></label></fieldset>' +
     '<div class="schedule-options"><label><input name="restDay" type="checkbox"' + (restDay ? ' checked' : '') +
     '><span><strong>' + t('Rest day') + '</strong><small>' +
     t('Applies to the selected employee and date.') + '</small></span></label></div>' +
@@ -5373,7 +5387,8 @@ $('#main').addEventListener('submit', async (event) => {
     event.submitter.disabled = true;
     const schedule = deleteAssignment ? { useDefault: true } :
       form.elements.restDay.checked ? { restDay: true } :
-        { periodIds, repeat: form.elements.repeat.valueAsNumber, restDay: false };
+        { periodIds, repeat: form.elements.repeat.valueAsNumber, restDay: false,
+          ...(periodIds.length && fields.has('punchSiteId') ? {punchSiteId: fields.get('punchSiteId')} : {}) };
     try {
       try {
         await save('work-assignments', { staffId: cell.staffId, date: cell.date, ...schedule }, { refreshView: false });

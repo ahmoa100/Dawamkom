@@ -17,7 +17,7 @@ test('bulk scheduling is atomic and branch-scoped; employees see their own appro
   const staff=actors.map(actor=>({id:actor,name:'Test '+actor,nameEn:'Test '+actor,email:actor+'@example.com',branchId:actor.endsWith('b')?'b':'a',role:actor.startsWith('m')?'Manager':'Employee',managerId:'ma',status:'Active',periodIds:['old'],account:{browser:hash(tokens[actor]),managerSessions:actor.startsWith('m')?[hash(tokens[actor])]:[],sessionHash:hash(tokens[actor]),employeeSessionExpires:Date.now()+3600000}}));
   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',dateStyle:'short'}).format(new Date());
   const tomorrow=new Date(Date.parse(today)+86400000).toISOString().slice(0,10);
-  const workspace={company:'Test',slug:id,staff,locations:[{id:'a',name:'A'},{id:'b',name:'B'}],workSchedule:{days:[0,1,2,3,4,5,6]},workPeriods:[{id:'old',name:'Old',start:'09:00',end:'12:00',duration:180},{id:'new',name:'New',start:'13:00',end:'16:00',duration:180}],workAssignments:[],punches:[],requests:[{id:'private-a',staffId:'ea',date:today,type:'Missed punch',status:'Approved',attachment:{name:'a.txt',data:Buffer.from('private A').toString('base64')}},{id:'private-b',staffId:'eb',date:today,type:'Missed punch',status:'Approved',attachment:{name:'b.txt',data:Buffer.from('private B').toString('base64')}}],leaveTypes:[],staffRoles:['Employee','Manager'],approvalChains:{'Shift change':['ma','ma2']}};
+  const workspace={company:'Test',slug:id,staff,locations:[{id:'a',name:'A',latitude:28,longitude:36,radius:100,additionalLocations:[{id:'a2',name:'A2',latitude:28.1,longitude:36,radius:100}]},{id:'b',name:'B',latitude:28.2,longitude:36,radius:100}],workSchedule:{days:[0,1,2,3,4,5,6]},workPeriods:[{id:'old',name:'Old',start:'09:00',end:'12:00',duration:180},{id:'new',name:'New',start:'13:00',end:'16:00',duration:180}],workAssignments:[],punches:[],requests:[{id:'private-a',staffId:'ea',date:today,type:'Missed punch',status:'Approved',attachment:{name:'a.txt',data:Buffer.from('private A').toString('base64')}},{id:'private-b',staffId:'eb',date:today,type:'Missed punch',status:'Approved',attachment:{name:'b.txt',data:Buffer.from('private B').toString('base64')}}],leaveTypes:[],staffRoles:['Employee','Manager'],approvalChains:{'Shift change':['ma','ma2']}};
   const ownerToken='f'.repeat(64);
   workspace.jobTitles=[]; workspace.leaveSettings={};
   const file=path.join(dir,'.dawamkom-partners.json');fs.writeFileSync(file,JSON.stringify({partners:[{id,name:'Test',email:'owner@example.com',account:{passwordHash:'test-only',sessionHash:hash(ownerToken),sessionExpires:Date.now()+3600000},workspace}],profile:{name:'Test'},demoCompanyStatus:'active'}));
@@ -186,6 +186,19 @@ test('bulk scheduling is atomic and branch-scoped; employees see their own appro
     assert.equal(badPeriod.status,400);assert.deepEqual(saved().workAssignments,[]);
     assert.equal((await call('/api/work-assignments','ma',{batch:[{staffId:'ea',date:today,periodIds:['new']},{staffId:'ea',date:tomorrow,periodIds:[],restDay:true}]})).status,200);
     assert.equal(saved().workAssignments.length,2);assert.equal(saved().workAssignments.find(item=>item.date===tomorrow).periodId,null);
+    const assignment={staffId:'ea',date:today,periodIds:['new']};
+    const area=async latitude=>(await call('/api/employee/punch-area','ea',{latitude,longitude:36,accuracy:5})).data.inside;
+    assert.equal(await area(28),true);
+    assert.equal((await call('/api/work-assignments','ma',{...assignment,punchSiteId:'b'})).status,403);
+    assert.equal((await call('/api/work-assignments','ma',{...assignment,punchSiteId:'a2'})).status,200);
+    assert.equal(saved().workAssignments.find(item=>item.date===today).punchSiteId,'a2');
+    assert.equal(await area(28),false);
+    assert.equal(await area(28.1),true);
+    assert.equal((await call('/api/work-assignments','ma',assignment)).status,200);
+    assert.equal(saved().workAssignments.find(item=>item.date===today).punchSiteId,'a2');
+    assert.equal((await call('/api/work-assignments','ma',{...assignment,punchSiteId:''})).status,200);
+    assert.equal(await area(28),true);
+    assert.equal(saved().workAssignments.find(item=>item.date===today).punchSiteId,undefined);
     const own=await fetch(base+'/api/employee/request-attachment/private-a',{headers:{Cookie:'dawamkom_employee='+tokens.ea+'; dawamkom_employee_session='+tokens.ea}});assert.equal(own.status,200);assert.equal(await own.text(),'private A');
     assert.equal((await call('/api/employee/request-attachment/private-b','ea')).status,404);
     assert.equal((await call('/api/employee/requests','ea',{type:'Shift change',date:tomorrow,end:tomorrow,periodId:'new'})).status,200);

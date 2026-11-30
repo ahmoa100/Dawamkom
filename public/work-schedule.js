@@ -214,3 +214,14 @@ export function assignedToPunchLocation(branch, location, person) {
   if (overrides && Object.hasOwn(overrides, person.id)) return overrides[person.id] === true;
   return branch.staffIds?.length ? branch.staffIds.includes(person.id) : !person.branchId || person.branchId === branch.id;
 }
+
+export function schedulePunchSites(workspace) {
+  return workspace.locations.flatMap(branch => [branch, ...(branch.additionalLocations ?? [])]
+    .filter(site => Number.isFinite(site.latitude) && Math.abs(site.latitude) <= 90 &&
+      Number.isFinite(site.longitude) && Math.abs(site.longitude) <= 180 && site.radius > 0)
+    .map(site => ({branch, site})));
+}
+
+export function scheduledPunchSiteId(workspace, person, day) {
+  return periodOverrides(workspace, person, day).find(entry => entry.periodId && entry.punchSiteId)?.punchSiteId;
+}
