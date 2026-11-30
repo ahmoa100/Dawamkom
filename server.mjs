@@ -323,6 +323,17 @@ function samplePreview(now) {
     request('demo-leave','hind','Annual leave',2,'Approved','إجازة سنوية',{end:dayAt(3)}),
     request('demo-leave-pending','layan','Annual leave',5,'Pending','إجازة شخصية'),
   ];
+  const recruitment = preview.recruitment = recruitmentState({});
+  const demoAccess = {view:true,edit:true,decide:true};
+  const addRecruitment = body => updateRecruitment(recruitment,{version:recruitment.version,...body},
+    'مسؤول المعاينة',localDay,preview.locations,demoAccess,'public-demo');
+  addRecruitment({operation:'candidate',source:'jadarat',name:'أمل فهد',phone:'+1 202 555 0110',
+    email:'amal@dawamkom.example',city:'الرياض',specialty:'تدريس الإنجليزية',intakeStatus:'pool'});
+  addRecruitment({operation:'campaign',source:'jadarat',title:'ترشيح معلمي اللغة الإنجليزية',
+    job:'معلم لغة إنجليزية',branch:'all',deadline:dayAt(14),criteria:'',
+    scorecard:[{id:'english',weight:600},{id:'communication',weight:400}]});
+  addRecruitment({operation:'add',campaignId:recruitment.campaigns[0].id,
+    members:[{id:recruitment.candidates[0].id,stage:'hr'}]});
   return preview;
 }
 const demos = new Map();
@@ -2583,16 +2594,19 @@ export async function handleRequest(req, res, punchBatch) {
       return send(200, staticResponses.get(path)?.raw ?? readFileSync(new URL('./public/' + file, import.meta.url)), type);
     }
     let demo;
+    const admin = partner ? true : isAdmin(req);
+    if (!partner && !admin && (hostedDemo || previewRequest) && path.startsWith('/api/') && !path.startsWith('/api/employee/')) ({ demo, cookie } = demoWorkspace(req));
     const workspace = partner
       ? { ...partner.workspace, leaveTypes: [...new Set([...(partner.workspace.leaveTypes ?? []), futureAnnualLeave])],
         leaveSettings: { [futureAnnualLeave]: { ...defaultLeaveSettings[futureAnnualLeave] }, ...partner.workspace.leaveSettings },
         organization: partnerOrganization(partner, partner.workspace.organization) }
-      : state;
+      : demo?.state ?? state;
     const employee = partner ? companyEmployee : signedInEmployee(workspace, browser, sessionHash);
     const branchManager = partner && !signedIntoCompany && canManageCompany ? { ...employee,
       branchId: managesBranch(employee, employee.branchId) ? employee.branchId : roleBranches(employee)[0] ?? null } : null;
     const visibleWorkspace = source => ({...(branchManager ? branchWorkspace(source, branchManager) : source),branchAdministratorChoices:branchManager&&canDistributePermissions(source,employee)?source.staff.filter(p=>p.status==='Active'&&isAdministrator(p,source)).map(p=>({id:p.id,name:p.name,nameAr:p.nameAr,nameEn:p.nameEn,role:p.role,status:p.status,roleBranchIds:{[p.role]:roleBranches(p).filter(id=>managesBranch(branchManager,id))}})):undefined,canManageRolePermissions:Boolean(signedIntoCompany||canDistributePermissions(source,employee)),canEditApprovalChains:Boolean(signedIntoCompany||!partner||hasRolePermission(source,employee,'approvalChains'))});
     const saveWorkspace = async next => {
+      if (demo) { demo.state = next; return; }
       if (!partner) return persist(next);
       if (punchBatch) {
         const index = punchBatch.partners.indexOf(partner);
@@ -2602,17 +2616,15 @@ export async function handleRequest(req, res, punchBatch) {
       }
       await persistPlatform(partners.map(item => item.id === partner.id ? { ...item, ...(path==='/api/organization/name'?{name:next.company}:{}), workspace: next } : item), platformProfile);
     };
-    const admin = partner ? true : isAdmin(req);
-    const recruitmentAccess = {view: Boolean(signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentView')),
-      edit: Boolean(signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentEdit')),
-      decide: Boolean(signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentDecide'))};
+    const recruitmentAccess = {view: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentView')),
+      edit: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentEdit')),
+      decide: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentDecide'))};
     const recruitmentPayload = source => {
       const data = recruitmentState(source);
       return {...data, criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates:data.candidates.map(({number,accommodation,...candidate})=>recruitmentAccess.edit?{...candidate,accommodation}:candidate),
         access:recruitmentAccess, branches:(source.locations??[]).map(({id,name})=>({id,name}))};
     };
     const approvalActor = signedIntoCompany ? 'account-owner' : branchManager?.id;
-    if (!partner && !admin && (hostedDemo || previewRequest) && path.startsWith('/api/') && !path.startsWith('/api/employee/')) ({ demo, cookie } = demoWorkspace(req));
     if (req.method === 'GET' && path === '/api/account') {
       if (!signedIntoCompany && !employee) return send(401, { error: 'سجّل الدخول أولًا.' });
       return send(200, signedIntoCompany ? { name: partner.contactName || partner.name, email: partner.email, owner: true, photo: partner.account.photo || '' } :
@@ -2623,7 +2635,7 @@ export async function handleRequest(req, res, punchBatch) {
       return send(200,approvalQueueSnapshot(workspace,approvalActor));
     }
     if (req.method === 'GET' && path === '/api/recruitment') {
-      if (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view) return send(403,{error:'لا تملك صلاحية الاطلاع على التوظيف.'});
+      if (!demo && (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view)) return send(403,{error:'لا تملك صلاحية الاطلاع على التوظيف.'});
       return send(200,recruitmentPayload(workspace));
     }
     if (req.method === 'GET' && path === '/api/state') return send(200, {
@@ -2940,11 +2952,11 @@ export async function handleRequest(req, res, punchBatch) {
     }
     if (!body || typeof body !== 'object' || Array.isArray(body)) return send(400, { error: 'Invalid request.' });
     if (path === '/api/recruitment') {
-      if (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view || !recruitmentAccess.edit)
+      if (!demo && (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view || !recruitmentAccess.edit))
         return send(403,{error:'لا تملك صلاحية تعديل التوظيف.'});
       const next = {...workspace, recruitment: structuredClone(recruitmentState(workspace))};
-      const actor = signedIntoCompany ? partner.contactName || partner.name : employee.nameAr || employee.name;
-      try { updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,signedIntoCompany ? `company:${partner.id}` : `employee:${employee.id}`); }
+      const actor = demo ? 'مسؤول المعاينة' : signedIntoCompany ? partner.contactName || partner.name : employee.nameAr || employee.name;
+      try { updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,demo ? 'public-demo' : signedIntoCompany ? `company:${partner.id}` : `employee:${employee.id}`); }
       catch (error) { return send(400,{error:error.message}); }
       await saveWorkspace(next);
       return send(200,recruitmentPayload(next));
