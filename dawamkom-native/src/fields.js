@@ -78,13 +78,6 @@ export function DateField({value, onChange, min, max, label, disabled, invalid})
       DateTimePickerAndroid.open({value: toDate(value), mode: 'date', ...limits, onChange: (event, date) => event.type === 'set' && date && onChange(toDay(date))});
     } else { setDraft(toDate(value)); setOpen(true); }
   };
-  if (Platform.OS === 'ios') return <View style={[st.box, {height: 44, paddingRight: 36, paddingLeft: 8, justifyContent: 'center'}, invalid && st.invalid, disabled && {opacity: 0.6}]}>
-    <Text style={[t(16, 650, c.text, {textAlign: 'center', writingDirection: 'ltr'}), {fontFamily: 'Inter_700Bold'}]}>{value ? dateText(value) : ''}</Text>
-    <View style={st.calendar}><CalendarIcon/></View>
-    {/* The iPhone's own calendar: its compact picker sits invisibly over the field and opens the system pop-up. */}
-    <DateTimePicker value={toDate(value)} mode="date" display="compact" themeVariant="dark" accentColor={c.mint} disabled={disabled} {...limits}
-      accessibilityLabel={label} style={st.nativeOver} onChange={(event, date) => event.type !== 'dismissed' && date && onChange(toDay(date))}/>
-  </View>;
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={press}
       style={[st.box, {height: 44, paddingRight: 36, paddingLeft: 8, justifyContent: 'center'}, invalid && st.invalid, disabled && {opacity: 0.6}]}>
@@ -92,7 +85,7 @@ export function DateField({value, onChange, min, max, label, disabled, invalid})
       <View style={st.calendar}><CalendarIcon/></View>
     </Pressable>
     {Platform.OS !== 'android' && <BottomSheet visible={open} onClose={() => setOpen(false)}>
-      <DateTimePicker value={draft} mode="date" display="inline" themeVariant="dark" accentColor={c.mint} {...limits}
+      <DateTimePicker value={draft} mode="date" display="spinner" themeVariant="dark" textColor={c.text} {...limits}
         onChange={(event, date) => date && setDraft(date)}/>
       <Button tone="teal" label="تم" onPress={() => { setOpen(false); onChange(toDay(draft)); }}/>
     </BottomSheet>}
@@ -157,13 +150,16 @@ export function TimeField({value, onChange, label}) {
   const choose = () => { const h24 = (pick.h + 1) % 12 + (pick.pm ? 12 : 0); onChange(String(h24).padStart(2, '0') + ':' + minutes[pick.m]); setOpen(false); };
   if (Platform.OS === 'ios') {
     const now = new Date(); const [h, m] = /^\d{2}:\d{2}$/.test(value ?? '') ? value.split(':').map(Number) : [now.getHours(), now.getMinutes()];
-    const at = new Date(2000, 0, 1, h, m);
-    // The iPhone's own time wheel, opened from the button by the system compact picker laid over it.
-    return <View>
-      <Button label={value || label} onPress={() => {}} style={{borderRadius: 8}}/>
-      <DateTimePicker value={at} mode="time" display="compact" themeVariant="dark" accentColor={c.mint} accessibilityLabel={label} style={st.nativeOver}
-        onChange={(event, date) => event.type !== 'dismissed' && date && onChange(String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0'))}/>
-    </View>;
+    // The iPhone's own time wheel in a sheet, then اختيار الوقت.
+    return <>
+      <Button label={value || label} onPress={() => { setPick({at: new Date(2000, 0, 1, h, m)}); setOpen(true); }} style={{borderRadius: 8}}/>
+      <BottomSheet visible={open} onClose={() => setOpen(false)} title={label}>
+        <DateTimePicker value={pick.at ?? new Date(2000, 0, 1, h, m)} mode="time" display="spinner" themeVariant="dark" textColor={c.text}
+          onChange={(event, date) => date && setPick({at: date})}/>
+        <Button tone="teal" label="اختيار الوقت" onPress={() => { const d = pick.at ?? new Date(2000, 0, 1, h, m);
+          onChange(String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')); setOpen(false); }}/>
+      </BottomSheet>
+    </>;
   }
   return <>
     <Button label={value || label} onPress={() => { setPick(parse(value)); setOpen(true); }} style={{borderRadius: 8}}/>
@@ -190,7 +186,5 @@ const st = StyleSheet.create({
   sheet: {backgroundColor: c.panel, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 18, paddingTop: 18, gap: 0},
   sheetHead: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: c.line, marginBottom: 4},
   wheels: {flexDirection: 'row', marginVertical: 12},
-  // Stretched so a tap anywhere on the field lands on the system picker's button.
-  nativeOver: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: 0.02, transform: [{scaleX: 3}, {scaleY: 1.4}]},
   band: {position: 'absolute', left: 0, right: 0, top: 66, height: 44, borderRadius: 22, backgroundColor: c.inset},
 });

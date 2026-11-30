@@ -16,6 +16,8 @@ import RequestForm from './src/RequestForm';
 import Login, {autoLogin, forgetLogin, savedLogin} from './src/Login';
 import Attendance from './src/Attendance';
 import More from './src/More';
+import BellSheet from './src/Bell';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {confirmFace, faceIdEnabled} from './src/faceid';
 import {onOpenNotification, pushToken, registerPush} from './src/push';
 import {employeeNotices} from './src/notices';
@@ -93,7 +95,11 @@ function EmployeeApp() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState(null);
   const [tick, setTick] = useState(Date.now());
-  const [read] = useState(() => new Set());
+  const [read, setRead] = useState(() => new Set());
+  const [bell, setBell] = useState(false);
+  // Read notices stay read across launches, as the website keeps them in localStorage.
+  useEffect(() => { AsyncStorage.getItem('dawamkom-read-notices').then(v => { if (v) setRead(new Set(JSON.parse(v))); }).catch(() => {}); }, []);
+  const markRead = ids => setRead(prev => { const next = new Set([...prev, ...ids]); AsyncStorage.setItem('dawamkom-read-notices', JSON.stringify([...next].slice(-500))).catch(() => {}); return next; });
   const [requestFilter, setRequestFilter] = useState('pending');
   const [hidden, setHidden] = useState(() => new Set());
   const [queue, setQueue] = useState([]);
@@ -224,7 +230,13 @@ function EmployeeApp() {
   const openTab = key => { setTab(key); scroller.current?.scrollTo({y: 0, animated: false}); };
 
   return <View style={{flex: 1, backgroundColor: c.page}}>
-    <TopBar count={unread.length} onBell={() => {}}/>
+    <TopBar count={unread.length} onBell={() => setBell(true)}/>
+    <BellSheet visible={bell} items={employeeNotices(visible, now)} read={read} onRead={markRead} onClose={() => setBell(false)}
+      onOpen={item => { setBell(false);
+        if (item.request) setDetail({request: item.request, approval: true});
+        else if (item.ownRequest) setDetail({request: item.ownRequest});
+        else if (item.task || item.documentAlert) openTab('more');
+        else openTab('home'); }}/>
     <ScrollView ref={scroller} style={{flex: 1}} contentContainerStyle={st.content}>
       {/* body: linear-gradient(#142b30, #101c21 340px), starting under the 69 px top bar */}
       <Gradient from="#13282d" to={c.page} style={st.pageGlow}/>
