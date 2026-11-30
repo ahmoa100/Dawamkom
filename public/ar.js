@@ -370,6 +370,8 @@ export default {
   "Contract term": "مدة العقد",
   "Less than one year": "أقل من سنة",
   "One year": "سنة",
+  "Indefinite": "غير محدد المدة",
+  "Choose an employment end date between the start of service and today.": "اختر تاريخ انتهاء خدمة من بداية الخدمة وحتى اليوم.",
   "Two years": "سنتان",
   "Custom": "مخصص",
   "Contract length in months": "مدة العقد بالأشهر",

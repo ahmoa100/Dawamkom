@@ -39,7 +39,7 @@ import { notifyAttendance, validExpoPushToken, notifyApproval, pushPublicKey, pu
 import { allowsScheduledPunchAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, defaultPeriodIds, effectivePeriodIds, flexibleDayTotals, isDefaultRestDay, isFlexiblePeriod, isScheduleRestDay, nextPeriodColor, periodColors, periodDisplayColor,
   periodBounds, periodOnDay, periodSchedule, punchTiming, punchSession, canRecordUnpairedCheckout, scheduleWeekday, periodActiveOn, validPeriodColor, reassignShiftPunches, periodDurationMinutes, periodsOverlap, periodAvailableFor, assignedStaffForPeriod } from './public/work-schedule.js';
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './public/staff-options.js';
-import { staffRoles, terminationReasons } from './public/staff-options.js';
+import { staffRoles, terminationReasons, endOfServiceAward } from './public/staff-options.js';
 
 const releaseDigest = createHash('sha256');
 for (const file of ['attendance-summary-mail.mjs', 'document-suggestions.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'company-credentials.mjs', ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
@@ -1439,8 +1439,14 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
         demand(!structured || (['employee','management'].includes(party) &&
           terminationReasons.some(([id,,,side])=>id===reason && (!side || side===party))), 'Choose a valid termination party and reason.');
         demand((structured || details) && details.length <= 1000, 'Enter the employment end details.');
+        const end=body.terminationEndDate;
+        demand(end===undefined || (structured && validDate(end) && end<=date() && (!validDate(person.joinDate)||end>=person.joinDate)),
+          'Choose an employment end date between the start of service and today.');
+        const award=end===undefined?null:endOfServiceAward(person,end,reason);
         const { account, ...profile } = person;
-        next.staff[next.staff.indexOf(person)] = { ...profile, status: 'Removed', termination: { date: date(), details, ...(structured?{party,reason}:{}) } };
+        next.staff[next.staff.indexOf(person)] = { ...profile, status: 'Removed', termination: {
+          date:end??date(),details,...(structured?{party,reason}:{}),...(award?{award}:{}),
+        } };
       } else {
         next.staff[next.staff.indexOf(person)] = { id, name, nameAr, nameEn, role, status: 'Removed' };
       }
@@ -1859,6 +1865,10 @@ function branchWorkspace(workspace, manager) {
       const visible = {...person};
       if (!canViewSalary) for (const field of salaryFields) delete visible[field];
       if (person.termination && !canViewTerminationDetails) visible.termination = { date: person.termination.date };
+      else if (person.termination?.award && !canViewSalary) {
+        const {award,...termination}=person.termination;
+        visible.termination=termination;
+      }
       return visible;
     });
   const ids = new Set(staff.map(person => person.id));

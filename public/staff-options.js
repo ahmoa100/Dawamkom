@@ -1,6 +1,6 @@
 export const jobTitles = ['General Manager', 'Service Manager', 'Training Consultant', 'Teacher', 'Assistant Teacher', 'Receptionist'];
 export const genders = ['Male', 'Female'];
-export const contractTerms = ['One year', 'Two years', 'Custom'];
+export const contractTerms = ['One year', 'Two years', 'Custom', 'Indefinite'];
 export const terminationReasons = [
   ['mutual', 'الاتفاق على الإنهاء · المادة 74(1)', 'Mutual agreement · Article 74(1)'],
   ['expiry', 'انتهاء مدة العقد · المادة 74(2)', 'Contract expiry · Article 74(2)'],
@@ -14,8 +14,37 @@ export const terminationReasons = [
   ['probation', 'الإنهاء خلال فترة التجربة · المادتان 53 و54', 'Termination during probation · Articles 53 and 54'],
   ['employer-80', 'فسخ العقد من صاحب العمل وفق المادة 80', 'Employer termination under Article 80', 'management'],
   ['worker-81', 'ترك العمل وفق المادة 81', 'Employee departure under Article 81', 'employee'],
+  ['marriage-87', 'إنهاء العاملة للعقد خلال ستة أشهر من الزواج · المادة 87', 'Employee ends contract within six months of marriage · Article 87', 'employee'],
+  ['birth-87', 'إنهاء العاملة للعقد خلال ثلاثة أشهر من الوضع · المادة 87', 'Employee ends contract within three months of childbirth · Article 87', 'employee'],
   ['other-law', 'حالة ينص عليها نظام آخر · المادة 74(8)', 'Ground under another law · Article 74(8)'],
 ];
+
+export function endOfServiceAward(person, end, reason) {
+  const start=person.joinDate;
+  const dateValue=value=>typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value ? Date.parse(value) : NaN;
+  const first=dateValue(start), last=dateValue(end);
+  if (!Number.isFinite(first) || !Number.isFinite(last) || last<first || !contractTerms.includes(person.contractTerm) ||
+      person.contractType==='Tamheer' || !terminationReasons.some(([id])=>id===reason) || reason==='other-law') return null;
+  const {monthlyBase,monthlyAllowances=0,monthlyOtherAllowances=0}=person.salary??{};
+  if (![monthlyBase,monthlyAllowances,monthlyOtherAllowances].every(value=>Number.isFinite(value)&&value>=0)) return null;
+  const wage=Math.round((monthlyBase+monthlyAllowances+monthlyOtherAllowances)*100)/100;
+  if (wage<=0) return null;
+  const [year,month,day]=start.split('-').map(Number);
+  const anniversary=years=>{
+    const newYear=year+years;
+    return Date.UTC(newYear,month-1,Math.min(day,new Date(Date.UTC(newYear,month,0)).getUTCDate()));
+  };
+  let completedYears=Number(end.slice(0,4))-year;
+  if (last<anniversary(completedYears)) completedYears--;
+  const previous=anniversary(completedYears), next=anniversary(completedYears+1);
+  const serviceYears=completedYears+(last-previous)/(next-previous);
+  const baseMonths=Math.min(serviceYears,5)/2+Math.max(serviceYears-5,0);
+  let share=1;
+  if (reason==='employer-80'||reason==='probation') share=0;
+  else if (reason==='resignation') share=serviceYears<2?0:serviceYears<=5?1/3:serviceYears<10?2/3:1;
+  return {wage,serviceYears,amount:Math.round(wage*baseMonths*share*100)/100};
+}
 export const contractTypes = ['Annual', 'Tamheer'];
 export const probationDays = [0, 90, 180];
 export const westernDigits = value => value.replace(/[٠-٩۰-۹]/g, digit => {

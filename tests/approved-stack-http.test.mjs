@@ -30,6 +30,17 @@ test('HTTP termination checks the initiating party and records the selected grou
  assert.equal(result.status,200,JSON.stringify(result.data));
  assert.deepEqual(read().staff[0].termination,{date:today,details:'Recorded by HR',party:'management',reason:'employer-80'});
 }));
+test('HTTP termination records the chosen end date and recomputes the award from staff records',async()=>fixture(async({call,read})=>{
+ const route='/api/staff/remove';
+ const body={staffId:'s',terminationParty:'employee',terminationReason:'resignation',details:'',terminationEndDate:'2025-01-01',award:1};
+ assert.equal((await call(route,'owner',{...body,terminationEndDate:'2099-01-01'})).status,400);
+ assert.equal((await call(route,'owner',{...body,terminationEndDate:'2019-01-01'})).status,400);
+ assert.equal((await call(route,'owner',body)).status,200);
+ assert.deepEqual(read().staff[0].termination,{date:'2025-01-01',details:'',party:'employee',reason:'resignation',
+   award:{wage:6000,serviceYears:5,amount:5000}});
+},workspace=>Object.assign(workspace.staff[0],{
+ joinDate:'2020-01-01',contractTerm:'Indefinite',salary:{monthlyBase:5000,monthlyAllowances:800,monthlyOtherAllowances:200},
+})));
 test('HTTP first ticket mention sends one private email after the comment is saved',async()=>{
  const received=[];
  const webhook=createServer(async(req,res)=>{

@@ -26,7 +26,7 @@ import ar from './ar.js';
 import { downloadReport } from './report-files.js';
 import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
 import { correctionPeriods, periodPunches } from './punch-correction.js';
-import { staffRoles as roleOptions, terminationReasons } from './staff-options.js';
+import { staffRoles as roleOptions, terminationReasons, endOfServiceAward } from './staff-options.js';
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './staff-options.js';
 
 let language = 'ar';
@@ -1137,6 +1137,8 @@ function staffProfile() {
       person.termination.party==='employee'?L('الموظف','Employee'):person.termination.party==='management'?L('الإدارة','Management'):'',
       terminationReasons.find(([id])=>id===person.termination.reason)?.[language==='ar'?1:2],
       person.termination.details,
+      person.termination.award?L('مكافأة نهاية الخدمة التقديرية','Estimated end-of-service award')+' · '+
+        new Intl.NumberFormat(language,{style:'currency',currency:'SAR'}).format(person.termination.award.amount):'',
     ].filter(Boolean).join(' · '))+'</p>':'');
   return '<a class="settings-back" href="#staff">' + t('Staff') + '</a><h1>' + esc(staffName(person)) +
     '</h1><div class="staff-profile-toolbar"><nav class="schedule-tabs staff-profile-tabs" aria-label="' + t('Personal profile') + '">' +
@@ -1170,29 +1172,52 @@ function openStaffProfileAction(person, action) {
       L('اختر الطرف','Choose a party')+'</option><option value="employee">'+L('الموظف','Employee')+
       '</option><option value="management">'+L('الإدارة','Management')+'</option></select></label>'+
       '<label>'+L('بند الإنهاء','Termination ground')+'<select name="terminationReason" required disabled></select></label>'+
+      '<fieldset class="termination-award"><legend>'+L('حاسبة مكافأة نهاية الخدمة','End-of-service award calculator')+'</legend>'+
+      '<p>'+L('نوع العقد','Contract duration type')+' · '+esc(person.contractTerm==='Indefinite'?t('Indefinite'):
+        contractTerms.includes(person.contractTerm)?L('محدد المدة','Fixed-term'):L('غير مسجل','Unrecorded'))+'</p>'+
+      '<div class="fields"><label>'+L('تاريخ بداية الخدمة','Service start date')+
+      '<input type="date" value="'+esc(person.joinDate??'')+'" readonly></label>'+
+      '<label>'+L('تاريخ انتهاء الخدمة','Service end date')+'<input type="date" name="terminationEndDate" min="'+
+      esc(person.joinDate??'')+'" max="'+esc(state.today??'')+'" required></label></div>'+
+      '<p>'+L('مكافأة نهاية الخدمة التقديرية','Estimated end-of-service award')+'</p>'+
+      '<output data-termination-award aria-live="polite">—</output><p class="hint" data-award-wage></p></fieldset>'+
       '<label>'+L('تعليقات','Comments')+'<textarea name="details" maxlength="1000"></textarea></label>'
       : recovery ? '<p>'+esc(person.email)+'</p>'
       : '<label>'+t('New password')+'<input type="password" name="password" minlength="10" maxlength="128" autocomplete="new-password" required></label>'+
         '<p class="hint">'+t('Use 10–128 characters with uppercase, lowercase, a number and a symbol.')+'</p>'+
         '<label>'+t('Confirm password')+'<input type="password" name="confirmation" minlength="10" maxlength="128" autocomplete="new-password" required></label>')+
-    '<p role="status"></p><div class="actions"><button class="button primary" type="submit">'+L('موافق','Confirm')+'</button>'+
+    '<p role="status"></p><div class="actions"><button class="button primary" type="submit">'+(termination?L('إرسال','Submit'):L('موافق','Confirm'))+'</button>'+
     '<button class="button secondary" type="button" data-cancel>'+L('إلغاء','Cancel')+'</button></div></form>';
   const form = dialog.querySelector('form'), feedback = form.querySelector('[role=status]');
   const confirm = form.querySelector('[type=submit]');
   const setEndingFields = busy => {
     form.elements.terminationParty.disabled=busy;
     form.elements.terminationReason.disabled=busy||!form.elements.terminationParty.value;
+    form.elements.terminationEndDate.readOnly=busy;
     form.elements.details.readOnly=busy;
   };
   if (termination) {
+    const money=new Intl.NumberFormat(language,{style:'currency',currency:'SAR'});
+    const drawAward=()=>{
+      const reason=form.elements.terminationReason.value,end=form.elements.terminationEndDate.value;
+      const award=endOfServiceAward(person,end,reason);
+      form.querySelector('[data-termination-award]').textContent=award?money.format(award.amount):
+        end&&reason?L('التقدير غير متاح لهذه البيانات','An estimate is unavailable for these details'):'—';
+      form.querySelector('[data-award-wage]').textContent=award?
+        L('آخر أجر شهري مسجل، شامل البدلات','Last recorded monthly wage, including allowances')+' · '+money.format(award.wage):'';
+    };
     const fillReasons=()=>{
       const party=form.elements.terminationParty.value;
       const options=party?terminationReasons.filter(([, , , side])=>!side||side===party):[];
       form.elements.terminationReason.replaceChildren(new Option(L('اختر البند','Choose a ground'),''),
         ...options.map(([id,arLabel,enLabel])=>new Option(L(arLabel,enLabel),id)));
       setEndingFields(false);
+      drawAward();
     };
     form.elements.terminationParty.onchange=fillReasons;
+    form.elements.terminationReason.onchange=drawAward;
+    form.elements.terminationEndDate.addEventListener('input',drawAward);
+    form.elements.terminationEndDate.addEventListener('change',drawAward);
     fillReasons();
   }
   let timer, sending = false;
@@ -1223,7 +1248,7 @@ function openStaffProfileAction(person, action) {
     const values=Object.fromEntries(new FormData(form));
     if(!termination){void commit(values);return;}
     values.details=values.details.trim();
-    if(!values.terminationParty||!values.terminationReason)return;
+    if(!values.terminationParty||!values.terminationReason||!values.terminationEndDate)return;
     if(!window.confirm(L('إنهاء خدمة الموظف في دوامكم غير قابل للتراجع. هل تريد المتابعة؟',
       'Ending employment in Dawamkom cannot be undone. Continue?')))return;
     delete form.dataset.uxDirty;
