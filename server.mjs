@@ -121,6 +121,7 @@ files.set('/employee-import.js',['employee-import.js','text/javascript']);
 files.set('/role-permissions.js',['role-permissions.js','text/javascript']);
 files.set('/staff-financial.js',['staff-financial.js','text/javascript']);
 files.set('/document-alerts.js',['document-alerts.js','text/javascript']);
+files.set('/background-save.js',['background-save.js','text/javascript']);
 files.set('/notification-preferences.js',['notification-preferences.js','text/javascript']);
 files.set('/document-alert-popup.js',['document-alert-popup.js','text/javascript']);
 files.set('/employee-enrichment.js',['employee-enrichment.js','text/javascript']);
@@ -1894,14 +1895,14 @@ function branchWorkspace(workspace, manager) {
     officialHolidaySettings: holidaySettings(workspace,manager.branchId), branchOfficialHolidaySettings: undefined,
     attendanceReportSettings:workspace.branchAttendanceReportSettings?.[manager.branchId]??workspace.attendanceReportSettings,branchAttendanceReportSettings:undefined,
     followUpMailSettings:followUpMailSettings(workspace,manager.branchId),branchFollowUpMailSettings:undefined,
-    employmentMailSettings:undefined,
+    employmentMailSettings:{enabled:workspace.employmentMailSettings?.enabled===true},
     correctionMonthlyLimit:correctionMonthlyLimit(workspace,manager.branchId), branchCorrectionMonthlyLimits:undefined,
     requestContracts:Object.fromEntries(employeeRequestTypes(workspace).map(type=>[type,requestContractTypes(workspace,type,manager.branchId)])), branchRequestContracts:undefined,
     requestPreferences: effectiveRequestPreferences(workspace,manager.branchId), branchRequestPreferences: undefined,
     loanSchedules: (workspace.loanSchedules??[]).filter(schedule=>ids.has(schedule.staffId)),
     canViewStaffSalary: canViewSalary,
     canManagePayrollNotices,
-    payrollNotificationSettings:canManagePayrollNotices ? workspace.payrollNotificationSettings : undefined,
+    payrollNotificationSettings:canManagePayrollNotices ? workspace.payrollNotificationSettings : {enabled:workspace.payrollNotificationSettings?.enabled===true},
     canViewPayroll,
     canEditPayroll: hasRolePermission(workspace,manager,'payrollEdit'),
     payrollRuns: canViewPayroll ? (workspace.payrollRuns ?? []).map(run => ({ ...run, bank: run.banks?.[manager.branchId] ?? run.bank, banks: undefined, employmentSupport: Object.fromEntries(Object.entries(run.employmentSupport ?? {}).filter(([branchId]) => managesBranch(manager, branchId)).map(([branchId, invoice]) => [branchId, { ...invoice, rows: invoice.rows.filter(row => ids.has(row.staffId)) }])), canApprove: run.status === 'Draft' && canApprovePayrollRun(workspace, run, manager), entries: run.entries.filter(entry => ids.has(entry.staffId)) })) : [],

@@ -1,3 +1,4 @@
+import {saveInBackground} from './background-save.js';
 import {employeeTemplate} from './employee-template.js';
 import {readDocument} from './document-reader.js';
 import {enrichmentPlan} from './employee-enrichment.js';
@@ -120,7 +121,7 @@ export function openEmployeeImport({state,language,esc,t,companyPrefix,onComplet
      try{for(const item of items){const result=item.querySelector('[data-result]');try{const body=Object.fromEntries([...item.querySelectorAll('input,select')].filter(f=>f.name).map(f=>[f.name,f.value]));body.probation=Number(body.probation);body.annualLeave=Number(body.annualLeave);body.periodIds=body.defaultPeriodId?body.defaultPeriodId.split('|').map(v=>{const period=state.workPeriods.find(p=>p.id===v.trim()||p.name===v.trim());if(!period)throw Error(L('فترة غير معروفة: ','Unknown period: ')+v);return period.id;}):[];
        if(body.contractTerm==='Custom')body.contractMonths=Number(body.contractMonths);else delete body.contractMonths;
        for(const key of ['currentLeaveBalance','gosiScheme','gosiBase','gosiSaned'])if(body[key]==='')delete body[key];
-       const response=await fetch(companyPrefix+'/api/staff',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await response.json();if(!response.ok)throw Error(data.error);item.dataset.created='true';item.querySelectorAll('input,select').forEach(f=>f.disabled=true);result.textContent=data.invitation?.delivery==='sent'?L('أُنشئ الحساب وأُرسلت الدعوة.','Account created; invitation sent.'):L('أُنشئ الحساب. راجع حالة إرسال التفعيل في قائمة الموظفين.','Account created. Check activation delivery in the staff list.');count++;}catch(error){item.open=true;result.textContent=error.message;}}
+       const response=await saveInBackground(companyPrefix+'/api/staff',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await response.json();if(!response.ok)throw Error(data.error);item.dataset.created='true';item.querySelectorAll('input,select').forEach(f=>f.disabled=true);result.textContent=data.invitation?.delivery==='sent'?L('أُنشئ الحساب وأُرسلت الدعوة.','Account created; invitation sent.'):L('أُنشئ الحساب. راجع حالة إرسال التفعيل في قائمة الموظفين.','Account created. Check activation delivery in the staff list.');count++;}catch(error){item.open=true;result.textContent=error.message;}}
       status.textContent=L('تم إنشاء ','Created ')+count+L(' حساب. راجع حالة كل صف؛ لا تعِد إنشاء الحسابات الناجحة.',' accounts. Review each row; successful accounts will not be created again.');await onComplete();
      }finally{busy=false;create.disabled=false;dialog.querySelector('[data-read]').disabled=false;}
     };
@@ -159,7 +160,7 @@ export function openEmployeeAdditionalImport({state,language,esc,t,companyPrefix
      const selected=[...proposals].filter(([el])=>!el.dataset.updated&&el.querySelector('[data-field]:checked'));if(!selected.length){status.textContent=L('لا توجد حقول محددة للاستكمال.','No fields selected.');return;}
      busy=true;confirm.disabled=read.disabled=true;let updated=0;
      try{for(const [el,data]of selected){const fields=[...el.querySelectorAll('[data-field]:checked')].map(f=>f.dataset.field),result=el.querySelector('[data-result]');try{
-       const response=await fetch(companyPrefix+'/api/staff/enrich',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,fields})}),body=await response.json();if(!response.ok)throw Error(body.error);
+       const response=await saveInBackground(companyPrefix+'/api/staff/enrich',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,fields})}),body=await response.json();if(!response.ok)throw Error(body.error);
        el.dataset.updated='true';el.querySelectorAll('input').forEach(f=>f.disabled=true);result.textContent=L('تم استكمال البيانات.','Missing data updated.');updated++;
       }catch(error){el.open=true;result.textContent=error.message;}}
       status.textContent=L('تم تحديث ','Updated ')+updated+L(' صفوف. راجع نتيجة كل صف.',' rows. Review each result.');await onComplete();

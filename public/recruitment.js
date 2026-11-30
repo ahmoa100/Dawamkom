@@ -1,3 +1,4 @@
+import {saveInBackground} from './background-save.js';
 import {xlsxRows, delimitedRows} from './employee-import.js';
 import { dateText } from './date-format.js';
 
@@ -81,7 +82,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const endpoint = companyPrefix+'/api/recruitment';
   let data;
   const api = async body => {
-    const response = await fetch(endpoint, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {cache:'no-store'});
+    const response = await (body ? saveInBackground : fetch)(endpoint, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {cache:'no-store'});
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'تعذر حفظ التغيير.');
     return result;

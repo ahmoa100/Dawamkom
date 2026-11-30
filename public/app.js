@@ -1,3 +1,4 @@
+import {saveInBackground} from './background-save.js';
 import {approvalRequestTypes,canReviewBrowserRequest} from './browser-approval.js';
 import {documentReminderDays, documentExpiryStatus} from './notification-preferences.js';
 import {documentAlertPresenter} from './document-alert-popup.js';
@@ -108,7 +109,7 @@ const activationLinks=new Map();
 let activationExpiryTimer;
 const recentInvitations = new Map();
 async function save(action, body, { refreshView = true } = {}) {
-  const response = await fetch(companyPrefix + '/api/' + action, {
+  const response = await saveInBackground(companyPrefix + '/api/' + action, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   const result = await response.json().catch(() => null);
@@ -319,7 +320,7 @@ function requests() {
 async function openDesktopRequest(profilePerson) {
   const L=(ar,en)=>language==='ar'?ar:en;
   const api=async(path,body)=>{
-    const response=await fetch(companyPrefix+'/api/employee/'+path,body?{
+    const response=await (body?saveInBackground:fetch)(companyPrefix+'/api/employee/'+path,body?{
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
     }:{cache:'no-store'});
     const result=await response.json();
@@ -1742,7 +1743,7 @@ async function toggleRequestPreference(type, enabled) {
   pendingRequestPreferences.set(type,enabled);
   updateSwitches(enabled,true);
   try {
-    const response = await fetch(companyPrefix+'/api/request-preferences',{
+    const response = await saveInBackground(companyPrefix+'/api/request-preferences',{
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,enabled,compact:true}),
     });
     const result = await response.json();
@@ -1807,7 +1808,7 @@ document.addEventListener('click',event=>{
        const submit=e.submitter;
        if(submit)submit.textContent=L('جارٍ الحفظ…','Saving…');
        try {
-         const response=await fetch(companyPrefix+'/api/request-preferences',{
+         const response=await saveInBackground(companyPrefix+'/api/request-preferences',{
            method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
          });
          const result=await response.json();
@@ -1924,11 +1925,11 @@ function notificationPreferences() {
   const rows=messages?[
     ['attendance-report', 'Attendance summary report', 'Email weekly or monthly attendance summaries.'],
     ['follow-up-mail', 'Follow-up centre messages', 'Email the assignee when a task is assigned.'],
-    ...(state.isCompanyOwner?[['employment-mail','Hiring and contract termination','Choose administrators to receive employment messages.']]:[]),
+    ['employment-mail','Hiring and contract termination','Choose administrators to receive employment messages.'],
   ]:[
     ['attendance', 'Attendance alerts', 'Configure attendance reminder notifications.'],
     ['documents', 'Document wallet alerts', 'Configure document expiry notifications.'],
-    ...((state.isCompanyOwner || state.canManagePayrollNotices) ? [['payroll', 'Payroll alerts', 'Notify selected recipients when payroll is approved.']] : []),
+    ['payroll', 'Payroll alerts', 'Notify selected recipients when payroll is approved.'],
     ['encouragement', 'Encouragement phrases', 'Show daily encouragement after attendance punches.'],
   ];
   const enabled={
@@ -1939,11 +1940,15 @@ function notificationPreferences() {
     payroll:state.payrollNotificationSettings?.enabled===true,
     ...state.notificationPreferences,
   };
-  return tabs + (messages ? '' : '<div class="notification-preferences-columns">') + '<ul class="card notification-preferences">' + rows.map(([key, label, hint]) => '<li><div><strong>' + t(label) + '</strong><span class="hint">' + t(hint) +
+  const editable={ 'employment-mail':state.isCompanyOwner, payroll:state.isCompanyOwner||state.canManagePayrollNotices };
+  return tabs + (messages ? '' : '<div class="notification-preferences-columns">') + '<ul class="card notification-preferences">' + rows.map(([key, label, hint]) => {
+    const disabled=Object.hasOwn(editable,key)&&!editable[key]?' disabled':'';
+    return '<li><div><strong>' + t(label) + '</strong><span class="hint">' + t(hint) +
     '</span></div><div class="notification-actions"><button type="button" class="button secondary compact" data-edit-notification="' + key +
-    '" title="' + t('Edit') + '" aria-label="' + t('Edit') + ' — ' + t(label) + '">✎</button>' +
+    '" title="' + t('Edit') + '" aria-label="' + t('Edit') + ' — ' + t(label) + '"'+disabled+'>✎</button>' +
     '<button type="button" role="switch" class="leave-switch" data-notification-preference="' + key +
-    '" aria-label="' + t(label) + '" aria-checked="' + Boolean(enabled[key]) + '"><span></span></button></div></li>').join('') +
+    '" aria-label="' + t(label) + '" aria-checked="' + Boolean(enabled[key]) + '"'+disabled+'><span></span></button></div></li>';
+  }).join('') +
     '</ul>'+(messages?'':'<section class="card notification-display-preferences"><h2>' + t('Notification display') + '</h2>' +
     '<form id="notification-display-form"><label>' + t('Display mode') + '<select name="mode"><option value="popup"' +
     (notificationDisplay(state.notificationSettings?.display).mode === 'popup' ? ' selected' : '') + '>' + t('Temporary popup') + '</option><option value="badge"' +
@@ -3906,7 +3911,7 @@ function followUpConversation(id, item, record) {
   const day=followUpLocalDay.format(new Date(c.at));
   const separator=day&&day!==previousDay?'<p class="follow-up-message-date"><bdi>'+esc(dateText(day))+'</bdi></p>':'';
   previousDay=day;
-  return separator+'<article tabindex="-1" data-follow-up-comment="'+esc(c.id)+'" class="follow-up-message'+(c.by===actor?' is-mine':'')+'"><strong>'+esc(c.by===actor?L('أنت','You'):followUpPerson(c.by))+'</strong><div class="follow-up-bubble">'+(c.text?'<p dir="auto">'+esc(c.text)+'</p>':'')+(c.attachment?followUpAttachmentLinks(id,c,L):'')+'<time><bdi>'+esc(followUpMessageClock(c.at))+'</bdi></time></div></article>';
+  return separator+'<article tabindex="-1" data-follow-up-comment="'+esc(c.id)+'" class="follow-up-message'+(c.by===actor?' is-mine':'')+'"><strong>'+esc(c.by===actor?L('أنت','You'):followUpPerson(c.by))+'</strong><div class="follow-up-bubble">'+(c.text?'<p dir="auto">'+esc(c.text)+'</p>':'')+(c.attachment?followUpAttachmentLinks(id,c,L):'')+'<time><bdi>'+esc(followUpMessageClock(c.at))+'</bdi></time>'+(c.by===actor&&!item.autoCompleted?'<button type="button" class="button secondary compact" data-delete-comment="'+esc(c.id)+'">'+L('حذف الرسالة','Delete message')+'</button>':'')+'</div></article>';
  }).join('');
  previousDay=undefined;
  const history=(record.events??[]).slice().reverse().map(event=>{
@@ -3942,7 +3947,11 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
   if(message){message.classList.add('is-highlighted');message.focus({preventScroll:true});message.scrollIntoView({block:'center'});}
  });
  const submit=async(body)=>{await save('follow-up/update',{itemId:id,expectedVersion:r.version??0,...body});await closeDrawer();if(body.operation!=='details')openFollowUp(id);};
- const details=dialog.querySelector('[data-details]');if(details)details.onsubmit=e=>{e.preventDefault();e.stopPropagation();const data=new FormData(details);if(r.assigneeId&&!people.some(p=>p.id===r.assigneeId)&&details.elements.assigneeId.value===r.assigneeId){say(L('اختر مسؤولًا مخولًا أو غير مسند قبل الحفظ.','Choose an eligible assignee or Unassigned before saving.'),true);return;}run(e.submitter,()=>submit({operation:'details',assigneeId:data.get('assigneeId')||null,dueOn:data.get('dueOn')||null,reminderOn:data.get('reminderOn')||null,status:item.status}));};
+ for(const control of dialog.querySelectorAll('[data-delete-comment]'))control.onclick=()=>{
+  if(!window.confirm(L('هل تريد حذف هذه الرسالة؟','Delete this message?')))return;
+  run(control,()=>submit({operation:'delete-comment',commentId:control.dataset.deleteComment}));
+ };
+ const details=dialog.querySelector('[data-details]');if(details)details.onsubmit=e=>{e.preventDefault();e.stopPropagation();const data=new FormData(details);if(r.assigneeId&&!people.some(p=>p.id===r.assigneeId)&&details.elements.assigneeId.value===r.assigneeId){say(L('اختر مسؤولًا مخولًا أو غير مسند قبل الحفظ.','Choose an eligible assignee or Unassigned before saving.'),true);return;}run(e.submitter,async()=>submit({operation:'details',assigneeId:data.get('assigneeId')||null,dueOn:data.get('dueOn')||null,reminderOn:data.get('reminderOn')||null,status:item.status,comment:await commentDraft()}));};
  if(details){
   details.id='follow-up-details-form';
   const actions=document.createElement('div');
@@ -4021,10 +4030,16 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
   comment.querySelector('[data-follow-attach]').onclick=()=>picker.click();
   picker.onchange=()=>{selection.textContent=picker.files[0]?.name??'';selection.hidden=!selection.textContent;};
  }
- if(comment)comment.onsubmit=e=>{e.preventDefault();e.stopPropagation();run(e.submitter,async()=>{
-  const data=new FormData(comment),file=data.get('file');
+ const commentDraft=async()=>{
+  if(!comment)return;
+  const data=new FormData(comment),file=data.get('file'),text=data.get('text').trim();
+  if(!text&&!file?.size)return;
   const attachment=file?.size?await readFollowUpFile(file):null;
-  await submit({operation:'comment',text:data.get('text'),mentionIds:[...mentions].filter(([,token])=>data.get('text').includes(token)).map(([id])=>id),...(attachment?{attachment}:{})});
+  return {text,mentionIds:[...mentions].filter(([,token])=>text.includes(token)).map(([id])=>id),...(attachment?{attachment}:{})};
+ };
+ if(comment)comment.onsubmit=e=>{e.preventDefault();e.stopPropagation();run(e.submitter,async()=>{
+  const draft=await commentDraft();
+  if(draft)await submit({operation:'comment',...draft});
  });};dialog.showModal();
  if(focusReminder) details?.elements.reminderOn.focus();
 }
@@ -4621,7 +4636,7 @@ $('#request-rejection-form').onsubmit = event => {
   const rejectionNote = new FormData(event.target).get('rejectionNote');
   run(event.submitter, async () => {
     if (target.deviceStaff) {
-      const response = await fetch(companyPrefix + '/api/employee/device-approval', {
+      const response = await saveInBackground(companyPrefix + '/api/employee/device-approval', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ staffId: target.deviceStaff, requestId: target.deviceRequest, decision: 'reject', rejectionNote }),
       });
@@ -5014,7 +5029,7 @@ $('#main').addEventListener('click', (event) => {
     if (target.dataset.deviceDecision === 'reject') { openRequestRejection(target); return; }
     run(target, async () => {
       const { deviceStaff: staffId, deviceRequest: requestId, deviceDecision: decision } = target.dataset;
-      const response = await fetch(companyPrefix + '/api/employee/device-approval', {
+      const response = await saveInBackground(companyPrefix + '/api/employee/device-approval', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId, requestId, decision }),
       });
       if (!response.ok) throw new Error((await response.json()).error);
@@ -5507,7 +5522,7 @@ $('#main').addEventListener('submit', async (event) => {
       let results;try{results=await uploadDocuments(files,async body=>{
         if(form.dataset.replaceId)body.replaceId=form.dataset.replaceId;
         else body.branchId=branchId;
-        const response=await fetch(companyPrefix+'/api/documents',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+        const response=await saveInBackground(companyPrefix+'/api/documents',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
         let result;try{result=await response.json();}catch{throw Error(language==='ar'?'لم يصل تأكيد الحفظ من الخادم. راجع القائمة قبل إعادة الرفع.':'No save confirmation was received. Check the list before uploading again.');}if(!response.ok)throw Error(response.status===403?(language==='ar'?'لا يملك الحساب صلاحية رفع مستندات الشركة.':'This account cannot upload company documents.'):result.error||('HTTP '+response.status));latest=result;
       },message=>{status.textContent=message;},language,undefined,
       (file,local)=>reviewDocument(file,local,useAi,status));}finally{delete form.dataset.busy;}
@@ -5677,7 +5692,7 @@ $('#main').addEventListener('submit', async (event) => {
     }, 'Location saved.');
   }
   if (form.id === 'account-password-form') run(event.submitter, async () => {
-    const response = await fetch(companyPrefix + (accountIdentity.owner ? '/api/account/password' : '/api/employee/password'), {
+    const response = await saveInBackground(companyPrefix + (accountIdentity.owner ? '/api/account/password' : '/api/employee/password'), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values) });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error);

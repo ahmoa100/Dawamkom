@@ -1,3 +1,4 @@
+import {saveInBackground} from './background-save.js';
 import {employeeText} from './employee-chinese.js';
 import {escapeHtml as esc,requestCounts,filterRequests,availableLeave,cardIcons,requestIcon,iconBox,requestCardMarkup,recordedDuration,employeeActionDialog} from './employee-experience.js';
 import {renderDocumentWallet} from './document-wallet.js';
@@ -2120,7 +2121,8 @@ const documentNotices=documentAlertPresenter(()=>employeeLanguage);
 let punchInFlight = false;
 
 async function api(action, body, timeout) {
-  const response = await fetch(location.pathname.replace(/\/employee\/?$/, '') + '/api/employee/' + action, body ? {
+  const write = body && !['login', 'logout', 'activate', 'punch', 'punch-area', 'native-push-token', 'notification-language'].includes(action);
+  const response = await (write ? saveInBackground : fetch)(location.pathname.replace(/\/employee\/?$/, '') + '/api/employee/' + action, body ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     ...(timeout ? {signal: AbortSignal.timeout(timeout)} : {}),
   } : { cache: 'no-store', headers:{'X-Dawamkom-Request-Sites':'1'}, signal: AbortSignal.timeout(15000) });

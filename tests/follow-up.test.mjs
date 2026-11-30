@@ -175,3 +175,22 @@ test('comment notifications go to the assigned manager, then the creator on repl
  assert.equal(followUpCommentAlerts(w,today,null,true)[0].commentId,replied.comments.at(-1).id);
  assert.equal(followUpCommentAlerts(w,today,assignee).length,1);
 });
+
+test('saving ticket details sends the draft atomically, and only its author can delete it',()=>{
+ const w=workflowFixture(), assignee=w.staff[0], today='2026-11-20';
+ w.locations=[{id:'a'}];
+ const ticket=createFollowUpTicket(w,{requestId:'00000000-0000-4000-8000-000000000099',name:'Draft test',branchId:'a',assigneeId:assignee.id,dueOn:'2026-11-25'},null,today);
+ const details={itemId:ticket.itemId,operation:'details',assigneeId:assignee.id,dueOn:'2026-11-26',status:'new',expectedVersion:1};
+ assert.throws(()=>updateFollowUp(w,{...details,comment:{text:' '}},null,today),/Enter a comment/);
+ assert.equal(w.followUpAssignments[0].dueOn,'2026-11-25');
+ const updated=updateFollowUp(w,{...details,comment:{text:'  Please review  '}},null,today);
+ assert.equal(updated.dueOn,'2026-11-26');
+ assert.equal(updated.comments[0].text,'Please review');
+ assert.throws(()=>updateFollowUp(w,{...details,comment:{text:'Please review'}},null,today),/changed/);
+ const deletion={itemId:ticket.itemId,operation:'delete-comment',commentId:updated.comments[0].id,expectedVersion:2};
+ assert.throws(()=>updateFollowUp(w,deletion,assignee,today),/Only the author/);
+ const deleted=updateFollowUp(w,deletion,null,today);
+ assert.deepEqual(deleted.comments,[]);
+ assert.equal(deleted.events.at(-1).type,'comment-deleted');
+ assert.deepEqual(followUpCommentAlerts(w,today,assignee),[]);
+});

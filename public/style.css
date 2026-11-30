@@ -2820,3 +2820,23 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .workspace-login-main .workspace-save-password { display: flex; flex-direction: row; align-items: center; gap: .55rem; }
 .workspace-login-main .workspace-save-password input { width: 1rem; min-height: 0; accent-color: var(--forest); }
 #workspace-password-status:empty { display: none; }
+.background-save {
+  position: fixed;
+  inset-block-start: calc(env(safe-area-inset-top, 0px) + 8px);
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  z-index: 9999;
+  max-width: calc(100vw - 24px);
+  padding: 8px 14px;
+  border: 1px solid #537b79;
+  border-radius: 8px;
+  background: #172b32;
+  color: #eef8f7;
+  font-size: .875rem;
+  pointer-events: none;
+}
+[dir="rtl"] .background-save { translate: 50% 0; }
+.background-save:is([data-state="failed"], [data-state="unknown"]) {
+  border-color: #b27a47;
+  pointer-events: auto;
+}

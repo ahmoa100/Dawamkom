@@ -195,7 +195,7 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
  const record={...old,itemId:item.id,snapshot:old?.snapshot??Object.fromEntries(Object.entries(item).filter(([key])=>!['assignment','status','dueOn','overdue','reminderOn','reminderPending','reminderActive'].includes(key))),version:(old?.version??0)+1,status:old?.status??'new',comments:[...(old?.comments??[])],events:[...(old?.events??[])]};
  const actor=viewer?.id??'account-administrator',event={at:now,by:actor};
  const mentionOnly=viewer&&item.kind==='ticket'&&!managesBranch(viewer,item.branchId)&&viewer.id!==old?.assigneeId;
- if(mentionOnly&&body.operation!=='comment')throw Error('Mentioned administrators can only comment.');
+ if(mentionOnly&&!['comment','delete-comment'].includes(body.operation))throw Error('Mentioned administrators can only comment.');
  if(body.operation==='details'){
   if(item.kind==='ticket'&&body.status!==item.status&&[item.status,body.status].includes('completed'))
    throw Error('Ticket closure requires an approved request.');
@@ -247,20 +247,28 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
    if(body.operation==='approve-close'){record.status='completed';record.completedAt=now;}
   }
   record.events.push({...event,type:body.operation,from:{status:old.status},to:{status:record.status,assigneeId:record.assigneeId,dueOn:record.dueOn}});
- }else if(body.operation==='comment'){
+ }else if(body.operation==='delete-comment'){
+  if(body.expectedVersion===undefined)throw Error('Follow-up changed. Refresh and try again.');
+  const message=record.comments.find(comment=>comment.id===body.commentId&&comment.by===actor);
+  if(!message)throw Error('Only the author can delete this message.');
+  record.comments=record.comments.filter(comment=>comment.id!==message.id);
+  record.events.push({...event,type:'comment-deleted',commentId:message.id});
+ }else if(body.operation!=='comment')throw Error('Choose a valid follow-up operation.');
+ const comment=body.operation==='comment'?body:body.operation==='details'?body.comment:null;
+ if(comment!=null){
   if(item.kind==='ticket'&&item.status==='completed')throw Error('This ticket is closed.');
-  const text=typeof body.text==='string'?body.text.trim():'';
-  if(text.length>2000||(!text&&!body.attachment))throw Error('Enter a comment up to 2000 characters or attach a file.');
+  const text=typeof comment.text==='string'?comment.text.trim():'';
+  if(text.length>2000||(!text&&!comment.attachment))throw Error('Enter a comment up to 2000 characters or attach a file.');
   if(record.comments.length>=100)throw Error('The comment limit for this follow-up has been reached.');
-  const file=body.attachment?followUpAttachment(body.attachment):null;
-  const mentionIds=body.mentionIds??[];
+  const file=comment.attachment?followUpAttachment(comment.attachment):null;
+  const mentionIds=comment.mentionIds??[];
   if(!Array.isArray(mentionIds)||mentionIds.length>30||(mentionIds.length&&item.kind!=='ticket'))throw Error('Choose valid mentions.');
   const choices=new Set(mentionIds.length?followUpMentionChoices(workspace).map(person=>person.id):[]);
   if(mentionIds.some(id=>!choices.has(id)))throw Error('Choose active administrators for mentions.');
   if(mentionIds.length)record.mentionIds=[...new Set([...(record.mentionIds??[]),...mentionIds])];
   record.comments.push({...event,id:record.version+'-'+now,text,notifyTo:followUpCommentRecipient(record,actor),...(mentionIds.length?{mentionIds:[...new Set(mentionIds)]}:{}),...(file?{attachment:file}:{})});
   record.events.push({...event,type:'comment'});
- }else throw Error('Choose a valid follow-up operation.');
+ }
  workspace.followUpAssignments=[...records.filter(r=>r.itemId!==item.id),record];
  if(old?.status!=='completed'&&record.status==='completed'){
   workspace.followUpAssignments=workspace.followUpAssignments.map(successor=>{

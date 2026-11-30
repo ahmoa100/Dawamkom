@@ -1,3 +1,4 @@
+import {saveInBackground} from './background-save.js';
 let photo = '';
 const arabic = () => document.documentElement.lang !== 'en';
 export function displayProfileAvatar(value) {
@@ -87,7 +88,7 @@ document.addEventListener('click', event => {
       const timer = setTimeout(() => controller.abort(),30000);
       let response, result;
       try {
-        response = await fetch(prefix+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({photo:value}),signal:controller.signal});
+        response = await saveInBackground(prefix+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({photo:value}),signal:controller.signal});
         result = await response.json();
       } finally { clearTimeout(timer); }
       if (!response.ok || result.saved !== true || !result.photo) throw Error(result.error || photoText('لم يتم حفظ الصورة. أعد المحاولة.','Photo was not saved. Please try again.'));
