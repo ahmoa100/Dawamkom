@@ -192,3 +192,84 @@ html[data-theme] .staff-profile-tabs a:is(:hover,:focus-visible,[aria-current="p
 html[data-theme] .staff-profile-tabs a[aria-current="page"] {border-block-end-color:var(--mint);}
 html[data-appearance="medium"] {--ui-danger:#541321;}
 :where(html[data-dawamkom-app], html[data-dawamkom-app] *) { touch-action: manipulation; }
+/* Local design experiment. Existing appearance tokens supply the palette. */
+html[data-design=local] {
+  --local-space-1:4px;
+  --local-space-2:8px;
+  --local-space-3:12px;
+  --local-space-4:16px;
+  --local-space-6:24px;
+  --local-space-8:32px;
+  --local-panel-radius:12px;
+  --local-button-radius:8px;
+  --local-input-radius:6px;
+  --local-divider:color-mix(in srgb,var(--line) 68%, var(--ui-surface));
+  --local-subtle:color-mix(in srgb,var(--ui-ink) 4%,var(--ui-surface));
+  --local-primary:color-mix(in srgb,var(--forest) 68%, #101416);
+  --local-primary-ink:#f7fbfa;
+  --local-motion:150ms ease-out;
+}
+html[data-design=local] .sidebar { width:216px; gap:12px; padding:16px 12px; overflow:auto; border-inline-end:1px solid var(--local-divider); background:var(--ui-surface); color:var(--ui-ink); }
+html[data-design=local] .brand { gap:8px; padding:4px 8px; font-size:20px; color:inherit; }
+html[data-design=local] .sidebar .mark { flex-basis:32px; height:32px; border-radius:8px; }
+html[data-design=local] .workspace { margin-inline:4px; gap:8px; padding:8px; border:1px solid var(--local-divider); border-radius:8px; background:var(--local-subtle); color:var(--ui-ink); }
+html[data-design=local] #nav { gap:8px; }
+html[data-design=local] .local-nav-group { display:grid; gap:2px; min-inline-size:0; }
+html[data-design=local] .local-nav-group + .local-nav-group { border-block-start:1px solid var(--local-divider); padding-block-start:6px; }
+html[data-design=local] .local-nav-label { padding:2px 8px; color:var(--muted); font-size:11px; font-weight:650; }
+html[data-design=local] #nav a { min-height:32px; padding:5px 8px; gap:8px; color:var(--ui-ink); border:1px solid transparent; border-radius:8px; font-size:13px; box-shadow:none; }
+html[data-design=local] #nav a:is(:hover,[aria-current]) { background:var(--ui-hover); }
+html[data-design=local] #nav a[aria-current] { border-color:var(--local-divider); font-weight:750; }
+html[data-design=local] #nav .ux-icon { width:16px; height:16px; }
+html[data-design=local] .sidebar-foot { color:var(--muted); padding-inline:8px; }
+html[data-design=local]:not(.super-admin-layout) .shell { margin-inline-start:216px; }
+html[data-design=local] .topbar { min-height:52px; gap:12px; padding:6px clamp(12px,2.5vw,32px); background:var(--ui-surface); border-color:var(--local-divider); box-shadow:none; }
+html[data-design=local] #crumb { font-size:13px; color:var(--muted); }
+html[data-design=local] #main { inline-size:100%; max-inline-size:1540px; margin-inline:auto; padding:24px clamp(12px,2.5vw,32px) 40px; }
+html[data-design=local] #main h1 { font-size:clamp(23px,2vw,30px); line-height:1.25; letter-spacing:normal; font-weight:750; margin-block:0 16px; }
+html[data-design=local] #main h2 { font-size:17px; line-height:1.4; font-weight:750; }
+html[data-design=local] .local-overview-queue { display:grid; grid-template-columns:minmax(0,2fr) minmax(240px,1fr); gap:16px; align-items:start; }
+html[data-design=local] .local-overview-queue > section { min-inline-size:0; margin:0; }
+html[data-design=local] :is(.card,.settings-tile,.metric,.workspace-login-main,.employee-sheet,.account-dropdown,.catalog-dialog,.management-notification-popup) { border-radius:var(--local-panel-radius); border-color:var(--local-divider); box-shadow:none; }
+html[data-design=local] :is(.card,.settings-tile,.employee-sheet) { background:var(--ui-surface); }
+html[data-design=local] #main :is(.card,.settings-tile) { padding:16px; }
+html[data-design=local] #main :is(a.settings-tile,button.settings-tile):is(:hover,:focus-visible) { background:var(--ui-hover); box-shadow:none; }
+html[data-design=local] :is(.button,button.table-action) { border-radius:var(--local-button-radius); box-shadow:none; transition:background-color var(--local-motion),border-color var(--local-motion),color var(--local-motion); }
+html[data-design=local] :is(.button.primary,button.primary):not(:disabled) { background:var(--local-primary); color:var(--local-primary-ink); border-color:var(--local-primary); }
+html[data-design=local] :is(.button.primary,button.primary):is(:hover,:focus-visible):not(:disabled) { background:var(--ui-accent); color:var(--ui-on-accent); }
+html[data-design=local] :is(input:not([type=checkbox],[type=radio],[type=range]),select,textarea) { border-radius:var(--local-input-radius); box-shadow:none; }
+html[data-design=local] :is(a,button,input,select,textarea,summary):focus-visible { outline:2px solid var(--ui-positive); outline-offset:2px; }
+html[data-design=local] :is(#main,dialog) table :is(th,td) { padding:8px 10px; border-color:var(--local-divider); }
+html[data-design=local] :is(#main,dialog) table th { background:var(--local-subtle); color:var(--ui-ink); }
+html[data-design=local] :is(#main,dialog) table tbody tr:hover td { background:var(--ui-hover); }
+html[data-design=local] :is(#main,dialog) .table-wrap { border-radius:8px; }
+html[data-design=local] :is(.badge,.status-badge,.nav-follow-up-badge,.nav-document-alert) { border-radius:999px; }
+@media (max-width:1050px) { html[data-design=local] .local-overview-queue { grid-template-columns:minmax(0,1fr); } }
+@media (max-width:800px) {
+  html[data-design=local] .sidebar { width:100%; padding:8px 12px; gap:6px; border-inline-end:0; border-block-end:1px solid var(--local-divider); }
+  html[data-design=local]:not(.super-admin-layout) .shell { margin-inline-start:0; }
+  html[data-design=local] #nav { display:flex; overflow-x:auto; gap:8px; }
+  html[data-design=local] .local-nav-group { display:flex; flex:none; align-items:center; gap:2px; }
+  html[data-design=local] .local-nav-group + .local-nav-group { border-block-start:0; padding-block-start:0; }
+  html[data-design=local] .local-nav-label { display:none; }
+  html[data-design=local] #nav a { min-height:40px; white-space:nowrap; }
+}
+@media (prefers-reduced-motion:reduce) { html[data-design=local] { --local-motion:0ms; } }
+html[data-design=local] .workspace-login { background:var(--ui-surface); }
+html[data-design=local] .workspace-login-intro { background:var(--local-primary); box-shadow:none; border-radius:12px; }
+html[data-design=local] .workspace-login-intro li { background:transparent; border-color:color-mix(in srgb,#fff 22%,transparent); }
+html[data-design=local] .workspace-login-main { background:var(--ui-surface); border-color:var(--local-divider); }
+html[data-design=local] .employee-topbar { box-shadow:none; background:var(--ui-surface); border-color:var(--local-divider); }
+html[data-design=local] .employee-portal :is(.employee-quick-grid,.manager-preview-more-grid) > button { box-shadow:none; border-radius:8px; }
+@media (max-width:800px) { html[data-design=local] .sidebar { position:static; } }
+#local-appearance:empty { display:none; }
+#local-appearance select { padding:5px 8px; min-height:34px; }
+html[data-design=local] .local-overview-queue .ux-attention-list { grid-template-columns:1fr; gap:8px; }
+html[data-design=local] #main .workspace-home-hero {
+  min-height:119px;
+  padding-block:16px;
+}
+html[data-design=local] #main .workspace-home-hero h1 { margin:0; }
+html[data-design=local] #main .local-overview-queue .home-review-card { grid-template-columns:auto minmax(0,1fr); gap:2px 8px; inline-size:min(100%,max(60%,12rem)); min-block-size:68px; border:1px solid var(--local-divider); border-radius:var(--local-panel-radius); padding:8px; background:var(--local-subtle); }
+html[data-design=local] #main .local-overview-queue .home-review-card small { grid-column:2; }
+html[data-design=local] #main .local-overview-queue .home-review-card:is(:hover,:focus-visible) { background:var(--ui-hover); }

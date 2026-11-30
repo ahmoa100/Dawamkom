@@ -41,6 +41,11 @@ const pages = {
   tasks: ['Tasks', '☑'], documents: ['Documents', '▧'], followup: ['Follow-up centre','◎'], settings: ['Settings', '⚙'],
   mobile: ['Staff view', '◉'],
 };
+const localDesign = document.documentElement.dataset.design === 'local';
+const workspaceNavigation = [
+  ['Workspace','مساحة العمل'], ['People','الموظفون والدوام'], ['Operations','العمليات'],
+  ['Finance and reports','المالية والتقارير'], ['Administration','الإدارة'],
+];
 const sidebarGroups = [['home','followup'], ['staff','attendance','leaves','recruitment'],
   ['requests','tasks'], ['payroll','reports'], ['documents','settings']];
 const superAdmin = location.pathname === '/super-admin';
@@ -137,9 +142,10 @@ function requestRows(items, decisions = false) {
 function requestTable(items, decisions = false) {
   return table([t('Staff member'), t('Request'), t('Date'), t('Status'), ...(decisions ? [t('Action')] : [])], requestRows(items, decisions), t('No requests to show.'));
 }
-const currentHomeReviewGroups=()=>homeReviewGroups(state,{owner:Boolean(state.isCompanyOwner),viewer:state.staff.find(p=>p.id===accountIdentity?.id),requestContext:requestManagerSession});
+const localPreview = localDesign && location.pathname === '/demo';
+const currentHomeReviewGroups=()=>homeReviewGroups(state,{owner:Boolean(state.isCompanyOwner || localPreview),viewer:state.staff.find(p=>p.id===accountIdentity?.id),requestContext:requestManagerSession});
 function homeReviewCards(){
- if(!state.isCompanyOwner&&!accountIdentity)return '<p class="hint">'+t('Loading…')+'</p>';
+ if(!state.isCompanyOwner&&!accountIdentity&&!localPreview)return '<p class="hint">'+t('Loading…')+'</p>';
  const groups=currentHomeReviewGroups().filter(g=>g.items.length);
  return groups.length?'<div class="ux-attention-list">'+groups.map(g=>'<button type="button" class="home-review-card '+(g.priority<2?'urgent':'')+'" data-home-review="'+g.id+'"><strong>'+new Intl.NumberFormat(language).format(g.items.length)+'</strong><span>'+esc(language==='ar'?g.ar:g.en)+'</span><small>'+(language==='ar'?'عرض الحالات ‹':'View cases ›')+'</small></button>').join('')+'</div>':'<p class="empty">'+(language==='ar'?'لا توجد حالات تحتاج انتباهك حاليًا.':'Nothing needs your attention right now.')+'</p>';
 }
@@ -296,10 +302,16 @@ function home() {
   const nameParts = accountDisplayName().trim().split(/\s+/).filter(Boolean);
   const name = nameParts.length > 1 ? nameParts[0] + ' ' + nameParts.at(-1) : nameParts[0];
   const greeting = language === 'ar' ? (name ? 'أهلًا بك يا ' : 'أهلًا بك') : (name ? 'Welcome, ' : 'Welcome');
-  return '<section class="hero workspace-home-hero"><div><h1>' + greeting + (name ? '<bdi>' + esc(name) + '</bdi>' : '') + '</h1></div><span>' +
+  const overview = '<section class="hero workspace-home-hero"><div><h1>' + greeting + (name ? '<bdi>' + esc(name) + '</bdi>' : '') + '</h1></div><span>' +
     esc(dateText(state.today)) + '</span></section><div class="metrics">' + metrics.map(([label, count, route]) =>
       '<a class="metric" href="#' + route + '"><span>' + t(label) + '</span><strong>' + count + '</strong></a>').join('') +
-    '</div>' + card(language==='ar'?'تحتاج انتباهك':'Needs your attention', '<div id="home-review-cards">'+homeReviewCards()+'</div>') + card(t('Awaiting approval'), requestTable(pending, true));
+    '</div>';
+  if (localDesign) {
+    return overview +
+      '<div class="local-overview-queue">'+card(t('Awaiting approval'),requestTable(pending,true))+
+      card(language==='ar'?'تحتاج انتباهك':'Needs your attention','<div id="home-review-cards">'+homeReviewCards()+'</div>')+'</div>';
+  }
+  return overview + card(language==='ar'?'تحتاج انتباهك':'Needs your attention', '<div id="home-review-cards">'+homeReviewCards()+'</div>') + card(t('Awaiting approval'), requestTable(pending, true));
 }
 function requests() {
   return '<div class="payroll-heading"><h1>' + t('Requests') + '</h1><button type="button" class="button primary" data-new-desktop-request>' + t('New request') + '</button></div><section id="manager-device-requests" class="card">' + requestInbox(requestManagerSession) + '</section>';
@@ -3964,6 +3976,13 @@ function applyLanguage() {
   $('#nav').setAttribute('aria-label', t('Main navigation'));
   $('#language').textContent = language === 'ar' ? 'English' : 'العربية';
   $('#language').lang = language === 'ar' ? 'en' : 'ar';
+  if (localPreview) {
+    const label = language==='ar'?'المظهر':'Appearance';
+    const modes = language==='ar'?['داكن','فاتح','متوسط']:['Dark','Light','Medium'];
+    $('#local-appearance').innerHTML = '<select data-theme-picker aria-label="'+label+'">'+
+      ['dark','light','medium'].map((mode,index)=>'<option value="'+mode+'">'+modes[index]+'</option>').join('')+'</select>';
+    $('#local-appearance select').value = window.dawamkomTheme.get();
+  }
 }
 function render() {
   clearTimeout(activationExpiryTimer);
@@ -4037,11 +4056,15 @@ function render() {
     esc(t('Expired documents') + ': ' + expiredLabel) + '">' + expiredLabel + '</span>' : '';
   const pendingFollowUps=pendingFollowUpCount(state,state.today);
   const followUpBadge=pendingFollowUps?'<span class="nav-follow-up-badge" role="img" aria-label="'+esc((language==='ar'?'مهام متابعة غير مكتملة: ':'Pending follow-ups: ')+new Intl.NumberFormat(language).format(pendingFollowUps))+'"><bdi>'+esc(pendingFollowUps>99?'99+':new Intl.NumberFormat(language).format(pendingFollowUps))+'</bdi></span>':'';
-  $('#nav').innerHTML = sidebarGroups.map(group => group.filter(key => key !== 'payroll' || state.canViewPayroll !== false).map(key => {
-    const [name, icon] = pages[key];
+  $('#nav').innerHTML = sidebarGroups.map((group,index) => {
+    const links = group.filter(key => key !== 'payroll' || state.canViewPayroll !== false).map(key => {
+    const [name, mark] = pages[key];
     return '<a href="#' + key + '"' + (navPage === key ? ' aria-current="page"' : '') + '><span aria-hidden="true">' +
-    icon + '</span>' + t(name) + (key === 'documents' ? documentAlert : key==='followup'?followUpBadge:'') + '</a>';
-  }).join('')).join('<span class="sidebar-group-divider" aria-hidden="true"></span>');
+    (localDesign ? icon(key==='mobile'?'user':key) : mark) + '</span>' + t(name) + (key === 'documents' ? documentAlert : key==='followup'?followUpBadge:'') + '</a>';
+    }).join('');
+    return localDesign ? '<div class="local-nav-group"><span class="local-nav-label">'+
+      workspaceNavigation[index][language==='ar'?1:0]+'</span>'+links+'</div>' : links;
+  }).join(localDesign?'':'<span class="sidebar-group-divider" aria-hidden="true"></span>');
   $('#main').innerHTML = section
     ? '<a class="settings-back" href="#settings">' + t('Back to Settings') + '</a><h1>' +
       t(section[0]) + '</h1>' + section[3]()
