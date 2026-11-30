@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-const source=readFileSync(new URL('../public/profile-avatar.js',import.meta.url),'utf8').replace(/export /g,'');
+const source=readFileSync(new URL('../public/profile-avatar.js',import.meta.url),'utf8').replace(/^import [^\r\n]+$/m,'').replace(/export /g,'');
 function harness({bitmapFails=false,decodeFails=false}={}) {
  const listeners={},events=[],draws=[],revoked=[];let clicked=false;
  const avatar={attrs:{},getAttribute(k){return this.attrs[k]},setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]},replaceChildren(){}};
@@ -10,6 +10,7 @@ function harness({bitmapFails=false,decodeFails=false}={}) {
  const document={documentElement:{lang:'en'},querySelector(s){return s==='#employee-toast'?{}:elements.get(s)||null},querySelectorAll(){return [avatar]},addEventListener(k,fn){listeners[k]=fn},body:{append(el){elements.set('#'+el.id,el)}},createElement(tag){if(tag==='canvas')return {getContext(){return {fillRect(){},drawImage(...args){draws.push(args)}}},toDataURL(){return 'data:image/jpeg;base64,/9j/AA=='}};return {remove(){elements.delete('#'+this.id)},click(){clicked=true}}}};
  class Image{set src(v){if(v)queueMicrotask(()=>decodeFails?this.onerror():this.onload())}naturalWidth=4032;naturalHeight=3024;}
  const context={document,Image,URL:{createObjectURL(){return 'blob:photo'},revokeObjectURL(u){revoked.push(u)}},createImageBitmap:async()=>{if(bitmapFails)throw Error('unsupported');return {width:4032,height:3024,close(){}}},CustomEvent:class{constructor(type,opts){this.type=type;this.detail=opts.detail}},location:{pathname:'/company/demo/employee/'},AbortController,TypeError,setTimeout,clearTimeout,queueMicrotask,fetch:async(url,opts)=>{context.sent={url,body:JSON.parse(opts.body)};return {ok:true,json:async()=>({saved:true,photo:context.sent.body.photo})}}};
+ context.saveInBackground=(...args)=>context.fetch(...args);
  document.dispatchEvent=e=>events.push(e);vm.createContext(context);vm.runInContext(source,context);
  return {context,draws,revoked,events,elements,avatar,click(){listeners.click({target:{closest:()=>avatar},preventDefault(){},stopPropagation(){}});assert.ok(clicked)}};
 }
