@@ -26,7 +26,7 @@ const stages = ['hr', 'language', 'manager', 'decision'];
 
 export const recruitmentState = workspace => workspace.recruitment ?? { version: 0, candidates: [], campaigns: [] };
 
-export function updateRecruitment(data, body, actor, today, branches, access, actorId = actor) {
+export function updateRecruitment(data, body, actor, today, branches, access, actorId = actor, contactOwners = []) {
   const require = (condition, message) => { if (!condition) throw new Error(message); };
   const field = (value, limit, required = false) => {
     require(typeof value === 'string' && value.trim().length <= limit && (!required || value.trim()), 'تحقق من الحقول المطلوبة.');
@@ -69,8 +69,18 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
   } else if (body.operation === 'intake') {
     require(access.edit && candidate && intakeStatuses.includes(body.intakeStatus) && typeof body.doNotContact==='boolean',
       'تحقق من حالة التسجيل والصلاحيات.');
+    const note=field(body.contactNote??'',500);
+    if (body.contactOwnerId!==undefined) {
+      require(body.contactOwnerId==='' || contactOwners.some(owner=>owner.id===body.contactOwnerId),'اختر مسؤول توظيف متاحًا.');
+      candidate.contactOwnerId=body.contactOwnerId;
+    }
+    const changed=candidate.intakeStatus!==body.intakeStatus || Boolean(candidate.doNotContact)!==body.doNotContact;
     candidate.intakeStatus=body.intakeStatus;
     candidate.doNotContact=body.doNotContact;
+    if (note || changed) {
+      candidate.contactHistory=[...(candidate.contactHistory??[]),{date:today,by:actor,note,status:body.intakeStatus,doNotContact:body.doNotContact}].slice(-100);
+      if (note) candidate.lastContactOn=today;
+    }
   } else if (body.operation === 'source') {
     require(access.edit,'تحتاج صلاحية تعديل التوظيف.');
     const label=field(body.label,60,true);

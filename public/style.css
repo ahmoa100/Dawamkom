@@ -2916,3 +2916,36 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .termination-settlement-total { border: 0; flex-wrap: wrap; padding: 10px; background: var(--surface-2, var(--dark-surface)); border-radius: 8px; }
 .termination-settlement-total output { white-space: nowrap; unicode-bidi: isolate; }
 .termination-settlement [data-restore-settlement] { justify-self: start; }
+
+.recruitment-split { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.recruitment-split:has(.recruitment-inspector) { grid-template-columns: minmax(0, 1fr) minmax(245px, 29%); }
+.recruitment-workspace { min-inline-size: 0; }
+.recruitment-filters { align-items: end; justify-content: start; }
+.recruitment-filters label { margin: 0; }
+.recruitment-filters label:has(input[type="search"]) { flex: 1 1 180px; }
+.recruitment-inspector, .recruitment-board-column {
+  min-inline-size: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card, var(--dark-surface));
+}
+.recruitment-inspector > header { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-block-end: 1px solid var(--line); }
+.recruitment-inspector-body { display: grid; gap: 10px; padding: 12px; overflow-wrap: anywhere; }
+.recruitment-inspector-body :is(h2,p,dl) { margin: 0; }
+.recruitment-inspector .recruitment-tabs { gap: 4px; }
+.recruitment-inspector .recruitment-tabs button { padding-inline: 7px; }
+.recruitment-inspector-actions { display: grid; gap: 8px; }
+.recruitment-contact-fields > div { display: flex; justify-content: space-between; gap: 10px; padding-block: 6px; border-block-end: 1px solid var(--line); }
+.recruitment-contact-fields dd { margin: 0; }
+.recruitment-contact-table tr.is-selected > td { background: color-mix(in srgb, var(--mint) 18%, var(--dark-surface)); }
+.recruitment-status { display: inline-block; width: fit-content; padding: 2px 8px; border-radius: 8px; background: color-mix(in srgb, var(--mint) 23%, var(--dark-surface)); color: var(--text); }
+.recruitment-pagination { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-block: 8px; }
+.recruitment-board { grid-auto-columns: minmax(155px, 1fr); align-items: stretch; gap: 8px; }
+.recruitment-board-column { min-block-size: 300px; padding: 8px; }
+.recruitment-board-column h3 { margin: 0; font-size: .95rem; }
+.recruitment-board .recruitment-person { border-inline-start-width: 1px; }
+.recruitment-board .recruitment-person.is-selected { outline: 2px solid var(--mint); outline-offset: -2px; }
+@media (max-width: 800px) {
+  .recruitment-split:has(.recruitment-inspector) { grid-template-columns: minmax(0, 1fr); }
+  .recruitment-inspector { grid-row: 1; }
+}

@@ -2765,10 +2765,13 @@ export async function handleRequest(req, res, punchBatch) {
     const recruitmentAccess = {view: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentView')),
       edit: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentEdit')),
       decide: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentDecide'))};
+    const recruitmentContactOwners = source => (source.staff??[])
+      .filter(person=>person.status==='Active' && hasRolePermission(source,person,'recruitmentEdit'))
+      .map(({id,name,nameAr})=>({id,name:nameAr||name}));
     const recruitmentPayload = source => {
       const data = recruitmentState(source);
       return {...data, criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates:data.candidates.map(({number,accommodation,...candidate})=>recruitmentAccess.edit?{...candidate,accommodation}:candidate),
-        access:recruitmentAccess, branches:(source.locations??[]).map(({id,name})=>({id,name}))};
+        access:recruitmentAccess, contactOwners:recruitmentContactOwners(source), branches:(source.locations??[]).map(({id,name})=>({id,name}))};
     };
     const approvalActor = signedIntoCompany ? 'account-owner' : branchManager?.id;
     if (req.method === 'GET' && path === '/api/account') {
@@ -3115,7 +3118,7 @@ export async function handleRequest(req, res, punchBatch) {
         return send(403,{error:'لا تملك صلاحية تعديل التوظيف.'});
       const next = {...workspace, recruitment: structuredClone(recruitmentState(workspace))};
       const actor = demo ? 'مسؤول المعاينة' : signedIntoCompany ? partner.contactName || partner.name : employee.nameAr || employee.name;
-      try { updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,demo ? 'public-demo' : signedIntoCompany ? `company:${partner.id}` : `employee:${employee.id}`); }
+      try { updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,demo ? 'public-demo' : signedIntoCompany ? `company:${partner.id}` : `employee:${employee.id}`,recruitmentContactOwners(workspace)); }
       catch (error) { return send(400,{error:error.message}); }
       await saveWorkspace(next);
       return send(200,recruitmentPayload(next));
