@@ -106,6 +106,7 @@ function EmployeeApp() {
   const [detail, setDetail] = useState(null);
   const [form, setForm] = useState(null);
   const scroller = useRef(null);
+  const scrollY = useRef(new Animated.Value(0)).current;
   const inFlight = useRef(false);
 
   useEffect(() => { const timer = setInterval(() => setTick(Date.now()), 1000); return () => clearInterval(timer); }, []);
@@ -237,7 +238,8 @@ function EmployeeApp() {
         else if (item.ownRequest) setDetail({request: item.ownRequest});
         else if (item.task || item.documentAlert) openTab('more');
         else openTab('home'); }}/>
-    <ScrollView ref={scroller} style={{flex: 1}} contentContainerStyle={st.content}>
+    <Animated.ScrollView ref={scroller} style={{flex: 1}} contentContainerStyle={st.content} scrollEventThrottle={16}
+      onScroll={Animated.event([{nativeEvent: {contentOffset: {y: scrollY}}}], {useNativeDriver: true})}>
       {/* body: linear-gradient(#142b30, #101c21 340px), starting under the 69 px top bar */}
       <Gradient from="#13282d" to={c.page} style={st.pageGlow}/>
       {tab === 'home' && <Home session={visible} now={now} punches={punches} busy={busy}
@@ -245,10 +247,10 @@ function EmployeeApp() {
         onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? openTab('more') : setForm(type)} onOpenRequest={(request, approval) => setDetail({request, approval})} onCustomize={() => {}} onDecide={decide}/>}
       {tab === 'requests' && <Requests session={visible} filter={requestFilter} onFilter={setRequestFilter}
         onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
-      {tab === 'attendance' && <Attendance session={visible} api={(action, data) => employeeRequest(workspace, action, data)}
+      {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)}
         onCorrection={date => setForm({kind: 'Missed punch', date})}/>}
       {tab === 'more' && <More session={visible} onLogout={logout}/>}
-    </ScrollView>
+    </Animated.ScrollView>
     <BottomNav tab={tab} onTab={openTab}/>
     <RequestDetails request={detail?.request} onClose={() => setDetail(null)}>
       {detail?.approval ? <ApprovalActions request={detail.request} onDecide={(...args) => { setDetail(null); decide(...args); }}/> : null}

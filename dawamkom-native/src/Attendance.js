@@ -1,11 +1,10 @@
 import React from 'react';
-import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Animated, Pressable, StyleSheet, Text, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {c, t} from './theme';
 import {Gradient} from './ui';
 import {Icon} from './icons';
 import {DateField, Select} from './fields';
-import {shortName} from './cards';
 import {clock, dateText, monthLabel, recordedDuration, weekdays} from './format';
 
 // The الحضور tab in manager-preview mode: أنا (own calendar) / فريقي (team cards), measured at 375 px.
@@ -27,7 +26,8 @@ const addDay = (day, delta) => new Date(Date.parse(day + 'T12:00:00Z') + delta *
 const indic = value => String(value).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]);
 const teamDuration = minutes => { const m = Math.max(0, Math.round(minutes || 0)); return indic(Math.floor(m / 60)) + ' س ' + indic(m % 60) + ' د'; };
 
-export default function Attendance({session, api, onCorrection}) {
+export default function Attendance({session, api, onCorrection, scrollY}) {
+  const [top, setTop] = React.useState(0);
   const manager = Boolean(session.canReviewTeam);
   const [scope, setScope] = React.useState(manager ? 'team' : 'own');
   React.useEffect(() => {
@@ -35,7 +35,7 @@ export default function Attendance({session, api, onCorrection}) {
     AsyncStorage.getItem(SCOPE_KEY).then(v => { if (v === 'own' || v === 'team') setScope(v); }).catch(() => {});
   }, [manager]);
   const choose = value => { setScope(value); AsyncStorage.setItem(SCOPE_KEY, value).catch(() => {}); };
-  return <View>
+  return <View onLayout={e => setTop(e.nativeEvent.layout.y)}>
     <View style={st.heading}>
       <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>الحضور</Text>
       {manager && <View style={st.tabs} accessibilityRole="tablist">
@@ -49,7 +49,7 @@ export default function Attendance({session, api, onCorrection}) {
         })}
       </View>}
     </View>
-    {scope === 'team' && manager ? <Team session={session} api={api}/> : <Own session={session} api={api} onCorrection={onCorrection}/>}
+    {scope === 'team' && manager ? <Team session={session} api={api} scrollY={scrollY} top={top}/> : <Own session={session} api={api} onCorrection={onCorrection}/>}
   </View>;
 }
 
@@ -171,7 +171,9 @@ function personStatus(rows) {
   return punches.some(r => r.kind === 'in') ? 'present' : 'incomplete';
 }
 
-function Team({session, api}) {
+function Team({session, api, scrollY, top}) {
+  const [teamY, setTeamY] = React.useState(0);
+  const [chipsY, setChipsY] = React.useState(0);
   const today = session.today;
   const [date, setDate] = React.useState(today);
   const [branch, setBranch] = React.useState('');
@@ -197,7 +199,10 @@ function Team({session, api}) {
   const counts = Object.fromEntries(Object.keys(statusNames).map(k => [k, people.filter(p => p.status === k).length]));
   const shown = filter === 'all' ? people : people.filter(p => p.status === filter);
   const branches = data?.branches ?? [];
-  return <View>
+  // The status chips stay pinned under the top bar while the cards scroll, as on the live page.
+  const pinAt = top + teamY + chipsY - 8;
+  const pin = scrollY && pinAt > 0 ? {transform: [{translateY: scrollY.interpolate({inputRange: [pinAt, pinAt + 1], outputRange: [0, 1], extrapolateLeft: 'clamp'})}]} : null;
+  return <View onLayout={e => setTeamY(e.nativeEvent.layout.y)}>
     <Text style={[t(14, 650, c.text, {lineHeight: 21}), {marginBottom: 7}]}>تاريخ الحضور</Text>
     <View style={st.datebar}>
       <StepButton label="السابق" onPress={() => setDate(addDay(date, -1))}/>
@@ -208,7 +213,7 @@ function Team({session, api}) {
       <Text style={t(14, 650, c.text, {lineHeight: 21})}>الفرع</Text>
       <Select label="الفرع" value={branch} placeholder="كل الفروع" options={branches.map(b => ({value: b.id, label: b.name}))} onChange={setBranch}/>
     </View>}
-    <View style={st.chips}>
+    <Animated.View onLayout={e => setChipsY(e.nativeEvent.layout.y)} style={[st.chips, pin]}>
       {[...Object.entries(statusNames), ['all', 'الكل']].map(([key, label]) => {
         const on = filter === key;
         const n = key === 'all' ? people.length : counts[key];
@@ -217,7 +222,7 @@ function Team({session, api}) {
           <Text numberOfLines={1} style={t(12, 650, on ? '#092b26' : c.text, {textAlign: 'center', lineHeight: 18})}>{label + ' ' + (data ? n : '')}</Text>
         </Pressable>;
       })}
-    </View>
+    </Animated.View>
     {!data && !error && <ActivityIndicator color={c.mint} style={{marginTop: 20}}/>}
     {error ? <Text style={[t(14, 400, '#ffb4ad'), {marginTop: 12}]}>{error}</Text> : null}
     {data && !shown.length && <Text style={[t(13, 400, c.muted), {paddingVertical: 12}]}>لا توجد سجلات بهذا الاختيار.</Text>}
@@ -235,27 +240,45 @@ function TeamCard({person, worked, timeFormat}) {
   const tone = tones[person.status];
   const [pillBg, pillFg] = pills[person.status] ?? pills.late;
   const rows = person.rows;
-  const first = rows.find(r => r.kind === 'in'), last = rows.filter(r => r.kind === 'out').at(-1);
-  const shift = rows.find(r => Number.isFinite(r.scheduledStart) && Number.isFinite(r.scheduledEnd));
+  // One block per shift (like the live card): split by scheduled start, ordered by start time.
+  const shifts = [...rows.reduce((map, r) => {
+    const key = Number.isFinite(r.scheduledStart) ? r.scheduledStart : r.shiftStart ?? 'none';
+    return map.set(key, [...(map.get(key) ?? []), r]);
+  }, new Map()).values()].sort((a, b) => (a[0].scheduledStart ?? Infinity) - (b[0].scheduledStart ?? Infinity));
+  const blocks = shifts.map(list => {
+    const sorted = list.filter(r => r.kind).sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+    const first = sorted.find(r => r.kind === 'in'), last = sorted.filter(r => r.kind === 'out').at(-1);
+    const head = list.find(r => Number.isFinite(r.scheduledStart) && Number.isFinite(r.scheduledEnd));
+    const minutes = first && last ? Math.max(0, (Date.parse(last.time) - Date.parse(first.time)) / 60000) : null;
+    return {first, last, head, minutes, period: head?.periodName ?? list.find(r => r.periodName)?.periodName};
+  });
+  const multi = blocks.length > 1;
   const statuses = rows.map(r => r.shiftStatus).filter(Boolean);
   const pill = person.status === 'present' && statuses.length && statuses.every(s => s === 'complete') ? 'مكتمل' : statusNames[person.status];
-  const total = worked ?? (first && last ? (Date.parse(last.time) - Date.parse(first.time)) / 60000 : 0);
+  const dayTotal = worked ?? blocks.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
+  const hours = b => b.head ? clock(b.head.scheduledStart, timeFormat) + ' - ' + clock(b.head.scheduledEnd, timeFormat) : null;
+  const cell = (dt, dd, wide) => <View key={dt} style={[st.dd, wide && st.ddWide]}>
+    <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{dt}</Text>
+    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[t(12, 700, c.text, {lineHeight: 18}), {flexShrink: 1}]}>{dd}</Text>
+  </View>;
   return <View style={[st.card, {backgroundColor: mix(tone, 0.13, '#192b32'), borderColor: mix(tone, 0.36, '#39545c')}]}>
     <View style={st.cardTop}>
-      <View style={st.initial}><Text style={t(15, 700, c.mint, {textAlign: 'center', lineHeight: 22})}>{Array.from(person.name.trim())[0] ?? '•'}</Text></View>
+      <View style={st.initial}><Text style={t(15, 400, c.text, {textAlign: 'center', lineHeight: 22})}>{Array.from(person.name.trim())[0] ?? '•'}</Text></View>
       <View style={{flex: 1}}>
-        <Text numberOfLines={1} style={t(16, 700, c.text, {lineHeight: 24})}>{shortName(person.name)}</Text>
-        {shift && <Text style={t(11, 400, c.muted, {lineHeight: 16})}>{clock(shift.scheduledStart, timeFormat) + ' – ' + clock(shift.scheduledEnd, timeFormat)}</Text>}
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={t(16, 700, c.text, {lineHeight: 24})}>{person.name}</Text>
+        {!multi && hours(blocks[0] ?? {}) && <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{hours(blocks[0])}</Text>}
       </View>
-      <View style={[st.pill, {backgroundColor: pillBg}]}><Text style={t(10, 650, pillFg, {lineHeight: 15, textAlign: 'center'})}>{pill}</Text></View>
+      <View style={[st.pill, {backgroundColor: pillBg}]}><Text style={t(12, 400, pillFg, {lineHeight: 18, textAlign: 'center'})}>{pill}</Text></View>
     </View>
-    <View style={st.dl}>
-      {[['حضور', first ? clock(Date.parse(first.time), timeFormat) : '—'], ['انصراف', last ? clock(Date.parse(last.time), timeFormat) : '—'],
-        ['إجمالي', first ? teamDuration(total) : '—']].map(([dt, dd]) => <View key={dt} style={st.dd}>
-        <Text style={t(11, 400, c.muted, {lineHeight: 16})}>{dt}</Text>
-        <Text style={t(12, 700, c.text, {lineHeight: 18})}>{dd}</Text>
-      </View>)}
-    </View>
+    {blocks.map((b, i) => <View key={i} style={i ? st.shiftSplit : null}>
+      {multi && <Text numberOfLines={1} style={[t(12, 400, c.muted, {lineHeight: 18}), {marginTop: i ? 12 : 8}]}>{[b.period, hours(b)].filter(Boolean).join(' · ')}</Text>}
+      <View style={st.dl}>
+        {cell('حضور', b.first ? clock(Date.parse(b.first.time), timeFormat) : '–')}
+        {cell('انصراف', b.last ? clock(Date.parse(b.last.time), timeFormat) : '–')}
+        {cell('إجمالي', multi ? (b.minutes != null ? teamDuration(b.minutes) : '–') : (b.first && dayTotal ? teamDuration(dayTotal) : '–'))}
+      </View>
+    </View>)}
+    {multi && <View style={[st.dl, {justifyContent: 'flex-start'}]}>{cell('إجمالي اليوم', dayTotal ? teamDuration(dayTotal) : '–', true)}</View>}
   </View>;
 }
 
@@ -282,12 +305,14 @@ const st = StyleSheet.create({
   correction: {flexDirection: 'row-reverse', alignItems: 'center', gap: 6, minHeight: 44, marginTop: 4},
   datebar: {flexDirection: 'row-reverse', alignItems: 'center', gap: 8},
   step: {width: 59, height: 44, borderRadius: 8, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
-  chips: {flexDirection: 'row-reverse', gap: 4, marginTop: 12, marginBottom: 2},
+  chips: {flexDirection: 'row-reverse', gap: 4, marginTop: 12, marginBottom: 2, paddingVertical: 8, marginHorizontal: -12, paddingHorizontal: 12, backgroundColor: c.page, zIndex: 10, elevation: 10},
   chip: {flexGrow: 1, height: 44, paddingHorizontal: 4, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
   card: {padding: 12, marginTop: 10, borderRadius: 15, borderWidth: 1},
   cardTop: {flexDirection: 'row-reverse', alignItems: 'center', gap: 10},
   initial: {width: 34, height: 34, borderRadius: 17, backgroundColor: '#122329', alignItems: 'center', justifyContent: 'center'},
   pill: {borderRadius: 20, paddingVertical: 4, paddingHorizontal: 7},
   dl: {flexDirection: 'row-reverse', gap: 7, marginTop: 10},
-  dd: {flex: 1, backgroundColor: '#101c21', borderRadius: 10, paddingVertical: 6, paddingHorizontal: 8},
+  dd: {flex: 1, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 4, backgroundColor: '#101c21', borderRadius: 10, paddingVertical: 5, paddingHorizontal: 7},
+  ddWide: {flex: 0, width: '40%'},
+  shiftSplit: {marginTop: 12, borderTopWidth: 1, borderTopColor: 'rgba(120,160,170,0.25)'},
 });
