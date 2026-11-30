@@ -126,6 +126,7 @@ function EmployeeApp() {
     const result = await employeeRequest(space, 'session');
     if (!result.ok) throw new Error(result.error || translate("تعذّر تحميل الحساب.", "Could not load the account.", "无法加载账户。"));
     const next = {...result, clockOffset: Number.isFinite(result.serverNow) ? result.serverNow - Date.now() : 0};
+    setWorkspace(space);
     setSession(next);
     const logs = await employeeRequest(space, 'punches?date=' + encodeURIComponent(next.today)).catch(() => null);
     if (logs?.ok) setPunches({day: next.today, arrival: logs.arrival ?? null, departure: logs.departure ?? null});
@@ -166,7 +167,7 @@ function EmployeeApp() {
     return () => clearInterval(timer);
   }, [workspace, session, reload]);
 
-  if (!session) return <Login restoring={restoring} onSignedIn={async space => { setWorkspace(space); await reload(space); }}/>;
+  if (!session || !workspace) return <Login restoring={restoring} onSignedIn={async space => { setWorkspace(space); await reload(space); }}/>;
 
   const now = tick + session.clockOffset;
   // Decisions being sent (or waiting out their 5-second undo) disappear from every list straight away.
