@@ -171,19 +171,40 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       (data.access.edit?'<span class="recruitment-stage-grip" data-stage-grip title="اسحب لتغيير ترتيب المرحلة" aria-hidden="true">⠿</span>':'')+'</div>'+
       current.members.filter(member=>member.stage===stage.id).map(member=>'<button type="button" class="recruitment-person priority-'+esc(member.priority)+'" data-recruit="person" data-id="'+esc(member.candidateId)+'"><strong>'+esc(person(member.candidateId)?.name)+'</strong><small>أولوية '+esc(priorities[member.priority])+' · '+esc(outcomes[member.outcome])+'</small></button>').join('')+'</section>').join('')+'</div>';
   };
+  const filterSections = {contacts:'تصفية جهات الاتصال',blacklist:'القائمة السوداء'};
+  const filterTools = () => '<div class="settings-grid recruitment-filter-tools">'+Object.entries(filterSections)
+    .map(([id,title])=>'<button type="button" class="settings-tile" data-recruit="mode" data-id="'+id+'"><span><strong>'+esc(title)+'</strong></span></button>').join('')+'</div>';
+  const filteredPeople = () => data.candidates.filter(item => {
+    const blocked = Boolean(item.excluded || item.doNotContact);
+    return blocked === (mode === 'blacklist') &&
+      lookup(item.name+' '+item.phone).includes(lookup(query));
+  });
+  const filterTable = () => {
+    const people = filteredPeople();
+    if (mode === 'contacts') return poolTable(people);
+    return '<div class="table-wrap"><table><thead><tr><th>الاسم</th><th>المصدر</th><th>الحالة</th></tr></thead><tbody>'+
+      people.map(item => '<tr><td><button type="button" class="table-action" data-recruit="person" data-id="'+esc(item.id)+'">'+esc(item.name)+'</button></td>'+
+      '<td>'+esc(sources()[item.source])+'</td><td>'+[item.excluded?'مستبعد من الترشيحات المستقبلية':'',item.doNotContact?'عدم التواصل':''].filter(Boolean).join(' · ')+'</td></tr>').join('')+
+      '</tbody></table></div>'+(people.length?'':'<p class="empty">لا توجد أسماء مطابقة.</p>');
+  };
+  const filterPage = () => '<section class="card"><div class="recruitment-toolbar">'+field('query','بحث بالاسم أو الجوال',false,'search')+
+    '</div><div id="recruitment-filter-table">'+filterTable()+'</div></section>';
   function draw() {
     const home = '<div class="settings-grid recruitment-home">'+[
       ['pool','مصادر المتقدمين',Object.values(sources()).slice(0,3).join(' · ')],
       ['campaigns','الترشيحات','إنشاء ترشيح ومتابعة مراحله'],
       ['criteria','معايير الاختيار','المعايير المستخدمة في الترشيحات'],
+      ['filters','أداة التصفية','تصفية جهات الاتصال والقائمة السوداء'],
     ].map(([id,title,description])=>'<button type="button" class="settings-tile" data-recruit="mode" data-id="'+id+'"><span><strong>'+title+'</strong><span class="hint">'+esc(description)+'</span></span></button>').join('')+'</div>';
-    const section = {pool:'مصادر المتقدمين',campaigns:'الترشيحات',criteria:'معايير الاختيار'}[mode];
+    const section = {pool:'مصادر المتقدمين',campaigns:'الترشيحات',criteria:'معايير الاختيار',filters:'أداة التصفية',...filterSections}[mode];
     const current = mode==='campaigns' ? campaign() : null;
     const divider = '<span aria-hidden="true">‹</span>';
     const back = section ? '<nav class="recruitment-breadcrumbs" aria-label="مسار التوظيف">' +
       '<button type="button" data-recruit="home">التوظيف</button>' + divider +
       (current ? '<button type="button" data-recruit="back">الترشيحات</button>' + divider +
-        '<span aria-current="page">'+esc(current.title)+'</span>' : '<span aria-current="page">'+section+'</span>') +
+        '<span aria-current="page">'+esc(current.title)+'</span>' :
+        (filterSections[mode]?'<button type="button" data-recruit="mode" data-id="filters">أداة التصفية</button>'+divider:'')+
+        '<span aria-current="page">'+esc(section)+'</span>') +
       '</nav>' : '';
     const sourcesBar = (mode==='pool'||mode==='campaigns') ? '<div class="recruitment-toolbar">'+tabs(sources(),source,'source')+
       (mode==='pool'&&data.access.edit?button('+','new-source'):'')+'</div>' : '';
@@ -191,12 +212,15 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       '<ul class="recruitment-criteria-list">'+ (data.criteriaLibrary??[]).map(item=>'<li>'+criterionBadge(item.icon)+' '+esc(item.label)+'</li>').join('')+'</ul>'+
       (data.access.edit?button('إضافة معيار','add-criterion')+button('تعديل المعايير','edit-criteria',true):'')+'</section>';
     host.innerHTML = back+sourcesBar+
-      (mode==='landing'?home:mode==='criteria'?criteria:mode==='pool'?pool():campaign()?campaignView(campaign()):list())+'<p role="alert" data-recruit-error></p>';
+      (mode==='landing'?home:mode==='filters'?filterTools():filterSections[mode]?filterPage():mode==='criteria'?criteria:mode==='pool'?pool():campaign()?campaignView(campaign()):list())+'<p role="alert" data-recruit-error></p>';
     const input = host.querySelector('[name=query]');
     if (input) {
       input.value = query;
-      input.oninput = () => { query = input.value; host.querySelector('#recruitment-pool-table').innerHTML =
-        poolTable(poolPeople()); };
+      input.oninput = () => {
+        query = input.value;
+        if (filterSections[mode]) host.querySelector('#recruitment-filter-table').innerHTML = filterTable();
+        else host.querySelector('#recruitment-pool-table').innerHTML = poolTable(poolPeople());
+      };
     }
     const add = host.querySelector('[data-recruit=add]');
     if(add) add.disabled = !selected.size || [...selected.values()].some(stage=>!stage);
@@ -469,7 +493,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     }
     else if(action==='edit-criteria'){drawer('معايير الاختيار',form('<label>المعايير الافتراضية<textarea name="criteria" maxlength="500">'+esc(data.criteria)+'</textarea></label>'),async values=>update({operation:'criteria',criteria:values.get('criteria')}));}
     else if (action==='source' || action==='mode') {
-      if(action==='source') source=id; else mode=id;
+      if(action==='source') source=id; else { mode=id; query=''; }
       campaignId='';selected.clear();draw();
     } else if (action==='open' || action==='back') {
       campaignId=id??'';selected.clear();draw();
