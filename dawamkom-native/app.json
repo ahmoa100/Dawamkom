@@ -11,10 +11,7 @@
       "supportsTablet": false,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
-      },
-      "associatedDomains": [
-        "webcredentials:www.dawamkom.net"
-      ]
+      }
     },
     "android": {
       "package": "net.dawamkom.app.nativepreview",
