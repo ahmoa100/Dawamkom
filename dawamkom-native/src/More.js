@@ -31,7 +31,7 @@ export default function More({session, onLogout, onTitle}) {
       {cards.map(([key, label, icon]) => <Pressable key={key} accessibilityRole="button" accessibilityLabel={label}
         onPress={() => key === 'settings' ? setView('settings') : setSheet(key)} style={({pressed}) => [st.card, pressed && {opacity: 0.85}]}>
         <View style={st.cardHighlight}/>
-        <Icon name={icon} size={24} color={c.mint}/>
+        <Icon name={icon} size={21} color={c.mint}/>
         <Text style={t(16, 700, c.text, {lineHeight: 24})}>{label}</Text>
       </Pressable>)}
     </View>

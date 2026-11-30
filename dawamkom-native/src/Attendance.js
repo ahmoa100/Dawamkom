@@ -78,12 +78,12 @@ function Own({session, api, onCorrection}) {
   const day = byDate.get(selected);
   return <View>
     <View style={st.calHeader}>
-      <MonthButton label="›" a11y="الشهر السابق" onPress={() => go(-1)}/>
+      <MonthButton label="‹" a11y="الشهر السابق" onPress={() => go(-1)}/>
       <Text style={t(16, 700, c.text, {textAlign: 'center'})}>{monthLabel(month)}</Text>
-      <MonthButton label="‹" a11y="الشهر التالي" onPress={() => go(1)}/>
+      <MonthButton label="›" a11y="الشهر التالي" onPress={() => go(1)}/>
     </View>
     <View style={st.grid} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
-      {weekdays.map(w => <Text key={w} style={[t(13.33, 400, c.muted, {textAlign: 'center', lineHeight: 20}), {width: cell}]}>{w}</Text>)}
+      {weekdays.map(w => <Text key={w} numberOfLines={1} style={[t(12.5, 400, c.muted, {textAlign: 'center', lineHeight: 20}), {width: cell}]}>{w}</Text>)}
       {Array.from({length: first}, (_, i) => <View key={'b' + i} style={{width: cell, height: 44}}/>)}
       {Array.from({length: count}, (_, i) => {
         const date = month + '-' + String(i + 1).padStart(2, '0');
@@ -96,7 +96,7 @@ function Own({session, api, onCorrection}) {
           {on && <View pointerEvents="none" style={st.dayOn}/>}
           <Gradient from={mix(g, 0.38, '#172c34')} to="#20313c" angle={0} radius={11} style={[st.day, {borderColor: mix(g, 0.6, '#31454e')}]}>
             <Gradient from="rgba(255,255,255,0.094)" to="rgba(255,255,255,0)" angle={165} radius={10} style={StyleSheet.absoluteFill}/>
-            <Text style={{fontFamily: 'Inter_700Bold', fontSize: 16, color: '#f5fcfa', textAlign: 'center'}}>{i + 1}</Text>
+            <Text style={{fontFamily: 'Tajawal_500Medium', fontSize: 16, lineHeight: 22, color: '#f5fcfa', textAlign: 'center'}}>{i + 1}</Text>
             {status === 'missing' && <View style={st.flag}><Text style={st.flagText}>!</Text></View>}
           </Gradient>
         </Pressable>;
@@ -129,12 +129,12 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
   const showDiff = required > 0 && day.date <= today && day.status !== 'pending' && day.status !== 'off';
   const diff = worked - required;
   const tiles = [
-    ['أول حضور', ins.length ? clock(Date.parse(ins[0].time), timeFormat) : '—'],
-    ['آخر انصراف', outs.length ? clock(Date.parse(outs.at(-1).time), timeFormat) : '—'],
+    ['أول حضور', ins.length ? clock(Date.parse(ins[0].time), timeFormat) : 'لا يوجد سجل'],
+    ['آخر انصراف', outs.length ? clock(Date.parse(outs.at(-1).time), timeFormat) : 'لا يوجد سجل'],
     ['مدة العمل', punches.length ? recordedDuration(worked) : '—'],
     ['الفرق', showDiff ? (diff < 0 ? '−' : '') + recordedDuration(Math.abs(diff)) : '—', showDiff && diff < 0],
   ];
-  return <View style={{marginTop: 20}}>
+  return <View style={st.summary}>
     <View style={st.summaryHead}>
       <Text accessibilityRole="header" style={t(15, 700)}>{'ملخص ' + dateText(day.date)}</Text>
       {label ? <View style={[st.badge, {backgroundColor: tone[0]}]}><Text style={t(12, 650, tone[1], {lineHeight: 18, textAlign: 'center'})}>{label}</Text></View> : null}
@@ -144,7 +144,6 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
       <Text style={[t(13, 400, c.text, {lineHeight: 19.5, textAlign: 'center'}), st.shiftTime]}>{clock(shiftTime(day.date, p.start), timeFormat) + ' — ' + clock(shiftTime(day.date, p.end), timeFormat)}</Text>
       <Text style={t(10.8, 400, c.muted, {lineHeight: 16})}>{recordedDuration(periodDuration(p))}</Text>
     </View>)}
-    {!punches.length && day.date <= today && <Text style={[t(13, 400, c.muted), {marginTop: 8, paddingHorizontal: 4}]}>لا يوجد سجل</Text>}
     <View style={st.tiles}>
       {tiles.map(([name, value, deficit]) => <View key={name} style={st.tile}>
         <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{name}</Text>
@@ -215,7 +214,7 @@ function Team({session, api}) {
         const n = key === 'all' ? people.length : counts[key];
         return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
           style={({pressed}) => [st.chip, on && st.tabOn, pressed && {opacity: 0.85}]}>
-          <Text style={t(12, 650, on ? '#092b26' : c.text, {textAlign: 'center', lineHeight: 18})}>{label + ' ' + (data ? n : '')}</Text>
+          <Text numberOfLines={1} style={t(12, 650, on ? '#092b26' : c.text, {textAlign: 'center', lineHeight: 18})}>{label + ' ' + (data ? n : '')}</Text>
         </Pressable>;
       })}
     </View>
@@ -265,25 +264,26 @@ const st = StyleSheet.create({
   tabs: {flexDirection: 'row-reverse', gap: 4},
   tab: {width: 88, height: 44, borderRadius: 10, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden'},
   tabOn: {backgroundColor: c.mint, borderColor: c.mint},
-  calHeader: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginVertical: 12},
-  monthButton: {width: 44, height: 44, borderRadius: 8, borderWidth: 1, borderColor: 'rgb(88,198,194)', backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
+  calHeader: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8},
+  monthButton: {width: 44, height: 44, borderRadius: 8, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
   grid: {flexDirection: 'row-reverse', flexWrap: 'wrap', columnGap: 5, rowGap: 5},
   dayWrap: {height: 44, borderRadius: 13},
   dayOn: {position: 'absolute', top: -4, left: -4, right: -4, bottom: -4, borderWidth: 2, borderColor: 'rgb(175,242,220)', borderRadius: 15},
   day: {flex: 1, borderWidth: 1, alignItems: 'center', justifyContent: 'center'},
   flag: {position: 'absolute', top: 3, left: 4, width: 14, height: 14, borderRadius: 7, backgroundColor: '#edbb60', alignItems: 'center', justifyContent: 'center'},
   flagText: {fontFamily: 'Tajawal_800ExtraBold', fontSize: 11, lineHeight: 14, color: '#34280e', textAlign: 'center'},
-  summaryHead: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingTop: 10, marginBottom: 8},
+  summary: {marginTop: 20, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel},
+  summaryHead: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8},
   badge: {borderRadius: 20, paddingHorizontal: 9, paddingVertical: 3},
-  shift: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-around', backgroundColor: c.panel, borderRadius: 12, paddingVertical: 6, paddingHorizontal: 8, marginBottom: 4},
+  shift: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-around', borderRadius: 12, paddingVertical: 6, paddingHorizontal: 8, marginBottom: 4},
   shiftTime: {borderLeftWidth: 1, borderRightWidth: 1, borderColor: c.line, paddingHorizontal: 8},
   tiles: {flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 4, marginTop: 4},
-  tile: {width: '49%', flexGrow: 1, paddingVertical: 5, paddingHorizontal: 7, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel},
+  tile: {width: '48%', flexGrow: 1, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 5, paddingHorizontal: 7, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel},
   correction: {flexDirection: 'row-reverse', alignItems: 'center', gap: 6, minHeight: 44, marginTop: 4},
   datebar: {flexDirection: 'row-reverse', alignItems: 'center', gap: 8},
   step: {width: 59, height: 44, borderRadius: 8, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
-  chips: {flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 4, marginTop: 12, marginBottom: 2},
-  chip: {height: 44, paddingHorizontal: 9, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
+  chips: {flexDirection: 'row-reverse', gap: 4, marginTop: 12, marginBottom: 2},
+  chip: {flexGrow: 1, height: 44, paddingHorizontal: 4, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
   card: {padding: 12, marginTop: 10, borderRadius: 15, borderWidth: 1},
   cardTop: {flexDirection: 'row-reverse', alignItems: 'center', gap: 10},
   initial: {width: 34, height: 34, borderRadius: 17, backgroundColor: '#122329', alignItems: 'center', justifyContent: 'center'},
