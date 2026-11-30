@@ -2,7 +2,7 @@ import React from 'react';
 import {useLanguage} from './language';
 import {ActivityIndicator, Animated, Pressable, StyleSheet, Text, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {c, t} from './theme';
+import {c, t, useLayout} from './theme';
 import {Gradient} from './ui';
 import {Icon} from './icons';
 import {DateField, Select} from './fields';
@@ -39,6 +39,7 @@ const teamDuration = (minutes, language) => {
 
 export default function Attendance({session, api, onCorrection, scrollY}) {
   const {label: translate, language} = useLanguage();
+  const {type: t, row} = useLayout();
   const [top, setTop] = React.useState(0);
   const manager = Boolean(session.canReviewTeam);
   const [scope, setScope] = React.useState(manager ? 'team' : 'own');
@@ -48,9 +49,9 @@ export default function Attendance({session, api, onCorrection, scrollY}) {
   }, [manager]);
   const choose = value => { setScope(value); AsyncStorage.setItem(SCOPE_KEY, value).catch(() => {}); };
   return <View onLayout={e => setTop(e.nativeEvent.layout.y)}>
-    <View style={st.heading}>
+    <View style={[st.heading, row]}>
       <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>{translate("الحضور", "Attendance", "考勤")}</Text>
-      {manager && <View style={st.tabs} accessibilityRole="tablist">
+      {manager && <View style={[st.tabs, row]} accessibilityRole="tablist">
         {[['own', translate("أنا", "Me", "我的考勤")], ['team', translate("فريقي", "My team", "我的团队")]].map(([key, label]) => {
           const on = scope === key;
           return <Pressable key={key} accessibilityRole="tab" accessibilityState={{selected: on}} onPress={() => choose(key)}
@@ -67,6 +68,7 @@ export default function Attendance({session, api, onCorrection, scrollY}) {
 
 function Own({session, api, onCorrection}) {
   const {label: translate, language} = useLanguage();
+  const {type: t, row} = useLayout();
   const today = session.today;
   const [month, setMonth] = React.useState(today.slice(0, 7));
   const [days, setDays] = React.useState(null);
@@ -90,12 +92,12 @@ function Own({session, api, onCorrection}) {
   const byDate = new Map((days ?? []).map(d => [d.date, d]));
   const day = byDate.get(selected);
   return <View>
-    <View style={st.calHeader}>
-      <MonthButton label="‹" a11y={translate("الشهر السابق", "Previous month", "上个月")} onPress={() => go(-1)}/>
+    <View style={[st.calHeader, row]}>
+      <MonthButton label={language === 'ar' ? '›' : '‹'} a11y={translate("الشهر السابق", "Previous month", "上个月")} onPress={() => go(-1)}/>
       <Text style={t(16, 700, c.text, {textAlign: 'center'})}>{language === 'ar' ? monthLabel(month) : new Intl.DateTimeFormat(language, {month: 'long', year: 'numeric', timeZone: 'UTC'}).format(new Date(month + '-01T00:00:00Z'))}</Text>
-      <MonthButton label="›" a11y={translate("الشهر التالي", "Next month", "下个月")} onPress={() => go(1)}/>
+      <MonthButton label={language === 'ar' ? '‹' : '›'} a11y={translate("الشهر التالي", "Next month", "下个月")} onPress={() => go(1)}/>
     </View>
-    <View style={st.grid} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
+    <View style={[st.grid, row]} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
       {(language === 'ar' ? weekdays : weekdays.map((_, i) => new Intl.DateTimeFormat(language, {weekday: 'short', timeZone: 'UTC'}).format(new Date(Date.UTC(2026, 10, 22 + i))))).map(w => <Text key={w} numberOfLines={1} style={[t(12.5, 400, c.muted, {textAlign: 'center', lineHeight: 20}), {width: cell}]}>{w}</Text>)}
       {Array.from({length: first}, (_, i) => <View key={'b' + i} style={{width: cell, height: 44}}/>)}
       {Array.from({length: count}, (_, i) => {
@@ -130,6 +132,7 @@ function MonthButton({label, a11y, onPress}) {
 
 function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
   const {label: translate, language} = useLanguage();
+  const {type: t, row} = useLayout();
   const punches = day.punches ?? [];
   const ins = punches.filter(p => p.kind === 'in'), outs = punches.filter(p => p.kind === 'out');
   const holiday = Array.isArray(day.officialHoliday) ? day.officialHoliday[0] : day.officialHoliday;
@@ -149,22 +152,22 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
     [translate("الفرق", "Difference", "差额"), showDiff ? (diff < 0 ? '−' : '') + recordedDuration(Math.abs(diff), language) : '—', showDiff && diff < 0],
   ];
   return <View style={st.summary}>
-    <View style={st.summaryHead}>
+    <View style={[st.summaryHead, row]}>
       <Text accessibilityRole="header" style={t(15, 700)}>{translate("ملخص ", "Summary ", "摘要 ") + dateText(day.date)}</Text>
       {label ? <View style={[st.badge, {backgroundColor: tone[0]}]}><Text style={t(12, 650, tone[1], {lineHeight: 18, textAlign: 'center'})}>{label}</Text></View> : null}
     </View>
-    {periods.map((p, i) => <View key={i} style={st.shift}>
+    {periods.map((p, i) => <View key={i} style={[st.shift, row]}>
       <Text style={t(13, 700, c.text, {lineHeight: 19.5})}>{p.name}</Text>
       <Text style={[t(13, 400, c.text, {lineHeight: 19.5, textAlign: 'center'}), st.shiftTime]}>{clock(shiftTime(day.date, p.start), timeFormat, language) + ' — ' + clock(shiftTime(day.date, p.end), timeFormat, language)}</Text>
       <Text style={t(10.8, 400, c.muted, {lineHeight: 16})}>{recordedDuration(periodDuration(p), language)}</Text>
     </View>)}
-    <View style={st.tiles}>
-      {tiles.map(([name, value, deficit]) => <View key={name} style={st.tile}>
+    <View style={[st.tiles, row]}>
+      {tiles.map(([name, value, deficit]) => <View key={name} style={[st.tile, row]}>
         <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{name}</Text>
         <Text style={t(12, 700, deficit ? 'rgb(239,120,131)' : c.text, {lineHeight: 18})}>{value}</Text>
       </View>)}
     </View>
-    {canCorrect && <Pressable accessibilityRole="button" onPress={() => onCorrection(day.date)} style={({pressed}) => [st.correction, pressed && {opacity: 0.8}]}>
+    {canCorrect && <Pressable accessibilityRole="button" onPress={() => onCorrection(day.date)} style={({pressed}) => [st.correction, row, pressed && {opacity: 0.8}]}>
       <Icon name="cardCorrection" size={23} color={c.mint}/>
       <Text style={t(12, 400, c.mint, {lineHeight: 18})}>{translate("توجد مشكلة؟ قدّم طلب تصحيح", "Something wrong? Request a correction", "有问题？申请更正")}</Text>
     </Pressable>}
@@ -190,6 +193,7 @@ function personStatus(rows) {
 
 function Team({session, api, scrollY, top}) {
   const {label: translate, language} = useLanguage();
+  const {type: t, row} = useLayout();
   const [teamY, setTeamY] = React.useState(0);
   const [chipsY, setChipsY] = React.useState(0);
   const today = session.today;
@@ -208,7 +212,7 @@ function Team({session, api, scrollY, top}) {
     }).catch(() => live && setError(true));
     return () => { live = false; };
   }, [date]); // eslint-disable-line react-hooks/exhaustive-deps
-  const name = r => r.nameAr || r.name || r.nameEn || '';
+  const name = r => (language === 'ar' ? r.nameAr || r.name || r.nameEn : r.nameEn || r.name || r.nameAr) || '';
   const rows = data ? [...(data.punches ?? []), ...(data.absentShifts ?? []), ...(data.scheduledShifts ?? [])]
     .filter(r => !branch || r.branchId === branch) : [];
   const people = [...rows.reduce((map, r) => map.set(r.staffId, [...(map.get(r.staffId) ?? []), r]), new Map()).values()]
@@ -221,18 +225,21 @@ function Team({session, api, scrollY, top}) {
   // The status chips stay pinned under the top bar while the cards scroll, as on the live page.
   const pinAt = top + teamY + chipsY - 8;
   const pin = scrollY && pinAt > 0 ? {transform: [{translateY: scrollY.interpolate({inputRange: [pinAt, pinAt + 1], outputRange: [0, 1], extrapolateLeft: 'clamp'})}]} : null;
+  const dateLabel = translate("تاريخ الحضور", "Attendance date", "考勤日期");
   return <View onLayout={e => setTeamY(e.nativeEvent.layout.y)}>
-    <Text style={[t(14, 650, c.text, {lineHeight: 21}), {marginBottom: 7}]}>{translate("تاريخ الحضور", "Attendance date", "考勤日期")}</Text>
-    <View style={st.datebar}>
+    <View style={[st.datebar, row]}>
       <StepButton label={translate("السابق", "Previous", "上一天")} onPress={() => setDate(addDay(date, -1))}/>
-      <View style={{flex: 1}}><DateField value={date} max={today} label={translate("تاريخ الحضور", "Attendance date", "考勤日期")} onChange={setDate}/></View>
+      <View style={st.dateField}>
+        <Text style={t(14, 650, c.text, {lineHeight: 21})}>{dateLabel}</Text>
+        <DateField value={date} max={today} label={dateLabel} onChange={setDate}/>
+      </View>
       <StepButton label={translate("التالي", "Next", "下一天")} disabled={date >= today} onPress={() => setDate(addDay(date, 1))}/>
     </View>
     {branches.length > 1 && <View style={{marginTop: 12, gap: 7}}>
       <Text style={t(14, 650, c.text, {lineHeight: 21})}>{translate("الفرع", "Branch", "分支")}</Text>
       <Select label={translate("الفرع", "Branch", "分支")} value={branch} placeholder={translate("كل الفروع", "All branches", "所有分支")} options={branches.map(b => ({value: b.id, label: b.name}))} onChange={setBranch}/>
     </View>}
-    <Animated.View onLayout={e => setChipsY(e.nativeEvent.layout.y)} style={[st.chips, pin]}>
+    <Animated.View onLayout={e => setChipsY(e.nativeEvent.layout.y)} style={[st.chips, row, pin]}>
       {[...statuses, ['all', translate("الكل", "All", "全部")]].map(([key, label]) => {
         const on = filter === key;
         const n = key === 'all' ? people.length : counts[key];
@@ -257,6 +264,7 @@ function StepButton({label, onPress, disabled}) {
 
 function TeamCard({person, worked, timeFormat}) {
   const {label: translate, language} = useLanguage();
+  const {type: t, row} = useLayout();
   const tone = tones[person.status];
   const [pillBg, pillFg] = pills[person.status] ?? pills.late;
   const rows = person.rows;
@@ -277,12 +285,12 @@ function TeamCard({person, worked, timeFormat}) {
   const pill = person.status === 'present' && statuses.length && statuses.every(s => s === 'complete') ? translate("مكتمل", "Complete", "已完成") : statusNames(translate)[person.status];
   const dayTotal = worked ?? blocks.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
   const hours = b => b.head ? clock(b.head.scheduledStart, timeFormat, language) + ' - ' + clock(b.head.scheduledEnd, timeFormat, language) : null;
-  const cell = (dt, dd, wide) => <View key={dt} style={[st.dd, wide && st.ddWide]}>
+  const cell = (dt, dd, wide) => <View key={dt} style={[st.dd, row, wide && st.ddWide]}>
     <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{dt}</Text>
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[t(12, 700, c.text, {lineHeight: 18}), {flexShrink: 1}]}>{dd}</Text>
   </View>;
   return <View style={[st.card, {backgroundColor: mix(tone, 0.13, '#192b32'), borderColor: mix(tone, 0.36, '#39545c')}]}>
-    <View style={st.cardTop}>
+    <View style={[st.cardTop, row]}>
       <View style={st.initial}><Text style={t(15, 400, c.text, {textAlign: 'center', lineHeight: 22})}>{Array.from(person.name.trim())[0] ?? '•'}</Text></View>
       <View style={{flex: 1}}>
         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={t(16, 700, c.text, {lineHeight: 24})}>{person.name}</Text>
@@ -292,13 +300,13 @@ function TeamCard({person, worked, timeFormat}) {
     </View>
     {blocks.map((b, i) => <View key={i} style={i ? st.shiftSplit : null}>
       {multi && <Text numberOfLines={1} style={[t(12, 400, c.muted, {lineHeight: 18}), {marginTop: i ? 12 : 8}]}>{[b.period, hours(b)].filter(Boolean).join(' · ')}</Text>}
-      <View style={st.dl}>
+      <View style={[st.dl, row]}>
         {cell(translate("حضور", "Clock-in", "上班"), b.first ? clock(Date.parse(b.first.time), timeFormat, language) : '–')}
         {cell(translate("انصراف", "Clock-out", "下班"), b.last ? clock(Date.parse(b.last.time), timeFormat, language) : '–')}
         {cell(translate("إجمالي", "Total", "合计"), multi ? (b.minutes != null ? teamDuration(b.minutes, language) : '–') : (b.first && dayTotal ? teamDuration(dayTotal, language) : '–'))}
       </View>
     </View>)}
-    {multi && <View style={[st.dl, {justifyContent: 'flex-start'}]}>{cell(translate("إجمالي اليوم", "Daily total", "当日合计"), dayTotal ? teamDuration(dayTotal, language) : '–', true)}</View>}
+    {multi && <View style={[st.dl, row, {justifyContent: 'flex-start'}]}>{cell(translate("إجمالي اليوم", "Daily total", "当日合计"), dayTotal ? teamDuration(dayTotal, language) : '–', true)}</View>}
   </View>;
 }
 
@@ -323,7 +331,8 @@ const st = StyleSheet.create({
   tiles: {flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 4, marginTop: 4},
   tile: {width: '48%', flexGrow: 1, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 5, paddingHorizontal: 7, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel},
   correction: {flexDirection: 'row-reverse', alignItems: 'center', gap: 6, minHeight: 44, marginTop: 4},
-  datebar: {flexDirection: 'row-reverse', alignItems: 'center', gap: 8},
+  datebar: {alignItems: 'flex-end', gap: 8},
+  dateField: {flex: 1, gap: 7},
   step: {width: 59, height: 44, borderRadius: 8, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
   chips: {flexDirection: 'row-reverse', gap: 4, marginTop: 12, marginBottom: 2, paddingVertical: 8, marginHorizontal: -12, paddingHorizontal: 12, backgroundColor: c.page, zIndex: 10, elevation: 10},
   chip: {flexGrow: 1, height: 44, paddingHorizontal: 4, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},

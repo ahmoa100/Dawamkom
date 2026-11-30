@@ -1,7 +1,7 @@
 import React from 'react';
 import {Image, Linking, Pressable, StyleSheet, Switch, Text, View} from 'react-native';
 import {origin} from '../api';
-import {c, t} from './theme';
+import {c, useLayout} from './theme';
 import {Icon} from './icons';
 import {IconButton} from './ui';
 import {BottomSheet, Select} from './fields';
@@ -20,6 +20,7 @@ const open = path => Linking.openURL(new URL(path, origin).href);
 
 export default function More({session, workspace, onLogout, onChange, initialTool}) {
   const {label, rtl} = useLanguage();
+  const {type: t, row} = useLayout();
   const [view, setView] = React.useState('grid');
   const [sheet, setSheet] = React.useState(initialTool ?? null);
   const cards = [
@@ -29,10 +30,10 @@ export default function More({session, workspace, onLogout, onChange, initialToo
     ['settings', label('الإعدادات', 'Settings', '设置'), 'profile', true],
   ].filter(card => card[3]);
   if (view === 'settings') return <Settings session={session} onBack={() => setView('grid')} onLogout={onLogout}/>;
-  return <View>
-    <View style={[st.grid, {flexDirection: rtl ? 'row-reverse' : 'row'}]}>
+  return <View style={st.layout}>
+    <View style={[st.grid, row]}>
       {cards.map(([key, label, icon]) => <Pressable key={key} accessibilityRole="button" accessibilityLabel={label}
-        onPress={() => key === 'settings' ? setView('settings') : setSheet(key)} style={({pressed}) => [st.card, pressed && {opacity: 0.85}]}>
+        onPress={() => key === 'settings' ? setView('settings') : setSheet(key)} style={({pressed}) => [st.card, {alignItems: rtl ? 'flex-end' : 'flex-start'}, pressed && {opacity: 0.85}]}>
         <View style={st.cardHighlight}/>
         <Icon name={icon} size={21} color={c.mint}/>
         <Text style={t(16, 700, c.text, {lineHeight: 24})}>{label}</Text>
@@ -52,21 +53,23 @@ export default function More({session, workspace, onLogout, onChange, initialToo
 
 function Row({icon, title, subtitle, onPress, children, last, danger}) {
   const {rtl} = useLanguage();
+  const {type: t, row} = useLayout();
   const body = <>
     {icon ? <View style={st.rowIcon}><Icon name={icon} size={20} color={c.mint}/></View> : null}
     <View style={{flex: 1}}>
       <Text style={t(14, 700, danger ? 'rgb(237,171,162)' : c.text, {lineHeight: 21})}>{title}</Text>
       {subtitle ? <Text style={t(11, 400, c.muted, {lineHeight: 16})}>{subtitle}</Text> : null}
     </View>
-    {children ?? (onPress ? <Text style={{fontSize: 20, color: c.muted}}>‹</Text> : null)}
+    {children ?? (onPress ? <Text style={{fontSize: 20, color: c.muted}}>{rtl ? '‹' : '›'}</Text> : null)}
   </>;
-  const style = [st.row, {flexDirection: rtl ? 'row-reverse' : 'row'}, !last && st.rowLine];
+  const style = [st.row, row, !last && st.rowLine];
   return onPress ? <Pressable accessibilityRole="button" onPress={onPress} style={({pressed}) => [...style, pressed && {opacity: 0.8}]}>{body}</Pressable> :
     <View style={style}>{body}</View>;
 }
 
 function Settings({session, onBack, onLogout}) {
   const {language, label, change, rtl} = useLanguage();
+  const {type: t, row, text} = useLayout();
   const [languageError, setLanguageError] = React.useState(false);
   const selectLanguage = next => {
     setLanguageError(false);
@@ -91,15 +94,15 @@ function Settings({session, onBack, onLogout}) {
   };
   const title = (language === 'ar' ? jobTitles[session.jobTitle] : language === 'zh-CN' ?
     {'General Manager': '总经理', Manager: '经理', Employee: '员工', Supervisor: '主管'}[session.jobTitle] : null) ?? session.jobTitle ?? '—';
-  const name = session.nameAr || session.name;
+  const name = rtl ? session.nameAr || session.name : session.nameEn || session.name || session.nameAr;
   const leaves = (session.ownRequests ?? []).filter(r => /leave/i.test(r.type));
   const details = [[label('المسمى الوظيفي', 'Job title', '职位'), title], [label('الشركة', 'Company', '公司'), session.company], [label('البريد الإلكتروني', 'Email', '电子邮箱'), session.email], [label('تاريخ الانضمام', 'Join date', '入职日期'), session.joinDate], [label('المدير المباشر', 'Direct manager', '直属经理'), session.manager]].filter(([, v]) => v);
   return <View>
-    <View style={st.heading}>
+    <View style={[st.heading, row]}>
       <Text accessibilityRole="header" style={t(18, 700, c.text, {lineHeight: 27})}>{label('حسابي', 'My account', '我的账户')}</Text>
-      <IconButton label={label('رجوع', 'Back', '返回')} onPress={onBack}><Text style={{fontSize: 25, lineHeight: 30, color: c.text}}>›</Text></IconButton>
+      <IconButton label={label('رجوع', 'Back', '返回')} onPress={onBack}><Text style={{fontSize: 25, lineHeight: 30, color: c.text}}>{rtl ? '›' : '‹'}</Text></IconButton>
     </View>
-    <View style={[st.profile, {flexDirection: rtl ? 'row-reverse' : 'row'}]}>
+    <View style={[st.profile, row]}>
       {session.photo ? <Image source={{uri: session.photo}} style={st.avatar}/> :
         <View style={[st.avatar, st.avatarEmpty]}><Text style={t(24, 700, c.mint, {textAlign: 'center', lineHeight: 34})}>{Array.from(String(name ?? '').trim())[0] ?? '•'}</Text></View>}
       <View style={{flex: 1}}>
@@ -108,19 +111,19 @@ function Settings({session, onBack, onLogout}) {
         <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{session.company}</Text>
       </View>
     </View>
-    <View style={st.leave}>
+    <View style={[st.leave, row]}>
       <Icon name="cardLeave" size={28} color={c.mint}/>
       <View>
         <Text style={t(19, 700, c.text, {lineHeight: 28})}>{days(availableLeave(session.leaveBalance), language)}</Text>
         <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{label('رصيد الإجازات', 'Leave balance', '休假余额')}</Text>
       </View>
     </View>
-    <Text style={st.section}>{label('بياناتي', 'My information', '我的信息')}</Text>
+    <Text style={[st.section, text]}>{label('بياناتي', 'My information', '我的信息')}</Text>
     <View style={st.menu}>
       <Row icon="profile" title={label('المعلومات الشخصية', 'Personal information', '个人信息')} subtitle={label('الهوية والتواصل وبيانات العمل', 'Identity, contact and work details', '身份、联系方式和工作信息')} onPress={() => setSheet('info')}/>
       <Row icon="cardLeave" title={label('الإجازات', 'Leave', '休假')} subtitle={label('الرصيد والحالية والسابقة', 'Balance and leave history', '余额和休假记录')} onPress={() => setSheet('leaves')} last/>
     </View>
-    <Text style={st.section}>{label('تفضيلاتي', 'Preferences', '偏好设置')}</Text>
+    <Text style={[st.section, text]}>{label('تفضيلاتي', 'Preferences', '偏好设置')}</Text>
     <Select label={label('اللغة', 'Language', '语言')} value={language} onChange={selectLanguage}
       options={languages.map(value => ({value, label: languageNames[value]}))}/>
     {languageError ? <Text accessibilityLiveRegion="polite" style={t(13, 400)}>{label('تعذّر حفظ اللغة.', 'Could not save the language.', '无法保存语言设置。')}</Text> : null}
@@ -130,7 +133,7 @@ function Settings({session, onBack, onLogout}) {
       </Row>
     </View>
     {showFaceHint ? <Text style={[t(13, 400, '#ffe0a1', {lineHeight: 20}), {marginTop: 8}]}>{label('فعّل «حفظ كلمة المرور على هذا الجهاز» عند تسجيل الدخول أولًا، ثم شغّل بصمة الوجه.', 'Enable Save password on this device when signing in, then enable Face ID.', '请登录时先在此设备上保存密码，然后启用面容 ID。')}</Text> : null}
-    <Text style={st.section}>{label('الأمان والمساعدة', 'Security and help', '安全与帮助')}</Text>
+    <Text style={[st.section, text]}>{label('الأمان والمساعدة', 'Security and help', '安全与帮助')}</Text>
     <View style={st.menu}>
       <Row icon="cardCorrection" title={label('تغيير كلمة المرور', 'Change password', '修改密码')} onPress={() => open('/forgot-password')}/>
       <Row icon="cardRequest" title={label('الدعم', 'Support', '支持')} onPress={() => open('/support')}/>
@@ -161,6 +164,7 @@ function Settings({session, onBack, onLogout}) {
 }
 
 const st = StyleSheet.create({
+  layout: {direction: 'ltr'},
   grid: {flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 10},
   card: {width: '48.5%', flexGrow: 1, height: 100, borderRadius: 16, backgroundColor: c.panel, borderWidth: 1, borderColor: 'rgb(79,128,120)',
     padding: 14, justifyContent: 'space-between', alignItems: 'flex-end', overflow: 'hidden'},

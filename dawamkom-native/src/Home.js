@@ -3,7 +3,7 @@ import {useLanguage} from './language';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {BottomSheet} from './fields';
 import {Image, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {c, t} from './theme';
+import {c, useLayout} from './theme';
 import {Badge, Gradient, IconButton, SectionHeading} from './ui';
 import {Icon, requestIcon} from './icons';
 import {clock, clockRange, dateText, hhmm, requestDates, riyadhHour, weekdayOf} from './format';
@@ -55,6 +55,7 @@ function shortcutDetails(type, language, label) {
 
 export default function Home({session, shortcutAccount, now, punches, busy, onPunch, onOpenTeamAttendance, onOpenRequests, onShortcut, onOpenRequest, onDecide}) {
   const {language, label, rtl} = useLanguage();
+  const {type: t, row} = useLayout();
   const firstName = ((rtl ? session.nameAr : session.nameEn) || session.name || '').trim().split(/\s+/u)[0];
   const greeting = (riyadhHour(now) < 12 ? label("صباح الخير،", "Good morning,", "早上好，") : label("مساء الخير،", "Good evening,", "晚上好，")) + (firstName ? ' ' + firstName : '');
   const {elapsed, logs, working} = attendanceState(session, now, punches);
@@ -105,30 +106,30 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
     <Text style={[t(13, 400, c.muted, {lineHeight: 19.5}), {marginTop: 2}]}>{weekdayOf(session.today, language) + ' ' + dateText(session.today)}</Text>
 
     <Gradient from="#1c4145" to="#315f60" angle={135} radius={20} style={st.card}>
-      <View style={st.cardHead}>
+      <View style={[st.cardHead, row]}>
         <Text style={t(16, 700)}>{label("حضوري اليوم", "My attendance today", "今日考勤")}</Text>
         <View style={st.pill}><Text style={t(11, 700, '#eef7f4', {lineHeight: 16.5})}>{punchState}</Text></View>
       </View>
-      <Text style={st.timer}>{hhmm(Math.floor((now + 3 * 3600000) / 60000) % 1440)}</Text>
-      {(session.scheduledPeriods ?? []).map((period, i) => <View key={i} style={st.period}>
+      <Text style={[st.timer, {textAlign: rtl ? "right" : "left"}]}>{hhmm(Math.floor((now + 3 * 3600000) / 60000) % 1440)}</Text>
+      {(session.scheduledPeriods ?? []).map((period, i) => <View key={i} style={[st.period, row]}>
         <Text style={t(13, 700, c.soft, {lineHeight: 19})}>{period.name}</Text>
         <Text style={t(14, 400, c.muted, {lineHeight: 19})}>{clockRange(period.start, period.end, session.timeFormat, language)}</Text>
       </View>)}
-      <View style={st.totals}>
+      <View style={[st.totals, row]}>
         {[[label("الحضور", "Clock-in", "上班"), display(logs?.arrival)], [label("الانصراف", "Clock-out", "下班"), display(logs?.departure)], [label("ساعات العمل", "Hours worked", "工作时长"), hhmm(elapsed)]].map(([name, value]) =>
           <View key={name} style={st.total}>
             <Text style={t(10, 400, c.soft, {lineHeight: 14})}>{name}</Text>
             <Text style={[t(16, 700, c.text, {lineHeight: 24}), {marginTop: 3}]}>{value}</Text>
           </View>)}
       </View>
-      <Pressable accessibilityRole="button" disabled={busy} onPress={onPunch} style={({pressed}) => [st.punch, (pressed || busy) && {opacity: 0.75}]}>
+      <Pressable accessibilityRole="button" disabled={busy} onPress={onPunch} style={({pressed}) => [st.punch, row, (pressed || busy) && {opacity: 0.75}]}>
         <View style={st.punchHighlight}/>
         <Image source={fingerprint} style={st.fingerprint}/>
         <Text style={t(16, 700, c.white, {lineHeight: 24})}>{punchLabel}</Text>
       </Pressable>
     </Gradient>
 
-    {manager && <View style={st.metrics}>
+    {manager && <View style={[st.metrics, row]}>
       {[[summary?.staff, label("موظفًا", "Employees", "员工")], [summary?.present, label("سجّلوا حضورًا", "Clocked in", "已打卡"), onOpenTeamAttendance], [pending.length, label("بانتظارك", "Awaiting you", "待您处理")]].map(([value, caption, open]) => {
         const body = <>
           <Text style={t(13, 700, c.muted, {lineHeight: 19, textAlign: 'center', textDecorationLine: open ? 'underline' : 'none'})}>{caption}</Text>
@@ -151,7 +152,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
         {choices.map(type => {
           const selected = draft?.includes(type) ?? false;
           return <Pressable key={type} accessibilityRole="checkbox" accessibilityState={{checked: selected, disabled: saving}}
-            disabled={saving} style={st.shortcutOption}
+            disabled={saving} style={[st.shortcutOption, row]}
             onPress={() => setDraft(items => items === null ? items : items.includes(type) ? items.filter(item => item !== type) : [...items, type])}>
             <Text style={t(15, 650)}>{shortcutDetails(type, language, label)[0]}</Text>
             <Text style={t(17, 700, c.mint)}>{selected ? '✓' : '○'}</Text>
@@ -163,12 +164,12 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
     </BottomSheet>
 
     <View style={{marginTop: 22}}>
-      <View style={st.headRow}>
+      <View style={[st.headRow, row]}>
         <Text accessibilityRole="header" style={t(19, 700)}>{label("عمليات سريعة", "Quick actions", "快捷操作")}</Text>
         {choices.length > 0 && saved?.storageKey === storageKey && <IconButton label={label("إضافة اختصارات", "Add shortcuts", "添加快捷方式")} onPress={() => { setSaveError(''); setDraft(quick); }}><Text style={{fontFamily: 'Tajawal_700Bold', fontSize: 25, lineHeight: 25, color: c.text}}>+</Text></IconButton>}
       </View>
       <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} style={{marginTop: 12}}
-        contentContainerStyle={{flexDirection: rtl ? 'row-reverse' : 'row', gap: 7}}
+        contentContainerStyle={[row, {gap: 7}]}
         onContentSizeChange={() => { if (rtl) scroller.current?.scrollToEnd({animated: false}); }}>
         {quick.map(type => {
           const [name, icon] = shortcutDetails(type, language, label);
@@ -182,7 +183,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
     </View>
 
     <View style={{marginTop: 22}}>
-      <View style={[st.headRow, {alignItems: 'flex-start'}]}>
+      <View style={[st.headRow, row, {alignItems: 'flex-start'}]}>
         <Text accessibilityRole="header" style={[t(20, 700, c.text, {lineHeight: 29}), {marginTop: 2}]}>{label("طلباتي", "My requests", "我的申请")}</Text>
         <Pressable accessibilityRole="button" onPress={onOpenRequests} style={[st.link, {width: 70}]}><Text style={t(12, 400, c.mint, {textAlign: 'center'})}>{label("عرض الكل ‹", "View all ›", "查看全部 ›")}</Text></Pressable>
       </View>
@@ -196,7 +197,8 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
 
 export function RequestRow({request, onPress}) {
   const {language} = useLanguage();
-  return <Pressable accessibilityRole="button" onPress={onPress} style={({pressed}) => [st.row, pressed && {opacity: 0.85}]}>
+  const {type: t, row} = useLayout();
+  return <Pressable accessibilityRole="button" onPress={onPress} style={({pressed}) => [st.row, row, pressed && {opacity: 0.85}]}>
     <View style={st.iconBox}><Icon name={requestIcon(request.type)} size={24} color={c.mint} width={2.4}/></View>
     <View style={{flex: 1, marginRight: 10, marginLeft: 10}}>
       <Text numberOfLines={1} style={t(14, 700, c.text, {lineHeight: 21})}>{requestLabel(request.type, language) + (request.periodName ? ' · ' + request.periodName : '')}</Text>

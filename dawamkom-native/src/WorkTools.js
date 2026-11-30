@@ -6,7 +6,7 @@ import {employeeRequest, origin, request} from '../api';
 import {Button} from './cards';
 import {BottomSheet, Select} from './fields';
 import {dateText} from './format';
-import {c, t} from './theme';
+import {c, useLayout} from './theme';
 import {useLanguage} from './language';
 
 const fileExtensions = {'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg'};
@@ -37,7 +37,8 @@ async function downloadDocument(workspace, item) {
 const errorLabel = 'Could not complete the action.';
 
 export default function WorkTools({kind, workspace, staffId, onClose, onChange}) {
-  const {label, rtl, language} = useLanguage();
+  const {label, language} = useLanguage();
+  const {type: t, row, text} = useLayout();
   const documents = kind === 'documents';
   const statusLabels = {
     new: label('بانتظار الاستلام', 'Awaiting receipt', '待接收'),
@@ -138,7 +139,7 @@ export default function WorkTools({kind, workspace, staffId, onClose, onChange})
       {!items && !error ? <Text style={t(14, 400)}>{label("جارٍ التحميل…", "Loading…", "加载中…")}</Text> : null}
       <Button label={label("تحديث", "Refresh", "刷新")} disabled={busy} onPress={() => run(load)}/>
       {documents ? <Select label={label("حالة المستند", "Document status", "文档状态")} value={filter} options={documentFilters} onChange={setFilter}/> : null}
-      {!task && !thread ? <TextInput value={search} onChangeText={setSearch} style={styles.input}
+      {!task && !thread ? <TextInput value={search} onChangeText={setSearch} style={[styles.input, text]}
         accessibilityLabel={label('بحث', 'Search', '搜索')}
         placeholder={documents ? label('ابحث باسم المستند', 'Search by document name', '按文档名称搜索') : label('ابحث عن مهمة', 'Search tasks', '搜索任务')}
         placeholderTextColor={c.muted}/> : null}
@@ -150,7 +151,7 @@ export default function WorkTools({kind, workspace, staffId, onClose, onChange})
           <Text style={t(12, 400, c.muted)}>{dateText(item.at)}</Text>
         </View>)}
         {thread.canReply ? <>
-          <TextInput value={comment} onChangeText={setComment} maxLength={2000} multiline style={styles.input}
+          <TextInput value={comment} onChangeText={setComment} maxLength={2000} multiline style={[styles.input, text]}
             accessibilityLabel={label('اكتب تعليقًا', 'Write a comment', '撰写评论')}/>
           <Button label={label('إرسال', 'Send', '发送')} disabled={busy || !comment.trim()} onPress={sendComment}/>
         </> : null}
@@ -173,7 +174,7 @@ export default function WorkTools({kind, workspace, staffId, onClose, onChange})
         {item.branchName ? <Text style={t(13, 400, c.muted)}>{item.branchName}</Text> : null}
         {documents ? <>
           <Text style={t(13, 400, c.muted)}>{item.expiresOn ? dateText(item.expiresOn) : label("بدون تاريخ انتهاء", "No expiry date", "无到期日期")}</Text>
-          <View style={[styles.actions, {flexDirection: rtl ? 'row-reverse' : 'row'}]}>
+          <View style={[styles.actions, row]}>
             <Button label={label("معاينة", "Preview", "预览")} disabled={busy} onPress={() => documentAction(item, false)}/>
             <Button label={label("مشاركة", "Share", "分享")} disabled={busy} onPress={() => documentAction(item, true)}/>
           </View>

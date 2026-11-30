@@ -1,7 +1,7 @@
 import {useLanguage} from './language';
 import React from 'react';
 import {Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
-import {c, face, t} from './theme';
+import {c, face, useLayout} from './theme';
 import {Gradient} from './ui';
 import {ApprovalCard, Button, HistoryCard} from './cards';
 import {pendingTeamRequests} from './Home';
@@ -9,7 +9,8 @@ import {requestLabel} from './labels';
 
 // renderTeamRequestPage() in manager-preview mode: team requests with three filters and a search box.
 export default function Requests({session, filter, onFilter, onAdd, onOpenRequest, onDecide}) {
-  const {label, rtl, language} = useLanguage();
+  const {label, language} = useLanguage();
+  const {type: t, row, text} = useLayout();
   const [query, setQuery] = React.useState('');
   const history = session.teamRequestHistory ?? [];
   const pending = pendingTeamRequests(session);
@@ -20,11 +21,11 @@ export default function Requests({session, filter, onFilter, onAdd, onOpenReques
   const q = query.trim().toLocaleLowerCase();
   const shown = rows.filter(r => !q || [r.employee, requestLabel(r.type, language)].some(v => String(v ?? '').toLocaleLowerCase().includes(q)));
   return <View>
-    <View style={st.heading}>
+    <View style={[st.heading, row]}>
       <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>{label('الطلبات', 'Requests', '申请')}</Text>
       <Button tone="teal" label={label('＋ إضافة طلب', '＋ New request', '＋ 新建申请')} onPress={onAdd} style={st.add} textStyle={t(12, 650, '#092b26', {lineHeight: 18, textAlign: 'center'})}/>
     </View>
-    <View style={st.filters}>
+    <View style={[st.filters, row]}>
       {[['pending', label('بانتظار الاعتماد · ', 'Pending · ', '待审批 · ') + counts.pending], ['approved', label('معتمد ', 'Approved ', '已批准 ') + counts.approved], ['declined', label('مرفوض ', 'Declined ', '已拒绝 ') + counts.declined]].map(([key, label]) => {
         const on = key === filter;
         return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => onFilter(key)}
@@ -36,7 +37,7 @@ export default function Requests({session, filter, onFilter, onAdd, onOpenReques
       })}
     </View>
     <TextInput value={query} onChangeText={setQuery} placeholder={label('ابحث باسم الموظف أو نوع الطلب', 'Search by employee or request type', '按员工或申请类型搜索')} placeholderTextColor="#a9c2c9"
-      accessibilityLabel={label('ابحث باسم الموظف أو نوع الطلب', 'Search by employee or request type', '按员工或申请类型搜索')} returnKeyType="search" style={[st.search, {textAlign: rtl ? 'right' : 'left', writingDirection: rtl ? 'rtl' : 'ltr'}]}/>
+      accessibilityLabel={label('ابحث باسم الموظف أو نوع الطلب', 'Search by employee or request type', '按员工或申请类型搜索')} returnKeyType="search" style={[st.search, text]}/>
     <View style={{gap: 10}}>
       {shown.map(r => actionable.has(r.id) ?
         <ApprovalCard key={r.id} request={r} onOpen={() => onOpenRequest(r, true)} onDecide={onDecide}/> :

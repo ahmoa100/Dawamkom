@@ -1,7 +1,7 @@
 import {useLanguage} from './language';
 import React from 'react';
 import {Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
-import {c, t} from './theme';
+import {c, useLayout} from './theme';
 import {Badge} from './ui';
 import {requestDates} from './format';
 import {requestLabel, requestStatus} from './labels';
@@ -14,6 +14,7 @@ export function shortName(value) {
 
 // .button (primary / secondary) as the website draws it: 44 px tall, 12 px corners, 16 px semibold label.
 export function Button({label, onPress, tone = 'secondary', style, textStyle, disabled}) {
+  const {type: t} = useLayout();
   const look = tone === 'primary' ? {backgroundColor: '#80c8a9', borderColor: '#80c8a9'} :
     tone === 'teal' ? {backgroundColor: c.teal, borderColor: 'transparent'} : {backgroundColor: c.panel, borderColor: c.line};
   const color = tone === 'primary' ? '#102b26' : tone === 'teal' ? '#092b26' : c.text;
@@ -27,14 +28,15 @@ export function Button({label, onPress, tone = 'secondary', style, textStyle, di
 // managerApprovalCard(): a pending request with اعتماد / رفض underneath.
 export function ApprovalCard({request, onOpen, onDecide, ownName}) {
   const {label: translate, language} = useLanguage();
+  const {type: t, row, text} = useLayout();
   const own = Boolean(ownName);
   const title = requestLabel(request.type, language);
   const name = own ? ownName : request.employee;
   const time = request.excuseTime || request.proposedIn || request.proposedOut;
   return <View style={st.card}>
     <Pressable accessibilityRole="button" onPress={onOpen} style={({pressed}) => pressed && {opacity: 0.85}}>
-      <View style={st.top}>
-        <View style={st.person}>
+      <View style={[st.top, row]}>
+        <View style={[st.person, row]}>
           <View style={st.initial}><Text style={t(18, 400, c.mint, {textAlign: 'center', lineHeight: 27})}>{Array.from(String(name ?? '').trim())[0] ?? '•'}</Text></View>
           <View>
             <Text numberOfLines={1} style={t(14, 700)}>{shortName(name || title)}</Text>
@@ -45,7 +47,7 @@ export function ApprovalCard({request, onOpen, onDecide, ownName}) {
       </View>
       <Text style={[t(16, 700, c.text, {lineHeight: 24}), {marginTop: 10, marginBottom: 5}]}>{requestDates(request)}</Text>
       {time ? <Text style={t(12, 400, c.muted, {lineHeight: 17})}>{translate("الوقت المطلوب: ", "Requested time: ", "申请时间：") + time}</Text> : null}
-      {request.note ? <Text style={st.note}>{request.note}</Text> : null}
+      {request.note ? <Text style={[st.note, text]}>{request.note}</Text> : null}
     </Pressable>
     {!own && <ApprovalActions request={request} onDecide={onDecide} approveLabel={translate("اعتماد", "Approve", "批准")} style={{marginTop: 8}}/>}
   </View>;
@@ -54,17 +56,18 @@ export function ApprovalCard({request, onOpen, onDecide, ownName}) {
 // teamApprovalActions(): approve, or reject with an optional comment for the employee.
 export function ApprovalActions({request, onDecide, approveLabel, style}) {
   const {label: translate} = useLanguage();
+  const {type: t, row, text} = useLayout();
   const [rejecting, setRejecting] = React.useState(false);
   const [note, setNote] = React.useState('');
   return <View style={style}>
-    <View style={st.actions}>
+    <View style={[st.actions, row]}>
       <Button tone="primary" label={approveLabel ?? translate('موافقة', 'Approve', '批准')} style={{flex: 1}} onPress={() => onDecide(request, 'Approved')}/>
       <Button label={translate("رفض", "Decline", "拒绝")} style={{flex: 1}} onPress={() => setRejecting(open => !open)}/>
     </View>
     {rejecting && <View style={st.rejectForm}>
       <Text style={t(14, 650)}>{translate("تعليق للموظف (اختياري)", "Comment for the employee (optional)", "给员工的说明（可选）")}</Text>
-      <TextInput multiline numberOfLines={3} maxLength={2000} value={note} onChangeText={setNote} autoFocus style={st.textarea}/>
-      <View style={st.actions}>
+      <TextInput multiline numberOfLines={3} maxLength={2000} value={note} onChangeText={setNote} autoFocus style={[st.textarea, text]}/>
+      <View style={[st.actions, row]}>
         <Button tone="primary" label={translate("تأكيد الرفض", "Confirm decline", "确认拒绝")} style={{flex: 1}} onPress={() => onDecide(request, 'Declined', note.trim())}/>
         <Button label={translate("إلغاء", "Cancel", "取消")} style={{flex: 1}} onPress={() => setRejecting(false)}/>
       </View>
@@ -75,15 +78,16 @@ export function ApprovalActions({request, onDecide, approveLabel, style}) {
 // A decided team request: name, type badge, "date · status", and the note.
 export function HistoryCard({request, onOpen}) {
   const {language} = useLanguage();
+  const {type: t, row, text} = useLayout();
   return <View style={st.card}>
     <Pressable accessibilityRole="button" onPress={onOpen} style={({pressed}) => [st.compact, pressed && {opacity: 0.85}]}>
-      <View style={st.compactTop}>
+      <View style={[st.compactTop, row]}>
         <Text numberOfLines={1} style={[t(14, 700), {flex: 1}]}>{shortName(request.employee)}</Text>
         <Badge tone="neutral" label={requestLabel(request.type, language)} pill/>
       </View>
       <Text numberOfLines={1} style={[t(12, 400, c.text, {lineHeight: 17}), {marginTop: 5}]}>{[requestDates(request), requestStatus(request.status, language)].filter(Boolean).join(' · ')}</Text>
     </Pressable>
-    {request.note ? <Text style={st.note}>{request.note}</Text> : null}
+    {request.note ? <Text style={[st.note, text]}>{request.note}</Text> : null}
   </View>;
 }
 

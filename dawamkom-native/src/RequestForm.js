@@ -2,7 +2,7 @@ import React from 'react';
 import {Modal, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
-import {c, t} from './theme';
+import {c, useLayout} from './theme';
 import {Button} from './cards';
 import {Checkbox, DateField, Field, NumberInput, Select, TextArea, TimeField} from './fields';
 import {clock, dateText} from './format';
@@ -20,6 +20,7 @@ const overlaps = (a, b) => {
 // The website's openRequest() form (طلب جديد), field for field.
 export default function RequestForm({kind, date, session, api, onClose, onSent}) {
   const {label: translate, language} = useLanguage();
+  const {type: t, row} = useLayout();
   const optionLabels = {
     'Late arrival': translate("تأخر عن بداية الدوام", "Late arrival", "迟到"), 'Early departure': translate("انصراف مبكر", "Early departure", "早退"), 'During work': translate("خلال الدوام", "During work", "工作期间"),
     Personal: translate("شخصي", "Personal", "个人原因"), Medical: translate("طبي", "Medical", "医疗原因"), Other: translate("أخرى", "Other", "其他"),
@@ -168,8 +169,8 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
   return <Modal visible animationType="slide" onRequestClose={onClose} statusBarTranslucent>
     <ScrollView style={{flex: 1, backgroundColor: c.panel}} keyboardShouldPersistTaps="handled"
       contentContainerStyle={{paddingHorizontal: 18, paddingTop: Math.max(18, insets.top), paddingBottom: Math.max(18, insets.bottom)}}>
-      <View style={st.header}>
-        <Button label="‹" accessibilityLabel={translate("رجوع", "Back", "返回")} onPress={onClose} style={{width: 44, paddingHorizontal: 0, borderRadius: 8}} textStyle={{fontFamily: 'Tajawal_700Bold', fontSize: 25, lineHeight: 25, color: c.text}}/>
+      <View style={[st.header, row]}>
+        <Button label={language === "ar" ? "›" : "‹"} accessibilityLabel={translate("رجوع", "Back", "返回")} onPress={onClose} style={{width: 44, paddingHorizontal: 0, borderRadius: 8}} textStyle={{fontFamily: 'Tajawal_700Bold', fontSize: 25, lineHeight: 25, color: c.text}}/>
         <View style={{flex: 1}}/>
         <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>{kind === 'all' ? translate("طلب جديد", "New request", "新建申请") : requestLabel(kind, language)}</Text>
       </View>
@@ -201,7 +202,7 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
         <Field label={translate("النوع", "Type", "类型")} hidden={!excuse}><Select value={v.excuseType} placeholder={translate("اختر نوع الاستئذان", "Choose a permission type", "选择请假类型")} invalid={invalid('excuseType')} onChange={excuseType => set({excuseType})}
           options={(session.excuseTypes ?? []).map(value => ({value, label: optionLabels[value] ?? value}))}/></Field>
         <Field label={translate("وقت الاستئذان", "Permission time", "请假时间")} hidden={!excuse}><TimeField label={translate("وقت الاستئذان", "Permission time", "请假时间")} value={v.excuseTime} onChange={excuseTime => set({excuseTime})}/></Field>
-        <View style={shiftChange ? {flexDirection: 'row-reverse', gap: 12} : {gap: 14}}>
+        <View style={shiftChange ? {...row, gap: 12} : {gap: 14}}>
           <Field style={shiftChange && {flex: 1}} label={shiftChange ? translate("من", "From", "开始") : cancellation ? translate("تاريخ العودة للدوام", "Return-to-work date", "返岗日期") : leave ? translate("بدء", "Start", "开始") : translate("التاريخ", "Date", "日期")}>
             {status.field === 'date' && message}
             <DateField label={translate("التاريخ", "Date", "日期")} value={v.date} disabled={noCancellable} invalid={invalid('date')}
@@ -222,20 +223,20 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
             {[['In', period.arrival, translate("وقت الحضور المسجل", "Recorded clock-in", "已记录的上班打卡时间"), translate("وقت الحضور المقترح", "Proposed clock-in time", "建议上班打卡时间"), false], ['Out', period.departure, translate("وقت الانصراف المسجل", "Recorded clock-out", "已记录的下班打卡时间"), translate("وقت الانصراف المقترح", "Proposed clock-out time", "建议下班打卡时间"), period.inProgress]].map(([k, entry, label, prompt, inProgress]) => {
               const key = k + i, state = proposed[key] ?? {on: false, value: ''};
               return <View key={k} style={st.option}>
-                <View style={st.optionTop}>
-                  <View style={st.optionLabel}>
+                <View style={[st.optionTop, row]}>
+                  <View style={[st.optionLabel, row]}>
                     <Checkbox checked={state.on} onChange={on => { setProposed(p => ({...p, [key]: {...state, on}})); setDirty(true); }}/>
                     <Text style={[t(14, 650, c.text, {lineHeight: 21}), {flexShrink: 1}]}>{label}</Text>
                   </View>
-                  <Text style={t(16, 700, c.text, {lineHeight: 24, textAlign: 'left'})}>{entry ? clock(Date.parse(entry.time), undefined, language) : inProgress ? translate("لم ينتهِ الدوام بعد", "Shift has not ended", "班次尚未结束") : translate("لا توجد بصمة مسجلة", "No punch recorded", "暂无打卡记录")}</Text>
+                  <Text style={t(16, 700, c.text, {lineHeight: 24, textAlign: language === 'ar' ? 'left' : 'right'})}>{entry ? clock(Date.parse(entry.time), undefined, language) : inProgress ? translate("لم ينتهِ الدوام بعد", "Shift has not ended", "班次尚未结束") : translate("لا توجد بصمة مسجلة", "No punch recorded", "暂无打卡记录")}</Text>
                 </View>
-                {state.on ? <View style={{marginLeft: 63}}><TimeField label={prompt} value={state.value}
+                {state.on ? <View style={{marginLeft: language === 'ar' ? 63 : 0, marginRight: language === 'ar' ? 0 : 63}}><TimeField label={prompt} value={state.value}
                   onChange={value => setProposed(p => ({...p, [key]: {on: true, value}}))}/></View> : null}
               </View>;
             })}
           </View>)}
         </View> : null}
-        {summary ? <View style={st.summary}><Text style={t(14, 400, c.muted)}>{translate("إجمالي الأيام: ", "Total days: ", "总天数：") + summary.total}</Text><Text style={t(14, 400, c.muted)}>{translate("العودة للدوام بتاريخ ", "Return to work on ", "返岗日期：") + summary.back}</Text></View> : null}
+        {summary ? <View style={[st.summary, row]}><Text style={t(14, 400, c.muted)}>{translate("إجمالي الأيام: ", "Total days: ", "总天数：") + summary.total}</Text><Text style={t(14, 400, c.muted)}>{translate("العودة للدوام بتاريخ ", "Return to work on ", "返岗日期：") + summary.back}</Text></View> : null}
         <Field label={translate("فئة السبب", "Reason category", "原因类别")} hidden={!excuse}><Select value={v.reason} placeholder={translate("اختر فئة السبب", "Choose a reason category", "选择原因类别")} invalid={invalid('reason')} onChange={reason => set({reason})}
           options={(session.excuseReasons ?? []).map(value => ({value, label: optionLabels[value] ?? value}))}/></Field>
         <Field label={translate("السبب", "Reason", "原因")} hidden={!isCorrection}>

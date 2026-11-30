@@ -1,3 +1,5 @@
+import {useLanguage} from './language';
+
 // Values measured from the live staff app (www.dawamkom.net/company/…/employee) at 375 px width.
 export const c = {
   page: '#101c21',          // body background
@@ -40,6 +42,16 @@ export function t(size, weight = 400, color = c.text, extra) {
   return {fontFamily: face(weight), fontSize: size, lineHeight: Math.round(size * 1.5 * 10) / 10, color,
     textAlign: 'right', writingDirection: 'rtl', ...extra};
 }
+export function useLayout() {
+  const {rtl} = useLanguage();
+  const text = {textAlign: rtl ? 'right' : 'left', writingDirection: rtl ? 'rtl' : 'ltr'};
+  return {
+    text,
+    row: {direction: 'ltr', flexDirection: rtl ? 'row-reverse' : 'row'},
+    type: (size, weight, color, extra) => t(size, weight, color, {...text, ...extra}),
+  };
+}
+
 export const fontFiles = {
   Tajawal_400Regular: require('../assets/fonts/Tajawal_400Regular.ttf'),
   Tajawal_500Medium: require('../assets/fonts/Tajawal_500Medium.ttf'),
