@@ -36,7 +36,7 @@ import { employeePage } from './employee-page.mjs';
 import { handleAdmin, isAdmin, companyViewAccess, beginCompanyView, endCompanyView } from './admin-auth.mjs';
 import { openStorage, storageConflict } from './storage.mjs';
 import { notifyAttendance, validExpoPushToken, notifyApproval, pushPublicKey, pushSubscription } from './push.mjs';
-import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, defaultPeriodIds, effectivePeriodIds, flexibleDayTotals, isDefaultRestDay, isFlexiblePeriod, isScheduleRestDay, nextPeriodColor, periodColors, periodDisplayColor,
+import { allowsScheduledPunchAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, defaultPeriodIds, effectivePeriodIds, flexibleDayTotals, isDefaultRestDay, isFlexiblePeriod, isScheduleRestDay, nextPeriodColor, periodColors, periodDisplayColor,
   periodBounds, periodOnDay, periodSchedule, punchTiming, punchSession, canRecordUnpairedCheckout, scheduleWeekday, periodActiveOn, validPeriodColor, reassignShiftPunches, periodDurationMinutes, periodsOverlap, periodAvailableFor, assignedStaffForPeriod } from './public/work-schedule.js';
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './public/staff-options.js';
 import { staffRoles } from './public/staff-options.js';
@@ -1084,8 +1084,9 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       const available = new Set(next.workPeriods.filter(period=>periodAvailableFor(period,person)).map(period => period.id));
       demand(Array.isArray(ids) && ids.every(id => available.has(id)), 'Choose an available period.');
       if (Object.hasOwn(body, 'punchSiteId')) demand(body.punchSiteId === '' ||
-        (ids.length && allowsCompanyLocation(person) && !allowsAnywhere(next, person) &&
-          schedulePunchSites(next).some(({site}) => site.id === body.punchSiteId)), 'Choose an available workplace location.');
+        (ids.length && schedulePunchSites(next).some(({site}) => site.id === body.punchSiteId)), 'Choose an available workplace location.');
+      if (Object.hasOwn(body, 'punchAnywhere')) demand(typeof body.punchAnywhere === 'boolean' &&
+        (!body.punchAnywhere || (ids.length && !body.punchSiteId)), 'Choose an available workplace location.');
       const activeIds=day=>ids.filter(id=>periodActiveOn(periodOnDay(next.workPeriods.find(period=>period.id===id), day),day));
       demand(!ids.length||activeIds(date).length===ids.length,'This period is not active on the selected weekday.');
       const repeat = body.restDay === true ? 1 : body.repeat ?? 1;
@@ -1097,13 +1098,18 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
         demand(Date.parse(day)-Date.parse(date)<366*7*dayMilliseconds,'Choose available working days for this period.');
         if (!isDefaultRestDay(next, person, scheduleWeekday(day))&&(!ids.length||activeIds(day).length)) dates.add(day);
       }
-      const punchSitesByDay = new Map([...dates].map(day => [day, body.punchSiteId ?? scheduledPunchSiteId(next, person, day)]));
+      const punchRulesByDay = new Map([...dates].map(day => {
+        const site = body.punchAnywhere === true ? '' : body.punchSiteId ?? scheduledPunchSiteId(next, person, day);
+        return [day, {site, anywhere: !site && (body.punchAnywhere ?? (!Object.hasOwn(body,'punchSiteId') && scheduledPunchAnywhere(next, person, day)))}];
+      }));
       next.workAssignments = next.workAssignments.filter(entry => entry.staffId !== staffId || !dates.has(entry.date));
       for (const day of dates) {
         const selected = ids.length ? [...new Set(activeIds(day))] : [null];
+        const {site,anywhere} = punchRulesByDay.get(day);
         next.workAssignments.push(...selected.map(periodId => ({
           staffId, date: day, periodId,
-          ...(periodId && punchSitesByDay.get(day) ? {punchSiteId: punchSitesByDay.get(day)} : {}),
+          ...(periodId && site ? {punchSiteId: site} : {}),
+          ...(periodId && anywhere ? {punchAnywhere: true} : {}),
           ...(periodId === null && body.restDay === false ? { restDay: false } : {}),
         })));
       }
@@ -1424,7 +1430,9 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       const windows = employeePunchWindows(next, person, today);
       const {openPunch: last, nextPunch} = punchSession(next.punches.filter(entry => entry.staffId === employeeId), windows, now, today);
       const timing = punchTiming(windows, now, nextPunch, openPunchShift(windows, last), last);
-      const location = allowsAnywhere(next, person) ? {} : verifyPunchLocation(next, employeeId, latitude, longitude, accuracy, punchScheduleDay(today, timing.shiftStart));
+      const punchDay = punchScheduleDay(today, timing.shiftStart);
+      const location = allowsScheduledPunchAnywhere(next, person, punchDay) ? {} :
+        verifyPunchLocation(next, employeeId, latitude, longitude, accuracy, punchDay);
       const requirePunch = (condition, message, awaitingShiftReview = false) => {
         if (!condition) throw new PunchRejected(message, {
           staffId: employeeId, branchId: person.branchId, kind, date: today, time: new Date(now).toISOString(),
@@ -1723,8 +1731,9 @@ const punchScheduleDay = (today, shiftStart) =>
 
 function punchLocations(workspace, employeeId, day = date()) {
   const person = workspace.staff.find(item => item.id === employeeId);
-  if (!person || !allowsCompanyLocation(person)) return [];
+  if (!person) return [];
   const override = scheduledPunchSiteId(workspace, person, day);
+  if (!override && !allowsCompanyLocation(person)) return [];
   return schedulePunchSites(workspace)
     .filter(({branch,site}) => override ? site.id === override : assignedToPunchLocation(branch, site, person))
     .map(({site}) => site);
@@ -2769,6 +2778,9 @@ export async function handleRequest(req, res, punchBatch) {
       const now = Date.now();
       const punchWindows = employeePunchWindows(workspace, employee, today);
       const {lastPunch, openPunch, nextPunch} = punchSession(workspace.punches.filter(entry => entry.staffId === employee.id), punchWindows, now, today);
+      const nextTiming = punchTiming(punchWindows, now, nextPunch, openPunchShift(punchWindows, openPunch), openPunch);
+      const punchDay = punchScheduleDay(today, nextTiming.shiftStart);
+      const punchFromAnywhere = allowsScheduledPunchAnywhere(workspace, employee, punchDay);
       const punchedIn = Boolean(openPunch);
       const midnight = Date.parse(today + 'T00:00:00+03:00');
       const shifts = (employee.attendanceExempt ? [] : [shiftDayBy(today, -1), today]).flatMap(day => effectiveRanges(workspace, employee, day))
@@ -2863,8 +2875,8 @@ export async function handleRequest(req, res, punchBatch) {
         ownRequests: ownRequests.slice(0, 30).map(request => displayRequest({ ...request, status: requestStatus(request, now) })),
         canReviewDeviceRequests: canReviewTeam(employee,workspace),
         ...deviceRequestInbox(workspace, employee),
-        punchFromAnywhere: allowsAnywhere(workspace, employee),
-        hasLocations: allowsAnywhere(workspace, employee) || punchLocations(workspace, employee.id).length > 0,
+        punchFromAnywhere,
+        hasLocations: punchFromAnywhere || punchLocations(workspace, employee.id, punchDay).length > 0,
         nextPunch });
     }
     if(req.method==='GET'&&path==='/api/employee/follow-up/tickets'){
@@ -3306,7 +3318,10 @@ export async function handleRequest(req, res, punchBatch) {
         const windows = employeePunchWindows(workspace, employee, today);
         const {openPunch,nextPunch} = punchSession(workspace.punches.filter(entry => entry.staffId === employee.id), windows, now, today);
         const timing = punchTiming(windows, now, nextPunch, openPunchShift(windows, openPunch), openPunch);
-        const match = verifyPunchLocation(workspace, employee.id, latitude, longitude, accuracy, punchScheduleDay(today, timing.shiftStart));
+        const punchDay = punchScheduleDay(today, timing.shiftStart);
+        if (scheduledPunchAnywhere(workspace, employee, punchDay) && allowsScheduledPunchAnywhere(workspace, employee, punchDay))
+          return send(200, { inside: true });
+        const match = verifyPunchLocation(workspace, employee.id, latitude, longitude, accuracy, punchDay);
         return send(200, { inside: Boolean(match.site) });
       }
       const action = { '/api/employee/punch': '/api/punch', '/api/employee/requests': '/api/requests' }[path];

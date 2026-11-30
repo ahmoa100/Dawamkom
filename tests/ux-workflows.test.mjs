@@ -199,6 +199,14 @@ test('bulk scheduling is atomic and branch-scoped; employees see their own appro
     assert.equal((await call('/api/work-assignments','ma',{...assignment,punchSiteId:''})).status,200);
     assert.equal(await area(28),true);
     assert.equal(saved().workAssignments.find(item=>item.date===today).punchSiteId,undefined);
+    assert.equal((await call('/api/work-assignments','ma',{...assignment,punchSiteId:'a2',punchAnywhere:true})).status,400);
+    assert.equal((await call('/api/work-assignments','ma',{...assignment,punchAnywhere:true})).status,200);
+    assert.equal((await call('/api/employee/session','ea')).data.punchFromAnywhere,true);
+    assert.equal(await area(28.5),true);
+    assert.equal(saved().staff.find(person=>person.id==='ea').attendanceMethods?.anywhere,undefined);
+    assert.equal((await call('/api/work-assignments','ma',{...assignment,punchSiteId:'a2',punchAnywhere:false})).status,200);
+    assert.equal((await call('/api/employee/session','ea')).data.punchFromAnywhere,false);
+    assert.equal(await area(28.5),false);
     const own=await fetch(base+'/api/employee/request-attachment/private-a',{headers:{Cookie:'dawamkom_employee='+tokens.ea+'; dawamkom_employee_session='+tokens.ea}});assert.equal(own.status,200);assert.equal(await own.text(),'private A');
     assert.equal((await call('/api/employee/request-attachment/private-b','ea')).status,404);
     assert.equal((await call('/api/employee/requests','ea',{type:'Shift change',date:tomorrow,end:tomorrow,periodId:'new'})).status,200);

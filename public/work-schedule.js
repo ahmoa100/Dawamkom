@@ -225,3 +225,12 @@ export function schedulePunchSites(workspace) {
 export function scheduledPunchSiteId(workspace, person, day) {
   return periodOverrides(workspace, person, day).find(entry => entry.periodId && entry.punchSiteId)?.punchSiteId;
 }
+
+export function scheduledPunchAnywhere(workspace, person, day) {
+  return periodOverrides(workspace, person, day).some(entry => entry.periodId && entry.punchAnywhere === true);
+}
+
+export function allowsScheduledPunchAnywhere(workspace, person, day) {
+  return !scheduledPunchSiteId(workspace, person, day) &&
+    (scheduledPunchAnywhere(workspace, person, day) || allowsAnywhere(workspace, person));
+}

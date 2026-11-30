@@ -24,7 +24,7 @@ import { canResumeSetupGuide, mountSetupGuide, restartSetupGuide, setupGuideSave
 import { leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, annualLeaveRequired, futureAnnualLeave } from './leave-balance.js';
 import ar from './ar.js';
 import { downloadReport } from './report-files.js';
-import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
+import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
 import { correctionPeriods, periodPunches } from './punch-correction.js';
 import { staffRoles as roleOptions } from './staff-options.js';
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './staff-options.js';
@@ -2254,11 +2254,13 @@ function scheduleAssignmentDialog() {
   const assignedSites = sites.filter(({branch,site}) => assignedToPunchLocation(branch,site,person));
   const preferred = assignedSites.find(({site}) => site.id === person.branchId) ?? assignedSites[0];
   const savedSite = scheduledPunchSiteId(state, person, date);
-  const canChoose = allowsCompanyLocation(person) && !allowsAnywhere(state, person) &&
-    (!savedSite || sites.some(({site}) => site.id === savedSite));
-  const defaultLocation = preferred ? t('Default workplace') + ' · ' + preferred.site.name : t('Use employee workplace settings');
-  const locationOptions = '<option value="">' + esc(defaultLocation) + '</option>' + sites.map(({branch,site}) =>
-    '<option value="' + esc(site.id) + '"' + (site.id === savedSite ? ' selected' : '') + '>' +
+  const canChoose = !savedSite || sites.some(({site}) => site.id === savedSite);
+  const anywhere = scheduledPunchAnywhere(state, person, date);
+  const defaultLocation = t('Use employee workplace settings') +
+    (allowsAnywhere(state, person) ? ' · ' + t('From anywhere') : preferred && allowsCompanyLocation(person) ? ' · ' + preferred.site.name : '');
+  const locationOptions = '<option value="">' + esc(defaultLocation) + '</option>' +
+    '<option value="anywhere"' + (anywhere ? ' selected' : '') + '>' + t('From anywhere') + '</option>' + sites.map(({branch,site}) =>
+    '<option value="site:' + esc(site.id) + '"' + (site.id === savedSite ? ' selected' : '') + '>' +
     esc(branch.id === site.id ? site.name : branch.name + ' · ' + site.name) + '</option>').join('');
   return '<dialog class="catalog-dialog" id="schedule-assignment-dialog" aria-labelledby="schedule-assignment-title">' +
     '<header><h2 id="schedule-assignment-title">' + t('Assign periods') + '</h2>' +
@@ -2267,7 +2269,7 @@ function scheduleAssignmentDialog() {
     '<form id="schedule-assignment-form"><fieldset class="schedule-assignment-fields"' + (restDay ? ' disabled' : '') +
     '>' + periodChoices(selected, 'periodId', periodId, person.branchId,date) + '</fieldset>' +
     '<fieldset class="schedule-assignment-fields"' + (restDay ? ' disabled' : '') + '><label>' +
-    t('Punch location') + '<select name="punchSiteId"' + (canChoose ? '' : ' disabled') + '>' +
+    t('Punch location') + '<select name="punchRule"' + (canChoose ? '' : ' disabled') + '>' +
     (canChoose ? locationOptions : '<option>' + esc(savedSite ? t('Assigned workplace') : t('Use employee workplace settings')) + '</option>') +
     '</select></label></fieldset>' +
     '<div class="schedule-options"><label><input name="restDay" type="checkbox"' + (restDay ? ' checked' : '') +
@@ -5382,13 +5384,16 @@ $('#main').addEventListener('submit', async (event) => {
   if (form.id === 'schedule-assignment-form') {
     const cell = selectedScheduleCell;
     const periodIds = fields.getAll('periodId');
+    const punchRule = fields.get('punchRule');
     const deleteAssignment = event.submitter.value === 'default';
     if (deleteAssignment && !window.confirm(t('Dawamkom will use the default period in the employee profile for this date.'))) return;
     event.submitter.disabled = true;
     const schedule = deleteAssignment ? { useDefault: true } :
       form.elements.restDay.checked ? { restDay: true } :
         { periodIds, repeat: form.elements.repeat.valueAsNumber, restDay: false,
-          ...(periodIds.length && fields.has('punchSiteId') ? {punchSiteId: fields.get('punchSiteId')} : {}) };
+          ...(periodIds.length && punchRule !== null ? {
+            punchSiteId: punchRule.startsWith('site:') ? punchRule.slice(5) : '', punchAnywhere: punchRule === 'anywhere',
+          } : {}) };
     try {
       try {
         await save('work-assignments', { staffId: cell.staffId, date: cell.date, ...schedule }, { refreshView: false });
