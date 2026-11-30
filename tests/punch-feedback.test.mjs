@@ -15,7 +15,7 @@ test('buffered punches save before a network request, with the same message onli
    assert.deepEqual(await submitPunch(x.options),{queued:true});
    assert.deepEqual(entries,[{latitude:28,longitude:36,accuracy:5,kind:'in'}]);
    assert.equal(x.sends(),0);
-   assert.deepEqual(x.messages.at(-1),{message:['تم حفظ البصمة','Punch saved'],tone:'success'});
+   assert.deepEqual(x.messages.at(-1),{message:punchMessages.pendingConfirmation,tone:'pending'});
  }
 });
 test('buffered punches preserve GPS errors and report a failed local write',async()=>{
@@ -62,4 +62,14 @@ test('server rejection is visible and anywhere punches skip GPS',async()=>{
  const x=fixture({anywhere:true,locate:async()=>assert.fail('GPS should be skipped'),send:async()=>({ok:false,httpStatus:400,error:'Clock in before clocking out.'})});
  await submitPunch(x.options);assert.deepEqual(x.messages.at(-1).message,punchMessages.missingIn);
  const y=fixture({timing:{kind:'out',allowed:true},nextPunch:'out',anywhere:true});await submitPunch(y.options);assert.deepEqual(y.messages.at(-1).message,punchMessages.savedOut);
+});
+
+test('outside-window buffered punches stop before location or storage', async () => {
+ for (const online of [true, false]) {
+  const x = fixture({online, timing:{kind:'in',allowed:false},
+    locate:()=>assert.fail('location must not run'), enqueue:()=>assert.fail('must not enqueue')});
+  assert.equal(await submitPunch(x.options),undefined);
+  assert.equal(x.sends(),0);
+  assert.deepEqual(x.messages,[{message:punchMessages.outside,tone:'error'}]);
+ }
 });

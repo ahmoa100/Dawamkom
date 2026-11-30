@@ -11,6 +11,7 @@ export const punchMessages = {
   missingIn: ['لم تُسجل بصمة الانصراف: لا توجد بصمة دخول سابقة. قدّم طلب تصحيح بصمة إذا حضرت.', 'Clock-out not recorded: there is no prior clock-in. Submit a punch correction if you attended.'],
   cooldown: ['لم تُسجل البصمة: انتظر قليلًا قبل تسجيل بصمة أخرى.', 'Punch not recorded: wait before recording another punch.'],
   uncertain: ['تعذّر تأكيد وصول البصمة بسبب مشكلة في الاتصال أو الخادم. راجع سجل الحضور قبل إعادة المحاولة؛ قد تكون وصلت.', 'Could not confirm your punch because of a connection or server problem. Check your attendance record before retrying; it may have arrived.'],
+  pendingConfirmation: ['بانتظار اعتماد البصمة', 'Punch pending confirmation'],
   savedIn: ['تم حفظ بصمة الحضور بنجاح.', 'Your clock-in was saved successfully.'],
   savedOutside: ['تم حفظ البصمة خارج الوقت المسموح. يمكنك تقديم طلب تغيير فترة.', 'Punch saved outside the allowed time window. You can request a shift change.'],
   savedOut: ['تم حفظ بصمة الانصراف بنجاح.', 'Your clock-out was saved successfully.'],
@@ -35,6 +36,8 @@ export function queuedPunchRejection(error) {
 export async function submitPunch({timing, nextPunch, hasLocations, anywhere, online, locate, send, enqueue, feedback}) {
   const report = (key, tone='error') => feedback(punchMessages[key] ?? key, key === 'cooldown' ? 'notice' : tone);
   if (!online && !enqueue) { report('offline'); return; }
+  if (enqueue && timing.allowed === false) { report('outside'); return; }
+  if (enqueue && timing.cooldown) { report('cooldown'); return; }
   let coords = {};
   let locationIssue = !anywhere && !hasLocations ? 'noLocation' : undefined;
   if (!anywhere && hasLocations) {
@@ -53,7 +56,7 @@ export async function submitPunch({timing, nextPunch, hasLocations, anywhere, on
       report(['تعذّر حفظ البصمة على هذا الجهاز. حاول مجددًا.', 'Could not save the punch on this device. Try again.']);
       return;
     }
-    report(['تم حفظ البصمة', 'Punch saved'], 'success');
+    report('pendingConfirmation', 'pending');
     return {queued:true};
   }
   report('sending','pending');
