@@ -163,9 +163,10 @@ const defaultLeaveSettings = Object.fromEntries(leavePolicies.map(([name, maxDay
   [name, { maxDays, active, description }]));
 const activeLeaveTypes = (workspace,person) => workspace.leaveTypes.filter(name => employeeRequestEnabled(workspace,person,name));
 const punchSiteChange = 'Punch location change';
-const requestPunchSites = workspace => [...schedulePunchSites(workspace).map(({branch,site}) => ({
-  id:site.id, name:site.id===branch.id ? branch.name : branch.name+' · '+site.name,
-})), {id:'anywhere',name:'أي مكان'}];
+const requestPunchSites = workspace => [
+  ...schedulePunchSites(workspace).filter(({branch,site})=>branch===site).map(({branch})=>({id:branch.id,name:branch.name})),
+  {id:'anywhere',name:'أي مكان'},
+];
 const requestAttendanceTypes = (workspace,person,sitePicker=false) => [...attendanceTypes,'Leave cancellation'].filter(type=>
   employeeRequestEnabled(workspace,person,type) && (type!==punchSiteChange || sitePicker));
 const requestPeriods = (workspace,person) => workspace.workPeriods.filter(period=>periodAvailableFor(period,person)).map(({id,name,nameEn,start,end,kind,duration})=>({id,name,nameEn,start,end,kind,duration}));
@@ -1704,7 +1705,7 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       }
       if (body.status === 'Approved' && request.type === punchSiteChange) {
         const person = next.staff.find(item=>item.id===request.staffId && item.status==='Active');
-        demand(requestPunchSites(next).some(site=>site.id===request.punchSiteId), 'Choose an available workplace location.');
+        demand(request.punchSiteId==='anywhere' || schedulePunchSites(next).some(({site})=>site.id===request.punchSiteId), 'Choose an available workplace location.');
         const periodIds = person ? effectivePeriodIds(next,person,request.date) : [];
         demand(request.date >= date() && periodIds.length, 'Choose a scheduled work date from today onward.');
         const existing = next.workAssignments.filter(item=>item.staffId===person.id && item.date===request.date);
