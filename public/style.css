@@ -2001,8 +2001,9 @@ html[lang="ar"] .manager-preview #manager-preview-summary .employee-team-metrics
   border: 1px solid var(--line);
   border-radius: 8px;
 }
-.staff-row-menu > summary { list-style: none; min-inline-size: 36px; text-align: center; }
-.staff-row-menu > div { display: grid; gap: 4px; padding: 6px; }
+.staff-row-menu > button { min-inline-size: 36px; text-align: center; }
+.staff-row-menu > [popover] { position: fixed; inset: auto; margin: 0; color: var(--text); padding: 6px; box-shadow: 0 6px 18px #0003; }
+.staff-row-menu > [popover]:popover-open { display: grid; gap: 4px; }
 .staff-row-menu > div button { text-align: start; }
 .staff-directory tbody tr:has(.staff-profile-name) { cursor: pointer; }
 .manager-team-branch {
@@ -2020,10 +2021,6 @@ html[lang="ar"] .manager-preview #manager-preview-summary .employee-team-metrics
 .report-export-toolbar { align-items:end; }
 .report-toolbar-field .report-employee-picker summary { display:flex; align-items:center; gap:12px; list-style:none; }
 .report-toolbar-field .report-employee-picker summary::after { content:"⌄"; margin-inline-start:auto; }
-.staff-directory tbody tr:nth-last-child(-n+2) .staff-row-menu > div {
-  inset-block-start: auto;
-  inset-block-end: calc(100% + 4px);
-}
 .side-drawer:is(dialog, #period-dialog, #follow-up-workflow-dialog) {
   position: fixed;
   inset: 0 auto 0 0;
@@ -2911,8 +2908,11 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
   padding-block: 8px;
   border-block-end: 1px solid var(--line);
 }
-.termination-settlement-row > div { display: grid; gap: 4px; min-inline-size: 0; }
-.termination-settlement-row output { font-size: 1rem; }
-.termination-settlement-row button { flex: none; }
-.termination-settlement-total { border: 0; }
+.termination-settlement-row { align-items: start; }
+.termination-settlement-row > div { flex: 1; display: grid; gap: 6px; min-inline-size: 0; }
+.termination-settlement-row output { justify-self: start; font-size: 1rem; }
+.termination-settlement-row button { flex: none; min-inline-size: 52px; }
+.termination-settlement-row .hint { line-height: 1.5; }
+.termination-settlement-total { border: 0; flex-wrap: wrap; padding: 10px; background: var(--surface-2, var(--dark-surface)); border-radius: 8px; }
+.termination-settlement-total output { white-space: nowrap; unicode-bidi: isolate; }
 .termination-settlement [data-restore-settlement] { justify-self: start; }

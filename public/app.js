@@ -1186,11 +1186,11 @@ function openStaffProfileAction(person, action) {
         L(ar,en)+'</strong>'+(id==='wages'?'<input type="number" name="settlementWages" min="0" max="999999999" step="0.01" required aria-label="'+
         L('أجر العمل غير المدفوع بالريال','Unpaid wages in SAR')+'" placeholder="'+L('أدخل المبلغ غير المدفوع','Enter the unpaid amount')+'"><p class="hint">'+
         L('تقدير من بداية شهر الإنهاء أو المباشرة، أيهما أحدث. عدّل المبلغ إذا صُرف جزء منه.','Estimated from the start of the final month or employment, whichever is later. Adjust for amounts already paid.')+'</p>':
-        '<output data-settlement-amount>—</output>')+(id==='leave'?'<p class="hint" data-settlement-leave></p>':'')+
+        '<output dir="ltr" data-settlement-amount>—</output>')+(id==='leave'?'<p class="hint" data-settlement-leave></p>':'')+
         '</div><button type="button" class="button secondary compact" data-remove-settlement="'+id+'">'+L('حذف','Remove')+'</button></div>').join('')+
       '<button type="button" class="button secondary compact" data-restore-settlement hidden>'+L('استعادة البنود المحذوفة','Restore removed items')+'</button>'+
       '<p class="hint" data-settlement-negative hidden></p><div class="termination-settlement-total"><strong>'+L('إجمالي المبلغ المطلوب تحويله','Total to transfer')+
-      '</strong><output data-settlement-total aria-live="polite">—</output></div></fieldset>'+
+      '</strong><output dir="ltr" data-settlement-total aria-live="polite">—</output></div></fieldset>'+
       '<label>'+L('تعليقات','Comments')+'<textarea name="details" maxlength="1000"></textarea></label>'
       : recovery ? '<p>'+esc(person.email)+'</p>'
       : '<label>'+t('New password')+'<input type="password" name="password" minlength="10" maxlength="128" autocomplete="new-password" required></label>'+
@@ -1454,10 +1454,10 @@ function staff() {
         esc(staffName(person)) + '</a>', '<bdi>' + esc(person.email) + '</bdi>', '<bdi>' + esc(person.phone || '—') + '</bdi>',
         esc(t(person.jobTitle === null ? 'Unassigned' : person.jobTitle || person.role || 'Unassigned')),
         ...(branches.size ? [esc(branches.get(person.branchId) ?? '—')] : []), badge(person.status==='Pending activation'&&person.activationEmailSent?'Activation email sent; awaiting activation':person.status),
-        '<div class="activation-actions"><details class="staff-row-menu"><summary class="button secondary compact" aria-label="' + t('Actions') + '">⋯</summary><div><button type="button" class="button secondary compact staff-edit" data-edit-staff="' + esc(person.id) +
+        '<div class="activation-actions"><div class="staff-row-menu"><button type="button" class="button secondary compact" popovertarget="staff-actions-' + esc(person.id) + '" aria-label="' + t('Actions') + '">⋯</button><div popover id="staff-actions-' + esc(person.id) + '"><button type="button" class="button secondary compact staff-edit" data-edit-staff="' + esc(person.id) +
           '" aria-haspopup="dialog" aria-label="' + t('Edit employee') + '" title="' + t('Edit employee') + '">' + L('تعديل','Edit') + '</button>' +
           '<button type="button" class="button secondary compact" data-remove-staff="' + esc(person.id) + '">' +
-          t('Delete employee') + '</button></div></details>' + (person.canCopyActivation ? activationShortcuts('staff',person) : '') + '</div>']), t('No staff members yet.'));
+          t('Delete employee') + '</button></div></div>' + (person.canCopyActivation ? activationShortcuts('staff',person) : '') + '</div>']), t('No staff members yet.'));
   let staffDirectory = staffTable(directory);
   if (state.isCompanyOwner && branches.size) {
     const groups = [...branches].map(([id, name]) => ({ id, name, people: directory.filter(person => person.branchId === id) }));
@@ -4460,6 +4460,25 @@ function render() {
       else openStaffBranches.delete(group.dataset.staffBranch);
     });
   }
+  for (const menu of document.querySelectorAll('.staff-row-menu > [popover]')) {
+    const anchor = menu.previousElementSibling;
+    menu.parentElement.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !menu.matches(':popover-open')) return;
+      menu.hidePopover();
+      anchor.focus();
+      event.preventDefault();
+    });
+    menu.addEventListener('toggle', event => {
+      if (event.newState !== 'open') return;
+      const bounds = anchor.getBoundingClientRect();
+      const {width,height} = menu.getBoundingClientRect();
+      const left = document.dir === 'rtl' ? bounds.left : bounds.right - width;
+      const top = bounds.bottom + height + 12 <= window.innerHeight ? bounds.bottom + 4 : bounds.top - height - 4;
+      menu.style.left = Math.max(8, Math.min(left, window.innerWidth - width - 8)) + 'px';
+      menu.style.top = Math.max(8, top) + 'px';
+      menu.querySelector('button')?.focus({preventScroll:true});
+    });
+  }
   const activationLayouts = [];
   let nextActivationExpiry=Infinity;
   for (const wrap of document.querySelectorAll('.staff-directory .table-wrap, .partners-card .table-wrap')) {
@@ -5306,7 +5325,7 @@ $('#main').addEventListener('click', (event) => {
     return;
   }
   if (target.id === 'close-role') closeRoleDialog();
-  if (target.dataset.removeStaff || target.dataset.editStaff) target.closest('.staff-row-menu')?.removeAttribute('open');
+  if (target.dataset.removeStaff || target.dataset.editStaff) target.closest('.staff-row-menu')?.querySelector(':popover-open')?.hidePopover();
   if (target.dataset.removeStaff) {
     const person = state.staff.find(item => item.id === target.dataset.removeStaff);
     if (person && window.confirm(t('Delete this employee and revoke access?') + '\n' + staffName(person))) {
