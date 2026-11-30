@@ -16,6 +16,7 @@ import RequestForm from './src/RequestForm';
 import Login, {autoLogin, forgetLogin, savedLogin} from './src/Login';
 import Attendance from './src/Attendance';
 import More from './src/More';
+import {LanguageProvider, useLanguage} from './src/language';
 import BellSheet from './src/Bell';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {confirmFace, faceIdEnabled} from './src/faceid';
@@ -25,26 +26,32 @@ import {punchMessages, submitPunch} from './src/punch-feedback';
 
 const brandMark = require('./assets/brand-mark.png');
 // Tab order as it appears on the phone, right to left.
-const tabs = [['home', 'الرئيسية', 'home'], ['requests', 'الطلبات', 'requests'], ['attendance', 'الحضور', 'attendance'], ['more', 'المزيد', 'more']];
+const tabs = [
+  ['home', 'home', ['الرئيسية', 'Home', '首页']],
+  ['requests', 'requests', ['الطلبات', 'Requests', '申请']],
+  ['attendance', 'attendance', ['الحضور', 'Attendance', '考勤']],
+  ['more', 'more', ['المزيد', 'More', '更多']],
+];
 
 export default function App() {
   const [fontsLoaded] = useFonts(fontFiles);
   return <SafeAreaProvider>
     <StatusBar barStyle="light-content" backgroundColor={c.statusBar}/>
-    {fontsLoaded ? <EmployeeApp/> : <View style={{flex: 1, backgroundColor: c.page}}/>}
+    {fontsLoaded ? <LanguageProvider><EmployeeApp/></LanguageProvider> : <View style={{flex: 1, backgroundColor: c.page}}/>}
   </SafeAreaProvider>;
 }
 
 // .employee-topbar: 69 px, brand on the right, bell button on the left.
 function TopBar({count, onBell}) {
+  const {label, rtl} = useLanguage();
   const insets = useSafeAreaInsets();
   return <View style={{backgroundColor: c.statusBar, paddingTop: insets.top}}>
-    <View style={st.topbar}>
-      <View style={st.brand}>
+    <View style={[st.topbar, {flexDirection: rtl ? 'row-reverse' : 'row'}]}>
+      <View style={[st.brand, {flexDirection: rtl ? 'row-reverse' : 'row'}]}>
         <Image source={brandMark} style={st.mark}/>
-        <Text style={t(23, 800, c.text, {lineHeight: 33})}>دوامكم</Text>
+        <Text style={t(23, 800, c.text, {lineHeight: 33})}>{label('دوامكم', 'Dawamkom', 'Dawamkom')}</Text>
       </View>
-      {onBell ? <IconButton label={'التنبيهات' + (count ? ' (' + count + ')' : '')} onPress={onBell}>
+      {onBell ? <IconButton label={label('التنبيهات', 'Notifications', '通知') + (count ? ' (' + count + ')' : '')} onPress={onBell}>
         <Bell/>
         {count ? <View style={st.count}><Text style={st.countText}>{count}</Text></View> : null}
       </IconButton> : null}
@@ -53,9 +60,11 @@ function TopBar({count, onBell}) {
 }
 
 function BottomNav({tab, onTab}) {
+  const {label: translate, rtl} = useLanguage();
   const insets = useSafeAreaInsets();
-  return <View style={[st.nav, {paddingBottom: 8 + insets.bottom}]} accessibilityRole="tablist">
-    {tabs.map(([key, label, icon]) => {
+  return <View style={[st.nav, {paddingBottom: 8 + insets.bottom, flexDirection: rtl ? 'row-reverse' : 'row'}]} accessibilityRole="tablist">
+    {tabs.map(([key, icon, names]) => {
+      const label = translate(...names);
       const selected = tab === key;
       return <Pressable key={key} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{selected}}
         onPress={() => onTab(key)} style={[st.navItem, selected && st.navSelected]}>
@@ -87,11 +96,13 @@ function Toast({toast}) {
 }
 
 function EmployeeApp() {
+  const {language, label: translate} = useLanguage();
   const insetsBottom = useSafeAreaInsets().bottom;
   const [workspace, setWorkspace] = useState(null);
   const [session, setSession] = useState(null);
   const [punches, setPunches] = useState(null);
   const [tab, setTab] = useState('home');
+  const [moreTool, setMoreTool] = useState(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState(null);
   const [tick, setTick] = useState(Date.now());
@@ -113,7 +124,7 @@ function EmployeeApp() {
 
   const reload = useCallback(async (space = workspace) => {
     const result = await employeeRequest(space, 'session');
-    if (!result.ok) throw new Error(result.error || 'تعذّر تحميل الحساب.');
+    if (!result.ok) throw new Error(result.error || translate("تعذّر تحميل الحساب.", "Could not load the account.", "无法加载账户。"));
     const next = {...result, clockOffset: Number.isFinite(result.serverNow) ? result.serverNow - Date.now() : 0};
     setSession(next);
     const logs = await employeeRequest(space, 'punches?date=' + encodeURIComponent(next.today)).catch(() => null);
@@ -129,7 +140,7 @@ function EmployeeApp() {
       if (!saved?.workspace) return;
       // With Face ID on, the account opens only after the face check, even when the old sign-in is still valid.
       if (await faceIdEnabled()) {
-        if (!await confirmFace()) return;
+        if (!await confirmFace(undefined, language)) return;
         const back = await reload(saved.workspace).then(() => true, () => false);
         if (back) { setWorkspace(saved.workspace); return; }
         const space = await autoLogin({face: false});
@@ -138,13 +149,13 @@ function EmployeeApp() {
       }
       const opened = await reload(saved.workspace).then(() => true, () => false);
       if (opened) { setWorkspace(saved.workspace); return; }
-      const space = await autoLogin();
+      const space = await autoLogin({language});
       if (space && await reload(space).then(() => true, () => false)) setWorkspace(space);
     })().catch(() => {}).finally(() => setRestoring(false));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Once signed in: ask for notification permission and register this phone with the server.
-  useEffect(() => { if (workspace) registerPush((action, data) => employeeRequest(workspace, action, data)); }, [workspace]);
+  useEffect(() => { if (workspace) registerPush((action, data) => employeeRequest(workspace, action, data), language); }, [workspace, language]);
   // Tapping a notification opens the page it is about.
   useEffect(() => onOpenNotification(key => setTab(key)), []);
 
@@ -162,8 +173,8 @@ function EmployeeApp() {
   const visible = {...session, teamRequests: (session.teamRequests ?? []).filter(r => !hidden.has(r.id)),
     deviceRequests: (session.deviceRequests ?? []).filter(r => !hidden.has(r.requestId)),
     teamRequestHistory: (session.teamRequestHistory ?? []).filter(r => !hidden.has(r.id))};
-  const unread = employeeNotices(session, now).filter(item => !read.has(item.id));
-  const feedback = (pair, tone) => setToast({message: Array.isArray(pair) ? pair[0] : pair, tone, at: Date.now()});
+  const unread = employeeNotices(session, now, language).filter(item => !read.has(item.id));
+  const feedback = (pair, tone) => setToast({message: Array.isArray(pair) ? translate(...pair) : pair, tone, at: Date.now()});
 
   const punch = async () => {
     if (inFlight.current) return;
@@ -205,10 +216,10 @@ function EmployeeApp() {
           await employeeRequest(workspace, 'device-approval', {staffId: request.staffId, requestId: request.id, decision: approved ? 'approve' : 'reject', ...comment}) :
           await employeeRequest(workspace, 'team-decision', {id: request.id, status, ...comment});
         if (!result.ok) throw Error(result.error);
-        feedback(result.forwarded ? 'تم تحويل الطلب لمسؤول الموافقة التالي.' : approved ? 'تم اعتماد الطلب.' : 'تم رفض الطلب.');
+        feedback(result.forwarded ? translate("تم تحويل الطلب لمسؤول الموافقة التالي.", "Request forwarded to the next approver.", "申请已转交下一位审批人。") : approved ? translate("تم اعتماد الطلب.", "Request approved.", "申请已批准。") : translate("تم رفض الطلب.", "Request declined.", "申请已拒绝。"));
         await reload().catch(() => {});
       } catch {
-        feedback('تعذّر إكمال الإجراء. حاول مرة أخرى.', 'error');
+        feedback(translate("تعذّر إكمال الإجراء. حاول مرة أخرى.", "Could not complete the action. Try again.", "操作未完成，请重试。"), 'error');
       } finally { hide(false); }
     };
     const timer = setTimeout(send, 5000);
@@ -219,20 +230,20 @@ function EmployeeApp() {
     clearTimeout(item.timer);
     setQueue(items => items.filter(x => x.id !== item.id));
     setHidden(prev => { const next = new Set(prev); next.delete(item.id); return next; });
-    feedback('أُلغي إرسال القرار.');
+    feedback(translate("أُلغي إرسال القرار.", "Decision cancelled.", "已取消提交决定。"));
   };
 
   const logout = async () => {
     const result = await employeeRequest(workspace, 'logout', {nativePushToken: pushToken() ?? undefined}).catch(() => null);
-    if (result && result.ok === false) { feedback(result.error || 'تعذّر تسجيل الخروج.', 'error'); return; }
+    if (result && result.ok === false) { feedback((language === 'ar' ? result.error : null) || translate("تعذّر تسجيل الخروج.", "Could not sign out.", "无法退出登录。"), 'error'); return; }
     await forgetLogin();
     setSession(null); setWorkspace(null); setPunches(null); setTab('home'); setForm(null);
   };
-  const openTab = key => { setTab(key); scroller.current?.scrollTo({y: 0, animated: false}); };
+  const openTab = (key, tool = null) => { setMoreTool(tool); setTab(key); scroller.current?.scrollTo({y: 0, animated: false}); };
 
   return <View style={{flex: 1, backgroundColor: c.page}}>
     <TopBar count={unread.length} onBell={() => setBell(true)}/>
-    <BellSheet visible={bell} items={employeeNotices(visible, now)} read={read} onRead={markRead} onClose={() => setBell(false)}
+    <BellSheet visible={bell} items={employeeNotices(visible, now, language)} read={read} onRead={markRead} onClose={() => setBell(false)}
       onOpen={item => { setBell(false);
         if (item.request) setDetail({request: item.request, approval: true});
         else if (item.ownRequest) setDetail({request: item.ownRequest});
@@ -244,12 +255,12 @@ function EmployeeApp() {
       <Gradient from="#13282d" to={c.page} style={st.pageGlow}/>
       {tab === 'home' && <Home session={visible} shortcutAccount={workspace.prefix + ':' + visible.staffId} now={now} punches={punches} busy={busy}
         onPunch={punch} onOpenTeamAttendance={() => openTab('attendance')} onOpenRequests={() => openTab('requests')}
-        onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? openTab('more') : setForm(type)} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
+        onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? openTab('more', type === 'document-wallet' ? 'documents' : 'follow-up') : setForm(type)} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
       {tab === 'requests' && <Requests session={visible} filter={requestFilter} onFilter={setRequestFilter}
         onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
       {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)}
         onCorrection={date => setForm({kind: 'Missed punch', date})}/>}
-      {tab === 'more' && <More session={visible} onLogout={logout}/>}
+      {tab === 'more' && <More key={moreTool ?? 'grid'} session={visible} workspace={workspace} initialTool={moreTool} onChange={() => reload().catch(() => {})} onLogout={logout}/>}
     </Animated.ScrollView>
     <BottomNav tab={tab} onTab={openTab}/>
     <RequestDetails request={detail?.request} onClose={() => setDetail(null)}>
@@ -257,12 +268,12 @@ function EmployeeApp() {
     </RequestDetails>
     {queue.length ? <View pointerEvents="box-none" style={[st.queue, {bottom: 78 + insetsBottom}]}>
       {queue.map(item => <View key={item.id} style={st.countdown}>
-        <Text accessibilityLiveRegion="polite" style={t(16, 400)}>{'إرسال القرار خلال ' + Math.max(0, Math.ceil((item.deadline - tick) / 1000)) + ' ث'}</Text>
-        <Button label="تراجع" onPress={() => undo(item)} style={{minHeight: 36, paddingVertical: 4}}/>
+        <Text accessibilityLiveRegion="polite" style={t(16, 400)}>{translate("إرسال القرار خلال ", "Sending decision in ", "提交倒计时：") + Math.max(0, Math.ceil((item.deadline - tick) / 1000)) + translate(" ث", " s", " 秒")}</Text>
+        <Button label={translate("تراجع", "Undo", "撤销")} onPress={() => undo(item)} style={{minHeight: 36, paddingVertical: 4}}/>
       </View>)}
     </View> : null}
     {form ? <RequestForm kind={form.kind ?? form} date={form.date} session={visible} api={(action, data) => employeeRequest(workspace, action, data)}
-      onClose={() => setForm(null)} onSent={() => { setForm(null); feedback('تم إرسال الطلب.'); reload().catch(() => {}); }}/> : null}
+      onClose={() => setForm(null)} onSent={() => { setForm(null); feedback(translate("تم إرسال الطلب.", "Request submitted.", "申请已提交。")); reload().catch(() => {}); }}/> : null}
     <Toast toast={toast}/>
   </View>;
 }

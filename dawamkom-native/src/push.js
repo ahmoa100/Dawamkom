@@ -9,15 +9,15 @@ Notifications.setNotificationHandler({handleNotification: async () => ({shouldSh
 let current = null;
 export const pushToken = () => current;
 
-export async function registerPush(api) {
+export async function registerPush(api, language = 'ar') {
   try {
-    if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync('attendance', {name: 'تذكيرات الدوام', importance: Notifications.AndroidImportance.HIGH});
+    if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync('attendance', {name: language === 'ar' ? 'تذكيرات الدوام' : language === 'zh-CN' ? '考勤提醒' : 'Attendance reminders', importance: Notifications.AndroidImportance.HIGH});
     let permissions = await Notifications.getPermissionsAsync();
     if (!permissions.granted && permissions.canAskAgain !== false) permissions = await Notifications.requestPermissionsAsync();
     if (!permissions.granted) return null;
     const projectId = Constants.expoConfig?.extra?.eas?.projectId;
     const {data} = await Notifications.getExpoPushTokenAsync({projectId});
-    const result = await api('native-push-token', {token: data, language: 'ar'});
+    const result = await api('native-push-token', {token: data, language: language === 'ar' ? 'ar' : 'en'});
     if (result.ok === false) return null;
     current = data;
     return data;

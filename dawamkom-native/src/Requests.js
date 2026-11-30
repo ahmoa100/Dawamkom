@@ -1,3 +1,4 @@
+import {useLanguage} from './language';
 import React from 'react';
 import {Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import {c, face, t} from './theme';
@@ -8,6 +9,7 @@ import {requestLabel} from './labels';
 
 // renderTeamRequestPage() in manager-preview mode: team requests with three filters and a search box.
 export default function Requests({session, filter, onFilter, onAdd, onOpenRequest, onDecide}) {
+  const {label, rtl, language} = useLanguage();
   const [query, setQuery] = React.useState('');
   const history = session.teamRequestHistory ?? [];
   const pending = pendingTeamRequests(session);
@@ -16,14 +18,14 @@ export default function Requests({session, filter, onFilter, onAdd, onOpenReques
   const counts = {pending: pending.length, approved: history.filter(r => r.status === 'Approved').length, declined: history.filter(r => r.status === 'Declined').length};
   const rows = filter === 'approved' ? all.filter(r => r.status === 'Approved') : filter === 'declined' ? all.filter(r => r.status === 'Declined') : pending;
   const q = query.trim().toLocaleLowerCase();
-  const shown = rows.filter(r => !q || [r.employee, requestLabel(r.type)].some(v => String(v ?? '').toLocaleLowerCase().includes(q)));
+  const shown = rows.filter(r => !q || [r.employee, requestLabel(r.type, language)].some(v => String(v ?? '').toLocaleLowerCase().includes(q)));
   return <View>
     <View style={st.heading}>
-      <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>الطلبات</Text>
-      <Button tone="teal" label="＋ إضافة طلب" onPress={onAdd} style={st.add} textStyle={t(12, 650, '#092b26', {lineHeight: 18, textAlign: 'center'})}/>
+      <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>{label('الطلبات', 'Requests', '申请')}</Text>
+      <Button tone="teal" label={label('＋ إضافة طلب', '＋ New request', '＋ 新建申请')} onPress={onAdd} style={st.add} textStyle={t(12, 650, '#092b26', {lineHeight: 18, textAlign: 'center'})}/>
     </View>
     <View style={st.filters}>
-      {[['pending', 'بانتظار الاعتماد · ' + counts.pending], ['approved', 'معتمد ' + counts.approved], ['declined', 'مرفوض ' + counts.declined]].map(([key, label]) => {
+      {[['pending', label('بانتظار الاعتماد · ', 'Pending · ', '待审批 · ') + counts.pending], ['approved', label('معتمد ', 'Approved ', '已批准 ') + counts.approved], ['declined', label('مرفوض ', 'Declined ', '已拒绝 ') + counts.declined]].map(([key, label]) => {
         const on = key === filter;
         return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => onFilter(key)}
           style={({pressed}) => [st.filter, on && st.filterOn, pressed && {opacity: 0.85}]}>
@@ -33,13 +35,13 @@ export default function Requests({session, filter, onFilter, onAdd, onOpenReques
         </Pressable>;
       })}
     </View>
-    <TextInput value={query} onChangeText={setQuery} placeholder="ابحث باسم الموظف أو نوع الطلب" placeholderTextColor="#a9c2c9"
-      accessibilityLabel="ابحث باسم الموظف أو نوع الطلب" returnKeyType="search" style={st.search}/>
+    <TextInput value={query} onChangeText={setQuery} placeholder={label('ابحث باسم الموظف أو نوع الطلب', 'Search by employee or request type', '按员工或申请类型搜索')} placeholderTextColor="#a9c2c9"
+      accessibilityLabel={label('ابحث باسم الموظف أو نوع الطلب', 'Search by employee or request type', '按员工或申请类型搜索')} returnKeyType="search" style={[st.search, {textAlign: rtl ? 'right' : 'left', writingDirection: rtl ? 'rtl' : 'ltr'}]}/>
     <View style={{gap: 10}}>
       {shown.map(r => actionable.has(r.id) ?
         <ApprovalCard key={r.id} request={r} onOpen={() => onOpenRequest(r, true)} onDecide={onDecide}/> :
         <HistoryCard key={r.id} request={r} onOpen={() => onOpenRequest(r)}/>)}
-      {!shown.length && <Text style={[t(13, 400, c.muted, {lineHeight: 19.5}), {paddingVertical: 12}]}>لا توجد طلبات لعرضها.</Text>}
+      {!shown.length && <Text style={[t(13, 400, c.muted, {lineHeight: 19.5}), {paddingVertical: 12}]}>{label('لا توجد طلبات لعرضها.', 'No requests to show.', '暂无申请。')}</Text>}
     </View>
   </View>;
 }

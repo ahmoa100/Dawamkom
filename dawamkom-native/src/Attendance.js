@@ -1,4 +1,5 @@
 import React from 'react';
+import {useLanguage} from './language';
 import {ActivityIndicator, Animated, Pressable, StyleSheet, Text, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {c, t} from './theme';
@@ -17,16 +18,27 @@ function mix(a, p, b) {
   return '#' + x.map((v, i) => Math.round(v * p + y[i] * (1 - p)).toString(16).padStart(2, '0')).join('');
 }
 const glow = {complete: '#25cb83', issue: '#ed5265', missing: '#e3ab48'};
-const attendanceLabels = {complete: 'حضور مكتمل', issue: 'بصمة ناقصة أو غياب', missing: 'بصمة ناقصة', off: 'لا يلزم الحضور', pending: 'الفترة لم تكتمل بعد'};
+const attendanceLabels = translate => ({
+  complete: translate('حضور مكتمل', 'Attendance complete', '考勤完整'),
+  issue: translate('بصمة ناقصة أو غياب', 'Missing punch or absence', '缺卡或缺勤'),
+  missing: translate('بصمة ناقصة', 'Missing punch', '缺卡'),
+  off: translate('لا يلزم الحضور', 'No attendance required', '无需出勤'),
+  pending: translate('الفترة لم تكتمل بعد', 'Shift still in progress', '班次尚未结束'),
+});
 const shiftTime = (day, hm) => Date.parse(day + 'T' + hm + ':00+03:00');
 const toMinutes = hm => { const [h, m] = String(hm).split(':').map(Number); return h * 60 + m; };
 const periodDuration = p => p.flexible ? p.duration : (toMinutes(p.end) - toMinutes(p.start) + 1440) % 1440;
 const addMonth = (month, delta) => { const d = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7) - 1 + delta, 1)); return d.toISOString().slice(0, 7); };
 const addDay = (day, delta) => new Date(Date.parse(day + 'T12:00:00Z') + delta * 86400000).toISOString().slice(0, 10);
 const indic = value => String(value).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]);
-const teamDuration = minutes => { const m = Math.max(0, Math.round(minutes || 0)); return indic(Math.floor(m / 60)) + ' س ' + indic(m % 60) + ' د'; };
+const teamDuration = (minutes, language) => {
+  const m = Math.max(0, Math.round(minutes || 0)), h = Math.floor(m / 60), rest = m % 60;
+  return language === 'ar' ? indic(h) + ' س ' + indic(rest) + ' د' :
+    language === 'zh-CN' ? h + ' 小时 ' + rest + ' 分钟' : h + ' h ' + rest + ' min';
+};
 
 export default function Attendance({session, api, onCorrection, scrollY}) {
+  const {label: translate, language} = useLanguage();
   const [top, setTop] = React.useState(0);
   const manager = Boolean(session.canReviewTeam);
   const [scope, setScope] = React.useState(manager ? 'team' : 'own');
@@ -37,9 +49,9 @@ export default function Attendance({session, api, onCorrection, scrollY}) {
   const choose = value => { setScope(value); AsyncStorage.setItem(SCOPE_KEY, value).catch(() => {}); };
   return <View onLayout={e => setTop(e.nativeEvent.layout.y)}>
     <View style={st.heading}>
-      <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>الحضور</Text>
+      <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>{translate("الحضور", "Attendance", "考勤")}</Text>
       {manager && <View style={st.tabs} accessibilityRole="tablist">
-        {[['own', 'أنا'], ['team', 'فريقي']].map(([key, label]) => {
+        {[['own', translate("أنا", "Me", "我的考勤")], ['team', translate("فريقي", "My team", "我的团队")]].map(([key, label]) => {
           const on = scope === key;
           return <Pressable key={key} accessibilityRole="tab" accessibilityState={{selected: on}} onPress={() => choose(key)}
             style={({pressed}) => [st.tab, on && st.tabOn, pressed && {opacity: 0.85}]}>
@@ -54,6 +66,7 @@ export default function Attendance({session, api, onCorrection, scrollY}) {
 }
 
 function Own({session, api, onCorrection}) {
+  const {label: translate, language} = useLanguage();
   const today = session.today;
   const [month, setMonth] = React.useState(today.slice(0, 7));
   const [days, setDays] = React.useState(null);
@@ -67,7 +80,7 @@ function Own({session, api, onCorrection}) {
       if (!live) return;
       if (result.ok === false || !Array.isArray(result.days)) throw Error();
       setDays(result.days);
-    }).catch(() => live && setError('تعذّر تحميل التقويم.'));
+    }).catch(() => live && setError(true));
     return () => { live = false; };
   }, [month]); // eslint-disable-line react-hooks/exhaustive-deps
   const go = delta => { const next = addMonth(month, delta); setMonth(next); setSelected(next === today.slice(0, 7) ? today : next + '-01'); };
@@ -78,12 +91,12 @@ function Own({session, api, onCorrection}) {
   const day = byDate.get(selected);
   return <View>
     <View style={st.calHeader}>
-      <MonthButton label="‹" a11y="الشهر السابق" onPress={() => go(-1)}/>
-      <Text style={t(16, 700, c.text, {textAlign: 'center'})}>{monthLabel(month)}</Text>
-      <MonthButton label="›" a11y="الشهر التالي" onPress={() => go(1)}/>
+      <MonthButton label="‹" a11y={translate("الشهر السابق", "Previous month", "上个月")} onPress={() => go(-1)}/>
+      <Text style={t(16, 700, c.text, {textAlign: 'center'})}>{language === 'ar' ? monthLabel(month) : new Intl.DateTimeFormat(language, {month: 'long', year: 'numeric', timeZone: 'UTC'}).format(new Date(month + '-01T00:00:00Z'))}</Text>
+      <MonthButton label="›" a11y={translate("الشهر التالي", "Next month", "下个月")} onPress={() => go(1)}/>
     </View>
     <View style={st.grid} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
-      {weekdays.map(w => <Text key={w} numberOfLines={1} style={[t(12.5, 400, c.muted, {textAlign: 'center', lineHeight: 20}), {width: cell}]}>{w}</Text>)}
+      {(language === 'ar' ? weekdays : weekdays.map((_, i) => new Intl.DateTimeFormat(language, {weekday: 'short', timeZone: 'UTC'}).format(new Date(Date.UTC(2026, 10, 22 + i))))).map(w => <Text key={w} numberOfLines={1} style={[t(12.5, 400, c.muted, {textAlign: 'center', lineHeight: 20}), {width: cell}]}>{w}</Text>)}
       {Array.from({length: first}, (_, i) => <View key={'b' + i} style={{width: cell, height: 44}}/>)}
       {Array.from({length: count}, (_, i) => {
         const date = month + '-' + String(i + 1).padStart(2, '0');
@@ -103,7 +116,7 @@ function Own({session, api, onCorrection}) {
       })}
     </View>
     {!days && !error && <ActivityIndicator color={c.mint} style={{marginTop: 20}}/>}
-    {error ? <Text style={[t(14, 400, '#ffb4ad'), {marginTop: 16}]}>{error}</Text> : null}
+    {error ? <Text style={[t(14, 400, '#ffb4ad'), {marginTop: 16}]}>{translate("تعذّر تحميل التقويم.", "Could not load the calendar.", "无法加载日历。")}</Text> : null}
     {day && <DaySummary day={day} today={today} timeFormat={session.timeFormat}
       canCorrect={day.date <= today && (session.attendanceTypes ?? []).includes('Missed punch')} onCorrection={onCorrection}/>}
   </View>;
@@ -116,12 +129,13 @@ function MonthButton({label, a11y, onPress}) {
 }
 
 function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
+  const {label: translate, language} = useLanguage();
   const punches = day.punches ?? [];
   const ins = punches.filter(p => p.kind === 'in'), outs = punches.filter(p => p.kind === 'out');
   const holiday = Array.isArray(day.officialHoliday) ? day.officialHoliday[0] : day.officialHoliday;
   const missing = day.missingPunchKinds?.length > 0;
-  const label = holiday?.name ?? (typeof holiday === 'string' ? holiday : null) ?? (day.date > today ? 'مستقبلية' : day.leave ? 'إجازة معتمدة' :
-    missing ? 'بصمة ناقصة' : day.status === 'issue' && !punches.length ? 'غائب' : attendanceLabels[day.status] ?? '');
+  const label = holiday?.name ?? (typeof holiday === 'string' ? holiday : null) ?? (day.date > today ? translate("مستقبلية", "Future date", "未来日期") : day.leave ? translate("إجازة معتمدة", "Approved leave", "已批准休假") :
+    missing ? translate("بصمة ناقصة", "Missing punch", "缺卡") : day.status === 'issue' && !punches.length ? translate("غائب", "Absent", "缺勤") : attendanceLabels(translate)[day.status] ?? '');
   const tone = missing ? ['#51401f', '#ffe0a1'] : day.status === 'complete' ? ['#204b3d', '#b6f1d1'] : day.status === 'issue' ? ['#553136', '#ffd2cf'] : ['#122329', c.muted];
   const periods = day.periods ?? [];
   const required = periods.reduce((sum, p) => sum + periodDuration(p), 0);
@@ -129,20 +143,20 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
   const showDiff = required > 0 && day.date <= today && day.status !== 'pending' && day.status !== 'off';
   const diff = worked - required;
   const tiles = [
-    ['أول حضور', ins.length ? clock(Date.parse(ins[0].time), timeFormat) : 'لا يوجد سجل'],
-    ['آخر انصراف', outs.length ? clock(Date.parse(outs.at(-1).time), timeFormat) : 'لا يوجد سجل'],
-    ['مدة العمل', punches.length ? recordedDuration(worked) : '—'],
-    ['الفرق', showDiff ? (diff < 0 ? '−' : '') + recordedDuration(Math.abs(diff)) : '—', showDiff && diff < 0],
+    [translate("أول حضور", "First clock-in", "首次上班打卡"), ins.length ? clock(Date.parse(ins[0].time), timeFormat, language) : translate("لا يوجد سجل", "No record", "暂无记录")],
+    [translate("آخر انصراف", "Last clock-out", "最后下班打卡"), outs.length ? clock(Date.parse(outs.at(-1).time), timeFormat, language) : translate("لا يوجد سجل", "No record", "暂无记录")],
+    [translate("مدة العمل", "Time worked", "工作时长"), punches.length ? recordedDuration(worked, language) : '—'],
+    [translate("الفرق", "Difference", "差额"), showDiff ? (diff < 0 ? '−' : '') + recordedDuration(Math.abs(diff), language) : '—', showDiff && diff < 0],
   ];
   return <View style={st.summary}>
     <View style={st.summaryHead}>
-      <Text accessibilityRole="header" style={t(15, 700)}>{'ملخص ' + dateText(day.date)}</Text>
+      <Text accessibilityRole="header" style={t(15, 700)}>{translate("ملخص ", "Summary ", "摘要 ") + dateText(day.date)}</Text>
       {label ? <View style={[st.badge, {backgroundColor: tone[0]}]}><Text style={t(12, 650, tone[1], {lineHeight: 18, textAlign: 'center'})}>{label}</Text></View> : null}
     </View>
     {periods.map((p, i) => <View key={i} style={st.shift}>
       <Text style={t(13, 700, c.text, {lineHeight: 19.5})}>{p.name}</Text>
-      <Text style={[t(13, 400, c.text, {lineHeight: 19.5, textAlign: 'center'}), st.shiftTime]}>{clock(shiftTime(day.date, p.start), timeFormat) + ' — ' + clock(shiftTime(day.date, p.end), timeFormat)}</Text>
-      <Text style={t(10.8, 400, c.muted, {lineHeight: 16})}>{recordedDuration(periodDuration(p))}</Text>
+      <Text style={[t(13, 400, c.text, {lineHeight: 19.5, textAlign: 'center'}), st.shiftTime]}>{clock(shiftTime(day.date, p.start), timeFormat, language) + ' — ' + clock(shiftTime(day.date, p.end), timeFormat, language)}</Text>
+      <Text style={t(10.8, 400, c.muted, {lineHeight: 16})}>{recordedDuration(periodDuration(p), language)}</Text>
     </View>)}
     <View style={st.tiles}>
       {tiles.map(([name, value, deficit]) => <View key={name} style={st.tile}>
@@ -152,7 +166,7 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
     </View>
     {canCorrect && <Pressable accessibilityRole="button" onPress={() => onCorrection(day.date)} style={({pressed}) => [st.correction, pressed && {opacity: 0.8}]}>
       <Icon name="cardCorrection" size={23} color={c.mint}/>
-      <Text style={t(12, 400, c.mint, {lineHeight: 18})}>توجد مشكلة؟ قدّم طلب تصحيح</Text>
+      <Text style={t(12, 400, c.mint, {lineHeight: 18})}>{translate("توجد مشكلة؟ قدّم طلب تصحيح", "Something wrong? Request a correction", "有问题？申请更正")}</Text>
     </Pressable>}
   </View>;
 }
@@ -161,7 +175,10 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
 const tones = {present: '#71c998', late: '#e6af51', incomplete: '#e48e67', absent: '#e17279'};
 const pills = {present: ['rgb(36,72,56)', 'rgb(166,230,191)'], absent: ['rgb(84,46,40)', 'rgb(255,192,171)'],
   incomplete: ['rgb(99,63,50)', 'rgb(255,208,180)'], late: ['rgb(80,59,31)', 'rgb(255,210,147)']};
-const statusNames = {present: 'حاضر', late: 'متأخر', incomplete: 'غير مكتمل', absent: 'لم يسجل بعد'};
+const statusNames = translate => ({
+  present: translate('حاضر', 'Present', '出勤'), late: translate('متأخر', 'Late', '迟到'),
+  incomplete: translate('غير مكتمل', 'Incomplete', '未完成'), absent: translate('لم يسجل بعد', 'No punch yet', '尚未打卡'),
+});
 
 function personStatus(rows) {
   const punches = rows.filter(r => r.kind === 'in' || r.kind === 'out');
@@ -172,6 +189,7 @@ function personStatus(rows) {
 }
 
 function Team({session, api, scrollY, top}) {
+  const {label: translate, language} = useLanguage();
   const [teamY, setTeamY] = React.useState(0);
   const [chipsY, setChipsY] = React.useState(0);
   const today = session.today;
@@ -187,7 +205,7 @@ function Team({session, api, scrollY, top}) {
       if (!live) return;
       if (result.ok === false) throw Error();
       setData(result);
-    }).catch(() => live && setError('تعذّر تحميل الحضور لهذا اليوم.'));
+    }).catch(() => live && setError(true));
     return () => { live = false; };
   }, [date]); // eslint-disable-line react-hooks/exhaustive-deps
   const name = r => r.nameAr || r.name || r.nameEn || '';
@@ -203,18 +221,18 @@ function Team({session, api, scrollY, top}) {
   const pinAt = top + teamY + chipsY - 8;
   const pin = scrollY && pinAt > 0 ? {transform: [{translateY: scrollY.interpolate({inputRange: [pinAt, pinAt + 1], outputRange: [0, 1], extrapolateLeft: 'clamp'})}]} : null;
   return <View onLayout={e => setTeamY(e.nativeEvent.layout.y)}>
-    <Text style={[t(14, 650, c.text, {lineHeight: 21}), {marginBottom: 7}]}>تاريخ الحضور</Text>
+    <Text style={[t(14, 650, c.text, {lineHeight: 21}), {marginBottom: 7}]}>{translate("تاريخ الحضور", "Attendance date", "考勤日期")}</Text>
     <View style={st.datebar}>
-      <StepButton label="السابق" onPress={() => setDate(addDay(date, -1))}/>
-      <View style={{flex: 1}}><DateField value={date} max={today} label="تاريخ الحضور" onChange={setDate}/></View>
-      <StepButton label="التالي" disabled={date >= today} onPress={() => setDate(addDay(date, 1))}/>
+      <StepButton label={translate("السابق", "Previous", "上一天")} onPress={() => setDate(addDay(date, -1))}/>
+      <View style={{flex: 1}}><DateField value={date} max={today} label={translate("تاريخ الحضور", "Attendance date", "考勤日期")} onChange={setDate}/></View>
+      <StepButton label={translate("التالي", "Next", "下一天")} disabled={date >= today} onPress={() => setDate(addDay(date, 1))}/>
     </View>
     {branches.length > 1 && <View style={{marginTop: 12, gap: 7}}>
-      <Text style={t(14, 650, c.text, {lineHeight: 21})}>الفرع</Text>
-      <Select label="الفرع" value={branch} placeholder="كل الفروع" options={branches.map(b => ({value: b.id, label: b.name}))} onChange={setBranch}/>
+      <Text style={t(14, 650, c.text, {lineHeight: 21})}>{translate("الفرع", "Branch", "分支")}</Text>
+      <Select label={translate("الفرع", "Branch", "分支")} value={branch} placeholder={translate("كل الفروع", "All branches", "所有分支")} options={branches.map(b => ({value: b.id, label: b.name}))} onChange={setBranch}/>
     </View>}
     <Animated.View onLayout={e => setChipsY(e.nativeEvent.layout.y)} style={[st.chips, pin]}>
-      {[...Object.entries(statusNames), ['all', 'الكل']].map(([key, label]) => {
+      {[...Object.entries(statusNames(translate)), ['all', translate("الكل", "All", "全部")]].map(([key, label]) => {
         const on = filter === key;
         const n = key === 'all' ? people.length : counts[key];
         return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
@@ -224,8 +242,8 @@ function Team({session, api, scrollY, top}) {
       })}
     </Animated.View>
     {!data && !error && <ActivityIndicator color={c.mint} style={{marginTop: 20}}/>}
-    {error ? <Text style={[t(14, 400, '#ffb4ad'), {marginTop: 12}]}>{error}</Text> : null}
-    {data && !shown.length && <Text style={[t(13, 400, c.muted), {paddingVertical: 12}]}>لا توجد سجلات بهذا الاختيار.</Text>}
+    {error ? <Text style={[t(14, 400, '#ffb4ad'), {marginTop: 12}]}>{translate("تعذّر تحميل الحضور لهذا اليوم.", "Could not load attendance for this day.", "无法加载当天的考勤。")}</Text> : null}
+    {data && !shown.length && <Text style={[t(13, 400, c.muted), {paddingVertical: 12}]}>{translate("لا توجد سجلات بهذا الاختيار.", "No records match these filters.", "没有符合筛选条件的记录。")}</Text>}
     {shown.map(p => <TeamCard key={p.id} person={p} worked={data.workedMinutesByStaff?.[p.id]} timeFormat={session.timeFormat}/>)}
   </View>;
 }
@@ -237,6 +255,7 @@ function StepButton({label, onPress, disabled}) {
 }
 
 function TeamCard({person, worked, timeFormat}) {
+  const {label: translate, language} = useLanguage();
   const tone = tones[person.status];
   const [pillBg, pillFg] = pills[person.status] ?? pills.late;
   const rows = person.rows;
@@ -254,9 +273,9 @@ function TeamCard({person, worked, timeFormat}) {
   });
   const multi = blocks.length > 1;
   const statuses = rows.map(r => r.shiftStatus).filter(Boolean);
-  const pill = person.status === 'present' && statuses.length && statuses.every(s => s === 'complete') ? 'مكتمل' : statusNames[person.status];
+  const pill = person.status === 'present' && statuses.length && statuses.every(s => s === 'complete') ? translate("مكتمل", "Complete", "已完成") : statusNames(translate)[person.status];
   const dayTotal = worked ?? blocks.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
-  const hours = b => b.head ? clock(b.head.scheduledStart, timeFormat) + ' - ' + clock(b.head.scheduledEnd, timeFormat) : null;
+  const hours = b => b.head ? clock(b.head.scheduledStart, timeFormat, language) + ' - ' + clock(b.head.scheduledEnd, timeFormat, language) : null;
   const cell = (dt, dd, wide) => <View key={dt} style={[st.dd, wide && st.ddWide]}>
     <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{dt}</Text>
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[t(12, 700, c.text, {lineHeight: 18}), {flexShrink: 1}]}>{dd}</Text>
@@ -273,12 +292,12 @@ function TeamCard({person, worked, timeFormat}) {
     {blocks.map((b, i) => <View key={i} style={i ? st.shiftSplit : null}>
       {multi && <Text numberOfLines={1} style={[t(12, 400, c.muted, {lineHeight: 18}), {marginTop: i ? 12 : 8}]}>{[b.period, hours(b)].filter(Boolean).join(' · ')}</Text>}
       <View style={st.dl}>
-        {cell('حضور', b.first ? clock(Date.parse(b.first.time), timeFormat) : '–')}
-        {cell('انصراف', b.last ? clock(Date.parse(b.last.time), timeFormat) : '–')}
-        {cell('إجمالي', multi ? (b.minutes != null ? teamDuration(b.minutes) : '–') : (b.first && dayTotal ? teamDuration(dayTotal) : '–'))}
+        {cell(translate("حضور", "Clock-in", "上班"), b.first ? clock(Date.parse(b.first.time), timeFormat, language) : '–')}
+        {cell(translate("انصراف", "Clock-out", "下班"), b.last ? clock(Date.parse(b.last.time), timeFormat, language) : '–')}
+        {cell(translate("إجمالي", "Total", "合计"), multi ? (b.minutes != null ? teamDuration(b.minutes, language) : '–') : (b.first && dayTotal ? teamDuration(dayTotal, language) : '–'))}
       </View>
     </View>)}
-    {multi && <View style={[st.dl, {justifyContent: 'flex-start'}]}>{cell('إجمالي اليوم', dayTotal ? teamDuration(dayTotal) : '–', true)}</View>}
+    {multi && <View style={[st.dl, {justifyContent: 'flex-start'}]}>{cell(translate("إجمالي اليوم", "Daily total", "当日合计"), dayTotal ? teamDuration(dayTotal, language) : '–', true)}</View>}
   </View>;
 }
 

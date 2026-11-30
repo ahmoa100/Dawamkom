@@ -16,9 +16,15 @@ export async function setFaceId(on) {
 export async function faceIdAsked() {
   try { return await SecureStore.getItemAsync(KEY) !== null; } catch { return true; }
 }
-export async function confirmFace(promptMessage = 'الدخول إلى دوامكم') {
+export async function confirmFace(promptMessage, language = 'ar') {
+  const options = {
+    ar: ['الدخول إلى دوامكم', 'إلغاء', 'استخدم رمز الجهاز'],
+    en: ['Sign in to Dawamkom', 'Cancel', 'Use device passcode'],
+    'zh-CN': ['登录 Dawamkom', '取消', '使用设备密码'],
+  };
+  const [title, cancelLabel, fallbackLabel] = options[language] ?? options.ar;
   try {
-    const result = await LocalAuthentication.authenticateAsync({promptMessage, cancelLabel: 'إلغاء', fallbackLabel: 'استخدم رمز الجهاز', disableDeviceFallback: false});
+    const result = await LocalAuthentication.authenticateAsync({promptMessage: promptMessage ?? title, cancelLabel, fallbackLabel, disableDeviceFallback: false});
     return result.success;
   } catch { return false; }
 }

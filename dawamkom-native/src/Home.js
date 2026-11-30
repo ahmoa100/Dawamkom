@@ -1,4 +1,5 @@
 import React from 'react';
+import {useLanguage} from './language';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {BottomSheet} from './fields';
 import {Image, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
@@ -6,14 +7,14 @@ import {c, t} from './theme';
 import {Badge, Gradient, IconButton, SectionHeading} from './ui';
 import {Icon, requestIcon} from './icons';
 import {clock, clockRange, dateText, hhmm, requestDates, riyadhHour, weekdayOf} from './format';
-import {requestLabel, status as statusLabel} from './labels';
+import {requestLabel, requestStatus} from './labels';
 import {ApprovalCard, Button} from './cards';
 
 const fingerprint = require('../assets/fingerprint.png');
 
 export function pendingTeamRequests(session) {
   return (session.teamRequests ?? []).filter(r => r.status === 'Pending').concat((session.deviceRequests ?? []).map(r => ({
-    id: r.requestId, staffId: r.staffId, employee: r.name, type: 'طلب تغيير الجوال', status: 'Pending', submittedOn: r.submittedOn,
+    id: r.requestId, staffId: r.staffId, employee: r.name, type: 'Browser change request', status: 'Pending', submittedOn: r.submittedOn,
     browser: true, approvalIndex: r.approvalIndex, approvalCount: r.approvalCount})));
 }
 
@@ -29,8 +30,7 @@ export function attendanceState(session, now, punches) {
   const elapsed = session.flexibleDay ? Math.floor(((session.flexibleCompletedMilliseconds ?? 0) + active) / 60000) :
     working ? Math.max(0, Math.floor((now - Date.parse(session.punchedInAt)) / 60000)) : 0;
   const logs = punches?.day === session.today ? punches : null;
-  const label = working ? 'في العمل' : logs?.departure ? 'خارج وقت العمل' : logs ? 'لم تسجل بعد' : '—';
-  return {working, elapsed, logs, label};
+  return {working, elapsed, logs};
 }
 
 const shortcutMeta = {
@@ -47,21 +47,26 @@ export function shortcuts(session) {
     type === 'leave' ? (session.leaveTypes ?? []).length : types.includes(type));
 }
 
-function shortcutDetails(type) {
-  return shortcutMeta[type] ?? [requestLabel(type), requestIcon(type)];
+function shortcutDetails(type, language, label) {
+  if (type === 'document-wallet') return [label('محفظة المستندات', 'Documents', '文档'), 'wallet'];
+  if (type === 'follow-up') return [label('مركز المتابعة', 'Follow-up centre', '跟进中心'), null];
+  return [requestLabel(type, language), shortcutMeta[type]?.[1] ?? requestIcon(type)];
 }
 
 export default function Home({session, shortcutAccount, now, punches, busy, onPunch, onOpenTeamAttendance, onOpenRequests, onShortcut, onOpenRequest, onDecide}) {
-  const firstName = (session.nameAr || session.name || '').trim().split(/\s+/u)[0];
-  const greeting = (riyadhHour(now) < 12 ? 'صباح الخير،' : 'مساء الخير،') + (firstName ? ' ' + firstName : '');
-  const {elapsed, logs, label} = attendanceState(session, now, punches);
-  const display = value => value?.time ? clock(Date.parse(value.time), session.timeFormat) : '—';
+  const {language, label, rtl} = useLanguage();
+  const firstName = ((rtl ? session.nameAr : session.nameEn) || session.name || '').trim().split(/\s+/u)[0];
+  const greeting = (riyadhHour(now) < 12 ? label("صباح الخير،", "Good morning,", "早上好，") : label("مساء الخير،", "Good evening,", "晚上好，")) + (firstName ? ' ' + firstName : '');
+  const {elapsed, logs, working} = attendanceState(session, now, punches);
+  const punchState = working ? label('في العمل', 'At work', '工作中') : logs?.departure ?
+    label('خارج وقت العمل', 'Off duty', '已下班') : logs ? label('لم تسجل بعد', 'No punch yet', '尚未打卡') : '—';
+  const display = value => value?.time ? clock(Date.parse(value.time), session.timeFormat, language) : '—';
   const manager = Boolean(session.canReviewTeam);
   const pending = pendingTeamRequests(session);
   const summary = session.teamSummary;
   const flexibleOrWindows = (session.punchWindows ?? []).length || session.lastFlexiblePunch;
   const kind = session.timingKind ?? session.nextPunch;
-  const punchLabel = flexibleOrWindows ? (kind === 'out' ? 'تسجيل خروج' : 'تسجيل حضور') : (kind === 'out' ? 'تسجيل الانصراف' : 'تسجيل البصمة');
+  const punchLabel = flexibleOrWindows ? (kind === 'out' ? label("تسجيل خروج", "Clock out", "下班打卡") : label("تسجيل حضور", "Clock in", "上班打卡")) : (kind === 'out' ? label("تسجيل الانصراف", "Clock out", "下班打卡") : label("تسجيل البصمة", "Record attendance", "考勤打卡"));
   const storageKey = 'dawamkom-native-shortcuts:' + shortcutAccount;
   const defaults = shortcuts(session);
   const choices = [...new Set([...defaults, ...(session.leaveTypes ?? []), ...(session.attendanceTypes ?? [])])];
@@ -89,7 +94,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
       setSaved({storageKey, selected: draft});
       setDraft(null);
     } catch {
-      setSaveError('تعذّر حفظ الاختصارات.');
+      setSaveError(true);
     } finally {
       setSaving(false);
     }
@@ -97,20 +102,20 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
   const scroller = React.useRef(null);
   return <View>
     <Text accessibilityRole="header" style={t(21, 700, c.text, {lineHeight: 27.3})}>{greeting}</Text>
-    <Text style={[t(13, 400, c.muted, {lineHeight: 19.5}), {marginTop: 2}]}>{weekdayOf(session.today) + ' ' + dateText(session.today)}</Text>
+    <Text style={[t(13, 400, c.muted, {lineHeight: 19.5}), {marginTop: 2}]}>{weekdayOf(session.today, language) + ' ' + dateText(session.today)}</Text>
 
     <Gradient from="#1c4145" to="#315f60" angle={135} radius={20} style={st.card}>
       <View style={st.cardHead}>
-        <Text style={t(16, 700)}>حضوري اليوم</Text>
-        <View style={st.pill}><Text style={t(11, 700, '#eef7f4', {lineHeight: 16.5})}>{label}</Text></View>
+        <Text style={t(16, 700)}>{label("حضوري اليوم", "My attendance today", "今日考勤")}</Text>
+        <View style={st.pill}><Text style={t(11, 700, '#eef7f4', {lineHeight: 16.5})}>{punchState}</Text></View>
       </View>
       <Text style={st.timer}>{hhmm(Math.floor((now + 3 * 3600000) / 60000) % 1440)}</Text>
       {(session.scheduledPeriods ?? []).map((period, i) => <View key={i} style={st.period}>
         <Text style={t(13, 700, c.soft, {lineHeight: 19})}>{period.name}</Text>
-        <Text style={t(14, 400, c.muted, {lineHeight: 19})}>{clockRange(period.start, period.end, session.timeFormat)}</Text>
+        <Text style={t(14, 400, c.muted, {lineHeight: 19})}>{clockRange(period.start, period.end, session.timeFormat, language)}</Text>
       </View>)}
       <View style={st.totals}>
-        {[['الحضور', display(logs?.arrival)], ['الانصراف', display(logs?.departure)], ['ساعات العمل', hhmm(elapsed)]].map(([name, value]) =>
+        {[[label("الحضور", "Clock-in", "上班"), display(logs?.arrival)], [label("الانصراف", "Clock-out", "下班"), display(logs?.departure)], [label("ساعات العمل", "Hours worked", "工作时长"), hhmm(elapsed)]].map(([name, value]) =>
           <View key={name} style={st.total}>
             <Text style={t(10, 400, c.soft, {lineHeight: 14})}>{name}</Text>
             <Text style={[t(16, 700, c.text, {lineHeight: 24}), {marginTop: 3}]}>{value}</Text>
@@ -124,7 +129,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
     </Gradient>
 
     {manager && <View style={st.metrics}>
-      {[[summary?.staff, 'موظفًا'], [summary?.present, 'سجّلوا حضورًا', onOpenTeamAttendance], [pending.length, 'بانتظارك']].map(([value, caption, open]) => {
+      {[[summary?.staff, label("موظفًا", "Employees", "员工")], [summary?.present, label("سجّلوا حضورًا", "Clocked in", "已打卡"), onOpenTeamAttendance], [pending.length, label("بانتظارك", "Awaiting you", "待您处理")]].map(([value, caption, open]) => {
         const body = <>
           <Text style={t(13, 700, c.muted, {lineHeight: 19, textAlign: 'center', textDecorationLine: open ? 'underline' : 'none'})}>{caption}</Text>
           <Text style={t(24, 700, c.text, {lineHeight: 24, textAlign: 'center'})}>{Number.isFinite(value) ? String(value) : '—'}</Text>
@@ -134,39 +139,39 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
     </View>}
 
     {manager && <View style={{marginTop: 16}}>
-      <SectionHeading title="بانتظار اعتمادك" action="عرض الكل" onAction={onOpenRequests}/>
+      <SectionHeading title={label("بانتظار اعتمادك", "Awaiting your approval", "待您审批")} action={label("عرض الكل", "View all", "查看全部")} onAction={onOpenRequests}/>
       <View style={{marginTop: 24, gap: 10}}>
         {pending.length ? pending.map(request => <ApprovalCard key={request.id} request={request} onOpen={() => onOpenRequest(request, true)} onDecide={onDecide}/>) :
-          <View style={st.empty}><Text style={t(14, 400, c.muted, {textAlign: 'center', lineHeight: 21})}>لا توجد طلبات بانتظار اعتمادك.</Text></View>}
+          <View style={st.empty}><Text style={t(14, 400, c.muted, {textAlign: 'center', lineHeight: 21})}>{label("لا توجد طلبات بانتظار اعتمادك.", "No requests awaiting your approval.", "暂无待您审批的申请。")}</Text></View>}
       </View>
     </View>}
 
-    <BottomSheet visible={draft !== null} onClose={() => { if (!saving) setDraft(null); }} title="إضافة اختصارات">
+    <BottomSheet visible={draft !== null} onClose={() => { if (!saving) setDraft(null); }} title={label("إضافة اختصارات", "Add shortcuts", "添加快捷方式")}>
       <ScrollView style={{maxHeight: 320}}>
         {choices.map(type => {
           const selected = draft?.includes(type) ?? false;
           return <Pressable key={type} accessibilityRole="checkbox" accessibilityState={{checked: selected, disabled: saving}}
             disabled={saving} style={st.shortcutOption}
             onPress={() => setDraft(items => items === null ? items : items.includes(type) ? items.filter(item => item !== type) : [...items, type])}>
-            <Text style={t(15, 650)}>{shortcutDetails(type)[0]}</Text>
+            <Text style={t(15, 650)}>{shortcutDetails(type, language, label)[0]}</Text>
             <Text style={t(17, 700, c.mint)}>{selected ? '✓' : '○'}</Text>
           </Pressable>;
         })}
       </ScrollView>
-      {saveError ? <Text accessibilityLiveRegion="polite" style={t(13, 650)}>{saveError}</Text> : null}
-      <Button label="حفظ" disabled={saving || draft === null} onPress={saveShortcuts}/>
+      {saveError ? <Text accessibilityLiveRegion="polite" style={t(13, 650)}>{label('تعذّر حفظ الاختصارات.', 'Could not save shortcuts.', '无法保存快捷方式。')}</Text> : null}
+      <Button label={label("حفظ", "Save", "保存")} disabled={saving || draft === null} onPress={saveShortcuts}/>
     </BottomSheet>
 
     <View style={{marginTop: 22}}>
       <View style={st.headRow}>
-        <Text accessibilityRole="header" style={t(19, 700)}>عمليات سريعة</Text>
-        {choices.length > 0 && saved?.storageKey === storageKey && <IconButton label="إضافة اختصارات" onPress={() => { setSaveError(''); setDraft(quick); }}><Text style={{fontFamily: 'Tajawal_700Bold', fontSize: 25, lineHeight: 25, color: c.text}}>+</Text></IconButton>}
+        <Text accessibilityRole="header" style={t(19, 700)}>{label("عمليات سريعة", "Quick actions", "快捷操作")}</Text>
+        {choices.length > 0 && saved?.storageKey === storageKey && <IconButton label={label("إضافة اختصارات", "Add shortcuts", "添加快捷方式")} onPress={() => { setSaveError(''); setDraft(quick); }}><Text style={{fontFamily: 'Tajawal_700Bold', fontSize: 25, lineHeight: 25, color: c.text}}>+</Text></IconButton>}
       </View>
       <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} style={{marginTop: 12}}
-        contentContainerStyle={{flexDirection: 'row-reverse', gap: 7}}
-        onContentSizeChange={() => scroller.current?.scrollToEnd({animated: false})}>
+        contentContainerStyle={{flexDirection: rtl ? 'row-reverse' : 'row', gap: 7}}
+        onContentSizeChange={() => { if (rtl) scroller.current?.scrollToEnd({animated: false}); }}>
         {quick.map(type => {
-          const [name, icon] = shortcutDetails(type);
+          const [name, icon] = shortcutDetails(type, language, label);
           return <Pressable key={type} accessibilityRole="button" onPress={() => onShortcut(type)} style={({pressed}) => [st.quick, pressed && {opacity: 0.8}]}>
             <View style={st.quickHighlight}/>
             {icon ? <Icon name={icon} size={30}/> : <View style={st.iconBox}><Icon name="cardRequest" size={24} color={c.mint} width={2.4}/></View>}
@@ -178,25 +183,26 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
 
     <View style={{marginTop: 22}}>
       <View style={[st.headRow, {alignItems: 'flex-start'}]}>
-        <Text accessibilityRole="header" style={[t(20, 700, c.text, {lineHeight: 29}), {marginTop: 2}]}>طلباتي</Text>
-        <Pressable accessibilityRole="button" onPress={onOpenRequests} style={[st.link, {width: 70}]}><Text style={t(12, 400, c.mint, {textAlign: 'center'})}>عرض الكل ‹</Text></Pressable>
+        <Text accessibilityRole="header" style={[t(20, 700, c.text, {lineHeight: 29}), {marginTop: 2}]}>{label("طلباتي", "My requests", "我的申请")}</Text>
+        <Pressable accessibilityRole="button" onPress={onOpenRequests} style={[st.link, {width: 70}]}><Text style={t(12, 400, c.mint, {textAlign: 'center'})}>{label("عرض الكل ‹", "View all ›", "查看全部 ›")}</Text></Pressable>
       </View>
       <View style={{marginTop: 12, gap: 10}}>
         {(session.homeRequests ?? []).slice(0, 3).map(request => <RequestRow key={request.id} request={request} onPress={() => onOpenRequest(request)}/>)}
-        {!(session.homeRequests ?? []).length && <View style={st.empty}><Text style={t(14, 400, c.muted, {textAlign: 'center'})}>لا توجد طلبات حالية.</Text></View>}
+        {!(session.homeRequests ?? []).length && <View style={st.empty}><Text style={t(14, 400, c.muted, {textAlign: 'center'})}>{label("لا توجد طلبات حالية.", "No current requests.", "暂无申请。")}</Text></View>}
       </View>
     </View>
   </View>;
 }
 
 export function RequestRow({request, onPress}) {
+  const {language} = useLanguage();
   return <Pressable accessibilityRole="button" onPress={onPress} style={({pressed}) => [st.row, pressed && {opacity: 0.85}]}>
     <View style={st.iconBox}><Icon name={requestIcon(request.type)} size={24} color={c.mint} width={2.4}/></View>
     <View style={{flex: 1, marginRight: 10, marginLeft: 10}}>
-      <Text numberOfLines={1} style={t(14, 700, c.text, {lineHeight: 21})}>{requestLabel(request.type) + (request.periodName ? ' · ' + request.periodName : '')}</Text>
+      <Text numberOfLines={1} style={t(14, 700, c.text, {lineHeight: 21})}>{requestLabel(request.type, language) + (request.periodName ? ' · ' + request.periodName : '')}</Text>
       <Text numberOfLines={1} style={[t(12, 400, c.muted, {lineHeight: 17}), {marginTop: 5}]}>{requestDates(request)}</Text>
     </View>
-    <Badge status={request.status} label={statusLabel[request.status] ?? request.status}/>
+    <Badge status={request.status} label={requestStatus(request.status, language)}/>
   </Pressable>;
 }
 

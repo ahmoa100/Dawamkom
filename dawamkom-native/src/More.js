@@ -4,30 +4,33 @@ import {origin} from '../api';
 import {c, t} from './theme';
 import {Icon} from './icons';
 import {IconButton} from './ui';
-import {BottomSheet} from './fields';
+import {BottomSheet, Select} from './fields';
+import {languages, languageNames, useLanguage} from './language';
 import {dateText} from './format';
-import {requestLabel, status as statusLabel} from './labels';
+import {requestLabel, requestStatus} from './labels';
 import {confirmFace, faceIdAvailable, faceIdEnabled, setFaceId} from './faceid';
 import {savedLogin} from './Login';
+import WorkTools from './WorkTools';
 
 // المزيد (manager-preview-more-grid): a 2×2 grid of cards, and الإعدادات opens حسابي.
 const jobTitles = {'General Manager': 'مدير عام', Manager: 'مدير', Employee: 'موظف', Supervisor: 'مشرف'};
 const availableLeave = b => Number.isFinite(b?.available) ? b.available : Number.isFinite(b?.current) && Number.isFinite(b?.opening) ? b.current + b.opening : null;
-const days = n => Number.isFinite(n) ? new Intl.NumberFormat('ar', {maximumFractionDigits: 2}).format(n) + ' يومًا' : '—';
+const days = (n, language) => Number.isFinite(n) ? new Intl.NumberFormat(language, {style: 'unit', unit: 'day', unitDisplay: 'long', maximumFractionDigits: 2}).format(n) : '—';
 const open = path => Linking.openURL(new URL(path, origin).href);
 
-export default function More({session, onLogout, onTitle}) {
+export default function More({session, workspace, onLogout, onChange, initialTool}) {
+  const {label, rtl} = useLanguage();
   const [view, setView] = React.useState('grid');
-  const [sheet, setSheet] = React.useState(null);
+  const [sheet, setSheet] = React.useState(initialTool ?? null);
   const cards = [
-    ['tasks', 'المهام', 'cardRequest', true],
-    ['documents', 'محفظة المستندات', 'cardLeave', session.canViewDocuments],
-    ['follow-up', 'مركز المتابعة', 'cardFollowUp', session.canManageFollowUp],
-    ['settings', 'الإعدادات', 'profile', true],
+    ['tasks', label('المهام', 'Tasks', '任务'), 'cardRequest', true],
+    ['documents', label('محفظة المستندات', 'Documents', '文档'), 'cardLeave', session.canViewDocuments],
+    ['follow-up', label('مركز المتابعة', 'Follow-up centre', '跟进中心'), 'cardFollowUp', session.canManageFollowUp],
+    ['settings', label('الإعدادات', 'Settings', '设置'), 'profile', true],
   ].filter(card => card[3]);
   if (view === 'settings') return <Settings session={session} onBack={() => setView('grid')} onLogout={onLogout}/>;
   return <View>
-    <View style={st.grid}>
+    <View style={[st.grid, {flexDirection: rtl ? 'row-reverse' : 'row'}]}>
       {cards.map(([key, label, icon]) => <Pressable key={key} accessibilityRole="button" accessibilityLabel={label}
         onPress={() => key === 'settings' ? setView('settings') : setSheet(key)} style={({pressed}) => [st.card, pressed && {opacity: 0.85}]}>
         <View style={st.cardHighlight}/>
@@ -35,21 +38,20 @@ export default function More({session, onLogout, onTitle}) {
         <Text style={t(16, 700, c.text, {lineHeight: 24})}>{label}</Text>
       </Pressable>)}
     </View>
-    <BottomSheet visible={sheet === 'tasks'} onClose={() => setSheet(null)} title="مهامي المسندة">
+    <BottomSheet visible={sheet === 'tasks'} onClose={() => setSheet(null)} title={label('مهامي المسندة', 'Assigned tasks', '分配给我的任务')}>
       {(session.assignedTasks ?? []).filter(task => task.status !== 'completed').map(task => <View key={task.id} style={st.taskRow}>
         <Text style={t(15, 700)}>{task.name}</Text>
-        {task.dueOn || task.expiresOn ? <Text style={t(12, 400, c.muted)}>{'الموعد: ' + dateText(task.dueOn || task.expiresOn)}</Text> : null}
+        {task.dueOn || task.expiresOn ? <Text style={t(12, 400, c.muted)}>{label('الموعد: ', 'Due: ', '截止日期：') + dateText(task.dueOn || task.expiresOn)}</Text> : null}
       </View>)}
-      {!(session.assignedTasks ?? []).some(task => task.status !== 'completed') && <Text style={[t(14, 400, c.muted), {paddingVertical: 12}]}>لا توجد مهام مسندة لك.</Text>}
+      {!(session.assignedTasks ?? []).some(task => task.status !== 'completed') && <Text style={[t(14, 400, c.muted), {paddingVertical: 12}]}>{label('لا توجد مهام مسندة لك.', 'No tasks assigned to you.', '暂无分配给您的任务。')}</Text>}
     </BottomSheet>
-    <BottomSheet visible={sheet === 'documents' || sheet === 'follow-up'} onClose={() => setSheet(null)}
-      title={sheet === 'documents' ? 'محفظة المستندات' : 'مركز المتابعة'}>
-      <Text style={[t(15, 400, c.text, {lineHeight: 24}), {paddingVertical: 8}]}>هذه الصفحة قيد النقل إلى التطبيق الجديد، وستكون متاحة في نسخة قادمة.</Text>
-    </BottomSheet>
+    {sheet === 'documents' && session.canViewDocuments || sheet === 'follow-up' && session.canManageFollowUp ?
+      <WorkTools kind={sheet} workspace={workspace} staffId={session.staffId} onClose={() => setSheet(null)} onChange={onChange}/> : null}
   </View>;
 }
 
 function Row({icon, title, subtitle, onPress, children, last, danger}) {
+  const {rtl} = useLanguage();
   const body = <>
     {icon ? <View style={st.rowIcon}><Icon name={icon} size={20} color={c.mint}/></View> : null}
     <View style={{flex: 1}}>
@@ -58,16 +60,22 @@ function Row({icon, title, subtitle, onPress, children, last, danger}) {
     </View>
     {children ?? (onPress ? <Text style={{fontSize: 20, color: c.muted}}>‹</Text> : null)}
   </>;
-  const style = [st.row, !last && st.rowLine];
+  const style = [st.row, {flexDirection: rtl ? 'row-reverse' : 'row'}, !last && st.rowLine];
   return onPress ? <Pressable accessibilityRole="button" onPress={onPress} style={({pressed}) => [...style, pressed && {opacity: 0.8}]}>{body}</Pressable> :
     <View style={style}>{body}</View>;
 }
 
 function Settings({session, onBack, onLogout}) {
+  const {language, label, change, rtl} = useLanguage();
+  const [languageError, setLanguageError] = React.useState(false);
+  const selectLanguage = next => {
+    setLanguageError(false);
+    change(next).catch(() => setLanguageError(true));
+  };
   const [sheet, setSheet] = React.useState(null);
   const [face, setFace] = React.useState({available: false, on: false, saved: false});
   const [busy, setBusy] = React.useState(false);
-  const [note, setNote] = React.useState('');
+  const [showFaceHint, setShowFaceHint] = React.useState(false);
   React.useEffect(() => {
     (async () => {
       const [available, on, saved] = await Promise.all([faceIdAvailable(), faceIdEnabled(), savedLogin()]);
@@ -75,22 +83,23 @@ function Settings({session, onBack, onLogout}) {
     })();
   }, []);
   const toggleFace = async value => {
-    setNote('');
-    if (value && !face.saved) { setNote('فعّل «حفظ كلمة المرور على هذا الجهاز» عند تسجيل الدخول أولًا، ثم شغّل بصمة الوجه.'); return; }
-    if (value && !await confirmFace('تفعيل الدخول ببصمة الوجه')) return;
+    setShowFaceHint(false);
+    if (value && !face.saved) { setShowFaceHint(true); return; }
+    if (value && !await confirmFace(label('تفعيل الدخول ببصمة الوجه', 'Enable Face ID sign-in', '启用面容 ID 登录'), language)) return;
     await setFaceId(value);
     setFace(f => ({...f, on: value}));
   };
-  const title = jobTitles[session.jobTitle] ?? session.jobTitle ?? '—';
+  const title = (language === 'ar' ? jobTitles[session.jobTitle] : language === 'zh-CN' ?
+    {'General Manager': '总经理', Manager: '经理', Employee: '员工', Supervisor: '主管'}[session.jobTitle] : null) ?? session.jobTitle ?? '—';
   const name = session.nameAr || session.name;
   const leaves = (session.ownRequests ?? []).filter(r => /leave/i.test(r.type));
-  const details = [['المسمى الوظيفي', title], ['الشركة', session.company], ['البريد الإلكتروني', session.email], ['تاريخ الانضمام', session.joinDate], ['المدير المباشر', session.manager]].filter(([, v]) => v);
+  const details = [[label('المسمى الوظيفي', 'Job title', '职位'), title], [label('الشركة', 'Company', '公司'), session.company], [label('البريد الإلكتروني', 'Email', '电子邮箱'), session.email], [label('تاريخ الانضمام', 'Join date', '入职日期'), session.joinDate], [label('المدير المباشر', 'Direct manager', '直属经理'), session.manager]].filter(([, v]) => v);
   return <View>
     <View style={st.heading}>
-      <Text accessibilityRole="header" style={t(18, 700, c.text, {lineHeight: 27})}>حسابي</Text>
-      <IconButton label="رجوع" onPress={onBack}><Text style={{fontSize: 25, lineHeight: 30, color: c.text}}>›</Text></IconButton>
+      <Text accessibilityRole="header" style={t(18, 700, c.text, {lineHeight: 27})}>{label('حسابي', 'My account', '我的账户')}</Text>
+      <IconButton label={label('رجوع', 'Back', '返回')} onPress={onBack}><Text style={{fontSize: 25, lineHeight: 30, color: c.text}}>›</Text></IconButton>
     </View>
-    <View style={st.profile}>
+    <View style={[st.profile, {flexDirection: rtl ? 'row-reverse' : 'row'}]}>
       {session.photo ? <Image source={{uri: session.photo}} style={st.avatar}/> :
         <View style={[st.avatar, st.avatarEmpty]}><Text style={t(24, 700, c.mint, {textAlign: 'center', lineHeight: 34})}>{Array.from(String(name ?? '').trim())[0] ?? '•'}</Text></View>}
       <View style={{flex: 1}}>
@@ -102,48 +111,51 @@ function Settings({session, onBack, onLogout}) {
     <View style={st.leave}>
       <Icon name="cardLeave" size={28} color={c.mint}/>
       <View>
-        <Text style={t(19, 700, c.text, {lineHeight: 28})}>{days(availableLeave(session.leaveBalance))}</Text>
-        <Text style={t(12, 400, c.muted, {lineHeight: 18})}>رصيد الإجازات</Text>
+        <Text style={t(19, 700, c.text, {lineHeight: 28})}>{days(availableLeave(session.leaveBalance), language)}</Text>
+        <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{label('رصيد الإجازات', 'Leave balance', '休假余额')}</Text>
       </View>
     </View>
-    <Text style={st.section}>بياناتي</Text>
+    <Text style={st.section}>{label('بياناتي', 'My information', '我的信息')}</Text>
     <View style={st.menu}>
-      <Row icon="profile" title="المعلومات الشخصية" subtitle="الهوية والتواصل وبيانات العمل" onPress={() => setSheet('info')}/>
-      <Row icon="cardLeave" title="الإجازات" subtitle="الرصيد والحالية والسابقة" onPress={() => setSheet('leaves')} last/>
+      <Row icon="profile" title={label('المعلومات الشخصية', 'Personal information', '个人信息')} subtitle={label('الهوية والتواصل وبيانات العمل', 'Identity, contact and work details', '身份、联系方式和工作信息')} onPress={() => setSheet('info')}/>
+      <Row icon="cardLeave" title={label('الإجازات', 'Leave', '休假')} subtitle={label('الرصيد والحالية والسابقة', 'Balance and leave history', '余额和休假记录')} onPress={() => setSheet('leaves')} last/>
     </View>
-    <Text style={st.section}>تفضيلاتي</Text>
+    <Text style={st.section}>{label('تفضيلاتي', 'Preferences', '偏好设置')}</Text>
+    <Select label={label('اللغة', 'Language', '语言')} value={language} onChange={selectLanguage}
+      options={languages.map(value => ({value, label: languageNames[value]}))}/>
+    {languageError ? <Text accessibilityLiveRegion="polite" style={t(13, 400)}>{label('تعذّر حفظ اللغة.', 'Could not save the language.', '无法保存语言设置。')}</Text> : null}
     <View style={st.menu}>
-      <Row icon="profile" title="الدخول ببصمة الوجه" subtitle={face.available ? 'افتح حسابك ببصمة وجهك بدل كلمة المرور' : 'غير متاحة على هذا الجهاز'} last>
+      <Row icon="profile" title={label('الدخول ببصمة الوجه', 'Sign in with Face ID', '使用面容 ID 登录')} subtitle={face.available ? label('افتح حسابك ببصمة وجهك بدل كلمة المرور', 'Open your account with Face ID', '使用面容 ID 打开账户') : label('غير متاحة على هذا الجهاز', 'Unavailable on this device', '此设备不支持')} last>
         <Switch value={face.on} disabled={!face.available} onValueChange={toggleFace} trackColor={{true: c.mint, false: '#39545c'}} thumbColor="#fff" ios_backgroundColor="#39545c"/>
       </Row>
     </View>
-    {note ? <Text style={[t(13, 400, '#ffe0a1', {lineHeight: 20}), {marginTop: 8}]}>{note}</Text> : null}
-    <Text style={st.section}>الأمان والمساعدة</Text>
+    {showFaceHint ? <Text style={[t(13, 400, '#ffe0a1', {lineHeight: 20}), {marginTop: 8}]}>{label('فعّل «حفظ كلمة المرور على هذا الجهاز» عند تسجيل الدخول أولًا، ثم شغّل بصمة الوجه.', 'Enable Save password on this device when signing in, then enable Face ID.', '请登录时先在此设备上保存密码，然后启用面容 ID。')}</Text> : null}
+    <Text style={st.section}>{label('الأمان والمساعدة', 'Security and help', '安全与帮助')}</Text>
     <View style={st.menu}>
-      <Row icon="cardCorrection" title="تغيير كلمة المرور" onPress={() => open('/forgot-password')}/>
-      <Row icon="cardRequest" title="الدعم" onPress={() => open('/support')}/>
-      <Row icon="cardRequest" title="سياسة الخصوصية" onPress={() => open('/privacy')} last/>
+      <Row icon="cardCorrection" title={label('تغيير كلمة المرور', 'Change password', '修改密码')} onPress={() => open('/forgot-password')}/>
+      <Row icon="cardRequest" title={label('الدعم', 'Support', '支持')} onPress={() => open('/support')}/>
+      <Row icon="cardRequest" title={label('سياسة الخصوصية', 'Privacy policy', '隐私政策')} onPress={() => open('/privacy')} last/>
     </View>
     <Pressable accessibilityRole="button" disabled={busy} onPress={async () => { setBusy(true); try { await onLogout(); } finally { setBusy(false); } }}
       style={({pressed}) => [st.logout, (pressed || busy) && {opacity: 0.7}]}>
-      <Text style={t(16, 700, 'rgb(237,171,162)', {textAlign: 'center', lineHeight: 24})}>{busy ? '…' : 'تسجيل الخروج'}</Text>
+      <Text style={t(16, 700, 'rgb(237,171,162)', {textAlign: 'center', lineHeight: 24})}>{busy ? '…' : label('تسجيل الخروج', 'Sign out', '退出登录')}</Text>
     </Pressable>
-    <BottomSheet visible={sheet === 'info'} onClose={() => setSheet(null)} title="المعلومات الشخصية">
+    <BottomSheet visible={sheet === 'info'} onClose={() => setSheet(null)} title={label('المعلومات الشخصية', 'Personal information', '个人信息')}>
       {details.map(([k, v]) => <View key={k} style={st.detail}>
         <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{k}</Text>
         <Text style={t(15, 700, c.text, {lineHeight: 22})}>{v}</Text>
       </View>)}
     </BottomSheet>
-    <BottomSheet visible={sheet === 'leaves'} onClose={() => setSheet(null)} title="الإجازات">
+    <BottomSheet visible={sheet === 'leaves'} onClose={() => setSheet(null)} title={label('الإجازات', 'Leave', '休假')}>
       <View style={st.detail}>
-        <Text style={t(12, 400, c.muted, {lineHeight: 18})}>الرصيد المتاح</Text>
-        <Text style={t(17, 700, c.text, {lineHeight: 25})}>{days(availableLeave(session.leaveBalance))}</Text>
+        <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{label('الرصيد المتاح', 'Available balance', '可用余额')}</Text>
+        <Text style={t(17, 700, c.text, {lineHeight: 25})}>{days(availableLeave(session.leaveBalance), language)}</Text>
       </View>
       {leaves.map(r => <View key={r.id} style={st.detail}>
-        <Text style={t(14, 700, c.text, {lineHeight: 21})}>{requestLabel(r.type)}</Text>
-        <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{[r.end && r.end !== r.date ? dateText(r.date) + ' — ' + dateText(r.end) : dateText(r.date), statusLabel[r.status] ?? r.status].filter(Boolean).join(' · ')}</Text>
+        <Text style={t(14, 700, c.text, {lineHeight: 21})}>{requestLabel(r.type, language)}</Text>
+        <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{[r.end && r.end !== r.date ? dateText(r.date) + ' — ' + dateText(r.end) : dateText(r.date), requestStatus(r.status, language)].filter(Boolean).join(' · ')}</Text>
       </View>)}
-      {!leaves.length && <Text style={[t(14, 400, c.muted), {paddingVertical: 8}]}>لا توجد إجازات مسجلة.</Text>}
+      {!leaves.length && <Text style={[t(14, 400, c.muted), {paddingVertical: 8}]}>{label('لا توجد إجازات مسجلة.', 'No recorded leave.', '暂无休假记录。')}</Text>}
     </BottomSheet>
   </View>;
 }

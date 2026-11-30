@@ -4,9 +4,13 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {c, t} from './theme';
 import {Button} from './cards';
 import {dateText} from './format';
+import {useLanguage} from './language';
 
 // The bell window (#employee-messages): drops from the top, الجديدة / الكل, mark read, one card per notice.
 export default function Bell({visible, items, read, onRead, onClose, onOpen}) {
+  const {label, rtl} = useLanguage();
+  const row = {flexDirection: rtl ? 'row-reverse' : 'row'};
+  const text = (size, weight, color = c.text) => t(size, weight, color, {textAlign: rtl ? 'right' : 'left', writingDirection: rtl ? 'rtl' : 'ltr'});
   const insets = useSafeAreaInsets();
   const {height} = useWindowDimensions();
   const [filter, setFilter] = React.useState('focus');
@@ -14,20 +18,20 @@ export default function Bell({visible, items, read, onRead, onClose, onOpen}) {
   const shown = items.filter(i => filter === 'all' || !read.has(i.id)).sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')));
   return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
     <View style={st.overlay}>
-      <Pressable style={st.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel="إغلاق التنبيهات"/>
+      <Pressable style={st.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel={label('إغلاق التنبيهات', 'Close notifications', '关闭通知')}/>
       <View style={[st.panel, {paddingTop: insets.top + 14, maxHeight: height - Math.max(insets.bottom, 48)}]}>
-        <View style={st.head}>
-          <Text accessibilityRole="header" style={t(18, 700)}>التنبيهات</Text>
+        <View style={[st.head, row]}>
+          <Text accessibilityRole="header" style={text(18, 700)}>{label('التنبيهات', 'Notifications', '通知')}</Text>
           <Button label="×" onPress={onClose} style={{width: 44, paddingHorizontal: 0, borderRadius: 8}} textStyle={t(16, 400, c.text, {textAlign: 'center'})}/>
         </View>
-        <View style={st.toolbar}>
-          <View style={st.filters}>
-            {[['focus', 'الجديدة · ' + unread], ['all', 'الكل']].map(([key, label]) => <Pressable key={key} accessibilityRole="button"
+        <View style={[st.toolbar, row]}>
+          <View style={[st.filters, row]}>
+            {[['focus', label('الجديدة', 'New', '未读') + ' · ' + unread], ['all', label('الكل', 'All', '全部')]].map(([key, label]) => <Pressable key={key} accessibilityRole="button"
               accessibilityState={{selected: filter === key}} onPress={() => setFilter(key)} style={[st.filter, filter === key && st.filterOn]}>
               <Text style={t(13, 650, filter === key ? '#092b26' : c.text, {textAlign: 'center', lineHeight: 19})}>{label}</Text>
             </Pressable>)}
           </View>
-          <Button label="تعليم الكل كمقروء" disabled={!unread} onPress={() => onRead(items.map(i => i.id))}
+          <Button label={label('تعليم الكل كمقروء', 'Mark all as read', '全部标为已读')} disabled={!unread} onPress={() => onRead(items.map(i => i.id))}
             style={st.compact} textStyle={t(12, 650, c.text, {textAlign: 'center', lineHeight: 18})}/>
         </View>
         <ScrollView style={st.list} contentContainerStyle={{gap: 8, paddingBottom: 6}}>
@@ -35,19 +39,19 @@ export default function Bell({visible, items, read, onRead, onClose, onOpen}) {
             const isRead = read.has(item.id);
             return <View key={item.id} style={st.row}>
               <Pressable accessibilityRole="button" onPress={() => { onRead([item.id]); onOpen(item); }}
-                style={({pressed}) => [st.card, !isRead && st.unread, pressed && {opacity: 0.85}]}>
+                style={({pressed}) => [st.card, row, !isRead && st.unread, pressed && {opacity: 0.85}]}>
                 <View style={{flex: 1}}>
-                  <Text style={t(14, 700)}>{item.title}</Text>
+                  <Text style={text(14, 700)}>{item.title}</Text>
                   {item.body ? <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{item.body}</Text> : null}
                   {item.date ? <Text style={[t(11, 400, c.muted, {lineHeight: 16}), {fontFamily: 'Inter_700Bold'}]}>{dateText(item.date)}</Text> : null}
                 </View>
                 <Text style={{fontSize: 20, color: c.muted}}>‹</Text>
               </Pressable>
-              {!isRead && <Button label="تعليم كمقروء" onPress={() => onRead([item.id])} style={[st.compact, {alignSelf: 'flex-start'}]}
+              {!isRead && <Button label={label('تعليم كمقروء', 'Mark as read', '标为已读')} onPress={() => onRead([item.id])} style={[st.compact, {alignSelf: 'flex-start'}]}
                 textStyle={t(11, 650, c.text, {textAlign: 'center', lineHeight: 16})}/>}
             </View>;
           })}
-          {!shown.length && <Text style={[t(14, 400, c.muted), {paddingVertical: 16, textAlign: 'center'}]}>لا توجد تنبيهات هنا.</Text>}
+          {!shown.length && <Text style={[t(14, 400, c.muted), {paddingVertical: 16, textAlign: 'center'}]}>{label('لا توجد تنبيهات هنا.', 'No notifications here.', '暂无通知。')}</Text>}
         </ScrollView>
       </View>
     </View>

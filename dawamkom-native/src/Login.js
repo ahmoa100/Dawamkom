@@ -1,4 +1,5 @@
 import React from 'react';
+import {languages, languageNames, useLanguage} from './language';
 import {ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {LinearGradient} from 'expo-linear-gradient';
@@ -13,15 +14,21 @@ import {confirmFace, faceIdAsked, faceIdAvailable, faceIdEnabled, setFaceId} fro
 const KEY = 'dawamkom-login';
 const copy = {
   ar: {email: 'تسجيل الدخول بالبريد الإلكتروني', submit: 'متابعة', select: 'اختر المؤسسة', change: 'تغيير الشركة', password: 'كلمة المرور',
-    remember: 'حفظ كلمة المرور على هذا الجهاز', login: 'دخول', forgot: 'نسيت كلمة المرور؟', brand: 'دوامكم', toggle: 'EN',
+    remember: 'حفظ كلمة المرور على هذا الجهاز', login: 'دخول', forgot: 'نسيت كلمة المرور؟', brand: 'دوامكم', support: 'الدعم', privacy: 'سياسة الخصوصية',
     empty: 'لم نجد مؤسسة مفعّلة تطابق البيانات المدخلة.', error: 'تعذّر البحث. حاول مرة أخرى.', failed: 'تعذّر تسجيل الدخول.',
     device: 'هذا الجهاز يحتاج اعتمادًا من حسابك الحالي.', opening: 'جارٍ فتح حسابك…', face: 'الدخول ببصمة الوجه',
     offer: 'تفعيل الدخول ببصمة الوجه؟', offerBody: 'ادخل في المرة القادمة ببصمة وجهك بدل كتابة كلمة المرور.', yes: 'تفعيل', no: 'لاحقًا'},
   en: {email: 'Sign in by email', submit: 'Continue', select: 'Choose your organization', change: 'Change company', password: 'Password',
-    remember: 'Save password on this device', login: 'Sign in', forgot: 'Forgot your password?', brand: 'Dawamkom', toggle: 'العربية',
+    remember: 'Save password on this device', login: 'Sign in', forgot: 'Forgot your password?', brand: 'Dawamkom', support: 'Support', privacy: 'Privacy policy',
     empty: 'No active organization matches your search.', error: 'Search failed. Please try again.', failed: 'Could not sign in.',
     device: 'This device needs approval from your current account.', opening: 'Opening your account…', face: 'Sign in with Face ID',
     offer: 'Turn on Face ID sign-in?', offerBody: 'Next time, sign in with your face instead of typing your password.', yes: 'Turn on', no: 'Not now'},
+  'zh-CN': {email: '使用电子邮箱登录', submit: '继续', select: '选择机构', change: '更换公司', password: '密码',
+    remember: '在此设备上保存密码', login: '登录', forgot: '忘记密码？', brand: 'Dawamkom',
+    empty: '没有找到匹配的有效机构。', error: '查询失败，请重试。', failed: '登录失败，请重试。',
+    device: '此设备需要通过您当前的账户批准。', opening: '正在打开您的账户…', face: '使用面容 ID 登录',
+    offer: '启用面容 ID 登录？', offerBody: '下次可使用面容 ID 登录，无需输入密码。',
+    yes: '启用', no: '稍后', support: '支持', privacy: '隐私政策'},
 };
 
 export async function savedLogin() {
@@ -33,10 +40,10 @@ export async function forgetLogin() {
 async function remember(value) { try { await SecureStore.setItemAsync(KEY, JSON.stringify(value)); } catch {} }
 
 // Signs in with the saved password, if the person chose to keep it (after Face ID when it is on). Returns the workspace or null.
-export async function autoLogin({face = true} = {}) {
+export async function autoLogin({face = true, language = 'ar'} = {}) {
   const saved = await savedLogin();
   if (!saved?.workspace || !saved.password) return null;
-  if (face && await faceIdEnabled() && !await confirmFace()) return null;
+  if (face && await faceIdEnabled() && !await confirmFace(undefined, language)) return null;
   const result = await employeeRequest(saved.workspace, 'login', {email: saved.email, password: saved.password}).catch(() => null);
   return result?.approved ? saved.workspace : null;
 }
@@ -46,7 +53,7 @@ const Tick = () => <Svg width={16} height={16} viewBox="0 0 16 16"><Path d="M3 8
 
 export default function Login({onSignedIn, restoring}) {
   const insets = useSafeAreaInsets();
-  const [lang, setLang] = React.useState('ar');
+  const {language: lang, rtl, change} = useLanguage();
   const [email, setEmail] = React.useState('');
   const [password, setPassword] = React.useState('');
   const [keep, setKeep] = React.useState(true);
@@ -55,7 +62,11 @@ export default function Login({onSignedIn, restoring}) {
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState('');
   const text = copy[lang];
-  const rtl = lang === 'ar';
+  const nextLang = languages[(languages.indexOf(lang) + 1) % languages.length];
+  const changeLanguage = () => {
+    setMessage('');
+    change(nextLang).catch(() => {});
+  };
   const align = {textAlign: rtl ? 'right' : 'left', writingDirection: rtl ? 'rtl' : 'ltr'};
   const row = rtl ? 'row-reverse' : 'row';
 
@@ -81,19 +92,19 @@ export default function Login({onSignedIn, restoring}) {
   });
   const login = () => run(async () => {
     const address = email.trim().toLowerCase();
-    const result = await employeeRequest(workspace, 'login', {email: address, password});
-    if (!result.approved) throw new Error(result.changeRequired ? text.device : result.error || text.failed);
+    const result = await employeeRequest(workspace, 'login', {email: address, password}).catch(() => { throw new Error(text.failed); });
+    if (!result.approved) throw new Error(result.changeRequired ? text.device : (rtl ? result.error : null) || text.failed);
     await remember(keep ? {email: address, workspace, password} : {email: address, workspace});
     setPassword('');
     if (!keep) await setFaceId(false);
     else if (!await faceIdAsked() && await faceIdAvailable()) await new Promise(done => Alert.alert(text.offer, text.offerBody, [
       {text: text.no, style: 'cancel', onPress: () => setFaceId(false).then(done)},
-      {text: text.yes, onPress: () => confirmFace().then(ok => setFaceId(ok)).then(done)},
+      {text: text.yes, onPress: () => confirmFace(text.face, lang).then(ok => setFaceId(ok)).then(done)},
     ], {cancelable: false}));
     await onSignedIn(workspace);
   });
   const faceLogin = () => run(async () => {
-    if (!await confirmFace()) return;
+    if (!await confirmFace(text.face, lang)) return;
     const space = await autoLogin({face: false});
     if (!space) throw new Error(text.failed);
     await onSignedIn(space);
@@ -106,8 +117,8 @@ export default function Login({onSignedIn, restoring}) {
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{flex: 1}}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow: 1, paddingTop: insets.top, paddingBottom: 32 + insets.bottom}}>
         <View style={[st.header, {flexDirection: rtl ? 'row' : 'row-reverse'}]}>
-          <Pressable accessibilityRole="button" onPress={() => { setLang(rtl ? 'en' : 'ar'); setMessage(''); }} style={({pressed}) => [st.lang, pressed && {opacity: 0.7}]}>
-            <Text style={{fontFamily: rtl ? undefined : face(400), fontSize: 17, color: '#fff'}}>{text.toggle}</Text>
+          <Pressable accessibilityRole="button" disabled={busy} onPress={changeLanguage} style={({pressed}) => [st.lang, pressed && {opacity: 0.7}]}>
+            <Text style={{fontFamily: rtl ? undefined : face(400), fontSize: 17, color: '#fff'}}>{languageNames[nextLang]}</Text>
             <Globe color="#fff"/>
           </Pressable>
         </View>
@@ -159,8 +170,8 @@ export default function Login({onSignedIn, restoring}) {
                 <Text style={[t(16, 400, c.text, {lineHeight: 24}), align]}>{text.forgot}</Text>
               </Pressable>
               <Text numberOfLines={1} adjustsFontSizeToFit style={[t(15, 400, c.muted, {lineHeight: 22}), align, {marginTop: 16}]}>
-                <Text accessibilityRole="link" onPress={() => open('/support')}>الدعم / Support</Text>{' · '}
-                <Text accessibilityRole="link" onPress={() => open('/privacy')}>سياسة الخصوصية / Privacy</Text>
+                <Text accessibilityRole="link" onPress={() => open('/support')}>{text.support}</Text>{' · '}
+                <Text accessibilityRole="link" onPress={() => open('/privacy')}>{text.privacy}</Text>
               </Text>
             </>}
           </View>
