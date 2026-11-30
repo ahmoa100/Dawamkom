@@ -451,7 +451,7 @@ test('HTTP administrators without an assigned direct manager auto-approve valida
  const manager=await call('/api/employee/requests','m',{type:'Loan request',date:today,note:'Has direct manager',loanAmount:100,repaymentInstallments:1});assert.equal(manager.status,200);assert.equal(read().requests.at(-1).status,'Pending');
 },w=>{w.staff.find(p=>p.id==='hr').managerId=null;w.staff.find(p=>p.id==='s').managerId=null;w.staff.find(p=>p.id==='m').managerId='hr';w.rolePermissions.HR.values.requests=false;w.approvalChains['Annual leave']=['direct-manager'];}));
 
-test('HTTP future annual leave is opt-in and deducts only after approval',async()=>fixture(async({call,read,today})=>{
+test('HTTP annual leave is one option and an advance deducts only after approval',async()=>fixture(async({call,read,today})=>{
  const type='Annual leave from future balance';
  const request={type,date:today,end:today,note:'Fictional leave'};
  const initial=(await call('/api/employee/session','s')).data;
@@ -459,9 +459,10 @@ test('HTTP future annual leave is opt-in and deducts only after approval',async(
  assert.equal((await call('/api/employee/requests','s',request)).status,400);
  assert.ok((await call('/api/state','owner')).data.leaveTypes.includes(type));
  assert.equal((await call('/api/request-preferences','owner',{type,enabled:true})).status,200);
- assert.ok((await call('/api/employee/session','s')).data.leaveTypes.includes(type));
- assert.equal((await call('/api/employee/requests','s',{...request,type:'Annual leave'})).status,400);
- assert.equal((await call('/api/employee/requests','s',request)).status,200);
+ const options=(await call('/api/employee/session','s')).data.leaveTypes;
+ assert.equal(options.filter(option=>option==='Annual leave').length,1);
+ assert.ok(!options.includes(type));
+ assert.equal((await call('/api/employee/requests','s',{...request,type:'Annual leave'})).status,200);
  const pending=read().requests.at(-1);
  assert.equal(pending.status,'Pending');
  assert.equal((await call('/api/employee/session','s')).data.leaveBalance.accrued,0);

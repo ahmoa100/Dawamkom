@@ -162,7 +162,7 @@ const leavePolicies = [
 const defaultLeaveTypes = leavePolicies.map(([name]) => name);
 const defaultLeaveSettings = Object.fromEntries(leavePolicies.map(([name, maxDays, active, description]) =>
   [name, { maxDays, active, description }]));
-const activeLeaveTypes = (workspace,person) => workspace.leaveTypes.filter(name => employeeRequestEnabled(workspace,person,name));
+const activeLeaveTypes = (workspace,person) => workspace.leaveTypes.filter(name => name !== futureAnnualLeave && employeeRequestEnabled(workspace,person,name));
 const punchSiteChange = 'Punch location change';
 const requestPunchSites = workspace => [
   ...schedulePunchSites(workspace).filter(({branch,site})=>branch===site).map(({branch})=>({id:branch.id,name:branch.name})),
@@ -647,13 +647,9 @@ function validateLeaveOverlap(workspace, staffId, start, end, reviewingId) {
     : 'These dates overlap with another pending or approved leave. Choose different dates.');
 }
 
-function validateAnnualLeaveRequest(workspace, staffId, start, end, excludeId) {
-  const person = workspace.staff.find(item => item.id === staffId);
-  const requests = workspace.requests.map(item => ({ ...item, status: requestStatus(item) }));
-  const balance = person && annualLeaveBalance(person, date(), requests, workspace.leavePreferences);
-  if (balance?.available == null) return;
-  const required = annualLeaveRequired(requests, staffId, date(), { date: start, end }, excludeId);
-  demand(required <= balance.available + 1e-8, 'The request exceeds the available annual leave balance.');
+function validateAnnualLeaveEntitlement(person) {
+  demand(person?.annualLeaveDays > 0 && validDate(person.joinDate) && person.joinDate <= date(),
+    'The employee must have an annual leave entitlement to borrow from.');
 }
 function applyLeaveCancellation(original, cancellation, cancelledFrom) {
   const originalEnd = original.end ?? original.date;
@@ -1582,12 +1578,7 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       demand(!(maxDays > 0) || (Date.parse(end) - Date.parse(start)) / 86400000 + 1 <= maxDays,
         'The request exceeds the maximum number of days.');
       if (leave) validateLeaveOverlap(next, employeeId, start, end);
-      if (type === 'Annual leave') validateAnnualLeaveRequest(next, employeeId, start, end);
-      if (type === futureAnnualLeave) {
-        const person = next.staff.find(item => item.id === employeeId);
-        demand(person.annualLeaveDays > 0 && validDate(person.joinDate) && person.joinDate <= date(),
-          'The employee must have an annual leave entitlement to borrow from.');
-      }
+      if (type === 'Annual leave' || type === futureAnnualLeave) validateAnnualLeaveEntitlement(applicant);
       const details = type === 'Loan request' ? loanRequestTerms(body) : {};
       if (type === punchSiteChange) {
         const site = requestPunchSites(next).find(location=>location.id===body.punchSiteId);
@@ -1711,7 +1702,9 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       if (body.status === 'Approved' && next.leaveTypes.includes(request.type)) {
         validateLeaveOverlap(next, request.staffId, request.date, request.end ?? request.date, request.id);
       }
-      if (body.status === 'Approved' && request.type === 'Annual leave') validateAnnualLeaveRequest(next, request.staffId, request.date, request.end, request.id);
+      if (body.status === 'Approved' && request.type === 'Annual leave') {
+        validateAnnualLeaveEntitlement(next.staff.find(person => person.id === request.staffId));
+      }
       if (request.approvalSteps) {
         demand((reviewer?.accountOwnerAction||eligibleApprover(reviewer,next)) && approvalStepMembers(next,request).includes(reviewer.id),
           'Only the current approver can decide this request.');
