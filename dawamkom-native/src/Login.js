@@ -11,7 +11,7 @@ import {Button} from './cards';
 import {confirmFace, faceIdAsked, faceIdAvailable, faceIdEnabled, setFaceId} from './faceid';
 
 // The login the App Store app shows: workspace-login (email → اختر المؤسسة) then the company access page (password).
-const KEY = 'dawamkom-login';
+const KEY = process.env.EXPO_PUBLIC_DAWAMKOM_PUNCH_PILOT === '1' ? 'dawamkom-punch-pilot-login' : 'dawamkom-login';
 const copy = {
   ar: {email: 'تسجيل الدخول بالبريد الإلكتروني', submit: 'متابعة', select: 'اختر المؤسسة', change: 'تغيير الشركة', password: 'كلمة المرور',
     remember: 'حفظ كلمة المرور على هذا الجهاز', login: 'دخول', forgot: 'نسيت كلمة المرور؟', brand: 'دوامكم', support: 'الدعم', privacy: 'سياسة الخصوصية',

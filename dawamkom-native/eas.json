@@ -41,7 +41,8 @@
     "punch-pilot": {
       "extends": "testflight",
       "env": {
-        "EXPO_PUBLIC_DAWAMKOM_PUNCH_PILOT": "1"
+        "EXPO_PUBLIC_DAWAMKOM_PUNCH_PILOT": "1",
+        "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://dawamkom-benchmark-219.ybgzybtz57bge.us-east-1.cs.amazonlightsail.com"
       }
     }
   },
