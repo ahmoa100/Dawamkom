@@ -37,6 +37,12 @@
       "android": {
         "buildType": "app-bundle"
       }
+    },
+    "punch-pilot": {
+      "extends": "testflight",
+      "env": {
+        "EXPO_PUBLIC_DAWAMKOM_PUNCH_PILOT": "1"
+      }
     }
   },
   "submit": {
@@ -48,6 +54,11 @@
     "production": {
       "ios": {
         "ascAppId": "6835782637"
+      }
+    },
+    "punch-pilot": {
+      "ios": {
+        "ascAppId": "6840294341"
       }
     }
   }

@@ -9,6 +9,7 @@ import {c, fontFiles, t} from './src/theme';
 import {Gradient, IconButton} from './src/ui';
 import {Bell, Icon} from './src/icons';
 import Home from './src/Home';
+import PunchPilot from './src/PunchPilot';
 import Requests from './src/Requests';
 import {ApprovalActions, Button} from './src/cards';
 import {RequestDetails} from './src/RequestSheet';
@@ -34,11 +35,19 @@ const tabs = [
   ['more', 'more', ['المزيد', 'More', '更多']],
 ];
 
+const pilotEnabled=process.env.EXPO_PUBLIC_DAWAMKOM_PUNCH_PILOT==='1';
+function AppEntry(){
+  const [pilot,setPilot]=useState(false);
+  const {label}=useLanguage();
+  if(pilot)return <PunchPilot onClose={()=>setPilot(false)}/>;
+  return <View style={{flex:1}}><EmployeeApp/>{pilotEnabled&&<Pressable accessibilityRole="button" onPress={()=>setPilot(true)} style={{padding:12,backgroundColor:'#2d6775'}}><Text style={[t(14,700,c.white),{textAlign:'center'}]}>{label('تجربة البصمة دون اتصال','Offline punch pilot','离线打卡试验')}</Text></Pressable>}</View>;
+}
+
 export default function App() {
   const [fontsLoaded] = useFonts(fontFiles);
   return <SafeAreaProvider>
     <StatusBar barStyle="light-content" backgroundColor={c.statusBar}/>
-    {fontsLoaded ? <LanguageProvider><EmployeeApp/></LanguageProvider> : <View style={{flex: 1, backgroundColor: c.page}}/>}
+    {fontsLoaded ? <LanguageProvider><AppEntry/></LanguageProvider> : <View style={{flex: 1, backgroundColor: c.page}}/>}
   </SafeAreaProvider>;
 }
 
