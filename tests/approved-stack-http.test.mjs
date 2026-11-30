@@ -21,6 +21,62 @@ async function fixture(run,configure,extraEnv={}){
  await run({call,read:()=>JSON.parse(fs.readFileSync(file)).partners[0].workspace,edit:fn=>{const state=JSON.parse(fs.readFileSync(file));fn(state.partners[0].workspace);fs.writeFileSync(file,JSON.stringify(state));},hash,tokens,today,yesterday,base});
  }finally{child.kill();await new Promise(resolve=>child.once('close',resolve));assert.equal(path.dirname(path.resolve(dir)),path.resolve(os.tmpdir()));assert.match(path.basename(dir),/^dawamkom-approved-ux-/);fs.rmSync(dir,{recursive:true,force:true});}
 }
+test('HTTP contract creation and termination email only the selected active administrators',async()=>{
+ const received=[];
+ const webhook=createServer(async(req,res)=>{
+   let body='';
+   for await(const chunk of req)body+=chunk;
+   received.push(JSON.parse(body));
+   res.writeHead(204).end();
+ });
+ await new Promise(resolve=>webhook.listen(0,'127.0.0.1',resolve));
+ try{
+   await fixture(async({call,read,today})=>{
+     const details={nameAr:'سارة أحمد محمد العتيبي',nameEn:'Fictional Hire',email:'fictional-annual@example.com',
+       phone:'0551112233',birthDate:'1990-01-01',gender:'Female',jobTitle:'Receptionist',nationality:'SA',
+       identityNumber:'1234567890',branchId:'a',managerId:'',joinDate:'2025-01-01',contractTerm:'One year',
+       probation:90,annualLeave:21,salary:'4000',allowances:'0',periodIds:[],iban:'SA0380000000608010167519'};
+     const annual=await call('/api/staff','owner',{...details,contractType:'Annual'});
+     assert.equal(annual.status,200,JSON.stringify(annual.data.error));
+     const tamheer=await call('/api/staff','owner',{...details,contractType:'Tamheer',identityNumber:'1234567891',
+       email:'fictional-tamheer@example.com',phone:'0551112234'});
+     assert.equal(tamheer.status,200,JSON.stringify(tamheer.data.error));
+     const staffId=read().staff.find(person=>person.email===details.email).id;
+     const termination={staffId,terminationParty:'management',terminationReason:'expiry',terminationEndDate:today,details:'<ملاحظة>'};
+     assert.equal((await call('/api/staff/remove','owner',termination)).status,200);
+     assert.equal((await call('/api/staff/remove','owner',termination)).status,400);
+     const messages=()=>received.filter(item=>/^دوامكم \| (إضافة|إنهاء) عقد/.test(item.subject??''));
+     const deadline=Date.now()+2000;
+     while(messages().length<3&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,20));
+     assert.equal(messages().length,3);
+     assert.ok(messages().every(item=>item.to==='other@example.com'));
+     const annualMail=messages().find(item=>item.subject.includes('إضافة عقد سنوي'));
+     const tamheerMail=messages().find(item=>item.subject.includes('تمهير'));
+     for(const value of [details.nameAr,details.phone,details.email,details.iban,details.jobTitle,'الفرع — A','مصرف الراجحي'])
+       assert.ok(annualMail.text.includes(value),value);
+     assert.match(tamheerMail.text,/رقم الآيبان — غير مسجل/);
+     const ended=messages().find(item=>item.subject.includes('إنهاء عقد'));
+     assert.match(ended.text,/طرف الإنهاء — الإدارة/);
+     assert.match(ended.text,/تاريخ انتهاء الخدمة/);
+     assert.match(ended.html,/&lt;ملاحظة&gt;/);
+     assert.ok(messages().every(item=>item.html.includes('background:#172b33')));
+     assert.equal(read().staff.filter(item=>item.email.startsWith('fictional-')).length,2);
+   },workspace=>{
+     workspace.employmentMailSettings={enabled:true,recipientIds:['s','other','other']};
+   },{DAWAMAK_MAIL_WEBHOOK:'http://127.0.0.1:'+webhook.address().port,DAWAMAK_PUBLIC_ORIGIN:'https://www.dawamkom.net'});
+ }finally{await new Promise(resolve=>webhook.close(resolve));}
+});
+test('HTTP employment message settings accept eligible administrators across branches',async()=>fixture(async({call,read})=>{
+ const route='/api/employment-mail-settings';
+ assert.equal((await call(route,'hr',{enabled:false})).status,403);
+ assert.equal((await call(route,'owner',{enabled:true})).status,400);
+ assert.equal((await call(route,'owner',{recipientIds:['s']})).status,400);
+ const result=await call(route,'owner',{enabled:true,recipientIds:['m','other','other']});
+ assert.equal(result.status,200,JSON.stringify(result.data.error));
+ assert.deepEqual(read().employmentMailSettings,{enabled:true,recipientIds:['m','other']});
+ assert.equal((await call(route,'owner',{enabled:false})).status,200);
+ assert.deepEqual(read().employmentMailSettings,{enabled:false,recipientIds:['m','other']});
+}));
 test('HTTP termination checks the initiating party and records the selected ground',async()=>fixture(async({call,read,today})=>{
  const route='/api/staff/remove';
  const body={staffId:'s',terminationParty:'management',terminationReason:'worker-81',details:'Recorded by HR'};

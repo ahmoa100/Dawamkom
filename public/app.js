@@ -5,7 +5,7 @@ import {dateText,dateFormatter} from './date-format.js';
 import './date-controls.js';
 import {updateStaffFinancialFields} from './staff-financial.js';
 import {openEmployeeImport} from './employee-import.js';
-import {rolePermissionGroups,permissionsFor,payrollNoticeEligible,eligibleRequestApprover,approvalRoleStep,eligibleApprovalRoles} from './role-permissions.js';
+import {rolePermissionGroups,permissionsFor,payrollNoticeEligible,eligibleRequestApprover,approvalRoleStep,eligibleApprovalRoles,hasAdministration} from './role-permissions.js';
 import {followUpItems,followUpReminderDeferred,pendingFollowUpCount,eligibleFollowUpAssignees} from './follow-up.js';
 import {documentDisplayName,uploadDocuments} from './document-reader.js';
 import {officialHolidays,holidaySettings,holidayOccurrences,officialHolidaysOn,holidayDefaultDays} from './official-holidays.js';
@@ -1924,6 +1924,7 @@ function notificationPreferences() {
   const rows=messages?[
     ['attendance-report', 'Attendance summary report', 'Email weekly or monthly attendance summaries.'],
     ['follow-up-mail', 'Follow-up centre messages', 'Email the assignee when a task is assigned.'],
+    ...(state.isCompanyOwner?[['employment-mail','Hiring and contract termination','Choose administrators to receive employment messages.']]:[]),
   ]:[
     ['attendance', 'Attendance alerts', 'Configure attendance reminder notifications.'],
     ['documents', 'Document wallet alerts', 'Configure document expiry notifications.'],
@@ -1933,6 +1934,7 @@ function notificationPreferences() {
   const enabled={
     'attendance-report':Boolean(state.attendanceReportSettings?.enabled),
     'follow-up-mail':state.followUpMailSettings?.enabled!==false,
+    'employment-mail':state.employmentMailSettings?.enabled===true,
     encouragement:state.encouragementSettings?.enabled!==false,
     payroll:state.payrollNotificationSettings?.enabled===true,
     ...state.notificationPreferences,
@@ -1968,6 +1970,22 @@ function phraseEditorRow(phrase = {}) {
     '<button type="button" class="button secondary compact" data-remove-phrase aria-label="' + t('Delete phrase') + '">×</button></fieldset></details>';
 }
 function openNotificationSettings(key) {
+  if (key==='employment-mail') {
+    const dialog=$('#notification-settings-dialog');
+    const settings=state.employmentMailSettings??{};
+    const recipients=state.staff.filter(person=>person.status==='Active'&&hasAdministration(state,person))
+      .sort((a,b)=>staffName(a).localeCompare(staffName(b),language));
+    dialog.innerHTML='<header><h2 id="notification-settings-title">'+t('Hiring and contract termination')+
+      '</h2><button type="button" class="button secondary compact" data-close aria-label="'+t('Close')+'">×</button></header>'+
+      '<form id="employment-mail-settings-form"><label><input type="checkbox" name="enabled"'+(settings.enabled?' checked':'')+'>'+
+      t('Enable employment messages')+'</label><fieldset><legend>'+t('Message recipients')+'</legend>'+
+      (recipients.length?recipients.map(person=>'<label class="payroll-notice-choice"><input type="checkbox" name="recipient" value="'+esc(person.id)+'"'+
+        (settings.recipientIds?.includes(person.id)?' checked':'')+'><span>'+esc(staffName(person))+'</span></label>').join(''):
+        '<p class="hint">'+t('No active administrators.')+'</p>')+'</fieldset>'+button(t('Save'))+'</form>';
+    dialog.querySelector('[data-close]').onclick=bindSideDrawer(dialog);
+    dialog.showModal();
+    return;
+  }
   if (key === 'payroll' && (state.isCompanyOwner || state.canManagePayrollNotices)) {
     const dialog = $('#notification-settings-dialog');
     const settings = state.payrollNotificationSettings ?? {inApp:true,email:true,recipientIds:[]};
@@ -4684,6 +4702,12 @@ $('#main').addEventListener('click', (event) => {
   const preference = event.target.closest('[data-notification-preference]');
   if (preference) {
     const key=preference.dataset.notificationPreference;
+    if (key==='employment-mail') {
+      const enabled=preference.getAttribute('aria-checked')!=='true';
+      if (enabled&&!state.employmentMailSettings?.recipientIds?.length) openNotificationSettings(key);
+      else run(preference,()=>save('employment-mail-settings',{enabled}),'Notification preference saved.');
+      return;
+    }
     if (key === 'payroll') {
       if (preference.getAttribute('aria-checked') !== 'true' && !state.payrollNotificationSettings?.recipientIds?.length)
         openNotificationSettings(key);
@@ -5433,6 +5457,13 @@ $('#main').addEventListener('submit', async (event) => {
   }
   if(form.id==='attendance-report-settings-form'){
     run(event.submitter,()=>save('attendance-report-settings',{frequency:values.frequency,enabled:Boolean(state.attendanceReportSettings?.enabled)}),'Report preference saved.');
+    return;
+  }
+  if(form.id==='employment-mail-settings-form'){
+    const fields=new FormData(form);
+    run(event.submitter,()=>save('employment-mail-settings',{
+      enabled:fields.has('enabled'),recipientIds:fields.getAll('recipient'),
+    }),'Notification preference saved.');
     return;
   }
   if(form.id==='follow-up-mail-settings-form'){

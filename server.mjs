@@ -15,8 +15,8 @@ import {runtime, assertRuntimeWrite} from './runtime-mode.mjs';
 import {effectiveNotificationPreferences,effectiveNotificationSettings,documentReminderDays,documentExpiryStatus} from './public/notification-preferences.js';
 import {applyPunchCorrection, correctionPeriods, periodPunches} from './public/punch-correction.js';
 import {requestRecovery,consumeRecovery,RecoveryThrottle,recoveryMessage} from './password-recovery.mjs';
-import {accountEmail,payrollApprovedEmail,followUpAssignmentEmail,followUpMentionEmail,activationEmailSent,recordActivationEmail} from './public/account-email.js';
-import { normalizeIban, validSaudiIban } from './public/saudi-iban.js';
+import {accountEmail,payrollApprovedEmail,followUpAssignmentEmail,followUpMentionEmail,newEmploymentEmail,endedEmploymentEmail,activationEmailSent,recordActivationEmail} from './public/account-email.js';
+import { ibanBank, normalizeIban, validSaudiIban } from './public/saudi-iban.js';
 import {claimMonthlyMessages, finishMonthlyMessage} from './monthly-employee-mail.mjs';
 import { attendanceReminders, recordAttendanceReminder, visibleAttendanceReminders } from './attendance-reminders.mjs';
 import { validateNotificationDisplay } from './public/notification-display.js';
@@ -689,6 +689,20 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       const settings={frequency,enabled,startsOn:previous?.enabled?previous.startsOn??date():date()};
       if(body.scopeBranchId)next.branchAttendanceReportSettings={...next.branchAttendanceReportSettings,[body.scopeBranchId]:settings};
       else next.attendanceReportSettings=settings;
+      break;
+    }
+    case '/api/employment-mail-settings': {
+      const {enabled,recipientIds}=body;
+      demand((enabled===undefined||typeof enabled==='boolean') &&
+        (recipientIds===undefined||Array.isArray(recipientIds)) &&
+        (enabled!==undefined||recipientIds!==undefined),'Choose valid employment message settings.');
+      const eligible=new Set(next.staff.filter(person=>person.status==='Active'&&hasAdministration(next,person)).map(person=>person.id));
+      demand(recipientIds===undefined||recipientIds.every(id=>eligible.has(id)),'Choose active administrators as recipients.');
+      const previous=next.employmentMailSettings;
+      const recipients=[...new Set(recipientIds??previous?.recipientIds??[])].filter(id=>eligible.has(id));
+      const active=enabled??previous?.enabled??false;
+      demand(!active||recipients.length,'Choose at least one recipient.');
+      next.employmentMailSettings={enabled:active,recipientIds:recipients};
       break;
     }
     case '/api/follow-up-mail-settings': {
@@ -1880,6 +1894,7 @@ function branchWorkspace(workspace, manager) {
     officialHolidaySettings: holidaySettings(workspace,manager.branchId), branchOfficialHolidaySettings: undefined,
     attendanceReportSettings:workspace.branchAttendanceReportSettings?.[manager.branchId]??workspace.attendanceReportSettings,branchAttendanceReportSettings:undefined,
     followUpMailSettings:followUpMailSettings(workspace,manager.branchId),branchFollowUpMailSettings:undefined,
+    employmentMailSettings:undefined,
     correctionMonthlyLimit:correctionMonthlyLimit(workspace,manager.branchId), branchCorrectionMonthlyLimits:undefined,
     requestContracts:Object.fromEntries(employeeRequestTypes(workspace).map(type=>[type,requestContractTypes(workspace,type,manager.branchId)])), branchRequestContracts:undefined,
     requestPreferences: effectiveRequestPreferences(workspace,manager.branchId), branchRequestPreferences: undefined,
@@ -2137,6 +2152,26 @@ async function deliverRecoveryMail(job, changed=false) {
   }catch(error){console.error('Password recovery mail unavailable:',error.name);return false;}
 }
 const recoveryThrottle=new RecoveryThrottle();
+
+async function notifyEmployment(workspace,person,addedOn) {
+  const settings=workspace.employmentMailSettings;
+  if(!runtime.delivery||!settings?.enabled||(addedOn&&!['Annual','Tamheer'].includes(person.contractType))||
+    !(process.env.DAWAMAK_SES_FROM||process.env.DAWAMAK_MAIL_WEBHOOK))return;
+  const selected=new Set(settings.recipientIds);
+  const addresses=new Set(workspace.staff.filter(recipient=>selected.has(recipient.id)&&
+    recipient.status==='Active'&&hasAdministration(workspace,recipient)).map(recipient=>recipient.email?.trim().toLowerCase())
+    .filter(email=>email&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)));
+  if(!addresses.size)return;
+  const branch=workspace.locations.find(branch=>branch.id===person.branchId)?.name;
+  const account=person.iban??person.bankPayment?.account;
+  const iban=addedOn&&validSaudiIban(account)?normalizeIban(account):'';
+  const message=addedOn?newEmploymentEmail({person,addedOn,iban,bank:ibanBank(iban),branch}):
+    endedEmploymentEmail({person,branch});
+  for(const to of addresses){
+    const result=await deliverMonthlyEmployeeMail({to,...message});
+    if(!result.sent)console.error('Employment mail unavailable:',result.error);
+  }
+}
 
 function followUpMailSettings(workspace, branchId) {
   return {enabled:true,reassignments:true,...workspace.followUpMailSettings,...workspace.branchFollowUpMailSettings?.[branchId]};
@@ -3580,6 +3615,8 @@ export async function handleRequest(req, res, punchBatch) {
       if(!demo)void notifyFollowUpAssignments(workspace,next,companyPrefix);
       return send(200,{...publicState(visibleWorkspace(next)),admin,isCompanyOwner:Boolean(signedIntoCompany),canManageCompany});
     }
+    if (path==='/api/employment-mail-settings'&&!signedIntoCompany&&!demo)
+      return send(403,{error:'Only the account owner can configure company employment messages.'});
     if (path === '/api/payroll-notification-settings' && !signedIntoCompany && !demo && !canConfigurePayrollNotices(workspace, branchManager))
       return send(403,{error:'Payroll notification settings require permission for all company branches.'});
     if (path === '/api/payroll') {
@@ -3637,6 +3674,7 @@ export async function handleRequest(req, res, punchBatch) {
       url.hash = 'activate=' + token;
       person.account = { activationHash: hash(token), activationExpires: Date.now() + 48 * 60 * 60 * 1000, company: next.company };
       await saveWorkspace(next);
+      if(!staffLink)void notifyEmployment(next,person,date()).catch(error=>console.error('Employment mail unavailable:',error.name));
       const invitation = staffLink&&body.send!==true ? { url: url.href } : await deliverInvitation({
         email: person.email, name: person.nameAr || person.name, url: url.href,
         introduction: 'أضافتك شركة ' + next.company + ' إلى برنامج دوامكم.',
@@ -3650,6 +3688,10 @@ export async function handleRequest(req, res, punchBatch) {
       demo.state = next;
     } else {
       await saveWorkspace(next);
+      if (path === '/api/staff/remove') {
+        const person=next.staff.find(item=>item.id===body.staffId);
+        if(person?.termination)void notifyEmployment(next,person).catch(error=>console.error('Employment mail unavailable:',error.name));
+      }
       if (path === '/api/decision' && body.status === 'Approved') {
         const request = next.requests.find(item => item.id === body.id);
         const recipient = next.staff.find(person => person.id === request.staffId && person.status === 'Active');
