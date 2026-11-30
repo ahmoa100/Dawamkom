@@ -68,8 +68,41 @@ export function Select({value, options, onChange, placeholder, label, disabled, 
   </>;
 }
 
-// The website's calendar-only date control: dd/mm/yyyy in the middle, calendar icon on the right.
+function CompactPicker({value, onSelect, empty, label, mode, disabled, invalid, ...limits}) {
+  const {label: translate, language, rtl} = useLanguage();
+  return <View style={[st.box, st.compactField, invalid && st.invalid, disabled && {opacity: 0.6}]}>
+    <View style={{alignSelf: rtl ? 'flex-end' : 'flex-start'}}>
+      <DateTimePicker value={value} mode={mode} display="compact"
+        locale={language === 'ar' ? 'ar-SA-u-ca-gregory' : 'en-GB'}
+        themeVariant="dark" accessibilityLabel={label} disabled={disabled}
+        onValueChange={(_, selected) => onSelect(selected)} {...limits}/>
+    </View>
+    {empty && !disabled && <Button tone="ghost" label={translate('اعتماد القيمة المعروضة', 'Use displayed value', '使用显示的值')}
+      onPress={() => onSelect(value)}/>}
+  </View>;
+}
+
+const padPickerValue = value => String(value).padStart(2, '0');
+const localPickerDate = day => {
+  if (!day) return new Date();
+  const [year, month, date] = day.split('-').map(Number);
+  return new Date(year, month - 1, date);
+};
+const pickerDay = date => [date.getFullYear(), padPickerValue(date.getMonth() + 1), padPickerValue(date.getDate())].join('-');
+
 export function DateField({value, onChange, min, max, label, disabled, invalid}) {
+  if (Platform.OS === 'ios') {
+    const initial = localPickerDate(value);
+    const minimumDate = min ? localPickerDate(min) : undefined;
+    const maximumDate = max ? localPickerDate(max) : undefined;
+    const bounded = minimumDate && initial < minimumDate ? minimumDate : maximumDate && initial > maximumDate ? maximumDate : initial;
+    return <CompactPicker mode="date" value={bounded} label={label} disabled={disabled} invalid={invalid}
+      empty={!value} minimumDate={minimumDate} maximumDate={maximumDate} onSelect={selected => onChange(pickerDay(selected))}/>;
+  }
+  return <LegacyDateField {...{value, onChange, min, max, label, disabled, invalid}}/>;
+}
+
+function LegacyDateField({value, onChange, min, max, label, disabled, invalid}) {
   const {label: translate, language} = useLanguage();
   const [open, setOpen] = React.useState(false);
   const toDate = day => day ? new Date(day + 'T12:00:00Z') : new Date();
@@ -149,24 +182,24 @@ const hours = Array.from({length: 12}, (_, i) => String(i + 1));
 const minutes = Array.from({length: 60}, (_, i) => String(i).padStart(2, '0'));
 // Tap-to-pick time: hour, minute and AM/PM wheels, then اختيار الوقت. Returns HH:MM (24 h).
 export function TimeField({value, onChange, label}) {
-  const {label: translate, language} = useLanguage();
+  if (Platform.OS === 'ios') {
+    const time = new Date();
+    if (/^\d{2}:\d{2}$/.test(value ?? '')) {
+      const [hours, minutes] = value.split(':').map(Number);
+      time.setHours(hours, minutes);
+    }
+    return <CompactPicker mode="time" value={time} label={label} empty={!value}
+      onSelect={selected => onChange([selected.getHours(), selected.getMinutes()].map(padPickerValue).join(':'))}/>;
+  }
+  return <WheelTimeField {...{value, onChange, label}}/>;
+}
+
+function WheelTimeField({value, onChange, label}) {
+  const {label: translate} = useLanguage();
   const [open, setOpen] = React.useState(false);
   const parse = v => { const [h, m] = /^\d{2}:\d{2}$/.test(v ?? '') ? v.split(':').map(Number) : [0, 0]; return {h: (h % 12 || 12) - 1, m, pm: h >= 12 ? 1 : 0}; };
   const [pick, setPick] = React.useState(parse(value));
   const choose = () => { const h24 = (pick.h + 1) % 12 + (pick.pm ? 12 : 0); onChange(String(h24).padStart(2, '0') + ':' + minutes[pick.m]); setOpen(false); };
-  if (Platform.OS === 'ios') {
-    const now = new Date(); const [h, m] = /^\d{2}:\d{2}$/.test(value ?? '') ? value.split(':').map(Number) : [now.getHours(), now.getMinutes()];
-    // The iPhone's own time wheel in a sheet, then اختيار الوقت.
-    return <>
-      <Button label={value || label} onPress={() => { setPick({at: new Date(2000, 0, 1, h, m)}); setOpen(true); }} style={{borderRadius: 8}}/>
-      <BottomSheet visible={open} onClose={() => setOpen(false)} title={label} centered>
-        <DateTimePicker value={pick.at ?? new Date(2000, 0, 1, h, m)} mode="time" display="spinner" locale={language === 'ar' ? 'ar-SA' : 'en-GB'} themeVariant="dark" textColor={c.text}
-          onChange={(event, date) => date && setPick({at: date})}/>
-        <Button tone="teal" label={translate("اختيار الوقت", "Choose time", "选择时间")} onPress={() => { const d = pick.at ?? new Date(2000, 0, 1, h, m);
-          onChange(String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')); setOpen(false); }}/>
-      </BottomSheet>
-    </>;
-  }
   return <>
     <Button label={value || label} onPress={() => { setPick(parse(value)); setOpen(true); }} style={{borderRadius: 8}}/>
     <BottomSheet visible={open} onClose={() => setOpen(false)} title={label}>
@@ -182,6 +215,7 @@ export function TimeField({value, onChange, label}) {
 }
 
 const st = StyleSheet.create({
+  compactField: {minHeight: 44, justifyContent: 'center', paddingVertical: 4},
   box: {borderWidth: 1, borderColor: c.line, borderRadius: 8, backgroundColor: c.panel, paddingHorizontal: 10},
   invalid: {borderColor: '#ff8b81'},
   calendar: {position: 'absolute', right: 12, top: 0, bottom: 0, justifyContent: 'center'},

@@ -214,7 +214,8 @@ function Team({session, api, scrollY, top}) {
   const people = [...rows.reduce((map, r) => map.set(r.staffId, [...(map.get(r.staffId) ?? []), r]), new Map()).values()]
     .map(list => ({id: list[0].staffId, name: name(list[0]), rows: list, status: personStatus(list)}))
     .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-  const counts = Object.fromEntries(Object.keys(statusNames).map(k => [k, people.filter(p => p.status === k).length]));
+  const statuses = Object.entries(statusNames(translate));
+  const counts = Object.fromEntries(statuses.map(([key]) => [key, people.filter(person => person.status === key).length]));
   const shown = filter === 'all' ? people : people.filter(p => p.status === filter);
   const branches = data?.branches ?? [];
   // The status chips stay pinned under the top bar while the cards scroll, as on the live page.
@@ -232,12 +233,12 @@ function Team({session, api, scrollY, top}) {
       <Select label={translate("الفرع", "Branch", "分支")} value={branch} placeholder={translate("كل الفروع", "All branches", "所有分支")} options={branches.map(b => ({value: b.id, label: b.name}))} onChange={setBranch}/>
     </View>}
     <Animated.View onLayout={e => setChipsY(e.nativeEvent.layout.y)} style={[st.chips, pin]}>
-      {[...Object.entries(statusNames(translate)), ['all', translate("الكل", "All", "全部")]].map(([key, label]) => {
+      {[...statuses, ['all', translate("الكل", "All", "全部")]].map(([key, label]) => {
         const on = filter === key;
         const n = key === 'all' ? people.length : counts[key];
         return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
           style={({pressed}) => [st.chip, on && st.tabOn, pressed && {opacity: 0.85}]}>
-          <Text numberOfLines={1} style={t(12, 650, on ? '#092b26' : c.text, {textAlign: 'center', lineHeight: 18})}>{label + ' ' + (data ? n : '')}</Text>
+          <Text numberOfLines={1} style={t(12, 650, on ? '#092b26' : c.text, {textAlign: 'center', lineHeight: 18})}>{data ? label + ' ' + n : label}</Text>
         </Pressable>;
       })}
     </Animated.View>
