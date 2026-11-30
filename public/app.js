@@ -22,12 +22,12 @@ import { displayProfileAvatar } from './profile-avatar.js';
 import { normalizeIban, validSaudiIban, ibanBank } from './saudi-iban.js';
 import { employeeGreetings } from './employee-greetings.js';
 import { canResumeSetupGuide, mountSetupGuide, restartSetupGuide, setupGuideSaved } from './setup-guide.js';
-import { leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, annualLeaveRequired, futureAnnualLeave } from './leave-balance.js';
+import { leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, annualLeaveRequired, futureAnnualLeave, settlementLeaveBalance } from './leave-balance.js';
 import ar from './ar.js';
 import { downloadReport } from './report-files.js';
 import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
 import { correctionPeriods, periodPunches } from './punch-correction.js';
-import { staffRoles as roleOptions, terminationReasons, endOfServiceAward } from './staff-options.js';
+import { staffRoles as roleOptions, terminationReasons, settlementItems, employmentSettlement, estimatedTerminationWages } from './staff-options.js';
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './staff-options.js';
 
 let language = 'ar';
@@ -1180,8 +1180,17 @@ function openStaffProfileAction(person, action) {
       '<input type="date" value="'+esc(person.joinDate??'')+'" readonly></label>'+
       '<label>'+L('تاريخ انتهاء الخدمة','Service end date')+'<input type="date" name="terminationEndDate" min="'+
       esc(person.joinDate??'')+'" max="'+esc(state.today??'')+'" required></label></div>'+
-      '<p>'+L('مكافأة نهاية الخدمة التقديرية','Estimated end-of-service award')+'</p>'+
-      '<output data-termination-award aria-live="polite">—</output><p class="hint" data-award-wage></p></fieldset>'+
+      '<p class="hint" data-award-wage></p></fieldset>'+
+      '<fieldset class="termination-award termination-settlement"><legend>'+L('التسوية النهائية','Final settlement')+'</legend>'+
+      settlementItems.map(([id,ar,en])=>'<div class="termination-settlement-row" data-settlement-row="'+id+'"><div><strong>'+
+        L(ar,en)+'</strong>'+(id==='wages'?'<input type="number" name="settlementWages" min="0" max="999999999" step="0.01" required aria-label="'+
+        L('أجر العمل غير المدفوع بالريال','Unpaid wages in SAR')+'" placeholder="'+L('أدخل المبلغ غير المدفوع','Enter the unpaid amount')+'"><p class="hint">'+
+        L('تقدير من بداية شهر الإنهاء أو المباشرة، أيهما أحدث. عدّل المبلغ إذا صُرف جزء منه.','Estimated from the start of the final month or employment, whichever is later. Adjust for amounts already paid.')+'</p>':
+        '<output data-settlement-amount>—</output>')+(id==='leave'?'<p class="hint" data-settlement-leave></p>':'')+
+        '</div><button type="button" class="button secondary compact" data-remove-settlement="'+id+'">'+L('حذف','Remove')+'</button></div>').join('')+
+      '<button type="button" class="button secondary compact" data-restore-settlement hidden>'+L('استعادة البنود المحذوفة','Restore removed items')+'</button>'+
+      '<p class="hint" data-settlement-negative hidden></p><div class="termination-settlement-total"><strong>'+L('إجمالي المبلغ المطلوب تحويله','Total to transfer')+
+      '</strong><output data-settlement-total aria-live="polite">—</output></div></fieldset>'+
       '<label>'+L('تعليقات','Comments')+'<textarea name="details" maxlength="1000"></textarea></label>'
       : recovery ? '<p>'+esc(person.email)+'</p>'
       : '<label>'+t('New password')+'<input type="password" name="password" minlength="10" maxlength="128" autocomplete="new-password" required></label>'+
@@ -1191,21 +1200,63 @@ function openStaffProfileAction(person, action) {
     '<button class="button secondary" type="button" data-cancel>'+L('إلغاء','Cancel')+'</button></div></form>';
   const form = dialog.querySelector('form'), feedback = form.querySelector('[role=status]');
   const confirm = form.querySelector('[type=submit]');
+  const maySettle = !companyPrefix || state.isCompanyOwner || state.canViewStaffSalary;
+  let readSettlement;
   const setEndingFields = busy => {
     form.elements.terminationParty.disabled=busy;
     form.elements.terminationReason.disabled=busy||!form.elements.terminationParty.value;
     form.elements.terminationEndDate.readOnly=busy;
     form.elements.details.readOnly=busy;
+    form.elements.settlementWages.readOnly=busy;
+    for (const control of form.querySelectorAll('[data-remove-settlement],[data-restore-settlement]')) control.disabled=busy;
   };
   if (termination) {
     const money=new Intl.NumberFormat(language,{style:'currency',currency:'SAR'});
+    const rows=[...form.querySelectorAll('[data-settlement-row]')];
+    const restore=form.querySelector('[data-restore-settlement]');
+    const wages=form.elements.settlementWages;
+    let wagesEdited=false;
+    readSettlement=()=>{
+      const items=rows.filter(row=>!row.hidden).map(row=>row.dataset.settlementRow);
+      const selection={items,wages:Number.isFinite(wages.valueAsNumber)?wages.valueAsNumber:null};
+      const end=form.elements.terminationEndDate.value;
+      const balance=settlementLeaveBalance(person,end,state.requests,state.leavePreferences);
+      return {selection,preview:employmentSettlement(person,end,form.elements.terminationReason.value,balance?.accrued,selection)};
+    };
     const drawAward=()=>{
-      const reason=form.elements.terminationReason.value,end=form.elements.terminationEndDate.value;
-      const award=endOfServiceAward(person,end,reason);
-      form.querySelector('[data-termination-award]').textContent=award?money.format(award.amount):
-        end&&reason?L('التقدير غير متاح لهذه البيانات','An estimate is unavailable for these details'):'—';
-      form.querySelector('[data-award-wage]').textContent=award?
-        L('آخر أجر شهري مسجل، شامل البدلات','Last recorded monthly wage, including allowances')+' · '+money.format(award.wage):'';
+      if (!wagesEdited) {
+        const estimate=maySettle?estimatedTerminationWages(person,form.elements.terminationEndDate.value):null;
+        wages.value=estimate===null?'':estimate.toFixed(2);
+      }
+      const {preview}=readSettlement();
+      form.querySelector('[data-award-wage]').textContent=preview.dailyWage===null?'':
+        L('آخر أجر شهري مسجل، شامل البدلات','Last recorded monthly wage, including allowances')+' · '+money.format(preview.dailyWage*30);
+      for (const item of preview.items) {
+        const output=form.querySelector('[data-settlement-row="'+item.id+'"] [data-settlement-amount]');
+        if (output) output.textContent=item.amount===null?'—':money.format(item.amount);
+      }
+      const leave=form.querySelector('[data-settlement-leave]');
+      leave.textContent=preview.leaveDays===null||preview.dailyWage===null?'':new Intl.NumberFormat(language,{maximumFractionDigits:2}).format(preview.leaveDays)+
+        L(' يوم × أجر يومي ',' days × daily wage ')+money.format(preview.dailyWage)+
+        L(' · الاستحقاق السنوي ',' · Annual entitlement ')+person.annualLeaveDays+L(' يومًا',' days');
+      form.querySelector('[data-settlement-total]').textContent=preview.transfer===null?'—':money.format(preview.transfer);
+      const negative=form.querySelector('[data-settlement-negative]');
+      negative.hidden=!(preview.total<0);
+      negative.textContent=negative.hidden?'':L('صافي التسوية سالب ','Negative net settlement ')+money.format(preview.total);
+    };
+    for (const control of form.querySelectorAll('[data-remove-settlement]')) control.onclick=()=>{
+      control.closest('[data-settlement-row]').hidden=true;
+      wages.disabled=rows.find(row=>row.dataset.settlementRow==='wages').hidden;
+      restore.hidden=false;
+      drawAward();
+      restore.focus();
+    };
+    restore.onclick=()=>{
+      rows.forEach(row=>{row.hidden=false;});
+      wages.disabled=false;
+      restore.hidden=true;
+      drawAward();
+      wages.focus();
     };
     const fillReasons=()=>{
       const party=form.elements.terminationParty.value;
@@ -1215,6 +1266,11 @@ function openStaffProfileAction(person, action) {
       setEndingFields(false);
       drawAward();
     };
+    if (!maySettle) {
+      wages.disabled=true;
+      wages.closest('fieldset').hidden=true;
+    }
+    wages.addEventListener('input',()=>{ wagesEdited=true; drawAward(); });
     form.elements.terminationParty.onchange=fillReasons;
     form.elements.terminationReason.onchange=drawAward;
     form.elements.terminationEndDate.addEventListener('input',drawAward);
@@ -1223,7 +1279,7 @@ function openStaffProfileAction(person, action) {
   }
   let timer, sending = false;
   const close = () => { if (!sending) dialog.close(); };
-  for (const control of form.querySelectorAll('[type=button]')) control.onclick = close;
+  for (const control of form.querySelectorAll('header [type=button], [data-cancel]')) control.onclick = close;
   dialog.addEventListener('cancel',event=>{if(sending)event.preventDefault();});
   dialog.addEventListener('close',()=>{clearInterval(timer);dialog.remove();},{once:true});
   const commit = async values => {
@@ -1250,6 +1306,15 @@ function openStaffProfileAction(person, action) {
     if(!termination){void commit(values);return;}
     values.details=values.details.trim();
     if(!values.terminationParty||!values.terminationReason||!values.terminationEndDate)return;
+    if(maySettle){
+      const {selection,preview}=readSettlement();
+      if(preview.total===null){
+        feedback.textContent=L('راجع البنود التي لا يظهر لها مبلغ قبل الإرسال.','Review items without an amount before submitting.');
+        return;
+      }
+      delete values.settlementWages;
+      values.settlement={...selection,expectedItems:preview.items};
+    }
     if(!window.confirm(L('إنهاء خدمة الموظف في دوامكم غير قابل للتراجع. هل تريد المتابعة؟',
       'Ending employment in Dawamkom cannot be undone. Continue?')))return;
     delete form.dataset.uxDirty;

@@ -2901,3 +2901,18 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .report-toolbar-compact .ux-report-context { align-self: end; display: flex; align-items: center; min-block-size: 40px; }
 .report-toolbar-compact .report-people-toolbar > .report-toolbar-field:not(.report-toolbar-period) { min-inline-size: min(130px, 100%); }
 .report-toolbar-compact .report-toolbar-field > :is(select,details) { inline-size: 100%; }
+
+.termination-settlement-row,
+.termination-settlement-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block: 8px;
+  border-block-end: 1px solid var(--line);
+}
+.termination-settlement-row > div { display: grid; gap: 4px; min-inline-size: 0; }
+.termination-settlement-row output { font-size: 1rem; }
+.termination-settlement-row button { flex: none; }
+.termination-settlement-total { border: 0; }
+.termination-settlement [data-restore-settlement] { justify-self: start; }

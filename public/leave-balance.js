@@ -99,6 +99,21 @@ export function annualLeaveBalance(person, today, requests = [], preferences = {
     remaining: current === null ? null : opening + current };
 }
 
+export function settlementLeaveBalance(person, end, requests, preferences) {
+  const cutoff = Date.parse(end);
+  const used = requests.flatMap(request => {
+    if (request.staffId !== person.id || request.status !== 'Approved' || !usesAnnualBalance(request.type)) return [request];
+    if (request.date > end) return [];
+    const approvedAt = request.decidedAt ?? request.submittedAt ?? request.submittedOn ?? request.date;
+    return [{
+      ...request,
+      end: (request.end ?? request.date) > end ? end : request.end,
+      ...(requestDay(approvedAt) > cutoff ? {decidedAt:end + 'T23:59:59.999+03:00'} : {}),
+    }];
+  });
+  return annualLeaveBalance(person,end,used,preferences);
+}
+
 export function annualLeaveRequired(requests, staffId, today, candidate, excludeId) {
   const intervals = requests.filter(item => item.id !== excludeId && item.staffId === staffId && item.type === 'Annual leave' &&
     item.status === 'Pending').map(item => ({...item, end: item.end ?? item.date,

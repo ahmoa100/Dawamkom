@@ -26,7 +26,7 @@ import { scheduleApprovedLoan } from './loans.mjs';
 import { mutatePayroll, syncDraftPayrollSalary, publicPayrollRuns, canApprovePayrollRun, payrollAlerts, canConfigurePayrollNotices } from './payroll.mjs';
 import { updatedCompanyCredentials } from './company-credentials.mjs';
 import { encouragementSettings, validateEncouragementPhrases, dailyGreetingDecision } from './public/employee-greetings.js';
-import { annualLeaveBalance, annualLeaveRequired, futureAnnualLeave } from './public/leave-balance.js';
+import { annualLeaveBalance, annualLeaveRequired, futureAnnualLeave, settlementLeaveBalance } from './public/leave-balance.js';
 import { approvedAttendanceLeaves } from './public/ux-model.js';
 import { createServer } from 'node:http';
 import { gzip, gzipSync } from 'node:zlib';
@@ -39,7 +39,7 @@ import { notifyAttendance, validExpoPushToken, notifyApproval, pushPublicKey, pu
 import { allowsScheduledPunchAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, defaultPeriodIds, effectivePeriodIds, flexibleDayTotals, isDefaultRestDay, isFlexiblePeriod, isScheduleRestDay, nextPeriodColor, periodColors, periodDisplayColor,
   periodBounds, periodOnDay, periodSchedule, punchTiming, punchSession, canRecordUnpairedCheckout, scheduleWeekday, periodActiveOn, validPeriodColor, reassignShiftPunches, periodDurationMinutes, periodsOverlap, periodAvailableFor, assignedStaffForPeriod } from './public/work-schedule.js';
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './public/staff-options.js';
-import { staffRoles, terminationReasons, endOfServiceAward } from './public/staff-options.js';
+import { staffRoles, terminationReasons, endOfServiceAward, settlementItems, employmentSettlement } from './public/staff-options.js';
 
 const releaseDigest = createHash('sha256');
 for (const file of ['attendance-summary-mail.mjs', 'document-suggestions.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'company-credentials.mjs', ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
@@ -1458,9 +1458,24 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
         demand(end===undefined || (structured && validDate(end) && end<=date() && (!validDate(person.joinDate)||end>=person.joinDate)),
           'Choose an employment end date between the start of service and today.');
         const award=end===undefined?null:endOfServiceAward(person,end,reason);
+        let settlement;
+        if (body.settlement !== undefined) {
+          const selection=body.settlement;
+          demand(person.status!=='Removed' && end && selection && Array.isArray(selection.items) &&
+            selection.items.length===new Set(selection.items).size &&
+            selection.items.every(id=>settlementItems.some(([key])=>key===id)), 'Choose valid settlement items.');
+          demand(!selection.items.includes('wages') || (Number.isFinite(selection.wages) && selection.wages>=0 &&
+            selection.wages<=999999999 && Number(selection.wages.toFixed(2))===selection.wages), 'Enter valid unpaid wages.');
+          const balance=settlementLeaveBalance(person,end,next.requests,next.leavePreferences);
+          settlement=employmentSettlement(person,end,reason,balance?.accrued,selection);
+          demand(settlement.total!==null && Array.isArray(selection.expectedItems) &&
+            settlement.items.length===selection.expectedItems.length &&
+            settlement.items.every((item,index)=>item.id===selection.expectedItems[index]?.id &&
+              item.amount===selection.expectedItems[index]?.amount), 'Settlement amounts changed or are unavailable. Review the employee record and retry.');
+        }
         const { account, ...profile } = person;
         next.staff[next.staff.indexOf(person)] = { ...profile, status: 'Removed', termination: {
-          date:end??date(),details,...(structured?{party,reason}:{}),...(award?{award}:{}),
+          date:end??date(),details,...(structured?{party,reason}:{}),...(award?{award}:{}),...(settlement?{settlement}:{}),
         } };
       } else {
         next.staff[next.staff.indexOf(person)] = { id, name, nameAr, nameEn, role, status: 'Removed' };
@@ -1880,8 +1895,8 @@ function branchWorkspace(workspace, manager) {
       const visible = {...person};
       if (!canViewSalary) for (const field of salaryFields) delete visible[field];
       if (person.termination && !canViewTerminationDetails) visible.termination = { date: person.termination.date };
-      else if (person.termination?.award && !canViewSalary) {
-        const {award,...termination}=person.termination;
+      else if (person.termination && !canViewSalary) {
+        const {award,settlement,...termination}=person.termination;
         visible.termination=termination;
       }
       return visible;
@@ -1990,6 +2005,7 @@ function authorizeBranchAction(workspace, manager, path, body) {
   }
   if (staffActions.includes(path)) {
     demand(permitted.has(body.staffId), error);
+    if (path==='/api/staff/remove' && body.settlement!==undefined) demand(hasRolePermission(workspace,manager,'staffSalary'),error);
     if (path === '/api/work-assignments' && body.punchSiteId)
       demand(schedulePunchSites(workspace).some(({branch,site}) => site.id === body.punchSiteId && managesBranch(manager,branch.id)),error);
     if (Object.hasOwn(body, 'branchId')) demand(managesBranch(manager, body.branchId), error);

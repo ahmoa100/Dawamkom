@@ -26,10 +26,8 @@ export function endOfServiceAward(person, end, reason) {
   const first=dateValue(start), last=dateValue(end);
   if (!Number.isFinite(first) || !Number.isFinite(last) || last<first || !contractTerms.includes(person.contractTerm) ||
       person.contractType==='Tamheer' || !terminationReasons.some(([id])=>id===reason) || reason==='other-law') return null;
-  const {monthlyBase,monthlyAllowances=0,monthlyOtherAllowances=0}=person.salary??{};
-  if (![monthlyBase,monthlyAllowances,monthlyOtherAllowances].every(value=>Number.isFinite(value)&&value>=0)) return null;
-  const wage=Math.round((monthlyBase+monthlyAllowances+monthlyOtherAllowances)*100)/100;
-  if (wage<=0) return null;
+  const wage = employmentMonthlyWage(person);
+  if (wage === null) return null;
   const [year,month,day]=start.split('-').map(Number);
   const anniversary=years=>{
     const newYear=year+years;
@@ -45,6 +43,45 @@ export function endOfServiceAward(person, end, reason) {
   else if (reason==='resignation') share=serviceYears<2?0:serviceYears<=5?1/3:serviceYears<10?2/3:1;
   return {wage,serviceYears,amount:Math.round(wage*baseMonths*share*100)/100};
 }
+const halalas = amount => Math.sign(amount) * Math.round(Math.abs(amount) * 100);
+
+function employmentMonthlyWage(person) {
+  const {monthlyBase, monthlyAllowances = 0, monthlyOtherAllowances = 0} = person.salary ?? {};
+  const parts = [monthlyBase, monthlyAllowances, monthlyOtherAllowances];
+  if (person.contractType === 'Tamheer' || !parts.every(value => Number.isFinite(value) && value >= 0)) return null;
+  const wage = halalas(parts.reduce((sum, value) => sum + value, 0)) / 100;
+  return wage > 0 ? wage : null;
+}
+
+export function estimatedTerminationWages(person, end) {
+  const wage = employmentMonthlyWage(person);
+  const last = Date.parse(end);
+  if (wage === null || !Number.isFinite(last) || (person.joinDate && person.joinDate > end)) return null;
+  const monthStart = end.slice(0, 7) + '-01';
+  const first = person.joinDate > monthStart ? person.joinDate : monthStart;
+  const days = (last - Date.parse(first)) / 86400000 + 1;
+  const next = new Date(last + 86400000).toISOString().slice(0, 10);
+  const fullMonth = first === monthStart && next.endsWith('-01');
+  return halalas(wage * (fullMonth ? 1 : Math.min(days, 30) / 30)) / 100;
+}
+
+export const settlementItems = [
+  ['award', 'مكافأة نهاية الخدمة', 'End-of-service award'],
+  ['wages', 'أجر العمل حتى تاريخ نهاية العقد', 'Unpaid wages through the contract end date'],
+  ['leave', 'قيمة رصيد الإجازة السنوية', 'Annual leave balance value'],
+];
+
+export function employmentSettlement(person, end, reason, accruedDays, selection) {
+  const wage = employmentMonthlyWage(person);
+  const award = endOfServiceAward(person, end, reason)?.amount ?? null;
+  const leave = wage !== null && Number.isFinite(accruedDays) ? halalas(accruedDays * wage / 30) / 100 : null;
+  const amounts = {award, wages:selection.wages, leave};
+  const items = settlementItems.filter(([id]) => selection.items.includes(id)).map(([id]) => ({id, amount:amounts[id]}));
+  const total = items.every(item => Number.isFinite(item.amount)) ?
+    items.reduce((sum, item) => sum + halalas(item.amount), 0) / 100 : null;
+  return {items, total, transfer:total === null ? null : Math.max(0,total), leaveDays:accruedDays ?? null, dailyWage:wage === null ? null : wage / 30};
+}
+
 export const contractTypes = ['Annual', 'Tamheer'];
 export const probationDays = [0, 90, 180];
 export const westernDigits = value => value.replace(/[٠-٩۰-۹]/g, digit => {

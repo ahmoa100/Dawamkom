@@ -42,7 +42,8 @@ test('HTTP contract creation and termination email only the selected active admi
        email:'fictional-tamheer@example.com',phone:'0551112234'});
      assert.equal(tamheer.status,200,JSON.stringify(tamheer.data.error));
      const staffId=read().staff.find(person=>person.email===details.email).id;
-     const termination={staffId,terminationParty:'management',terminationReason:'expiry',terminationEndDate:today,details:'<ملاحظة>'};
+     const termination={staffId,terminationParty:'management',terminationReason:'expiry',terminationEndDate:today,details:'<ملاحظة>',
+       settlement:{items:['wages'],wages:123.45,expectedItems:[{id:'wages',amount:123.45}]}};
      assert.equal((await call('/api/staff/remove','owner',termination)).status,200);
      assert.equal((await call('/api/staff/remove','owner',termination)).status,400);
      const messages=()=>received.filter(item=>/^دوامكم \| (إضافة|إنهاء) عقد/.test(item.subject??''));
@@ -59,6 +60,8 @@ test('HTTP contract creation and termination email only the selected active admi
      assert.match(ended.text,/طرف الإنهاء — الإدارة/);
      assert.match(ended.text,/تاريخ انتهاء الخدمة/);
      assert.match(ended.html,/&lt;ملاحظة&gt;/);
+     assert.match(ended.text,/إجمالي المبلغ المطلوب تحويله/);
+     assert.doesNotMatch(ended.text,/مكافأة نهاية الخدمة|قيمة رصيد الإجازة/);
      assert.ok(messages().every(item=>item.html.includes('background:#172b33')));
      assert.equal(read().staff.filter(item=>item.email.startsWith('fictional-')).length,2);
    },workspace=>{
@@ -96,6 +99,21 @@ test('HTTP termination records the chosen end date and recomputes the award from
    award:{wage:6000,serviceYears:5,amount:5000}});
 },workspace=>Object.assign(workspace.staff[0],{
  joinDate:'2020-01-01',contractTerm:'Indefinite',salary:{monthlyBase:5000,monthlyAllowances:800,monthlyOtherAllowances:200},
+})));
+test('HTTP termination settlement validates recalculated leave debit and stores only selected amounts',async()=>fixture(async({call,read})=>{
+ const body={staffId:'s',terminationParty:'management',terminationReason:'expiry',terminationEndDate:'2025-01-01',details:'Settlement',
+   settlement:{items:['wages','leave'],wages:150,expectedItems:[{id:'wages',amount:150},{id:'leave',amount:-200}]}};
+ const route='/api/staff/remove';
+ const stale={...body,settlement:{...body.settlement,expectedItems:[{id:'wages',amount:150},{id:'leave',amount:200}]}};
+ assert.equal((await call(route,'owner',stale)).status,400);
+ assert.equal(read().staff[0].status,'Active');
+ const saved=await call(route,'owner',body);
+ assert.equal(saved.status,200,JSON.stringify(saved.data.error));
+ const settlement=read().staff[0].termination.settlement;
+ assert.deepEqual(settlement,{items:body.settlement.expectedItems,total:-50,transfer:0,leaveDays:-1,dailyWage:200});
+},workspace=>Object.assign(workspace.staff[0],{
+ contractType:'Annual',contractTerm:'One year',salary:{monthlyBase:6000},
+ currentLeaveBalance:-1,currentLeaveBalanceDate:'2025-01-01',
 })));
 test('HTTP first ticket mention sends one private email after the comment is saved',async()=>{
  const received=[];

@@ -1,4 +1,4 @@
-import { terminationReasons } from "./staff-options.js";
+import { terminationReasons, settlementItems } from "./staff-options.js";
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function accountEmail({title,name,text,url,button='إعادة تعيين كلمة المرور',note='',language='ar'}) {
   if(url && new URL(url).protocol!=='https:' && !url.startsWith('http://127.0.0.1:')) throw Error('Invalid account mail link');
@@ -42,7 +42,8 @@ export function newEmploymentEmail({person,branch,bank,iban,addedOn}) {
 
 export function endedEmploymentEmail({person,branch}) {
   const type=contractName(person),name=person.nameAr||person.name||person.nameEn;
-  const {party,reason,date,details,award}=person.termination;
+  const {party,reason,date,details,award,settlement}=person.termination;
+  const money=new Intl.NumberFormat('ar-SA',{style:'currency',currency:'SAR',currencyDisplay:'name'});
   const amount=Number.isFinite(award?.amount) ? new Intl.NumberFormat('ar-SA',{style:'currency',currency:'SAR',currencyDisplay:'name'}).format(award.amount) : '';
   const employee=person.gender==='Female'?'الموظفة':'الموظف';
   return employmentEmail({
@@ -52,7 +53,11 @@ export function endedEmploymentEmail({person,branch}) {
       ['طرف الإنهاء',party==='employee'?'الموظف':party==='management'?'الإدارة':''],
       ['بند الإنهاء',terminationReasons.find(([id])=>id===reason)?.[1]],
       ['تاريخ بداية الخدمة',mailDate(person.joinDate),'ltr'],['تاريخ انتهاء الخدمة',mailDate(date),'ltr'],
-      ['مكافأة نهاية الخدمة التقديرية',amount],['التعليقات',details]],
+      ...(settlement ? [
+        ...settlement.items.map(item=>[settlementItems.find(([id])=>id===item.id)?.[1],money.format(item.amount)]),
+        ...(settlement.total<0?[['صافي التسوية',money.format(settlement.total)]]:[]),
+        ['إجمالي المبلغ المطلوب تحويله',money.format(settlement.transfer)],
+      ] : [['مكافأة نهاية الخدمة التقديرية',amount]]),['التعليقات',details]],
   });
 }
 export function followUpAssignmentEmail({name, number, task, dueOn, url}) {
