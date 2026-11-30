@@ -336,7 +336,7 @@ async function openDesktopRequest(profilePerson) {
     (profilePerson?'<p>'+esc(staffName(profilePerson))+'</p>':'')+
     select('branch',t('Branch'))+select('person',t('Employee'))+select('type',t('Request type'))+
     '<div class="fields">'+input('date',t('Start date'),'date')+input('end',t('End date'),'date')+'</div>'+
-    select('periodId',L('الفترة','Shift'))+select('secondPeriodId',L('الفترة الثانية','Second shift'))+select('leaveRequestId',L('الإجازة المعتمدة','Approved leave'))+
+    select('periodId',L('الفترة','Shift'))+select('secondPeriodId',L('الفترة الثانية','Second shift'))+select('punchSiteId',L('مكان التحضير المطلوب','Requested attendance location'))+select('leaveRequestId',L('الإجازة المعتمدة','Approved leave'))+
     input('loanAmount',L('المبلغ','Amount'),'number')+input('repaymentInstallments',L('عدد الدفعات','Installments'),'number')+
     select('excuseType',L('نوع الاستئذان','Permission type'))+input('excuseTime',L('وقت الاستئذان','Permission time'),'time')+select('reason',t('Reason'))+select('correctionReason',L('سبب التصحيح','Correction reason'))+
     '<div data-correction-times></div><label>'+L('ملاحظة','Note')+'<textarea name="note" maxlength="1000"></textarea></label>'+
@@ -388,6 +388,7 @@ async function openDesktopRequest(profilePerson) {
     const type=fields.type.value;
     const leave=context?.leaveTypes.includes(type), shift=type==='Shift change', loan=type==='Loan request', excuse=type==='Attendance excuse';
     show('end',leave||shift, true);show('periodId',shift,true);show('secondPeriodId',shift);
+    show('punchSiteId',type==='Punch location change',true);
     show('loanAmount',loan,true);show('repaymentInstallments',loan,true);
     show('excuseType',excuse,true);show('excuseTime',excuse,true);show('reason',excuse,true);
     show('correctionReason',type==='Missed punch',true);show('leaveRequestId',type==='Leave cancellation',true);
@@ -406,6 +407,7 @@ async function openDesktopRequest(profilePerson) {
       fill('type',[...data.leaveTypes,...data.attendanceTypes].map(type=>[type,t(type)]),L('اختر نوع الطلب','Choose request type'));
       const available=data.availablePeriods.map(period=>[period.id,period.name]);
       fill('periodId',available,L('اختر الفترة','Choose shift'));fill('secondPeriodId',available,'—');
+      fill('punchSiteId',(data.availablePunchSites??[]).map(site=>[site.id,site.name]),L('اختر مكان التحضير','Choose attendance location'));
       fill('leaveRequestId',data.cancellableLeaves.map(leave=>[leave.id,t(leave.type)+' · '+dateText(leave.date)]),L('اختر الإجازة','Choose leave'));
       updateFields();
     }catch(error){if(rev===revision)status.textContent=t(error.message);}
@@ -514,7 +516,7 @@ function requestInbox(session) {
     const directory = requestDirectory ?? state;
     const employee = directory.staff.find(member => member.id === item.staffId);
     const manager = directory.staff.find(member => member.id === (item.approverId ?? employee?.managerId));
-    const tags = [item.type]; if (item.periodName) tags.push(item.periodName); if(item.loanAmount) tags.push(item.loanAmount+' SAR · '+item.repaymentInstallments+' دفعات');
+    const tags = [item.type]; if (item.punchSiteName) tags.push(item.punchSiteName); if (item.periodName) tags.push(item.periodName); if(item.loanAmount) tags.push(item.loanAmount+' SAR · '+item.repaymentInstallments+' دفعات');
     if (directory.leaveTypes.includes(item.type)) tags.unshift('Leave');
     if (item.date) tags.push(!item.end || item.date === item.end ? dateText(item.date) : `${dateText(item.date)} – ${dateText(item.end)}`);
     if (item.excuseType) tags.push(item.excuseType);

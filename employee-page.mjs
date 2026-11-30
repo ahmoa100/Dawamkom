@@ -173,6 +173,7 @@ ${passwordRules('employee-change-password-rules')}
 <label id="employee-loan-repayment" hidden>طريقة السداد<select name="repaymentInstallments" disabled><option value="1">كامل المبلغ</option><option value="2">دفعتين</option><option value="3">3 دفعات</option><option value="4">4 دفعات</option></select></label>
 <label id="employee-shift-change" hidden><span>الفترة المطلوبة</span><select name="periodId" disabled></select></label>
 <label id="employee-shift-change-second" hidden><span>الفترة الثانية</span><select name="secondPeriodId" disabled></select></label>
+<label id="employee-punch-location-change" hidden><span>مكان التحضير المطلوب</span><select name="punchSiteId" disabled></select></label>
 <label id="employee-cancel-leave" hidden><span>الإجازة المراد إلغاؤها</span><select name="leaveRequestId" disabled></select></label>
 <p id="employee-cancel-leave-empty" class="hint" role="status" hidden></p>
 <label id="employee-excuse-type" hidden>النوع<select name="excuseType"></select></label>

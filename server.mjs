@@ -162,7 +162,12 @@ const defaultLeaveTypes = leavePolicies.map(([name]) => name);
 const defaultLeaveSettings = Object.fromEntries(leavePolicies.map(([name, maxDays, active, description]) =>
   [name, { maxDays, active, description }]));
 const activeLeaveTypes = (workspace,person) => workspace.leaveTypes.filter(name => employeeRequestEnabled(workspace,person,name));
-const requestAttendanceTypes = (workspace,person) => [...attendanceTypes,'Leave cancellation'].filter(type=>employeeRequestEnabled(workspace,person,type));
+const punchSiteChange = 'Punch location change';
+const requestPunchSites = workspace => schedulePunchSites(workspace).map(({branch,site}) => ({
+  id:site.id, name:site.id===branch.id ? branch.name : branch.name+' · '+site.name,
+}));
+const requestAttendanceTypes = (workspace,person,sitePicker=false) => [...attendanceTypes,'Leave cancellation'].filter(type=>
+  employeeRequestEnabled(workspace,person,type) && (type!==punchSiteChange || sitePicker && requestPunchSites(workspace).length));
 const requestPeriods = (workspace,person) => workspace.workPeriods.filter(period=>periodAvailableFor(period,person)).map(({id,name,nameEn,start,end,kind,duration})=>({id,name,nameEn,start,end,kind,duration}));
 const requestCancellableLeaves = (workspace,person,today,now) => {
   const own=workspace.requests.filter(item=>item.staffId===person.id);
@@ -170,7 +175,7 @@ const requestCancellableLeaves = (workspace,person,today,now) => {
     !own.some(other=>other.type==='Leave cancellation'&&other.leaveRequestId===item.id&&requestStatus(other,now)==='Pending'))
     .map(({id,type,date,end})=>({id,type,date,end}));
 };
-const attendanceTypes = ['Missed punch', 'Attendance excuse', 'Loan request', 'Shift change'];
+const attendanceTypes = ['Missed punch', 'Attendance excuse', 'Loan request', 'Shift change', punchSiteChange];
 const directApprovalStep = 'direct-manager';
 const eligibleApprover = (person,workspace) => eligibleRequestApprover(workspace,person);
 const approvalQueueDelay = 4000;
@@ -1527,6 +1532,12 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
           'The employee must have an annual leave entitlement to borrow from.');
       }
       const details = type === 'Loan request' ? loanRequestTerms(body) : {};
+      if (type === punchSiteChange) {
+        const site = requestPunchSites(next).find(location=>location.id===body.punchSiteId);
+        demand(site, 'Choose an available workplace location.');
+        demand(start >= date() && effectivePeriodIds(next,applicant,start).length, 'Choose a scheduled work date from today onward.');
+        Object.assign(details,{punchSiteId:site.id,punchSiteName:site.name});
+      }
       if (type === 'Shift change') {
         demand((Date.parse(end) - Date.parse(start)) / dayMilliseconds < 366, 'Choose a date range of up to 366 days.');
         const period = periodOnDay(next.workPeriods.find(item => item.id === body.periodId), start);
@@ -1588,7 +1599,7 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       }
       if (type !== 'Missed punch') {
         const requestEnd = (leave || type === 'Shift change') ? end : start;
-        const distinguishingFields = ['periodId','secondPeriodId','leaveRequestId','excuseType','reason','loanAmount','repaymentInstallments'];
+        const distinguishingFields = ['periodId','secondPeriodId','punchSiteId','leaveRequestId','excuseType','reason','loanAmount','repaymentInstallments'];
         const duplicate = next.requests.some(request => request.staffId===employeeId && request.type===type &&
           request.date===start && (request.end??start)===requestEnd &&
           ['Pending','Approved'].includes(requestStatus(request)) &&
@@ -1674,6 +1685,18 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
         demand(original && request.date >= request.submittedOn && request.date <= (original.end ?? original.date),
           'Choose an approved leave and a valid return date.');
         applyLeaveCancellation(original, request, request.date < original.date ? original.date : request.date);
+      }
+      if (body.status === 'Approved' && request.type === punchSiteChange) {
+        const person = next.staff.find(item=>item.id===request.staffId && item.status==='Active');
+        demand(requestPunchSites(next).some(site=>site.id===request.punchSiteId), 'Choose an available workplace location.');
+        const periodIds = person ? effectivePeriodIds(next,person,request.date) : [];
+        demand(request.date >= date() && periodIds.length, 'Choose a scheduled work date from today onward.');
+        const existing = next.workAssignments.filter(item=>item.staffId===person.id && item.date===request.date);
+        next.workAssignments = next.workAssignments.filter(item=>item.staffId!==person.id || item.date!==request.date);
+        for (const periodId of periodIds) {
+          const assignment = existing.find(item=>item.periodId===periodId);
+          next.workAssignments.push({...assignment,staffId:person.id,date:request.date,periodId,punchSiteId:request.punchSiteId,punchAnywhere:false});
+        }
       }
       if (body.status === 'Approved' && request.type === 'Shift change') {
         const person = next.staff.find(item => item.id === request.staffId && item.status === 'Active');
@@ -2801,8 +2824,8 @@ export async function handleRequest(req, res, punchBatch) {
         (lastPunch.date === today || (shift && shift.assignment.date === lastPunch.date && shift.end > now));
       const ownRequests = workspace.requests.filter(item => item.staffId === employee.id).reverse();
       const displayRequest = request => {
-        const {id,type,date,end,status,submittedOn,loanAmount,repaymentInstallments,periodId,periodName,note,rejectionNote,decidedAt,autoApproved,periodCorrections,excuseTime} = request;
-        return { id,type,date,end,status,submittedOn,loanAmount,repaymentInstallments,periodId,periodName,note,rejectionNote,decidedAt,autoApproved,periodCorrections,excuseTime,
+        const {id,type,date,end,status,submittedOn,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,note,rejectionNote,decidedAt,autoApproved,periodCorrections,excuseTime} = request;
+        return { id,type,date,end,status,submittedOn,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,note,rejectionNote,decidedAt,autoApproved,periodCorrections,excuseTime,
           ...(request.attachment ? {attachmentName:request.attachment.name} : {}),
           approvalSteps:(request.approvalSteps??[]).map((approverId,index)=>{const person=workspace.staff.find(p=>p.id===approverId);const history=request.approvalHistory?.find(h=>h.stepIndex===index||(h.stepIndex===undefined&&h.approverId===approverId));const role=approvalRole(approverId);
             return {name:role||person?.nameAr||person?.name||'—',nameEn:role||person?.nameEn||person?.name||'—',status:history?.status??(index<(request.approvalIndex??0)||status==='Approved'?'Approved':index===(request.approvalIndex??0)&&status==='Pending'?'Pending':'Waiting'),at:history?.at};}),
@@ -2820,8 +2843,8 @@ export async function handleRequest(req, res, punchBatch) {
         (!branchManager || managesBranch(branchManager, person.branchId)))
         .map(person => [person.id, person])) : new Map();
       const scopedRequests = visibleWorkspace(workspace).requests;
-      const teamRequestCard = ({ id, staffId, type, date, end, status, submittedOn, note, loanAmount, repaymentInstallments, periodId, periodName, proposedIn, proposedOut, periodCorrections, excuseTime }) => ({
-        id, staffId, type, date, end, status, submittedOn, note, loanAmount, repaymentInstallments, periodId, periodName, proposedIn, proposedOut, periodCorrections, excuseTime,
+      const teamRequestCard = ({ id, staffId, type, date, end, status, submittedOn, note, loanAmount, repaymentInstallments, periodId, periodName, punchSiteName, proposedIn, proposedOut, periodCorrections, excuseTime }) => ({
+        id, staffId, type, date, end, status, submittedOn, note, loanAmount, repaymentInstallments, periodId, periodName, punchSiteName, proposedIn, proposedOut, periodCorrections, excuseTime,
         employee: workspace.staff.find(person => person.id === staffId)?.nameAr ||
           workspace.staff.find(person => person.id === staffId)?.name,
       });
@@ -2835,7 +2858,9 @@ export async function handleRequest(req, res, punchBatch) {
         .slice(-30).reverse().map(request => teamRequestCard({...request, status:requestStatus(request, now)}));
       const metricStaff = canReviewTeam(employee,workspace) ? (canManageCompany ? visibleWorkspace(workspace).staff : [...team.values()]).filter(person=>person.status==='Active') : [];
       const teamSummary = canReviewTeam(employee,workspace) ? teamAttendanceSummary(workspace,employee,metricStaff,branchManager,signedIntoCompany,today,now) : null;
-      return send(200, { staffId:employee.id, name: employee.nameAr || employee.name, today, leaveTypes: activeLeaveTypes(workspace,employee), attendanceTypes: requestAttendanceTypes(workspace,employee), excuseTypes, excuseReasons, correctionReasons,
+      const sitePicker = req.headers['x-dawamkom-request-sites']==='1';
+      return send(200, { staffId:employee.id, name: employee.nameAr || employee.name, today, leaveTypes: activeLeaveTypes(workspace,employee), attendanceTypes: requestAttendanceTypes(workspace,employee,sitePicker), excuseTypes, excuseReasons, correctionReasons,
+        ...(sitePicker && employeeRequestEnabled(workspace,employee,punchSiteChange) ? {availablePunchSites:requestPunchSites(workspace)} : {}),
         availablePeriods: requestPeriods(workspace,employee),
         company: workspace.company, companyNameEn: workspace.organization?.nameEn, jobTitle: employee.jobTitle, email: employee.email, joinDate: employee.joinDate,
         notificationLanguage: employee.account?.notificationLanguage,
@@ -2930,7 +2955,8 @@ export async function handleRequest(req, res, punchBatch) {
       if (id!==null) {
         const person=delegatedApplicant(id);
         if(!person)return send(403,{error:'This action is outside your branch permissions.'});
-        return send(200,{leaveTypes:activeLeaveTypes(workspace,person),attendanceTypes:requestAttendanceTypes(workspace,person),
+        return send(200,{leaveTypes:activeLeaveTypes(workspace,person),attendanceTypes:requestAttendanceTypes(workspace,person,true),
+          availablePunchSites:employeeRequestEnabled(workspace,person,punchSiteChange)?requestPunchSites(workspace):[],
           availablePeriods:requestPeriods(workspace,person),cancellableLeaves:requestCancellableLeaves(workspace,person,date(),Date.now())});
       }
       const self = employee ?? workspace.staff.find(person=>signedIntoCompany&&person.status==='Active'&&person.email?.toLowerCase()===partner?.email?.toLowerCase());

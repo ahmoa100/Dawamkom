@@ -254,7 +254,7 @@ export function mountRequestFilters(options = latest) {
     const branch=choices(words('All branches','كل الفروع'),options.state.locations.map(site=>[site.id,site.name]),filters.branch);
     const titles=[...new Set([...people.values()].map(person=>person.jobTitle).filter(Boolean))];
     const title=choices(words('All job titles','كل المسميات الوظيفية'),titles.map(name=>[name,options.t(name)]),filters.title);
-    const types=[...new Set([...(options.state.leaveTypes??[]),'Missed punch','Attendance excuse','Loan request','Shift change','Leave cancellation','Browser change'])];
+    const types=[...new Set([...(options.state.leaveTypes??[]),'Missed punch','Attendance excuse','Loan request','Shift change','Punch location change','Leave cancellation','Browser change'])];
     const type=choices(words('All request types','كل أنواع الطلبات'),types.map(value=>[options.t(value),options.t(value)]),filters.type);
     const from=el('input'),to=el('input');
     from.type=to.type='date';from.value=filters.from;to.value=filters.to;

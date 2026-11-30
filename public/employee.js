@@ -1197,7 +1197,7 @@ function requestDates(request){
  const start=Date.parse(request.date),end=Date.parse(request.end);
  return Number.isFinite(start)?(end>start?formatter.formatRange(start,end):formatter.format(start)):(dateText(request.submittedOn)||'—');
 }
-function requestTitleLabel(request){return employeeRequestLabel(request.type)+(request.periodName?' · '+request.periodName:'')+(request.loanAmount?' · '+request.loanAmount+' SAR · '+request.repaymentInstallments+' '+(L('دفعات', 'installments')):'');}
+function requestTitleLabel(request){return employeeRequestLabel(request.type)+(request.punchSiteName?' · '+request.punchSiteName:'')+(request.periodName?' · '+request.periodName:'')+(request.loanAmount?' · '+request.loanAmount+' SAR · '+request.repaymentInstallments+' '+(L('دفعات', 'installments')):'');}
 function requestProgress(request){
  const pending=request.approvalSteps?.find(step=>step.status==='Pending');
  if(request.status==='Pending')return pending?(L('لدى: ', 'With: '))+(employeeLanguage==='ar'?(ar[pending.name]??pending.name??'—'):(pending.nameEn||pending.name||'—')):tr(ar.Pending);
@@ -1290,7 +1290,7 @@ function renderEmployeeRequests(){
 function openRequestDetails(request) {
   const dialog=document.createElement('dialog');dialog.className='employee-sheet';dialog.setAttribute('aria-label',employeeRequestLabel(request.type));
   const header=document.createElement('header'),heading=document.createElement('h2'),close=document.createElement('button');heading.textContent=employeeRequestLabel(request.type);close.type='button';close.className='button secondary';close.textContent=L('إغلاق', 'Close');close.onclick=()=>dialog.close();header.append(heading,close);dialog.append(header);
-  const fields=[['الحالة',tr(ar[request.status]??request.status)],['الاعتماد',request.autoApproved?(L('اعتماد تلقائي بواسطة النظام — إداري دون مدير مباشر', 'Automatically approved by the system — administrator without a direct manager')):null],['المدة',requestDates(request)],['السبب',request.note],['ملاحظات الرفض',request.rejectionNote]];
+  const fields=[['الحالة',tr(ar[request.status]??request.status)],['الاعتماد',request.autoApproved?(L('اعتماد تلقائي بواسطة النظام — إداري دون مدير مباشر', 'Automatically approved by the system — administrator without a direct manager')):null],['المدة',requestDates(request)],['مكان التحضير',request.punchSiteName],['السبب',request.note],['ملاحظات الرفض',request.rejectionNote]];
   for(const [label,value]of fields){if(!value)continue;const paragraph=document.createElement('p');paragraph.textContent=tr(label)+': '+value;dialog.append(paragraph);}
   for (const period of request.periodCorrections ?? []) {
     const card = document.createElement('fieldset'), legend = document.createElement('legend');
@@ -1576,6 +1576,8 @@ function currentPunchTiming() {
 let requestApplicantId='', requestApplicantOptions, requestApplicantPending=false, requestApplicantLoad=0;
 const requestOptions=()=>requestApplicantOptions??session;
 function fillRequestOptions(types, options) {
+  requestForm.elements.punchSiteId.replaceChildren(new Option(L('اختر مكان التحضير','Choose attendance location'),''),
+    ...(options.availablePunchSites??[]).map(site=>new Option(site.name,site.id)));
   requestForm.elements.leaveRequestId.replaceChildren(new Option(tr('اختر الإجازة'), ''),
     ...(options.cancellableLeaves??[]).map(item=>new Option(employeeRequestLabel(item.type)+' · '+item.date+' — '+(item.end??item.date),item.id)));
   requestForm.elements.periodId.replaceChildren(new Option(tr('اختر الفترة'), ''),
@@ -1648,10 +1650,11 @@ function updateRequestFields() {
   const correction = type === 'Missed punch';
   const loan = type === 'Loan request';
   const shiftChange = type === 'Shift change';
+  const locationChange = type === 'Punch location change';
   const cancellableLeave = requestOptions().cancellableLeaves?.find(item=>item.id===requestForm.elements.leaveRequestId.value);
   const noCancellableLeave = cancellation && !requestOptions().cancellableLeaves?.length;
   requestForm.elements.date.max = correction ? session.today : cancellation ? (cancellableLeave?.end??cancellableLeave?.date??'') : '';
-  requestForm.elements.date.min = cancellation ? session.today : '';
+  requestForm.elements.date.min = cancellation || locationChange ? session.today : '';
   requestForm.elements.date.disabled = noCancellableLeave;
   requestForm.elements.type.disabled = requestApplicantPending;
   requestForm.querySelector('button[type="submit"]').disabled = requestApplicantPending || noCancellableLeave;
@@ -1668,6 +1671,7 @@ function updateRequestFields() {
   requestForm.elements.end.min = requestForm.elements.date.value || session.today;
   for (const [id, name, visible, required] of [
     ['employee-shift-change', 'periodId', shiftChange, shiftChange],
+    ['employee-punch-location-change','punchSiteId',locationChange,locationChange],
     ['employee-loan-amount','loanAmount',loan,loan], ['employee-loan-repayment','repaymentInstallments',loan,loan],
     ['employee-request-end', 'end', leave || shiftChange, leave || shiftChange], ['employee-excuse-type', 'excuseType', excuse, excuse], ['employee-excuse-time', 'excuseTime', excuse, excuse],
     ['employee-excuse-reason', 'reason', excuse, excuse],
@@ -2119,7 +2123,7 @@ async function api(action, body, timeout) {
   const response = await fetch(location.pathname.replace(/\/employee\/?$/, '') + '/api/employee/' + action, body ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     ...(timeout ? {signal: AbortSignal.timeout(timeout)} : {}),
-  } : { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+  } : { cache: 'no-store', headers:{'X-Dawamkom-Request-Sites':'1'}, signal: AbortSignal.timeout(15000) });
   if (action === 'session' && response.status !== 401 && !response.ok) throw new Error('Session temporarily unavailable');
   return { ok: response.ok, ...await response.json(), httpStatus: response.status };
 }
@@ -2150,7 +2154,7 @@ async function refreshVisibleSession(afterPunch = false) {
       flexibleDay: latest.flexibleDay, flexibleCompletedMilliseconds: latest.flexibleCompletedMilliseconds,
       flexibleActiveSince: latest.flexibleActiveSince, flexibleActiveUntil: latest.flexibleActiveUntil,
       flexibleRequiredMinutes: latest.flexibleRequiredMinutes,
-      leaveTypes: latest.leaveTypes, attendanceTypes: latest.attendanceTypes,
+      leaveTypes: latest.leaveTypes, attendanceTypes: latest.attendanceTypes, availablePunchSites:latest.availablePunchSites,
       canReviewTeam: latest.canReviewTeam, canViewDocuments: latest.canViewDocuments, teamRequests: latest.teamRequests, deviceRequests: latest.deviceRequests, teamRequestHistory:latest.teamRequestHistory,
       clockOffset: Number.isFinite(latest.serverNow) ? latest.serverNow - Date.now() : 0,
       shiftStartsAt: latest.shiftStartsAt, shiftEndsAt: latest.shiftEndsAt,
@@ -2370,7 +2374,7 @@ requestForm.onsubmit = event => {
     const names = {date:['تاريخ الطلب','request date'],end:['تاريخ الانتهاء','end date'],
       correctionReason:['سبب تصحيح البصمة','correction reason'],proposedIn:['وقت الحضور المقترح','proposed clock-in time'],
       proposedOut:['وقت الانصراف المقترح','proposed clock-out time'],note:['وصف الطلب','request description'],
-      type:['نوع الطلب','request type'],periodId:['الفترة المطلوبة','requested shift'],
+      type:['نوع الطلب','request type'],periodId:['الفترة المطلوبة','requested shift'],punchSiteId:['مكان التحضير','attendance location'],
       leaveRequestId:['الإجازة المطلوب إلغاؤها','leave to cancel'],excuseType:['نوع الاستئذان','permission type'],excuseTime:['وقت الاستئذان','permission time'],
       reason:['السبب','reason'],loanAmount:['مبلغ السلفة','loan amount'],repaymentInstallments:['طريقة السداد','repayment plan']};
     const label=names[invalid.name.replace(/^(proposedIn|proposedOut)\d+$/, '$1')] ?? ['الخانة المطلوبة','required field'];

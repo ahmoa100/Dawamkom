@@ -1,4 +1,4 @@
-export const standardEmployeeRequests = ['Missed punch','Attendance excuse','Leave cancellation','Loan request','Shift change'];
+export const standardEmployeeRequests = ['Missed punch','Attendance excuse','Leave cancellation','Loan request','Shift change','Punch location change'];
 export const legacySickLeave = type =>
   /^(?:إجاز(?:ة|ات) مرضي(?:ة|ه)\s*[-–—]?\s*قديم(?:ة|ه)|(?:legacy|old) sick leave|sick leave\s*[-–—]?\s*old)$/iu.test(String(type ?? '').trim());
 

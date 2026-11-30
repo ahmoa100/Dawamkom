@@ -388,6 +388,7 @@ Missed punch|漏打卡
 Attendance excuse|考勤说明
 Loan request|预支申请
 Shift change|调班申请
+Punch location change|更改打卡地点申请
 Device change|更换设备
 Declined|已拒绝
 Cancelled|已取消

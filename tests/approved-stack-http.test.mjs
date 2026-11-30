@@ -820,3 +820,27 @@ test('HTTP buffered punch preserves the tap time and returns one durable receipt
  workspace.staff[0].periodIds=[];
  workspace.staff[0].attendanceMethods={anywhere:true};
 },{DAWAMAK_QUEUED_PUNCH_TEST_EMAIL:'s@example.com'}));
+
+test('employee location change lists configured sites across branches and applies only after approval',async()=>fixture(async({call,read,today,tokens,base})=>{
+ const type='Punch location change';
+ const session=await fetch(base+'/api/employee/session',{
+   headers:{Cookie:'dawamkom_employee='+tokens.s+'; dawamkom_employee_session='+tokens.s,'X-Dawamkom-Request-Sites':'1'},
+ }).then(response=>response.json());
+ assert.ok(session.attendanceTypes.includes(type));
+ assert.deepEqual(session.availablePunchSites,[{id:'a',name:'A'},{id:'remote-b',name:'B · Annex'}]);
+ assert.ok(!(await call('/api/employee/session','s')).data.attendanceTypes.includes(type));
+ const payload={type,date:today,note:'Cover another site',punchSiteId:'remote-b'};
+ assert.equal((await call('/api/employee/requests','s',{...payload,punchSiteId:'unknown'})).status,400);
+ const submitted=await call('/api/employee/requests','s',payload);
+ assert.equal(submitted.status,200,JSON.stringify(submitted.data));
+ const request=read().requests.find(item=>item.type===type);
+ assert.equal(request.punchSiteName,'B · Annex');
+ assert.equal(read().workAssignments.length,0);
+ const result=await call('/api/decision','owner',{id:request.id,status:'Approved'});
+ assert.equal(result.status,200,JSON.stringify(result.data));
+ assert.deepEqual(read().workAssignments,[{staffId:'s',date:today,periodId:'day',punchSiteId:'remote-b',punchAnywhere:false}]);
+ assert.equal(read().staff[0].branchId,'a');
+},workspace=>{
+ Object.assign(workspace.locations[0],{latitude:28,longitude:36,radius:100});
+ workspace.locations[1].additionalLocations=[{id:'remote-b',name:'Annex',latitude:28.01,longitude:36.01,radius:100}];
+}));
