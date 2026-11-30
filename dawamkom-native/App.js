@@ -16,6 +16,7 @@ import RequestForm from './src/RequestForm';
 import Login, {autoLogin, forgetLogin, savedLogin} from './src/Login';
 import Attendance from './src/Attendance';
 import More from './src/More';
+import WorkTools from './src/WorkTools';
 import {LanguageProvider, useLanguage} from './src/language';
 import BellSheet from './src/Bell';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -102,7 +103,7 @@ function EmployeeApp() {
   const [session, setSession] = useState(null);
   const [punches, setPunches] = useState(null);
   const [tab, setTab] = useState('home');
-  const [moreTool, setMoreTool] = useState(null);
+  const [homeTool, setHomeTool] = useState(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState(null);
   const [tick, setTick] = useState(Date.now());
@@ -237,9 +238,9 @@ function EmployeeApp() {
     const result = await employeeRequest(workspace, 'logout', {nativePushToken: pushToken() ?? undefined}).catch(() => null);
     if (result && result.ok === false) { feedback((language === 'ar' ? result.error : null) || translate("تعذّر تسجيل الخروج.", "Could not sign out.", "无法退出登录。"), 'error'); return; }
     await forgetLogin();
-    setSession(null); setWorkspace(null); setPunches(null); setTab('home'); setForm(null);
+    setSession(null); setWorkspace(null); setPunches(null); setTab('home'); setForm(null); setHomeTool(null);
   };
-  const openTab = (key, tool = null) => { setMoreTool(tool); setTab(key); scroller.current?.scrollTo({y: 0, animated: false}); };
+  const openTab = key => { setTab(key); scroller.current?.scrollTo({y: 0, animated: false}); };
 
   return <View style={{flex: 1, backgroundColor: c.page}}>
     <TopBar count={unread.length} onBell={() => setBell(true)}/>
@@ -255,15 +256,18 @@ function EmployeeApp() {
       <Gradient from="#13282d" to={c.page} style={st.pageGlow}/>
       {tab === 'home' && <Home session={visible} shortcutAccount={workspace.prefix + ':' + visible.staffId} now={now} punches={punches} busy={busy}
         onPunch={punch} onOpenTeamAttendance={() => openTab('attendance')} onOpenRequests={() => openTab('requests')}
-        onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? openTab('more', type === 'document-wallet' ? 'documents' : 'follow-up') : setForm(type)} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
+        onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? setHomeTool(type === 'document-wallet' ? 'documents' : 'follow-up') : setForm(type)}
+        onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
       {tab === 'requests' && <Requests session={visible}
         onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
       {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)}
         onCorrection={date => setForm({kind: 'Missed punch', date})}/>}
-      {tab === 'more' && <More key={moreTool ?? 'grid'} session={visible} workspace={workspace} initialTool={moreTool}
+      {tab === 'more' && <More session={visible} workspace={workspace}
         onNavigate={() => scroller.current?.scrollTo({y: 0, animated: false})} onChange={() => reload().catch(() => {})} onLogout={logout}/>}
     </Animated.ScrollView>
     <BottomNav tab={tab} onTab={openTab}/>
+    {(homeTool === 'documents' && visible.canViewDocuments || homeTool === 'follow-up' && visible.canManageFollowUp) &&
+      <WorkTools key={homeTool} kind={homeTool} workspace={workspace} staffId={visible.staffId} onClose={() => setHomeTool(null)} onChange={() => reload().catch(() => {})}/>}
     <RequestDetails request={detail?.request} onClose={() => setDetail(null)}>
       {detail?.approval ? <ApprovalActions request={detail.request} onDecide={(...args) => { setDetail(null); decide(...args); }}/> : null}
     </RequestDetails>

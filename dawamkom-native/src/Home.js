@@ -101,6 +101,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
     }
   };
   const scroller = React.useRef(null);
+  const [shortcutViewportWidth, setShortcutViewportWidth] = React.useState(0);
   return <View>
     <Text accessibilityRole="header" style={t(21, 700, c.text, {lineHeight: 27.3})}>{greeting}</Text>
     <Text style={[t(13, 400, c.muted, {lineHeight: 19.5}), {marginTop: 2}]}>{weekdayOf(session.today, language) + ' ' + dateText(session.today)}</Text>
@@ -169,7 +170,8 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
         {choices.length > 0 && saved?.storageKey === storageKey && <IconButton label={label("إضافة اختصارات", "Add shortcuts", "添加快捷方式")} onPress={() => { setSaveError(''); setDraft(quick); }}><Text style={{fontFamily: 'Tajawal_700Bold', fontSize: 25, lineHeight: 25, color: c.text}}>+</Text></IconButton>}
       </View>
       <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} style={{marginTop: 12}}
-        contentContainerStyle={[row, {gap: 7}]}
+        onLayout={event => setShortcutViewportWidth(event.nativeEvent.layout.width)}
+        contentContainerStyle={[row, {gap: 7, minWidth: shortcutViewportWidth}]}
         onContentSizeChange={() => { if (rtl) scroller.current?.scrollToEnd({animated: false}); }}>
         {quick.map(type => {
           const [name, icon] = shortcutDetails(type, language, label);

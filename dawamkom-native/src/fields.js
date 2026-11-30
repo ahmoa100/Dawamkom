@@ -135,14 +135,15 @@ export function Checkbox({checked, onChange, label}) {
   </Pressable>;
 }
 
-export function BottomSheet({visible, onClose, title, children, centered = false}) {
+export function BottomSheet({visible, onClose, title, children, centered = false, expanded = false}) {
   const {label: translate} = useLanguage();
   const {type: t, row} = useLayout();
   const insets = useSafeAreaInsets();
   return <Modal visible={visible} transparent animationType={centered ? 'fade' : 'slide'} onRequestClose={onClose} statusBarTranslucent>
     <View style={[st.overlay, centered && st.centeredOverlay]}>
       <Pressable style={st.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel={translate('إغلاق', 'Close')}/>
-      <View accessibilityViewIsModal style={[st.sheet, centered ? st.centeredSheet : {paddingBottom: Math.max(18, insets.bottom)}]}>
+      <View accessibilityViewIsModal style={[st.sheet, centered ? st.centeredSheet : {paddingBottom: Math.max(18, insets.bottom)},
+        expanded && {flex: 1, marginTop: insets.top, marginBottom: insets.bottom, paddingBottom: 12, borderRadius: 16}]}>
         {title ? <View style={[st.sheetHead, row]}>
           <Text accessibilityRole="header" style={[t(18, 700, c.text, {lineHeight: 26}), {flex: 1}]}>{title}</Text>
           <Button label="×" onPress={onClose} style={{width: 44, paddingHorizontal: 0, borderRadius: 8}} textStyle={t(12, 400, c.text, {textAlign: 'center'})}/>

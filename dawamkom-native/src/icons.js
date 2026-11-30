@@ -14,6 +14,9 @@ const shapes = {
   leave: [['r', 7, 13, 34, 26, 2], ['p', 'M19 13V7h10v6M13 39v4m22-4v4'], ['a', 'M15 18v16m18-16v16']],
   excuse: [['p', 'M33 35a17 17 0 1 1 3-20M21 14v9l5 3'], ['a', 'M31 28h13m-5-5 5 5-5 5']],
   wallet: [['p', 'M6 13h15l4 5h17v21H6z'], ['a', 'M15 26h18m-18 6h12']],
+  filePreview: [['p', 'M4 24s8-12 20-12 20 12 20 12-8 12-20 12S4 24 4 24z'], ['c', 24, 24, 5]],
+  fileShare: [['p', 'M24 31V6m-9 9 9-9 9 9M10 23v17h28V23']],
+  link: [['p', 'M18 28l12-12m-9 1 8-8a7 7 0 0 1 10 10l-8 8m-4 4-8 8A7 7 0 0 1 9 29l8-8']],
   // Single-colour card icons (employee-experience.js cardIcons)
   cardRequest: [['p', 'M12 7h17l7 7v27H12zM29 7v8h7M18 23h12M18 30h9']],
   cardLeave: [['r', 7, 13, 34, 26, 2], ['p', 'M19 13V7h10v6M13 39v4m22-4v4M15 18v16m18-16v16']],

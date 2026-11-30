@@ -16,11 +16,11 @@ const jobTitles = {'General Manager': 'مدير عام', Manager: 'مدير', Em
 const days = (n, language) => Number.isFinite(n) ? new Intl.NumberFormat(language, {style: 'unit', unit: 'day', unitDisplay: 'long', maximumFractionDigits: 2}).format(n) : '—';
 const open = path => Linking.openURL(new URL(path, origin).href);
 
-export default function More({session, workspace, onLogout, onChange, initialTool, onNavigate}) {
+export default function More({session, workspace, onLogout, onChange, onNavigate}) {
   const {label, rtl} = useLanguage();
   const {type: t, row} = useLayout();
   const [view, setView] = React.useState('grid');
-  const [sheet, setSheet] = React.useState(initialTool ?? null);
+  const [sheet, setSheet] = React.useState(null);
   const cards = [
     ['tasks', label('المهام', 'Tasks', '任务'), 'cardRequest', true],
     ['documents', label('محفظة المستندات', 'Documents', '文档'), 'cardLeave', session.canViewDocuments],
@@ -28,14 +28,6 @@ export default function More({session, workspace, onLogout, onChange, initialToo
     ['settings', label('الإعدادات', 'Settings', '设置'), 'profile', true],
   ].filter(card => card[3]);
   if (view === 'settings') return <Settings session={session} onBack={() => { setView('grid'); onNavigate(); }} onLogout={onLogout} onNavigate={onNavigate}/>;
-  if (sheet === 'documents' && session.canViewDocuments || sheet === 'follow-up' && session.canManageFollowUp) {
-    const title = sheet === 'documents' ? label('محفظة المستندات', 'Documents') : label('مركز المتابعة', 'Follow-up centre');
-    const close = () => { setSheet(null); onNavigate(); };
-    return <View>
-      <AccountPageHeader title={title} onBack={close}/>
-      <WorkTools kind={sheet} workspace={workspace} staffId={session.staffId} onChange={onChange}/>
-    </View>;
-  }
   return <View style={st.layout}>
     <View style={[st.grid, row]}>
       {cards.map(([key, label, icon]) => <Pressable key={key} accessibilityRole="button" accessibilityLabel={label}
@@ -53,6 +45,8 @@ export default function More({session, workspace, onLogout, onChange, initialToo
       </View>)}
       {!(session.assignedTasks ?? []).some(task => task.status !== 'completed') && <Text style={[t(14, 400, c.muted), {paddingVertical: 12}]}>{label('لا توجد مهام مسندة لك.', 'No tasks assigned to you.', '暂无分配给您的任务。')}</Text>}
     </BottomSheet>
+    {(sheet === 'documents' && session.canViewDocuments || sheet === 'follow-up' && session.canManageFollowUp) &&
+      <WorkTools key={sheet} kind={sheet} workspace={workspace} staffId={session.staffId} onChange={onChange} onClose={() => setSheet(null)}/>}
   </View>;
 }
 
