@@ -2809,3 +2809,17 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .workspace-login-main .workspace-save-password { display: flex; flex-direction: row; align-items: center; gap: .55rem; }
 .workspace-login-main .workspace-save-password input { width: 1rem; min-height: 0; accent-color: var(--forest); }
 #workspace-password-status:empty { display: none; }
+.recruitment-criterion-option { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.3rem; align-items:center; }
+.recruitment-criterion-option > label:first-child { grid-column:1/-1; }
+.recruitment-weight-entry { display:flex; align-items:center; gap:.2rem; }
+.recruitment-weight-entry input { inline-size:3.1rem; min-inline-size:0; padding:.2rem; text-align:center; font-variant-numeric:tabular-nums; }
+.recruitment-weight-entry button { padding:.1rem .25rem; }
+.recruitment-weight-entry button[hidden] { display:none; }
+@media (hover:hover) { .recruitment-weight-entry button { opacity:0; } .recruitment-weight-entry:is(:hover,:focus-within) button { opacity:1; } }
+.weight-locked .recruitment-weight-entry input { border-color:var(--ui-positive,var(--forest)); }
+.recruitment-campaign-criteria { list-style:none; padding:0; margin-block:.65rem; }
+.recruitment-campaign-criteria li { display:flex; align-items:center; gap:.45rem; padding-block:.25rem; border-block-end:1px solid var(--line); }
+.recruitment-campaign-criteria bdi { margin-inline-start:auto; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.recruitment-campaign-sources { display:flex; flex-wrap:wrap; gap:.4rem .85rem; border:1px solid var(--line); border-radius:.55rem; }
+.recruitment-campaign-sources label { display:flex; flex-direction:row; align-items:center; gap:.3rem; margin:0; }
+.recruitment-campaign-sources input { width:1rem; min-height:0; flex:none; }

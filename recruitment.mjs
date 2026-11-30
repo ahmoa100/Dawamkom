@@ -50,11 +50,11 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     const library = recruitmentCriteria(data);
     require(Array.isArray(rows) && rows.length <= library.length &&
       new Set(rows.map(row => row?.id)).size === rows.length &&
-      rows.every(row => row && Number.isInteger(row.weight) && row.weight >= 0 &&
+      rows.every(row => row && Number.isInteger(row.weight) && row.weight >= 0 && (row.locked === undefined || typeof row.locked === 'boolean') &&
         library.some(item => item.id === row.id)) &&
       (!rows.length || rows.reduce((total,row) => total + row.weight,0) === 1000),
       'وزّع ١٠ نقاط على المعايير المختارة.');
-    return rows.map(({id,weight}) => ({id,weight,addedAt:
+    return rows.map(({id,weight,locked}) => ({id,weight,...(locked ? {locked:true} : {}),addedAt:
       previous.find(item => item.id === id)?.addedAt ?? (campaign ? today : '')}));
   };
   if (body.operation === 'candidate' || body.operation === 'import') {
@@ -87,7 +87,9 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     require(access.edit,'تحتاج صلاحية تعديل التوظيف.');
     data.criteria=field(body.criteria,500);
   } else if (body.operation === 'campaign') {
-    require(access.edit && Object.hasOwn(sources,body.source) && (body.branch === 'all' || branches.some(branch => branch.id === body.branch)), 'اختر المصدر والفرع.');
+    const chosen = body.sources ?? [body.source];
+    require(access.edit && Array.isArray(chosen) && chosen.length>0 && chosen.length<=Object.keys(sources).length &&
+      new Set(chosen).size===chosen.length && chosen.every(id=>typeof id==='string' && Object.hasOwn(sources,id)) && (body.branch === 'all' || branches.some(branch => branch.id === body.branch)), 'اختر المصدر والفرع.');
     require(typeof body.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.deadline) &&
       Number.isFinite(Date.parse(body.deadline)) && new Date(body.deadline).toISOString().slice(0, 10) === body.deadline &&
       body.deadline >= today, 'اختر تاريخ إغلاق صحيحًا.');
@@ -96,7 +98,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       new Set(requirements.map(row=>row?.category)).size===requirements.length &&
       requirements.every(row=>row && validScore(row.category,row.minimum) && typeof row.required==='boolean'),'تحقق من درجات متطلبات الترشيح.');
     data.campaigns.push({ id: randomUUID(), title: field(body.title, 120, true), job: field(body.job, 120, true),
-      source: body.source, branch: body.branch, deadline: body.deadline, criteria: field(body.criteria, 500), requirements, scorecard: readScorecard(body.scorecard??[]), members: [],
+      source: chosen[0], ...(body.sources ? {sources:chosen} : {}), branch: body.branch, deadline: body.deadline, criteria: field(body.criteria, 500), requirements, scorecard: readScorecard(body.scorecard??[]), members: [],
       stages: stages.map(id => ({ id })) });
   } else {
     require(access.edit && campaign, 'الترشيح غير متاح أو لا تملك صلاحية تعديله.');
@@ -119,7 +121,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       require(campaign.deadline >= today, 'انتهت فترة الترشيح.');
       require(Array.isArray(body.members) && body.members.length > 0 && body.members.length <= 100, 'حدد الأسماء التي تريد إضافتها.');
       for (const row of body.members) {
-        require(row && data.candidates.some(item => item.id === row.id && !item.excluded && !item.doNotContact && (item.intakeStatus??'pool')==='pool') &&
+        require(row && data.candidates.some(item => item.id === row.id && (!campaign.sources || campaign.sources.includes(item.source)) && !item.excluded && !item.doNotContact && (item.intakeStatus??'pool')==='pool') &&
           campaign.stages.some(stage => stage.id === row.stage), 'تحقق من المتقدم والمرحلة.');
         if (!campaign.members.some(item => item.candidateId === row.id))
           campaign.members.push({ candidateId: row.id, stage: row.stage, priority: 'medium', outcome: 'active', reviews: [] });
