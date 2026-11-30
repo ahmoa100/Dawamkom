@@ -163,11 +163,14 @@ export async function showEmployeeFollowUp(api, language, itemId) {
       if(!result.comments.length)details.open=true;
       if(ticket.kind!=='ticket'||ticket.status==='completed')return;
       const form=document.createElement('form');
-      form.innerHTML=`<label>${L('تعليق','Comment')}<textarea name="text" maxlength="2000" required></textarea></label><div class="actions" hidden></div><button class="button primary" type="submit">${L('إضافة تعليق','Add comment')}</button><p role="status"></p>`;
-      const field=form.elements.text,menu=form.querySelector('.actions'),mentions=new Map();
+      form.innerHTML=`<div class="ticket-mention-anchor"><label>${L('تعليق','Comment')}<textarea name="text" maxlength="2000" required></textarea></label><div class="ticket-mention-list" hidden></div></div><button class="button primary" type="submit">${L('إضافة تعليق','Add comment')}</button><p role="status"></p>`;
+      const field=form.elements.text,menu=form.querySelector('.ticket-mention-list'),mentions=new Map();
+      field.addEventListener('keydown',event=>{
+        if(event.key==='Escape'&&!menu.hidden){event.preventDefault();event.stopPropagation();menu.hidden=true;}
+      });
       field.oninput=()=>{
         const caret=field.selectionStart,match=field.value.slice(0,caret).match(/(?:^|\s)@([^@\n]*)$/);
-        menu.replaceChildren();menu.hidden=!match;
+        menu.replaceChildren();menu.hidden=true;
         if(!match)return;
         for(const person of result.mentionChoices??[]){
           const name=language==='ar'?person.name:person.nameEn;
@@ -181,6 +184,7 @@ export async function showEmployeeFollowUp(api, language, itemId) {
           };
           menu.append(choice);
         }
+        menu.hidden=!menu.childElementCount;
       };
       form.onsubmit=async event=>{
         event.preventDefault();

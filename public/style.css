@@ -2392,6 +2392,11 @@ html[data-theme="light"] { --follow-up-incoming:#e2eae5; --follow-up-outgoing:#c
 .follow-up-compose-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:6px; }
 .follow-up-compose-row textarea { min-inline-size:0; min-block-size:40px; margin:0; resize:vertical; }
 .follow-up-compose-row .button { min-block-size:40px; margin:0; }
+.ticket-mention-anchor { position:relative; min-inline-size:0; }
+.ticket-mention-anchor textarea { display:block; inline-size:100%; box-sizing:border-box; }
+.ticket-mention-list { position:absolute; inset-block-start:calc(100% + 4px); inset-inline:0; z-index:5; display:grid; gap:2px; padding:4px; max-block-size:min(12rem,40dvh); overflow:auto; border:1px solid var(--line); border-radius:8px; background:var(--panel,var(--card)); }
+.ticket-mention-list[hidden] { display:none; }
+.ticket-mention-list .button { inline-size:100%; min-block-size:36px; text-align:start; justify-content:start; white-space:normal; overflow-wrap:anywhere; }
 #follow-up-workflow-dialog .follow-up-detail-fields { display:grid; grid-template-columns:minmax(0,1.15fr) repeat(2,minmax(0,1fr)); gap:6px; }
 .follow-up-dialog .follow-up-detail-fields > label { min-inline-size:0; font-size:.8rem; }
 .follow-up-dialog .follow-up-detail-fields :is(select,.date-control) { min-inline-size:0; inline-size:100%; }

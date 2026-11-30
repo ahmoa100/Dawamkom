@@ -3947,11 +3947,17 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
  const mentions=new Map();
  if(comment&&options?.mentionChoices?.length){
   const field=comment.elements.text,menu=document.createElement('div');
-  menu.className='actions';menu.hidden=true;field.after(menu);
+  const anchor=document.createElement('div');
+  anchor.className='ticket-mention-anchor';
+  menu.className='ticket-mention-list';menu.hidden=true;
+  field.before(anchor);anchor.append(field,menu);
+  field.addEventListener('keydown',event=>{
+   if(event.key==='Escape'&&!menu.hidden){event.preventDefault();event.stopPropagation();menu.hidden=true;}
+  });
   field.addEventListener('input',()=>{
    const caret=field.selectionStart;
    const match=field.value.slice(0,caret).match(/(?:^|\s)@([^@\n]*)$/);
-   menu.replaceChildren();menu.hidden=!match;
+   menu.replaceChildren();menu.hidden=true;
    if(!match)return;
    for(const person of options.mentionChoices.filter(p=>staffName(p).toLowerCase().includes(match[1].toLowerCase()))){
     const choice=document.createElement('button'),token='@'+staffName(person);
@@ -3963,6 +3969,7 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
     };
     menu.append(choice);
    }
+   menu.hidden=!menu.childElementCount;
   });
  }
  if(comment){
