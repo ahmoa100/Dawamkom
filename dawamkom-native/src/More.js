@@ -78,7 +78,6 @@ function Settings({session, onBack, onLogout, onNavigate}) {
   const [languageError, setLanguageError] = React.useState(false);
   const selectLanguage = next => {
     setLanguageError(false);
-    setSheet(null);
     change(next).catch(() => setLanguageError(true));
   };
   const [sheet, setSheet] = React.useState(null);
@@ -129,7 +128,19 @@ function Settings({session, onBack, onLogout, onNavigate}) {
     </View>
     <Text style={[st.section, text]}>{label('تفضيلاتي', 'Preferences', '偏好设置')}</Text>
     <View style={st.menu}>
-      <Row icon="globe" title={label('اللغة', 'Language', '语言')} subtitle={languageNames[language]} onPress={() => setSheet('language')}/>
+      <Row icon="globe" title={label('اللغة', 'Language')}>
+        <View accessibilityRole="tablist" accessibilityLabel={label('اللغة', 'Language')} style={st.languageSwitch}>
+          {languages.map(value => {
+            const selected = value === language;
+            return <Pressable key={value} accessibilityRole="tab" accessibilityState={{selected}}
+              onPress={() => selectLanguage(value)} style={[st.languageOption, selected && st.languageSelected]}>
+              <Text style={t(13, 700, selected ? '#092b26' : c.text, {textAlign: 'center', writingDirection: value === 'ar' ? 'rtl' : 'ltr'})}>
+                {languageNames[value]}
+              </Text>
+            </Pressable>;
+          })}
+        </View>
+      </Row>
       <Row icon="profile" title={label('الدخول ببصمة الوجه', 'Sign in with Face ID', '使用面容 ID 登录')} subtitle={face.available ? label('افتح حسابك ببصمة وجهك بدل كلمة المرور', 'Open your account with Face ID', '使用面容 ID 打开账户') : label('غير متاحة على هذا الجهاز', 'Unavailable on this device', '此设备不支持')} last>
         <Switch value={face.on} disabled={!face.available} onValueChange={toggleFace} trackColor={{true: c.mint, false: '#39545c'}} thumbColor="#fff" ios_backgroundColor="#39545c"/>
       </Row>
@@ -146,13 +157,6 @@ function Settings({session, onBack, onLogout, onNavigate}) {
       style={({pressed}) => [st.logout, (pressed || busy) && {opacity: 0.7}]}>
       <Text style={t(16, 700, 'rgb(237,171,162)', {textAlign: 'center', lineHeight: 24})}>{busy ? '…' : label('تسجيل الخروج', 'Sign out', '退出登录')}</Text>
     </Pressable>
-    <BottomSheet visible={sheet === 'language'} onClose={() => setSheet(null)} title={label('اللغة', 'Language', '语言')}>
-      {languages.map((value, index) => <Pressable key={value} accessibilityRole="button" accessibilityState={{selected: value === language}}
-        onPress={() => selectLanguage(value)} style={[st.row, row, index < languages.length - 1 && st.rowLine]}>
-        <Text style={[t(15, 700), {flex: 1}]}>{languageNames[value]}</Text>
-        {value === language && <Text style={t(16, 700, c.mint)}>✓</Text>}
-      </Pressable>)}
-    </BottomSheet>
   </View>;
 }
 
@@ -205,6 +209,9 @@ const st = StyleSheet.create({
   menu: {borderRadius: 14, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, paddingHorizontal: 12},
   row: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 8},
   rowControl: {alignSelf: 'stretch', justifyContent: 'center'},
+  languageSwitch: {direction: 'ltr', flexDirection: 'row-reverse', padding: 2, borderWidth: 1, borderColor: c.line, borderRadius: 12, backgroundColor: c.inset},
+  languageOption: {minWidth: 56, minHeight: 44, paddingHorizontal: 6, justifyContent: 'center', borderRadius: 9},
+  languageSelected: {backgroundColor: c.mint},
   rowLine: {borderBottomWidth: 1, borderBottomColor: c.line},
   rowIcon: {width: 34, height: 34, borderRadius: 10, backgroundColor: c.inset, alignItems: 'center', justifyContent: 'center'},
   logout: {minHeight: 52, marginTop: 18, borderRadius: 14, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},

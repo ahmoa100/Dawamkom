@@ -111,7 +111,6 @@ function EmployeeApp() {
   // Read notices stay read across launches, as the website keeps them in localStorage.
   useEffect(() => { AsyncStorage.getItem('dawamkom-read-notices').then(v => { if (v) setRead(new Set(JSON.parse(v))); }).catch(() => {}); }, []);
   const markRead = ids => setRead(prev => { const next = new Set([...prev, ...ids]); AsyncStorage.setItem('dawamkom-read-notices', JSON.stringify([...next].slice(-500))).catch(() => {}); return next; });
-  const [requestFilter, setRequestFilter] = useState('pending');
   const [hidden, setHidden] = useState(() => new Set());
   const [queue, setQueue] = useState([]);
   const [detail, setDetail] = useState(null);
@@ -257,7 +256,7 @@ function EmployeeApp() {
       {tab === 'home' && <Home session={visible} shortcutAccount={workspace.prefix + ':' + visible.staffId} now={now} punches={punches} busy={busy}
         onPunch={punch} onOpenTeamAttendance={() => openTab('attendance')} onOpenRequests={() => openTab('requests')}
         onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? openTab('more', type === 'document-wallet' ? 'documents' : 'follow-up') : setForm(type)} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
-      {tab === 'requests' && <Requests session={visible} filter={requestFilter} onFilter={setRequestFilter}
+      {tab === 'requests' && <Requests session={visible}
         onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
       {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)}
         onCorrection={date => setForm({kind: 'Missed punch', date})}/>}

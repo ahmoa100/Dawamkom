@@ -8,10 +8,11 @@ import {pendingTeamRequests} from './Home';
 import {requestLabel} from './labels';
 
 // renderTeamRequestPage() in manager-preview mode: team requests with three filters and a search box.
-export default function Requests({session, filter, onFilter, onAdd, onOpenRequest, onDecide}) {
+export default function Requests({session, onAdd, onOpenRequest, onDecide}) {
   const {label, language} = useLanguage();
   const {type: t, row, text} = useLayout();
   const [query, setQuery] = React.useState('');
+  const [filter, setFilter] = React.useState('pending');
   const history = session.teamRequestHistory ?? [];
   const pending = pendingTeamRequests(session);
   const actionable = new Set(pending.map(r => r.id));
@@ -28,7 +29,7 @@ export default function Requests({session, filter, onFilter, onAdd, onOpenReques
     <View style={[st.filters, row]}>
       {[['pending', label('بانتظار الاعتماد · ', 'Pending · ', '待审批 · ') + counts.pending], ['approved', label('معتمد ', 'Approved ', '已批准 ') + counts.approved], ['declined', label('مرفوض ', 'Declined ', '已拒绝 ') + counts.declined]].map(([key, label]) => {
         const on = key === filter;
-        return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => onFilter(key)}
+        return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
           style={({pressed}) => [st.filter, on && st.filterOn, pressed && {opacity: 0.85}]}>
           {!on && <Gradient from="rgba(255,255,255,0.08)" to="rgba(255,255,255,0.02)" angle={165} radius={9} style={StyleSheet.absoluteFill}/>}
           <View style={st.highlight}/>

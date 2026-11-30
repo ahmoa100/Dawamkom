@@ -213,8 +213,12 @@ function Team({session, api, scrollY, top}) {
     return () => { live = false; };
   }, [date]); // eslint-disable-line react-hooks/exhaustive-deps
   const name = r => (language === 'ar' ? r.nameAr || r.name || r.nameEn : r.nameEn || r.name || r.nameAr) || '';
-  const rows = data ? [...(data.punches ?? []), ...(data.absentShifts ?? []), ...(data.scheduledShifts ?? [])]
-    .filter(r => !branch || r.branchId === branch) : [];
+  const attendanceRows = [...(data?.punches ?? []), ...(data?.absentShifts ?? [])]
+    .filter(row => !branch || row.branchId === branch);
+  const staffInBranch = new Set(attendanceRows.map(row => row.staffId));
+  // Schedule rows identify the employee and shift but omit branch metadata.
+  const scheduledRows = (data?.scheduledShifts ?? []).filter(row => !branch || staffInBranch.has(row.staffId));
+  const rows = [...attendanceRows, ...scheduledRows];
   const people = [...rows.reduce((map, r) => map.set(r.staffId, [...(map.get(r.staffId) ?? []), r]), new Map()).values()]
     .map(list => ({id: list[0].staffId, name: name(list[0]), rows: list, status: personStatus(list)}))
     .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
@@ -240,7 +244,7 @@ function Team({session, api, scrollY, top}) {
       <Select label={translate("الفرع", "Branch", "分支")} value={branch} placeholder={translate("كل الفروع", "All branches", "所有分支")} options={branches.map(b => ({value: b.id, label: b.name}))} onChange={setBranch}/>
     </View>}
     <Animated.View onLayout={e => setChipsY(e.nativeEvent.layout.y)} style={[st.chips, row, pin]}>
-      {[...statuses, ['all', translate("الكل", "All", "全部")]].map(([key, label]) => {
+      {[['all', translate("الكل", "All", "全部")], ...statuses].map(([key, label]) => {
         const on = filter === key;
         const n = key === 'all' ? people.length : counts[key];
         return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
@@ -306,7 +310,7 @@ function TeamCard({person, worked, timeFormat}) {
         {cell(translate("إجمالي", "Total", "合计"), multi ? (b.minutes != null ? teamDuration(b.minutes, language) : '–') : (b.first && dayTotal ? teamDuration(dayTotal, language) : '–'))}
       </View>
     </View>)}
-    {multi && <View style={[st.dl, row, {justifyContent: 'flex-start'}]}>{cell(translate("إجمالي اليوم", "Daily total", "当日合计"), dayTotal ? teamDuration(dayTotal, language) : '–', true)}</View>}
+    {multi && <View style={[st.dl, {direction: 'ltr', flexDirection: 'row'}]}>{cell(translate("إجمالي اليوم", "Daily total", "当日合计"), dayTotal ? teamDuration(dayTotal, language) : '–', true)}</View>}
   </View>;
 }
 
