@@ -1,22 +1,14 @@
 import React from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
-import Svg, {Defs, LinearGradient, Rect, Stop} from 'react-native-svg';
+import {LinearGradient} from 'expo-linear-gradient';
 import {badge as badgeColors, c, t} from './theme';
 
-// CSS linear-gradient(angle, from, to) drawn behind children.
+// CSS linear-gradient(angle, from, to) drawn behind children (native gradient, so rgba stops keep their alpha on iOS).
 export function Gradient({from, to, angle = 180, radius = 0, style, children}) {
-  const r = (angle - 90) * Math.PI / 180;
-  const x = Math.cos(r) / 2, y = Math.sin(r) / 2;
-  const id = React.useId().replace(/:/g, '');
-  return <View style={[{borderRadius: radius, overflow: 'hidden'}, style]}>
-    <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" preserveAspectRatio="none">
-      <Defs><LinearGradient id={id} x1={0.5 - x} y1={0.5 - y} x2={0.5 + x} y2={0.5 + y}>
-        <Stop offset="0" stopColor={from}/><Stop offset="1" stopColor={to}/>
-      </LinearGradient></Defs>
-      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`}/>
-    </Svg>
-    {children}
-  </View>;
+  const a = angle * Math.PI / 180;
+  const x = Math.sin(a) / 2, y = -Math.cos(a) / 2;
+  return <LinearGradient colors={[from, to]} start={{x: 0.5 - x, y: 0.5 - y}} end={{x: 0.5 + x, y: 0.5 + y}}
+    style={[{borderRadius: radius, overflow: 'hidden'}, style]}>{children}</LinearGradient>;
 }
 
 // small: .employee-card-top .badge (11 px, 7 px corners); pill: .badge.neutral in lists (11 px, round).
