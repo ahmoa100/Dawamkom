@@ -7,7 +7,7 @@ import {documentSuggestionTextLimit,suggestDocument} from './document-suggestion
 import { recruitmentCriteria, recruitmentState, updateRecruitment, recruitmentSources } from './recruitment.mjs';
 import {hasAdministration,hasRolePermission,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
 import {enrichmentPatch} from './public/employee-enrichment.js';
-import {followUpItems,followUpCommentAlerts,followUpReminderDeferred,eligibleFollowUpAssignees,assignFollowUp,assignFollowUpBatch,receiveFollowUp,updateFollowUp,publicFollowUpRecords,createFollowUpTicket,deleteFollowUpTicket,materializeRecurringFollowUps} from './public/follow-up.js';
+import {followUpItems,followUpCommentAlerts,followUpReminderDeferred,eligibleFollowUpAssignees,followUpMentionChoices,assignFollowUp,assignFollowUpBatch,receiveFollowUp,updateFollowUp,publicFollowUpRecords,createFollowUpTicket,deleteFollowUpTicket,materializeRecurringFollowUps} from './public/follow-up.js';
 import {claimAttendanceSummaryMessages,finishAttendanceSummaryMessage} from './attendance-summary-mail.mjs';
 import {residencyAlerts} from './public/residency-alerts.js';
 import {officialHolidays,holidaySettings,officialHolidaysOn,holidayCalendarSnapshot,refreshHolidayCalendar} from './public/official-holidays.js';
@@ -2749,7 +2749,7 @@ export async function handleRequest(req, res, punchBatch) {
       return send(200, { payrollAlerts:payrollAlerts(source,employee), documentAlerts:documentAlerts(demo?.state??workspace,date(),signedIntoCompany?null:employee),requests: current.requests.map(item=>requestSummary(item,source)), leaveTypes: current.leaveTypes,
         residencyAlerts: residencyAlerts(current,date(),signedIntoCompany?null:employee),
         followUpCommentAlerts:followUpCommentAlerts(source,date(),employee,signedIntoCompany),
-        followUpAlerts:followUpItems(current,date()).filter(i=>i.status!=='completed'&&!followUpReminderDeferred(i)&&(signedIntoCompany?i.overdue:i.assignment?.assigneeId===employee?.id)).map(i=>({id:i.id,name:i.name,overdue:i.overdue,dueOn:i.dueOn,version:i.assignment?.version??0,receivable:!signedIntoCompany&&hasRolePermission(workspace,employee,'tasks')&&i.assignment?.assigneeId===employee?.id&&i.status==='new'})),
+        followUpAlerts:followUpItems(current,date()).filter(i=>i.status!=='completed'&&(signedIntoCompany?i.overdue&&!followUpReminderDeferred(i)||i.assignment?.closureRequest:i.assignment?.assigneeId===employee?.id&&!followUpReminderDeferred(i)||i.assignment?.mentionIds?.includes(employee?.id)||(i.assignment?.createdBy===employee?.id&&i.assignment?.closureRequest))).map(i=>({id:i.id,name:i.name,overdue:i.overdue,dueOn:i.dueOn,version:i.assignment?.version??0,mentioned:!signedIntoCompany&&i.assignment?.mentionIds?.includes(employee?.id),closureRequested:Boolean(i.assignment?.closureRequest&&(signedIntoCompany||i.assignment.createdBy===employee?.id)),receivable:!signedIntoCompany&&hasRolePermission(workspace,employee,'tasks')&&i.assignment?.assigneeId===employee?.id&&i.status==='new'})),
         ...deviceRequestInbox(current, employee, signedIntoCompany), deviceReviewerId: employee?.id,
         reviewerId: eligibleApprover(reviewer,source) ? reviewer.id : undefined, companyReviewer: signedIntoCompany,
         staff: current.staff.map(({ id, name, nameAr, nameEn, jobTitle, managerId }) => ({ id, name, nameAr, nameEn, jobTitle, managerId })) });
@@ -2869,6 +2869,11 @@ export async function handleRequest(req, res, punchBatch) {
         documentAlerts:documentAlerts(workspace,today,employee),
         followUpCommentAlerts:followUpCommentAlerts(workspace,today,employee),
         assignedTasks:hasAdministration(workspace,employee)?followUpItems(workspace,today,employee).filter(item=>(item.assignment?.assigneeId===employee.id||item.assignment?.delivery?.state==='pending'&&item.assignment.delivery.reviewerId===employee.id)&&item.status!=='completed'&&(!followUpReminderDeferred(item)||item.assignment?.delivery?.state==='pending')).map(({id,name,kind,expiresOn,dueOn,status,overdue,assignment})=>({id,name,kind,expiresOn,dueOn,status,overdue,deliveryPending:assignment?.delivery?.state==='pending',version:assignment?.version??0})):[],
+        ticketNotices:hasRolePermission(workspace,employee,'tasks')?followUpItems(workspace,today,employee).filter(item=>item.kind==='ticket'&&item.status!=='completed').flatMap(({id,name,assignment})=>{
+          const mention=assignment.comments?.findLast(comment=>comment.mentionIds?.includes(employee.id));
+          const closure=assignment.createdBy===employee.id?assignment.closureRequest:null;
+          return [...(mention?[{id,name,key:mention.id,at:mention.at}]:[]),...(closure?[{id,name,key:closure.at,at:closure.at,closure:true}]:[])];
+        }):[],
         canManageFollowUp:hasRolePermission(workspace,employee,'tasks'), canViewDocuments:Boolean(partner && hasRolePermission(workspace,employee,'documents')), ownRequestsTruncated:ownRequests.length>30, teamSummary,
         homeRequests, canReviewTeam: canReviewTeam(employee,workspace), canManageCompany,
         canSubmitForStaff:isAdministrator(employee,workspace), reviewerId: eligibleApprover(employee,workspace) ? employee.id : undefined, teamRequests, teamRequestHistory,
@@ -2889,10 +2894,11 @@ export async function handleRequest(req, res, punchBatch) {
         const item=items.find(candidate=>candidate.id===itemId);
         if(!item)return send(404,{error:'Follow-up item not found.'});
         const canReadComments=item.kind!=='document'||item.assignment?.assigneeId===employee.id;
-        return send(200,{name:item.name,version:item.assignment?.version??0,canReply:canReadComments&&!item.autoCompleted,comments:canReadComments&&item.assignment?publicFollowUpRecords([item.assignment])[0].comments:[]});
+        return send(200,{name:item.name,version:item.assignment?.version??0,canReply:canReadComments&&!item.autoCompleted,mentionChoices:item.kind==='ticket'&&item.status!=='completed'?followUpMentionChoices(workspace).map(p=>({id:p.id,name:p.nameAr||p.name,nameEn:p.nameEn||p.name})):[],comments:canReadComments&&item.assignment?publicFollowUpRecords([item.assignment])[0].comments:[]});
       }
       const tickets=items.filter(item=>!followUpReminderDeferred(item)).map(({id,number,name,branchId,kind,status,dueOn,overdue,autoCompleted,assignment,recurring})=>({
-        id,number,name,branchId,kind,status,dueOn,overdue,recurring,canClose:!recurring||assignment?.assigneeId===employee.id,editable:!autoCompleted&&(kind!=='document'||assignment?.assigneeId===employee.id),
+        id,number,name,branchId,kind,status,dueOn,overdue,recurring,canClose:kind!=='ticket',editable:!autoCompleted&&(kind==='ticket'?managesBranch(employee,branchId):(kind!=='document'||assignment?.assigneeId===employee.id)),
+        closureRequested:Boolean(assignment?.closureRequest),canRequestClose:kind==='ticket'&&status!=='completed'&&assignment?.assigneeId===employee.id&&!assignment.closureRequest,canCancelClose:assignment?.closureRequest?.by===employee.id,canDecideClose:Boolean(assignment?.closureRequest&&assignment.createdBy===employee.id),
         assigneeId:assignment?.assigneeId??null,version:assignment?.version??0,
       }));
       return send(200,{tickets,branches:branches.map(branch=>({...branch,assignees:assignees({branchId:branch.id})})),today:date()});
@@ -3035,7 +3041,9 @@ export async function handleRequest(req, res, punchBatch) {
       if(viewer&&items.some(i=>i.kind==='document'&&i.assignment?.assigneeId!==viewer.id))return send(403,{error:'Only the assigned administrator can update this company document follow-up.'});
       const choices=items.map(item=>new Set(eligibleFollowUpAssignees(source,item,viewer).map(p=>p.id)));
       const common=eligibleFollowUpAssignees(source,items[0],viewer).filter(person=>choices.every(set=>set.has(person.id)));
-      return send(200,{assignees:common.map(p=>({id:p.id,name:p.nameAr||p.name,nameEn:p.nameEn||p.name,role:p.role})),canManage:true});
+      const ticket=items.length===1&&items[0].kind==='ticket'?items[0]:null;
+      const mentionOnly=Boolean(ticket&&viewer&&!managesBranch(viewer,ticket.branchId));
+      return send(200,{assignees:common.map(p=>({id:p.id,name:p.nameAr||p.name,nameEn:p.nameEn||p.name,role:p.role})),canManage:!mentionOnly,canComment:Boolean(ticket),mentionChoices:ticket&&ticket.status!=='completed'?followUpMentionChoices(source).map(p=>({id:p.id,name:p.nameAr||p.name,nameEn:p.nameEn||p.name})):[]});
     }
     if (path === '/api/account/avatar' || path === '/api/employee/avatar') {
       const employeePhoto = path === '/api/employee/avatar';
@@ -3256,7 +3264,7 @@ export async function handleRequest(req, res, punchBatch) {
         let record;
         try{
           if(body.operation==='create')record=createFollowUpTicket(next,body,employee,date());
-          else if(['details','comment','submit-delivery','approve-delivery'].includes(body.operation)&&Number.isSafeInteger(body.expectedVersion))record=updateFollowUp(next,body,employee,date());
+          else if(['details','comment','submit-delivery','approve-delivery','request-close','cancel-close','approve-close','reject-close'].includes(body.operation)&&Number.isSafeInteger(body.expectedVersion))record=updateFollowUp(next,body,employee,date());
           else return send(400,{error:'Choose a valid follow-up operation.'});
         }catch(error){return send(400,{error:error.message});}
         await saveWorkspace(next);

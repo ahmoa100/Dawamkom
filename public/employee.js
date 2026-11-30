@@ -1149,6 +1149,7 @@ function receiveTaskButton(task,onReceived){
 function manageTaskButton(task){
  const button=document.createElement('button');button.type='button';button.className='button secondary compact';button.textContent=L('إدارة المهمة', 'Manage task');
  button.onclick=async()=>{
+  if(task.kind==='ticket'){await showEmployeeFollowUp(api,employeeLanguage,task.id);return;}
   button.disabled=true;
   try{
    const data=await api('follow-up/options?itemId='+encodeURIComponent(task.id));if(!data.ok)throw Error(data.error);
@@ -1969,6 +1970,11 @@ function openFollowUpCommentNotice(notice) {
 }
 function employeeNotices(latest) {
  const items=[];
+ for(const notice of latest.ticketNotices??[])items.push({
+  id:'ticket:'+notice.id+':'+notice.key,action:true,
+  title:notice.closure?L('طلب إقفال','Closure requested'):L('تمت الإشارة إليك في تذكرة','You were mentioned in a ticket'),
+  body:notice.name,date:notice.at,open:()=>showEmployeeFollowUp(api,employeeLanguage,notice.id),
+ });
  for(const comment of latest.followUpCommentAlerts??[])items.push({
   id:'task-comment:'+comment.itemId+':'+comment.commentId,action:false,
   title:L('تعليق جديد على مهمة','New task comment'),body:comment.name,

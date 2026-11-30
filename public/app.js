@@ -964,7 +964,7 @@ async function refreshManagementAlerts() {
         page:'staff/'+encodeURIComponent(alert.staffId)+'/overview',
         label:t(alert.daysRemaining<0?'Residence permit expired':'Residence permit expiring soon'),
         detail:staffName(alert)+' · '+t('Residence expiry date')+': '+dateText(alert.expiresOn),
-      })),(snapshot.followUpAlerts??[]).map(item=>({id:'follow-up-'+item.id+'-'+item.version+'-'+item.overdue,page:'followup',label:followUpLabel(item.overdue?'متابعة متأخرة':'متابعة مسندة إليك',item.overdue?'Overdue follow-up':'Follow-up assigned to you'),detail:item.name+(item.dueOn?' · '+dateText(item.dueOn):''),receive:item.receivable?{itemId:item.id,expectedVersion:item.version}:null})));
+      })),(snapshot.followUpAlerts??[]).map(item=>({id:'follow-up-'+item.id+'-'+item.version+'-'+item.overdue,page:'followup',comment:item.mentioned||item.closureRequested?{itemId:item.id}:null,label:item.closureRequested?followUpLabel('طلب إقفال','Closure requested'):item.mentioned?followUpLabel('تمت الإشارة إليك في تذكرة','You were mentioned in a ticket'):followUpLabel(item.overdue?'متابعة متأخرة':'متابعة مسندة إليك',item.overdue?'Overdue follow-up':'Follow-up assigned to you'),detail:item.name+(item.dueOn?' · '+dateText(item.dueOn):''),receive:item.receivable?{itemId:item.id,expectedVersion:item.version}:null})));
     managementAlerts.push(...(snapshot.followUpCommentAlerts??[]).map(item=>({
       id:'follow-up-comment-'+item.itemId+'-'+item.commentId,page:'followup',
       label:followUpPerson(item.by)+followUpLabel(' أضاف تعليقًا',' added a comment'),detail:item.name,
@@ -3847,12 +3847,12 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
  const L=followUpLabel,r=item.assignment??{},people=options?.assignees??[];
  const dialog=document.createElement('dialog');dialog.className='catalog-dialog follow-up-dialog';dialog.id='follow-up-workflow-dialog';dialog.setAttribute('aria-labelledby','follow-up-dialog-title');
  const closeDrawer=bindSideDrawer(dialog);
- if(!options?.canManage||(item.kind==='document'&&!state.isCompanyOwner&&r.assigneeId!==accountIdentity?.id)){
+ if((!options?.canManage&&!options?.canComment)||(item.kind==='document'&&!state.isCompanyOwner&&r.assigneeId!==accountIdentity?.id)){
   dialog.innerHTML='<header><h2 id="follow-up-dialog-title">'+esc(item.name)+'</h2><button type="button" class="button secondary compact" aria-label="'+t('Close')+'">×</button></header><p>'+L('تاريخ الاستحقاق: ','Expiry date: ')+esc(dateText(item.expiresOn)||'—')+'</p><p>'+L('الحالة: ','Status: ')+followUpStatus(item.status)+'</p><p class="hint">'+L('هذا تنبيه للاطلاع. إدارة المهمة متاحة للمسؤول المسندة إليه.','This is a notice. The assigned administrator manages the task.')+'</p>';
   document.body.append(dialog);dialog.querySelector('button').onclick=closeDrawer;dialog.onclose=()=>dialog.remove();dialog.showModal();return;
  }
  dialog.innerHTML='<header><h2 id="follow-up-dialog-title">'+esc(item.name)+'</h2><button type="button" class="button secondary compact" data-dismiss aria-label="'+esc(t('Close'))+'">×</button></header><p>'+followUpKindLabel(item.kind)+' · '+esc(state.locations.find(l=>l.id===item.branchId)?.name||L('المنشأة','Company'))+'</p><p>'+L('تاريخ الاستحقاق: ','Expiry date: ')+'<bdi>'+esc(dateText(item.expiresOn)||'—')+'</bdi></p>'+(item.fields?.length?'<p>'+esc(followUpFields(item))+'</p>':'')+(item.kind==='ticket'?'<p><bdi>'+esc(item.number)+'</bdi></p>':item.kind==='document'&&!state.isCompanyOwner?'<p class="hint">'+L('المستند الأصلي محفوظ لدى مسؤول الحساب.','The original document is held by the account administrator.')+'</p>':'<a href="'+(item.staffId?'#staff/'+encodeURIComponent(item.staffId)+'/personal':'#documents')+'" data-source>'+L('فتح البيانات الأصلية','Open source information')+'</a>')+
- (item.autoCompleted?'<p class="follow-up-resolved">'+L('اكتملت تلقائيًا بعد تحديث البيانات الأصلية.','Completed automatically after the source information was updated.')+'</p>':'<form data-details><div class="fields follow-up-detail-fields"><label>'+L('إسناد','Assign')+'<select name="assigneeId"><option value="">'+L('غير مسند','Unassigned')+'</option>'+(r.assigneeId&&!people.some(p=>p.id===r.assigneeId)?'<option value="'+esc(r.assigneeId)+'" disabled selected>'+esc(followUpPerson(r.assigneeId))+' — '+L('غير مخول حاليًا','No longer eligible')+'</option>':'')+people.map(p=>'<option value="'+esc(p.id)+'"'+(r.assigneeId===p.id?' selected':'')+'>'+esc(staffName(p))+'</option>').join('')+'</select></label><label>'+L('موعد الإنجاز','Completion deadline')+'<input type="date" name="dueOn" value="'+esc(item.dueOn||item.expiresOn||'')+'"></label><label>'+L('موعد التذكير','Reminder date')+'<input type="date" name="reminderOn" data-calendar-only="true" value="'+esc(r.reminderOn||'')+'"></label></div><p class="hint">'+L('موعد الإنجاز مستقل عن تاريخ انتهاء المستند.','The completion deadline is separate from the document expiry date.')+'</p><p class="hint">'+L('تختفي المهمة من مركز المتابعة حتى تاريخ التذكير المحدد.','The task is hidden from Follow-up until the selected reminder date.')+'</p>'+button(t('Save'))+'</form>')+
+ (item.autoCompleted?'<p class="follow-up-resolved">'+L('اكتملت تلقائيًا بعد تحديث البيانات الأصلية.','Completed automatically after the source information was updated.')+'</p>':!options?.canManage?'':'<form data-details><div class="fields follow-up-detail-fields"><label>'+L('إسناد','Assign')+'<select name="assigneeId"><option value="">'+L('غير مسند','Unassigned')+'</option>'+(r.assigneeId&&!people.some(p=>p.id===r.assigneeId)?'<option value="'+esc(r.assigneeId)+'" disabled selected>'+esc(followUpPerson(r.assigneeId))+' — '+L('غير مخول حاليًا','No longer eligible')+'</option>':'')+people.map(p=>'<option value="'+esc(p.id)+'"'+(r.assigneeId===p.id?' selected':'')+'>'+esc(staffName(p))+'</option>').join('')+'</select></label><label>'+L('موعد الإنجاز','Completion deadline')+'<input type="date" name="dueOn" value="'+esc(item.dueOn||item.expiresOn||'')+'"></label><label>'+L('موعد التذكير','Reminder date')+'<input type="date" name="reminderOn" data-calendar-only="true" value="'+esc(r.reminderOn||'')+'"></label></div><p class="hint">'+L('موعد الإنجاز مستقل عن تاريخ انتهاء المستند.','The completion deadline is separate from the document expiry date.')+'</p><p class="hint">'+L('تختفي المهمة من مركز المتابعة حتى تاريخ التذكير المحدد.','The task is hidden from Follow-up until the selected reminder date.')+'</p>'+button(t('Save'))+'</form>')+
  followUpConversation(id,item,r)+'</section>';
  document.body.append(dialog);dialog.querySelector('[data-dismiss]').onclick=closeDrawer;const source=dialog.querySelector('[data-source]');if(source)source.onclick=closeDrawer;dialog.addEventListener('close',()=>dialog.remove());
  for(const tab of dialog.querySelectorAll('[data-follow-tab]'))tab.onclick=()=>{
@@ -3863,7 +3863,7 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
   const message=[...dialog.querySelectorAll('[data-follow-up-comment]')].find(node=>node.dataset.followUpComment===commentId);
   if(message){message.classList.add('is-highlighted');message.focus({preventScroll:true});message.scrollIntoView({block:'center'});}
  });
- const submit=async(body)=>{await save('follow-up/update',{itemId:id,expectedVersion:r.version??0,...body});await closeDrawer();if(body.operation==='comment')openFollowUp(id);};
+ const submit=async(body)=>{await save('follow-up/update',{itemId:id,expectedVersion:r.version??0,...body});await closeDrawer();if(body.operation!=='details')openFollowUp(id);};
  const details=dialog.querySelector('[data-details]');if(details)details.onsubmit=e=>{e.preventDefault();e.stopPropagation();const data=new FormData(details);if(r.assigneeId&&!people.some(p=>p.id===r.assigneeId)&&details.elements.assigneeId.value===r.assigneeId){say(L('اختر مسؤولًا مخولًا أو غير مسند قبل الحفظ.','Choose an eligible assignee or Unassigned before saving.'),true);return;}run(e.submitter,()=>submit({operation:'details',assigneeId:data.get('assigneeId')||null,dueOn:data.get('dueOn')||null,reminderOn:data.get('reminderOn')||null,status:item.status}));};
  if(details){
   details.id='follow-up-details-form';
@@ -3886,7 +3886,7 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
  }
  const deliver=r.assigneeId===deliveryActor&&item.status==='in-progress'&&!deliveryPending;
  const approve=deliveryPending&&r.delivery.reviewerId===deliveryActor&&r.assigneeId!==deliveryActor;
- if(details&&(deliver||approve)){
+ if(details&&(approve||deliver&&item.kind!=='ticket')){
   const action=document.createElement('button');
   action.type='button';
   action.className='button primary';
@@ -3894,7 +3894,42 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
   action.onclick=()=>run(action,()=>submit({operation:deliver?'submit-delivery':'approve-delivery'}));
   details.append(action);
  }
+ if(item.kind==='ticket'&&item.status!=='completed'&&details){
+  const addAction=(operation,label)=>{
+   const control=document.createElement('button');
+   control.type='button';control.className='button secondary';control.textContent=label;
+   control.onclick=()=>run(control,()=>submit({operation}));
+   dialog.querySelector('.side-drawer-actions').append(control);
+  };
+  if(r.assigneeId===accountIdentity?.id&&!r.closureRequest&&!deliveryPending)addAction('request-close',L('إغلاق التذكرة','Request ticket closure'));
+  if(r.closureRequest?.by===accountIdentity?.id&&r.closureRequest)addAction('cancel-close',L('إلغاء طلب الإقفال','Cancel closure request'));
+  if(r.closureRequest&&(state.isCompanyOwner||r.createdBy===accountIdentity?.id)){
+   addAction('approve-close',L('الموافقة على الإقفال','Approve closure'));
+   addAction('reject-close',L('رفض الإقفال','Reject closure'));
+  }
+ }
  const comment=dialog.querySelector('[data-comment]');
+ const mentions=new Map();
+ if(comment&&options?.mentionChoices?.length){
+  const field=comment.elements.text,menu=document.createElement('div');
+  menu.className='actions';menu.hidden=true;field.after(menu);
+  field.addEventListener('input',()=>{
+   const caret=field.selectionStart;
+   const match=field.value.slice(0,caret).match(/(?:^|\s)@([^@\n]*)$/);
+   menu.replaceChildren();menu.hidden=!match;
+   if(!match)return;
+   for(const person of options.mentionChoices.filter(p=>staffName(p).toLowerCase().includes(match[1].toLowerCase()))){
+    const choice=document.createElement('button'),token='@'+staffName(person);
+    choice.type='button';choice.className='button secondary compact';choice.textContent=staffName(person);
+    choice.onclick=()=>{
+     mentions.set(person.id,token);
+     field.setRangeText(token+' ',caret-match[1].length-1,caret,'end');
+     menu.hidden=true;field.focus();
+    };
+    menu.append(choice);
+   }
+  });
+ }
  if(comment){
   const picker=comment.elements.file, selection=comment.querySelector('[data-follow-file-name]');
   comment.querySelector('[data-follow-attach]').onclick=()=>picker.click();
@@ -3903,7 +3938,7 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
  if(comment)comment.onsubmit=e=>{e.preventDefault();e.stopPropagation();run(e.submitter,async()=>{
   const data=new FormData(comment),file=data.get('file');
   const attachment=file?.size?await readFollowUpFile(file):null;
-  await submit({operation:'comment',text:data.get('text'),...(attachment?{attachment}:{})});
+  await submit({operation:'comment',text:data.get('text'),mentionIds:[...mentions].filter(([,token])=>data.get('text').includes(token)).map(([id])=>id),...(attachment?{attachment}:{})});
  });};dialog.showModal();
  if(focusReminder) details?.elements.reminderOn.focus();
 }

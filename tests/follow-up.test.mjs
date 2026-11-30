@@ -36,8 +36,8 @@ test('linked ticket opens only after completion and retries never duplicate it',
  assert.equal(createFollowUpTicket(w,body,m,today),first);
  assert.deepEqual(publicFollowUpRecords(w.followUpAssignments).map(r=>r.snapshot.name),['First']);
  assert.ok(!followUpItems(w,today,m).some(item=>item.name==='Second'));
- const close={itemId:first.itemId,operation:'details',assigneeId:'m',dueOn:today,status:'completed',expectedVersion:1};
- assert.throws(()=>updateFollowUp(w,close,m,today),/submit this task/);
+ const close={itemId:first.itemId,operation:'details',status:'completed',expectedVersion:1};
+ assert.throws(()=>updateFollowUp(w,close,m,today),/approved request/);
  receiveFollowUp(w,{itemId:first.itemId,expectedVersion:1},m,today);
  updateFollowUp(w,{itemId:first.itemId,operation:'submit-delivery',expectedVersion:2},m,today);
  assert.ok(!followUpItems(w,today,m).some(item=>item.name==='Second'));
@@ -148,7 +148,7 @@ test('recurring tickets open on their scheduled dates and the assignee submits a
  assert.equal(tickets('2027-01-30').length,0);
  assert.equal(tickets('2027-01-31').length,1);
  const close={itemId:record.itemId,operation:'details',status:'completed',assigneeId:manager.id,dueOn:record.dueOn};
- assert.throws(()=>updateFollowUp(w,close,null,'2027-01-31'),/submit this task/);
+ assert.throws(()=>updateFollowUp(w,close,null,'2027-01-31'),/approved request/);
  receiveFollowUp(w,{itemId:record.itemId,expectedVersion:1},manager,'2027-01-31');
  updateFollowUp(w,{itemId:record.itemId,operation:'submit-delivery',expectedVersion:2},manager,'2027-01-31');
  updateFollowUp(w,{itemId:record.itemId,operation:'approve-delivery',expectedVersion:3},null,'2027-01-31');
