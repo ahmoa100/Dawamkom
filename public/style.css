@@ -2861,3 +2861,43 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
   background: #172b32;
   color: #eef8f7;
 }
+
+.workspace-login-main #workspace-password-submit {
+  min-inline-size: 96px;
+  background: #477a6d;
+  border-color: #81b5a5;
+  color: #fff;
+}
+.workspace-login-main #workspace-password-submit:hover:not(:disabled) {
+  background: #39695e;
+}
+
+.report-month-controls {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+.report-month-controls select { flex: 1; min-inline-size: 9rem; }
+.report-month-controls button { min-inline-size: 40px; font-size: 1.1rem; }
+.report-toolbar-field:has(.report-month-controls) {
+  grid-template-columns: max-content auto;
+  align-items: end;
+}
+.report-toolbar-field:has(.report-month-controls) > span { grid-column: 1 / -1; }
+.report-toolbar-field:has(.report-month-controls) > button { white-space: nowrap; }
+@media (max-width: 540px) {
+  .report-toolbar-field:has(.report-month-controls) { grid-template-columns: minmax(0, 1fr); }
+}
+
+.report-toolbar-compact { justify-content: space-between; align-items: end; gap: 12px; }
+.report-toolbar-compact .report-people-toolbar,
+.report-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+.report-toolbar-compact .report-toolbar-actions { margin-inline-start: auto; }
+.report-toolbar-compact .ux-report-context { align-self: end; display: flex; align-items: center; min-block-size: 40px; }
+.report-toolbar-compact .report-people-toolbar > .report-toolbar-field:not(.report-toolbar-period) { min-inline-size: min(130px, 100%); }
+.report-toolbar-compact .report-toolbar-field > :is(select,details) { inline-size: 100%; }

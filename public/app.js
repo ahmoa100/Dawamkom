@@ -3192,6 +3192,49 @@ function attendanceFollowUp() {
     '<div class="actions">' + button(t('Apply')) + '<button type="button" class="button secondary" data-cancel-period>' +
     t('Cancel') + '</button></div></form></dialog>';
 }
+function mountReportMonthNavigation(panel, periodId, start, end, refresh) {
+  const period = panel.querySelector('#' + periodId);
+  const month = start.value.slice(0, 7);
+  const shift = (offset, date = month) => {
+    const first = new Date(date + '-01T00:00:00Z');
+    first.setUTCMonth(first.getUTCMonth() + offset);
+    return first.toISOString().slice(0, 7);
+  };
+  const monthEnd = value => new Date(Date.parse(shift(1, value) + '-01') - 86400000).toISOString().slice(0, 10);
+  const allowedEnd = value => end.max && end.max < monthEnd(value) ? end.max : monthEnd(value);
+  const latest = (start.max || end.max).slice(0, 7);
+  const wholeMonth = start.value === month + '-01' && end.value === allowedEnd(month);
+  const format = dateFormatter(language, {month:'long', year:'numeric', calendar:'gregory', timeZone:'UTC'});
+  const controls = document.createElement('div');
+  controls.className = 'report-month-controls';
+  const previous = L('الشهر السابق','Previous month');
+  const next = L('الشهر التالي','Next month');
+  controls.innerHTML =
+    '<button type="button" class="button secondary compact" data-month-step="-1" aria-label="' + previous + '" title="' + previous + '">' + L('›','‹') + '</button>' +
+    '<select data-select-month aria-label="' + L('اختر الشهر','Choose month') + '">' +
+    (wholeMonth ? '' : '<option value="" selected disabled>' + L('فترة مخصصة','Custom range') + '</option>') +
+    Array.from({length:25}, (_, index) => shift(12 - index)).filter(value => !latest || value <= latest).map(value =>
+      '<option value="' + value + '"' + (wholeMonth && value === month ? ' selected' : '') + '>' +
+      esc(format.format(Date.parse(value + '-01'))) + '</option>').join('') +
+    '</select><button type="button" class="button secondary compact" data-month-step="1" aria-label="' + next + '" title="' + next + '">' + L('‹','›') + '</button>';
+  period.closest('.report-toolbar-field').classList.add('report-toolbar-period');
+  period.before(controls);
+  period.textContent = wholeMonth ? L('فترة مخصصة','Custom range') : [start.value,end.value].map(date => date.split('-').reverse().join('/')).join(' – ');
+  const apply = (value, focus) => {
+    start.value = value + '-01';
+    end.value = allowedEnd(value);
+    end.setCustomValidity('');
+    start.form.dispatchEvent(new Event('report-period-applied'));
+    refresh();
+    panel.querySelector(focus)?.focus({preventScroll:true});
+  };
+  controls.querySelector('select').onchange = event => apply(event.target.value, '[data-select-month]');
+  for (const button of controls.querySelectorAll('[data-month-step]')) {
+    const step = Number(button.dataset.monthStep);
+    button.disabled = Boolean(latest && shift(step) > latest);
+    button.onclick = () => apply(shift(step), '[data-month-step="' + step + '"]');
+  }
+}
 function mountAttendanceFollowUp(panel, reportType) {
   const dialog = $('#follow-up-period-dialog');
   const form = dialog.querySelector('form');
@@ -3200,12 +3243,16 @@ function mountAttendanceFollowUp(panel, reportType) {
   function showReport() {
     const staffIds = selectedIds();
     const filterControls = panel.querySelector('.report-people-toolbar');
-    if (filterControls) panel.before(filterControls);
+    if (filterControls) {
+      filterControls.querySelector('.report-toolbar-period')?.remove();
+      panel.before(filterControls);
+    }
     panel.innerHTML = reportExportToolbar('open-follow-up-period',start.value,end.value) +
       (reportType === 'overtime' ? overtimeReport(staffIds, start.value, end.value) :
         reportType === 'attendance-records' ? attendanceRecordsReport(staffIds, start.value, end.value) :
           attendanceReportSummary(staffIds, Date.parse(start.value), Date.parse(end.value), true));
     $('#open-follow-up-period').onclick = () => dialog.showModal();
+    mountReportMonthNavigation(panel, 'open-follow-up-period', start, end, showReport);
     mountReportExport(panel, reportType, start.value, end.value);
   }
   bindReportPeriodCancel(dialog, [start, end], '[data-cancel-period]');
@@ -3262,9 +3309,9 @@ function bindReportPeriodCancel(dialog, inputs, selector, afterCancel) {
   const form = dialog.querySelector('form');
   const { start, end } = form.elements;
   let applied = inputs.map(input => input.type === 'checkbox' ? input.checked : input.value);
-  dialog.addEventListener('close', () => {
-    applied = inputs.map(input => input.type === 'checkbox' ? input.checked : input.value);
-  });
+  const remember = () => { applied = inputs.map(input => input.type === 'checkbox' ? input.checked : input.value); };
+  dialog.addEventListener('close', remember);
+  form.addEventListener('report-period-applied', remember);
   function cancel() {
     inputs.forEach((input, index) => {
       if (input.type === 'checkbox') input.checked = applied[index];
@@ -3282,19 +3329,24 @@ function mountReportExport(panel, type, start, end) {
   const toolbar = panel.querySelector('.report-export-toolbar');
   const people = panel.previousElementSibling;
   if (people?.classList.contains('report-people-toolbar')) toolbar.prepend(people);
-  panel.querySelector('.ux-report-context')?.remove();
+  toolbar.querySelector('.ux-report-context')?.remove();
   const context=document.createElement('div');context.className='ux-report-context';
-  const compact=['attendance-summary','attendance-performance','attendance-follow-up','attendance-records'].includes(type);
-  toolbar.classList.toggle('report-toolbar-compact',compact);
-  const count=panel.querySelectorAll('tbody tr').length+' '+(language==='ar'?(type==='attendance-records'?'سجل':'موظف'):t(['attendance-records','overtime'].includes(type)?'Records':'Staff'));
-  if(compact){
-    context.textContent=count;
-    toolbar.querySelector('.report-export').before(context);
-    columnChooser({companyPrefix},panel);
-  }else{
-    context.textContent=t('Reporting period')+': '+start+' — '+end+' · '+count;
-    toolbar.after(context);
-  }
+  toolbar.classList.add('report-toolbar-compact');
+  const records = ['attendance-records','overtime'].includes(type);
+  const count = new Intl.NumberFormat(language).format(panel.querySelectorAll('tbody tr').length);
+  context.textContent = count + ' ' + (records ? L('سجل','records') : L('موظف','employees'));
+  const filters = toolbar.querySelector('.report-people-toolbar');
+  const period = toolbar.querySelector('.report-toolbar-field:has(.report-month-controls)');
+  const exportMenu = toolbar.querySelector('.report-export');
+  exportMenu.before(context);
+  columnChooser({companyPrefix},panel);
+  const actions = document.createElement('div');
+  actions.className = 'report-toolbar-actions';
+  const columns = toolbar.querySelector('.ux-columns');
+  if (columns) actions.append(columns);
+  actions.append(exportMenu);
+  if (filters && period) filters.append(period, context);
+  toolbar.append(actions);
 
   const menu = panel.querySelector('.report-export');
   const options = [...panel.querySelectorAll('[data-report-format]')];
@@ -3519,10 +3571,14 @@ function mountAttendanceReport(dialog) {
   function showReport() {
     const staffIds = selectedIds();
     const filterControls = result.querySelector('.report-people-toolbar');
-    if (filterControls) result.before(filterControls);
+    if (filterControls) {
+      filterControls.querySelector('.report-toolbar-period')?.remove();
+      result.before(filterControls);
+    }
     result.innerHTML = reportExportToolbar('open-attendance-report',start.value,end.value) +
       attendanceReportSummary(staffIds, Date.parse(start.value), Date.parse(end.value));
     $('#open-attendance-report').onclick = () => dialog.showModal();
+    mountReportMonthNavigation(result, 'open-attendance-report', start, end, showReport);
     mountReportExport(result, 'attendance-summary', start.value, end.value);
   }
   bindReportPeriodCancel(dialog, [start, end], '[data-close-attendance-report]');
@@ -3607,12 +3663,16 @@ function mountAbsenceReport(dialog) {
         working, latest === undefined ? '—' : esc(dateLabel.format(latest))];
     });
     const filterControls = result.querySelector('.report-people-toolbar');
-    if (filterControls) result.before(filterControls);
+    if (filterControls) {
+      filterControls.querySelector('.report-toolbar-period')?.remove();
+      result.before(filterControls);
+    }
     result.innerHTML = reportExportToolbar('open-absence-report',start.value,end.value) + table(['Employee number', 'Staff member', 'Department', 'Direct manager', 'Absent days',
       'Approved leave days', 'Absence rate (%)', 'Total working days', 'Last absence date'].map(t), rows,
     t('No staff members yet.'), 'absence-summary-table', [['Basic details', 2], ['Employment information', 2], ['Report columns', 5]]);
-    mountReportExport(result, 'attendance-performance', start.value, end.value);
     $('#open-absence-report').onclick = () => dialog.showModal();
+    mountReportMonthNavigation(result, 'open-absence-report', start, end, showReport);
+    mountReportExport(result, 'attendance-performance', start.value, end.value);
   }
   showReport();
 }
