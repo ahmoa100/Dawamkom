@@ -6,6 +6,7 @@ const requestDay = value => valid(value) ? Date.parse(value) :
   Math.floor((Date.parse(value) + 10800000) / day) * day;
 export const futureAnnualLeave = 'Annual leave from future balance';
 const usesAnnualBalance = type => type === 'Annual leave' || type === futureAnnualLeave;
+export const isAnnualLeaveType = type => usesAnnualBalance(type) || /^(?:سنوية|إجازة سنوية(?: من رصيد مستقبلي)?)$/u.test(type);
 export function annualLeaveBalance(person, today, requests = [], preferences = {}) {
   if (!valid(person.joinDate) || !valid(today)) return null;
   const joined = new Date(person.joinDate);
@@ -181,7 +182,7 @@ export function cumulativeAnnualLeave(person, today, requests = []) {
   }
   const byDay = new Map();
   const record = (item, archived) => {
-    if (!usesAnnualBalance(item.type) || !valid(item.date) || !valid(item.end ?? item.date)) return;
+    if (!isAnnualLeaveType(item.type) || !valid(item.date) || !valid(item.end ?? item.date)) return;
     const from = Date.parse(item.date), to = Date.parse(item.end ?? item.date);
     if (to < from) return;
     const rate = archived && Number.isFinite(item.days) ? item.days / ((to - from) / day + 1) : 1;

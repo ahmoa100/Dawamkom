@@ -1,4 +1,4 @@
-import { futureAnnualLeave } from './leave-balance.js';
+import { futureAnnualLeave, isAnnualLeaveType } from './leave-balance.js';
 
 export const standardEmployeeRequests = ['Missed punch','Attendance excuse','Leave cancellation','Loan request','Shift change','Punch location change'];
 export const legacySickLeave = type =>
@@ -6,7 +6,7 @@ export const legacySickLeave = type =>
 
 export function displayLeaveType(type) {
   if (legacySickLeave(type) || /^(?:مرضية|إجازة مرضية)$/u.test(type)) return 'Sick leave';
-  if (type === futureAnnualLeave || /^(?:سنوية|إجازة سنوية(?: من رصيد مستقبلي)?)$/u.test(type)) return 'Annual leave';
+  if (isAnnualLeaveType(type)) return 'Annual leave';
   return type;
 }
 export function employeeRequestTypes(workspace) {
