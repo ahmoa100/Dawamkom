@@ -2563,9 +2563,9 @@ function snapshotOfflineHome(employee, attempt=0) {
     return response.text();
    }))).then(async styles=>{
     let css=styles.join('\n').replace(/<\/style/gi,'');
-    const fonts=[...new Set(css.match(/\/font-[a-z0-9-]+\.woff2/gi)??[])];
+    const fonts=[...new Set(css.match(/\/font-[a-z0-9-]+\.woff2(?:\?v=[a-z0-9-]+)?/gi)??[])];
     const inline=await Promise.all(fonts.map(async url=>[url,await offlineAsset(url).catch(()=>null)]));
-    for(const [url,data] of inline)if(data)css=css.replaceAll(url,data);
+    for(const [url,data] of inline)if(data)css=css.replaceAll(url,data.replace(/;\s*charset=[^;]+(?=;base64,)/i,''));
     return css;
    });
    offlineHomeAssets??=Promise.all(['/punch-fingerprint.png','/apple-touch-icon.png'].map(url=>offlineAsset(url).catch(()=>null)));

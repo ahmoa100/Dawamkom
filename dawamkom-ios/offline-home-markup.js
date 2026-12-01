@@ -20,12 +20,13 @@ document.addEventListener('click',event=>{
 `;
 export function offlineHomeMarkup(home) {
  const ar=home.language!=='en';
+ const css=home.css.replace(/data:font\/woff2(?:;\s*charset=[^;]+)?;base64,([\w+/=]+)(?:\?v=[\w-]+)?/g,'data:font/woff2;base64,$1');
  return '<!doctype html><html lang="'+(ar?'ar':'en')+'" dir="'+(ar?'rtl':'ltr')+
  '" class="'+home.classes+'" data-theme="'+home.theme+'" data-appearance="'+home.theme+
  '" data-design="'+home.design+'" data-dawamkom-app="true"><head><meta charset="utf-8">'+
  '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'+
  '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; font-src data:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; connect-src \'none\'; form-action \'none\'">'+
- '<style>'+home.css+'</style></head><body class="employee-portal'+(home.manager?' manager-preview':'')+(home.mobile?' mobile-attendance-card':'')+'">'+home.header+
+ '<style>'+css+'</style></head><body class="employee-portal'+(home.manager?' manager-preview':'')+(home.mobile?' mobile-attendance-card':'')+'">'+home.header+
  '<div id="employee-toast" role="status" hidden></div><main class="preview-access employee-content">'+
  '<section id="employee-dashboard">'+home.home+home.nav+'</section></main>'+
  '<script>'+boot+'</script></body></html>';
