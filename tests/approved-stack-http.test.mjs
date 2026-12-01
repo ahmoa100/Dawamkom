@@ -1060,6 +1060,47 @@ test('employee location change lists configured sites across branches and applie
  workspace.locations[1].additionalLocations=[{id:'remote-b',name:'Annex',latitude:28.01,longitude:36.01,radius:100}];
 }));
 
+test('team board arrows retain edge bindings, survive legacy edits and cannot point outside the board',async()=>fixture(async({call})=>{
+ const route='/api/team-boards',id='4afede41-ed46-4e8f-bbec-ebcd836eb609';
+ await call(route,'owner',{operation:'create',id,name:'روابط'});
+ const a={id:1,type:'note',x:17,y:34},b={id:2,type:'table',x:238,y:119};
+ const links=[{from:'e',target:2,to:'w'},{from:'n',target:2,to:'n'}];
+ const save=(version,items)=>call(route,'owner',{operation:'save',id,version,items});
+ assert.equal((await save(0,[{...a,links},b])).status,200);
+ assert.deepEqual((await call(route,'owner')).data.boards[0].items[0].links,links);
+ for(const link of [{from:'q',target:2,to:'w'},{from:'n',target:7,to:'w'},{from:'n',target:1,to:'s'}])
+  assert.equal((await save(1,[{...a,links:[link]},b])).status,400);
+ assert.deepEqual((await save(1,[a,b])).data.boards[0].items[0].links,links);
+ assert.equal((await save(2,[a])).data.boards[0].items[0].links,undefined);
+}));
+
+test('team board mentions reach each recipient and open the board with current permissions',async()=>fixture(async({call,base,tokens})=>{
+ const route='/api/team-boards',id='71403273-8420-48ff-8dbd-92fc09369005';
+ await call(route,'owner',{operation:'create',id,name:'خطة العمل'});
+ const mention=(sender,memberId,noticeId)=>call(route,sender,{operation:'mention',id,memberId,noticeId});
+ const first='ed45dfce-592c-4f12-a293-d8ea39d10812',second='ad45dfce-592c-4f12-a293-d8ea39d10812';
+ const notices=async()=> (await call('/api/employee/session','s')).data.teamBoardInvites;
+ assert.equal((await mention('owner','s',first)).status,200);
+ const original=await notices();
+ assert.equal(original.length,1);assert.equal(original[0].noticeId,first);
+ assert.equal((await mention('owner','s',first)).status,200);
+ assert.deepEqual(await notices(),original);
+ const both=await fetch(base+route+'?audience=employee',{headers:{Cookie:'dawamkom_company='+tokens.owner+'; dawamkom_employee='+tokens.s+'; dawamkom_employee_session='+tokens.s}});
+ const shared=await both.json();assert.equal(shared.actor.id,'s');assert.equal(shared.boards[0].access,'view');
+ assert.equal((await mention('s','other',second)).status,403);
+ await call(route,'owner',{operation:'access',id,memberId:'s',access:'edit'});
+ assert.equal((await mention('owner','s',second)).data.boards[0].members[0].access,'edit');
+ assert.equal((await notices())[0].noticeId,second);
+ assert.equal((await mention('s','account-owner',first)).status,200);
+ assert.equal((await call('/api/requests','owner')).data.teamBoardInvites[0].noticeId,first);
+ assert.deepEqual((await call('/api/employee/session','other')).data.teamBoardInvites,[]);
+ const stamps=['good','heart','bad','star','question'].map((stamp,i)=>({id:i+1,type:'stamp',stamp,x:17*i,y:34}));
+ assert.deepEqual((await call(route,'s',{operation:'save',id,version:0,items:stamps})).data.boards[0].items.map(i=>i.stamp),stamps.map(i=>i.stamp));
+ assert.equal((await call(route,'s',{operation:'save',id,version:1,items:[{...stamps[0],stamp:'other'}]})).status,400);
+ await call(route,'owner',{operation:'remove-member',id,memberId:'s'});
+ assert.deepEqual(await notices(),[]);assert.deepEqual((await call(route,'s')).data.boards,[]);
+}));
+
 test('HTTP team boards persist edits, share with a mentioned employee, and isolate other accounts',async()=>fixture(async({call,read,base,tokens})=>{
  const route='/api/team-boards',id='79d47bc0-a139-4c2e-8095-a7fae53b5c50';
  assert.equal((await call(route)).status,401);

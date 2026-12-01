@@ -1871,12 +1871,12 @@ $('#employee-home-tabs').addEventListener('click', event => {
 
 dashboard.addEventListener('click', event => {
   const more = event.target.closest('[data-manager-more]');
+  if(more?.dataset.managerMore==='boards'){openTeamBoard();return;}
   if (more && managerPreview()) {
     switch(more.dataset.managerMore) {
       case 'settings': showEmployeeView('profile'); break;
       case 'documents': if(session.canViewDocuments) $('#employee-document-wallet').click(); break;
       case 'followup': if(session.canManageFollowUp) void showEmployeeFollowUp(api,employeeLanguage); break;
-      case 'boards': openTeamBoard(); break;
       case 'tasks': {
         const tasks=$('#employee-assigned-tasks');
         if (!tasks.hidden) {
@@ -2004,7 +2004,7 @@ function employeeNotices(latest) {
   title:L('تعليق جديد على مهمة','New task comment'),body:comment.name,
   date:comment.at,markAfterLoad:true,open:onRead=>openFollowUpCommentNotice(comment,onRead),
  });
- for(const board of latest.teamBoardInvites??[])items.push({id:'team-board:'+board.id+':'+board.at,action:true,title:L('دعوة إلى لوحة فريق','Team board invitation'),body:board.name,date:board.at,open:()=>openTeamBoard(board.id)});
+ for(const board of latest.teamBoardInvites??[])items.push({id:'team-board:'+board.id+':'+(board.noticeId||board.at),action:true,title:L('إشارة إليك في لوحة','Board mention'),body:board.name,date:board.at,open:()=>openTeamBoard(board.id)});
  for(const task of latest.assignedTasks??[]){if(task.status==='completed')continue;items.push({id:'task:'+task.id+':'+task.version,action:task.status==='new',title:task.deliveryPending?L('بانتظار اعتماد التسليم','Awaiting delivery approval'):L('مهمة مسندة إليك','Assigned task'),body:task.name,date:task.assignedAt||task.dueOn||task.expiresOn,task});}
  for(const r of pendingTeamRequests(latest.teamRequests??[]))items.push({id:r.browser?'browser:'+r.id+':'+r.approvalIndex:'approval:'+r.id,action:true,title:r.browser?L('طلب تغيير متصفح','Browser change request'):L('طلب يحتاج موافقتك','Request awaiting your approval'),body:r.employee+' · '+employeeRequestLabel(r.type),employee:r.employee,requestType:r.browser?null:employeeRequestLabel(r.type),date:r.submittedAt||r.submittedOn,open:()=>openTeamApproval(r)});
  for(const alert of latest.documentAlerts??[])items.push({id:'document:'+alert.id+':'+alert.name+':'+alert.expiresOn,documentAlert:true,action:true,title:L('مستند يحتاج انتباهك','Document needs attention'),body:alert.name,date:alert.expiresOn});
@@ -2014,7 +2014,7 @@ function employeeNotices(latest) {
 }
 function openTeamBoard(id) {
  const prefix=location.pathname.replace(/\/employee\/?$/, '');
- location.href=prefix+'/team-boards'+(id?'?board='+encodeURIComponent(id):'');
+ location.href=prefix+'/team-boards?audience=employee'+(id?'&board='+encodeURIComponent(id):'');
 }
 function updateEmployeeBell(latest=session){
  const count=$('#employee-device-count');

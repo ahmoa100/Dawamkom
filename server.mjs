@@ -84,6 +84,7 @@ const files = new Map([
   ['/bank-payroll.js', ['bank-payroll.js', 'text/javascript']],
   ['/payroll.js', ['payroll.js', 'text/javascript']],
   ['/team-boards', ['team-boards.html', 'text/html']],
+  ['/board-connectors.js', ['board-connectors.js', 'text/javascript']],
   ['/team-boards.js', ['team-boards.js', 'text/javascript']],
   ['/recruitment.js', ['recruitment.js', 'text/javascript']],
   ['/recruitment-contacts-template.xlsx', ['recruitment-contacts-template.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']],
@@ -2774,18 +2775,22 @@ export async function handleRequest(req, res, punchBatch) {
       }
       await persistPlatform(partners.map(item => item.id === partner.id ? { ...item, ...(path==='/api/organization/name'?{name:next.company}:{}), workspace: next } : item), platformProfile);
     };
-    const boardActor = path==='/api/team-boards' && partner && (signedIntoCompany
+    const boardActor = path==='/api/team-boards' && partner && (signedIntoCompany && url.searchParams.get('audience')!=='employee'
       ? {id:'account-owner',name:partner.contactName||partner.name}
       : employee?.status==='Active' ? {id:employee.id,name:employee.nameAr||employee.name} : null);
     const boardPeople = boardActor ? [ ...(workspace.staff??[]).filter(person=>person.status==='Active')
       .map(person=>({id:person.id,name:person.nameAr||person.name})), {id:'account-owner',name:partner.contactName||partner.name} ] : [];
     const boardAccess = (board, id) => board.ownerId === id ? 'owner' :
       Object.hasOwn(board.members, id) ? board.members[id].access ?? 'edit' : 'none';
+    const boardNotices = actorId => !actorId?[]:(workspace.teamBoards??[]).flatMap(board=>{
+      const member=board.ownerId===actorId?board.ownerMention:board.members?.[actorId];
+      return member&&member.access!=='none'?[{id:board.id,name:board.name,at:member.mentionedAt??member.at,noticeId:member.noticeId}]:[];
+    });
     const boardPayload = boards => ({
       actor:boardActor,
       people:boardPeople,
       boards:boards.filter(board=>boardAccess(board,boardActor.id)!=='none')
-        .map(({members,...board})=>({...board,owner:boardPeople.find(person=>person.id===board.ownerId)??null,
+        .map(({members,ownerMention,...board})=>({...board,owner:boardPeople.find(person=>person.id===board.ownerId)??null,
           access:boardAccess({...board,members},boardActor.id),
           members:Object.keys(members).flatMap(id=>{
             const person=boardPeople.find(person=>person.id===id);
@@ -2918,7 +2923,7 @@ export async function handleRequest(req, res, punchBatch) {
       const reviewer = signedIntoCompany
         ? source.staff.find(person => person.email?.toLowerCase() === partner?.email?.toLowerCase() && person.email && eligibleApprover(person,source))
         : employee;
-      return send(200, { payrollAlerts:payrollAlerts(source,employee), documentAlerts:documentAlerts(demo?.state??workspace,date(),signedIntoCompany?null:employee),requests: current.requests.map(item=>requestSummary(item,source)), leaveTypes: current.leaveTypes,
+      return send(200, { teamBoardInvites:boardNotices(signedIntoCompany?'account-owner':employee?.id), payrollAlerts:payrollAlerts(source,employee), documentAlerts:documentAlerts(demo?.state??workspace,date(),signedIntoCompany?null:employee),requests: current.requests.map(item=>requestSummary(item,source)), leaveTypes: current.leaveTypes,
         residencyAlerts: residencyAlerts(current,date(),signedIntoCompany?null:employee),
         followUpCommentAlerts:followUpCommentAlerts(source,date(),employee,signedIntoCompany),
         followUpAlerts:followUpItems(current,date()).filter(i=>i.status!=='completed'&&(signedIntoCompany?i.overdue&&!followUpReminderDeferred(i)||i.assignment?.closureRequest:i.assignment?.assigneeId===employee?.id&&!followUpReminderDeferred(i)||i.assignment?.mentionIds?.includes(employee?.id)||(canManageTicketClosure(i.assignment,employee?.id)&&i.assignment?.closureRequest))).map(i=>({id:i.id,name:i.name,overdue:i.overdue,dueOn:i.dueOn,at:i.assignment?.closureRequest?.at??i.assignment?.assignedAt,version:i.assignment?.version??0,mentioned:!signedIntoCompany&&i.assignment?.mentionIds?.includes(employee?.id),closureRequested:Boolean(i.assignment?.closureRequest&&(signedIntoCompany||canManageTicketClosure(i.assignment,employee?.id))),receivable:!signedIntoCompany&&hasRolePermission(workspace,employee,'tasks')&&i.assignment?.assigneeId===employee?.id&&i.status==='new'})),
@@ -3043,8 +3048,7 @@ export async function handleRequest(req, res, punchBatch) {
         punchedOutToday: lastPunch?.kind === 'out' && lastPunch.date === today && (!shift || Date.parse(lastPunch.time) >= shift.start),
         documentAlerts:documentAlerts(workspace,today,employee),
         followUpCommentAlerts:followUpCommentAlerts(workspace,today,employee),
-        teamBoardInvites:(workspace.teamBoards??[]).filter(board=>Object.hasOwn(board.members,employee.id)&&board.members[employee.id].access!=='none')
-          .map(board=>({id:board.id,name:board.name,at:board.members[employee.id].at})),
+        teamBoardInvites:boardNotices(employee.id),
         offlinePunchPolicy: req.headers['x-dawamkom-offline-attendance'] === '1' && queuedPunchEnabled(employee) ? {
           staffId:employee.id, today, serverNow:now, expiresAt:midnight + dayMilliseconds,
           windows:punchWindows,
@@ -3173,6 +3177,7 @@ export async function handleRequest(req, res, punchBatch) {
     if(path==='/api/team-boards'){
       if(!boardActor)return send(401,{error:'سجّل الدخول للوصول إلى اللوحات.'});
       const boards=structuredClone(workspace.teamBoards??[]);
+      let mentionRecipient;
       const index=boards.findIndex(board=>board.id===body.id);
       const board=boards[index];
       if(body.operation==='delete'){
@@ -3192,7 +3197,24 @@ export async function handleRequest(req, res, punchBatch) {
       }else{
         if(!board||boardAccess(board,boardActor.id)==='none')
           return send(404,{error:'اللوحة غير متاحة.'});
-        if(body.operation==='invite'){
+        if(body.operation==='mention'){
+          const target=boardPeople.find(person=>person.id===body.memberId);
+          const senderAccess=boardAccess(board,boardActor.id);
+          if(!target||target.id===boardActor.id||!['owner','edit'].includes(senderAccess)||
+              (senderAccess!=='owner'&&boardAccess(board,target.id)==='none'))
+            return send(403,{error:'لا تتوفر صلاحية الإشارة إلى هذا العضو.'});
+          if(typeof body.noticeId!=='string'||!/^[a-f0-9-]{36}$/.test(body.noticeId))
+            return send(400,{error:'معرّف الإشارة غير صالح.'});
+          const at=new Date().toISOString(),isOwner=target.id===board.ownerId;
+          const prior=isOwner?board.ownerMention:board.members[target.id];
+          if(prior?.noticeId===body.noticeId||(prior?.recentNotices??[]).includes(body.noticeId))
+            return send(200,boardPayload(boards));
+          const member={...(prior&&prior.access!=='none'?{...prior,access:prior.access??'edit'}:{access:'view',by:boardActor.id,at}),
+            mentionedAt:at,noticeId:body.noticeId,recentNotices:[...(prior?.recentNotices??[]),body.noticeId].slice(-20)};
+          if(isOwner)board.ownerMention=member;
+          else Object.defineProperty(board.members,target.id,{value:member,enumerable:true,configurable:true,writable:true});
+          mentionRecipient=target.id==='account-owner'?partner.account:workspace.staff.find(person=>person.id===target.id)?.account;
+        }else if(body.operation==='invite'){
           if(board.ownerId!==boardActor.id)return send(403,{error:'الدعوة متاحة لمالك اللوحة.'});
           if(!boardPeople.some(person=>person.id===body.memberId)||body.memberId===board.ownerId)
             return send(400,{error:'اختر عضوًا نشطًا من الفريق.'});
@@ -3217,7 +3239,7 @@ export async function handleRequest(req, res, punchBatch) {
           const validColor=value=>/^#[a-f0-9]{6}$/i.test(value);
           if(!Array.isArray(items)||items.length>200||new Set(items.map(item=>item?.id)).size!==items.length||
             !items.every(item=>item&&Number.isSafeInteger(item.id)&&item.id>0&&
-              ['note','section','table','comment'].includes(item.type)&&['x','y'].every(key=>Number.isFinite(item[key])&&item[key]>=0&&item[key]<=10000)&&
+              ['note','section','table','comment','stamp'].includes(item.type)&&(item.type==='stamp'?['good','heart','bad','star','question'].includes(item.stamp):item.stamp===undefined)&&['x','y'].every(key=>Number.isFinite(item[key])&&item[key]>=0&&item[key]<=10000)&&
               validText(item.text??'',4000)&&[item.ink,item.paper].every(color=>color===undefined||validColor(color))&&
               (item.font===undefined||['Segoe UI','Tahoma','Arial'].includes(item.font))&&
               ['width','height'].every(key=>item[key]===undefined||(Number.isFinite(item[key])&&item[key]>=0&&item[key]<=3000))&&
@@ -3227,11 +3249,33 @@ export async function handleRequest(req, res, punchBatch) {
           const sections=new Set(items.filter(item=>item.type==='section').map(item=>item.id));
           if(items.some(item=>item.sectionId!==undefined&&(item.type!=='note'||!sections.has(item.sectionId))))
             return send(400,{error:'ارتباط الملاحظة بالقسم غير صالح.'});
-          board.items=items.map(({id,type,x,y,text,ink,paper,font,width,height,cells,sectionId})=>({id,type,x,y,text,ink,paper,font,width,height,cells,sectionId}));
+          const itemIds=new Set(items.map(item=>item.id));
+          const previousLinks=new Map(board.items.map(item=>[item.id,item.links]));
+          const sides=new Set(['n','e','s','w']);
+          const savedItems=[];
+          for(const {id,type,x,y,text,ink,paper,font,width,height,cells,sectionId,links,stamp} of items){
+            // Older clients omit links when saving a board or deleting an item.
+            const outgoing=links===undefined?(previousLinks.get(id)??[]).filter(link=>itemIds.has(link.target)):links;
+            if(!Array.isArray(outgoing)||outgoing.length>100||outgoing.some(link=>!link||
+              !sides.has(link.from)||!sides.has(link.to)||!itemIds.has(link.target)||link.target===id))
+              return send(400,{error:'ارتباط السهم بعناصر اللوحة غير صالح.'});
+            const saved={id,type,x,y,text,ink,paper,font,width,height,cells,sectionId};
+            if(type==='stamp')saved.stamp=stamp;
+            if(outgoing.length)saved.links=outgoing.map(({from,target,to})=>({from,target,to}));
+            savedItems.push(saved);
+          }
+          board.items=savedItems;
           board.version++;
         }else return send(400,{error:'الإجراء غير صالح.'});
       }
       await saveWorkspace({...workspace,teamBoards:boards});
+      if(mentionRecipient){
+        const query=new URLSearchParams({board:board.id});
+        if(body.memberId!=='account-owner')query.set('audience','employee');
+        void notifyAttendance(mentionRecipient,companyPrefix,{id:'board-'+body.noticeId,
+          bodyAr:'تمت الإشارة إليك في لوحة «'+board.name+'».',bodyEn:'You were mentioned on '+board.name+'.',
+          url:companyPrefix+'/team-boards?'+query}).catch(()=>{});
+      }
       return send(200,boardPayload(boards));
     }
     if (path === '/api/recruitment') {

@@ -40,7 +40,7 @@ const pages = {
   home: ['Overview', '⌂'], requests: ['Requests', '≡'], staff: ['Staff', '♙'],
   attendance: ['Attendance', '◷'], leaves: ['Leave balances', '▤'], reports: ['Reports', '▥'],
   payroll: ['Payroll', '▣'], recruitment: ['Recruitment', icon('recruitment')],
-  tasks: ['My space', '☑'], documents: ['Documents', '▧'], followup: ['Follow-up centre','◎'], settings: ['Settings', '⚙'],
+  tasks: ['Boards', '☑'], documents: ['Documents', '▧'], followup: ['Follow-up centre','◎'], settings: ['Settings', '⚙'],
   mobile: ['Staff view', '◉'],
 };
 const localDesign = document.documentElement.dataset.design === 'local';
@@ -915,7 +915,7 @@ function managementAlertMarkup(alerts, manual) {
     (language === 'ar' ? 'تعليم الكل كمقروء' : 'Mark all as read') + '</button>' : '';
   return toolbar + (unread.length ? unread.map(alert =>
     '<div class="management-alert-row">' + (alert.page
-      ? '<a class="management-alert" data-management-alert="' + esc(alert.id) + '" href="#' + esc(alert.page) + '">'
+      ? '<a class="management-alert" data-management-alert="' + esc(alert.id) + '" href="' + (alert.boardId ? esc(companyPrefix+'/team-boards?board='+encodeURIComponent(alert.boardId)) : '#'+esc(alert.page)) + '">'
       : '<div class="management-alert">') + '<strong>' + esc(alert.label) + '</strong><small>' + esc(alert.detail) + '</small>' +
     (notificationDateText(alert.at) ? '<small><bdi>'+esc(notificationDateText(alert.at))+'</bdi></small>' : '') +
     (alert.page ? '</a>' : '</div>') +
@@ -979,6 +979,10 @@ async function refreshManagementAlerts() {
         label:t(alert.daysRemaining<0?'Residence permit expired':'Residence permit expiring soon'),
         detail:staffName(alert)+' · '+t('Residence expiry date')+': '+dateText(alert.expiresOn),
       })),(snapshot.followUpAlerts??[]).map(item=>({id:'follow-up-'+item.id+'-'+item.version+'-'+item.overdue,page:'followup',comment:item.mentioned||item.closureRequested?{itemId:item.id}:null,label:item.closureRequested?followUpLabel('طلب إقفال','Closure requested'):item.mentioned?followUpLabel('تمت الإشارة إليك في تذكرة','You were mentioned in a ticket'):followUpLabel(item.overdue?'متابعة متأخرة':'متابعة مسندة إليك',item.overdue?'Overdue follow-up':'Follow-up assigned to you'),at:item.at,detail:item.name+(item.dueOn?' · '+dateText(item.dueOn):''),receive:item.receivable?{itemId:item.id,expectedVersion:item.version}:null})));
+    managementAlerts.push(...(snapshot.teamBoardInvites??[]).map(board=>({
+      id:'team-board:'+board.id+':'+(board.noticeId||board.at),page:'tasks',boardId:board.id,
+      label:language==='ar'?'إشارة إليك في لوحة':'Board mention',detail:board.name,at:board.at,
+    })));
     managementAlerts.push(...(snapshot.followUpCommentAlerts??[]).map(item=>({
       id:'follow-up-comment-'+item.itemId+'-'+item.commentId,page:'followup',
       label:followUpPerson(item.by)+followUpLabel(' أضاف تعليقًا',' added a comment'),detail:item.name,at:item.at,
@@ -4262,7 +4266,7 @@ document.addEventListener('click',event=>{
  const trigger=event.target.closest('[data-follow-up-open]');if(trigger)openFollowUp(trigger.dataset.followUpOpen);
 });
 document.addEventListener('change',event=>{if(event.target.matches('[data-follow-up-kind]')){followUpKind=event.target.value;render();}});
-function tasks() { return '<iframe class="team-board-frame" title="لوحات الفريق" src="'+esc(companyPrefix+'/team-boards')+'" style="display:block;width:100%;height:100%;min-height:0;border:0"></iframe>'; }
+function tasks() { return '<iframe class="team-board-frame" title="لوحات" src="'+esc(companyPrefix+'/team-boards')+'" style="display:block;width:100%;height:100%;min-height:0;border:0"></iframe>'; }
 const views = { recruitment: recruitmentMarkup, followup, tasks, payroll, account: accountPage, home, requests, staff, 'staff-profile': staffProfile, attendance, leaves, reports, documents, settings, mobile };
 function partnersPage() {
   return '<h1>' + t('Partners') + '</h1><section class="card partners-card">' +
@@ -4967,7 +4971,9 @@ $('#management-notification-list').onclick = async event => {
   documentNotices.update(unreadManagementDocuments(),managementDocumentIdentity);
   drawManagementAlerts();
   if (!control.hasAttribute('data-management-alert')) return;
-  const comment=managementAlerts.find(alert=>alert.id===control.dataset.managementAlert)?.comment;
+  const opened=managementAlerts.find(alert=>alert.id===control.dataset.managementAlert);
+  if(opened?.boardId){event.preventDefault();closeManagementPopup();location.assign(control.href);return;}
+  const comment=opened?.comment;
   if(comment){
     event.preventDefault();
     closeManagementPopup();

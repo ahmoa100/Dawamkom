@@ -68,7 +68,7 @@ export default {
   "Choose a valid holiday date.": "اختر تاريخ إجازة صحيحًا.",
 
   "Tasks": "مهام",
-  "My space": "مساحتي",
+  "Boards": "لوحات",
   "No tasks yet.": "لا توجد مهام حاليًا.",
 
   "The entered balance exceeds the maximum accrued balance for this joining date and entitlement.": "الرصيد المُدخل يتجاوز ما يمكن استحقاقه حسب تاريخ الانضمام والاستحقاق السنوي.",

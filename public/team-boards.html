@@ -1,4 +1,4 @@
-<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>لوحات الفريق | دوامكم</title><script src="/theme.js"></script>
+<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>لوحات | دوامكم</title><script src="/theme.js"></script>
 <style>
 *{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--fg);font:15px "Segoe UI",Tahoma,sans-serif}button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;padding:8px 12px;border:1px solid var(--line);background:var(--control);border-radius:8px}button:focus-visible{outline:2px solid #357660;outline-offset:2px}button[aria-pressed=true],.selected{outline:2px solid #377d69}.primary{background:#205749;color:white;border-color:#205749}header{background:#173c33;color:#fff;padding:14px 4%;display:flex;gap:22px;align-items:center}header strong{font-size:20px}main{padding:20px 4%}h1,h2,h3,p{margin:0}h1{font-size:26px}h2{font-size:21px}.muted{color:var(--muted)}.layout{display:grid;grid-template-columns:218px minmax(0,1fr);gap:14px;margin-top:16px}aside,.workspace{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}aside{padding:14px}.sidehead,.boardhead,.people,.toolbar,.actions{display:flex;align-items:center;gap:8px}.sidehead,.boardhead{justify-content:space-between}.boards button{display:block;width:100%;text-align:right;margin:7px 0}.boards .active{background:var(--active)}.boards h3{font-size:14px;margin-top:16px}.boardhead{padding:13px 17px;flex-wrap:wrap}.boardhead p{font-size:13px}.avatar{border-radius:50%;width:34px;height:34px;display:grid;place-items:center;background:#d7ebdf;border:1px solid #8eb4a0;color:#183b32;font-weight:bold;padding:0}.avatar:nth-child(even){background:#e6ddf9}.canvas{height:clamp(390px,62vh,630px);position:relative;overflow:auto;background:radial-gradient(circle,var(--dots) 1px,transparent 1px) 0 0/17px 17px}.surface{position:relative;min-width:690px;min-height:100%;isolation:isolate}.item{position:absolute;border:1px solid var(--line);padding:10px;border-radius:8px;min-width:115px;touch-action:none}.item:not(.section){z-index:1}.item:focus-within{z-index:3}.item.selected{z-index:2}.item textarea{display:block;resize:none;width:100%;height:100%;min-height:65px;border:0;background:transparent;padding:1px;touch-action:none}.note{color:#173a32;width:170px;height:108px;min-height:92px;box-shadow:0 4px 10px #18392d16}.section{background:transparent;border:2px dashed var(--dots);z-index:0;width:270px;height:165px;min-height:100px}.section:is(:focus-within,.selected){z-index:0}.section input{background:var(--control);border:0;border-radius:4px;width:min(100%,175px);padding:3px}.comment{background:var(--control);border-color:var(--line);width:175px}.tableitem{background:var(--control)}.tableitem table{border-collapse:collapse}.tableitem td{border:1px solid #a8bfb1;min-width:54px;padding:5px}.item{cursor:grab}.item input,.item textarea,.item [contenteditable]{cursor:text}.moving .item *{cursor:grab}.resize-item{position:absolute;bottom:0;left:0;width:24px;height:24px;padding:0;border:0;background:transparent;color:inherit;cursor:nesw-resize!important}.resize-item::before{content:"";position:absolute;left:5px;bottom:5px;width:9px;height:9px;border-inline-end:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:scaleX(-1);opacity:.75}.toolbar{padding:10px 14px;flex-wrap:wrap;border-top:1px solid var(--line);background:var(--panel);justify-content:center}.toolbar label{display:flex;align-items:center;gap:5px;font-size:13px}.toolbar input[type=color]{width:31px;height:28px;padding:2px;border:1px solid var(--line);border-radius:5px}.toolbar select{padding:5px;border:1px solid var(--line);border-radius:6px;background:var(--control)}dialog{width:min(390px,94vw);border:1px solid var(--line);border-radius:12px;padding:17px;color:inherit;background:var(--panel)}dialog::backdrop{background:#102e2866}dialog input,dialog select{display:block;width:100%;padding:8px;margin:10px 0;border:1px solid #b6c7bd;border-radius:6px}#status{padding:0 14px 8px;min-height:22px}@media(max-width:720px){main{padding:12px}.layout{grid-template-columns:1fr}.canvas{height:420px}}
   :root{--page:#14282e;--panel:#182e36;--control:#203940;--fg:#eaf5f6;--muted:#b0c6cb;--line:#3a565e;--dots:#6f969a;--active:#2b5053;--focus:#80caac}
@@ -95,9 +95,65 @@
 .tableitem{width:240px;height:126px;overflow:visible}
 .tableitem table{width:100%;height:100%;table-layout:fixed}
 .tableitem td{min-width:0;overflow-wrap:anywhere}
+.board-links{position:absolute;top:0;left:0;overflow:visible;pointer-events:none;z-index:1}
+.board-links:has(.wire-end){z-index:5}
+.surface.linking :is(.wire-hit,.wire-end){pointer-events:none}
+.board-wire,.wire-hit{fill:none;stroke-linejoin:round;stroke-linecap:round}
+.board-wire{stroke:var(--fg);stroke-width:2}
+.board-wire.active{stroke:var(--focus)}
+.wire-hit{stroke:transparent;stroke-width:13;pointer-events:stroke;cursor:pointer}
+.wire-hit:focus-visible{stroke:var(--focus);stroke-opacity:.3}
+.wire-end{fill:var(--panel);stroke:var(--focus);stroke-width:2;pointer-events:all;cursor:crosshair}
+.link-ghost{position:absolute;z-index:4;border-radius:8px;border:1px dashed var(--fg);opacity:.57;pointer-events:none}
+.surface{--port-gap:calc(23px * var(--port-scale,1))}
+.item .link-port{position:absolute;z-index:5;transform:translate(-50%,-50%);width:calc(24px * var(--port-scale,1));height:calc(24px * var(--port-scale,1));line-height:1;padding:0;
+ border-radius:50%;border:1px solid var(--focus);background:var(--panel);color:var(--focus);font:600 calc(16px * var(--port-scale,1))/1 system-ui;
+ visibility:hidden;cursor:crosshair;touch-action:none}
+.item:is(.selected,:focus-within) .link-port,.item[data-link-side] .link-port{visibility:visible}
+.link-port[data-port=n]{left:50%;top:calc(-1 * var(--port-gap))}
+.link-port[data-port=s]{left:50%;top:calc(100% + var(--port-gap))}
+.link-port[data-port=w]{left:calc(-1 * var(--port-gap));top:50%}
+.link-port[data-port=e]{left:calc(100% + var(--port-gap));top:50%}
+.link-port:hover,.link-port:focus-visible,
+.item[data-link-side=n] [data-port=n],.item[data-link-side=e] [data-port=e],
+.item[data-link-side=s] [data-port=s],.item[data-link-side=w] [data-port=w]{background:var(--focus);color:var(--panel)}
+.item[data-link-side]{outline:2px solid var(--focus);outline-offset:2px}
+.surface.linking,.surface.linking .item{cursor:crosshair}
+@media(pointer:coarse){
+ .surface{--port-gap:calc(32px * var(--port-scale,1))}
+ .item .link-port{width:calc(40px * var(--port-scale,1));height:calc(40px * var(--port-scale,1))}
+}
+.placement-ghost{position:absolute;z-index:5;pointer-events:none;opacity:.48;border-radius:8px}
+.placement-ghost.note{border:1px dashed var(--fg)}
+.canvas.placing,.canvas.placing .item *{cursor:crosshair}
+.swatches{display:flex;direction:ltr;gap:2px}
+.swatches button{width:27px;height:30px;padding:0;border:0;background:transparent;display:grid;place-items:center}
+.swatches button::before{content:"";width:17px;height:17px;border-radius:50%;background:var(--swatch);border:1px solid #0003}
+.swatches button[aria-pressed=true]{outline:none}.swatches button[aria-pressed=true]::before{outline:2px solid var(--focus);outline-offset:2px}
+.swatches button:focus-visible{outline:2px solid var(--focus)}
+.stamp.item,.stamp.placement-ghost{width:51px;height:51px;min-width:34px;min-height:34px;padding:2px;border:0;background:transparent}
+.stamp-glyph{display:block;width:100%;height:100%;pointer-events:none;filter:drop-shadow(0 1px 1px #0004)}
+#stampPanel{width:182px;height:182px;border-radius:50%;padding:0;background:var(--line);overflow:hidden}
+.stamp-wheel{width:100%;height:100%;position:relative;direction:ltr}
+.stamp-wheel button{position:absolute;inset:0;border:none;border-radius:0;padding:0;background:var(--control);color:var(--fg);
+ clip-path:polygon(50% 50%,11.2% -3.4%,88.8% -3.4%);transform:rotate(var(--angle))}
+.stamp-wheel button:is(:hover,:focus-visible,[aria-pressed=true]){background:var(--active)}
+.stamp-wheel button .stamp-glyph{position:absolute;top:8%;left:39%;width:22%;height:22%;transform:rotate(calc(-1 * var(--angle)))}
+.stamp-wheel button:nth-child(1){--angle:0deg}.stamp-wheel button:nth-child(2){--angle:72deg}
+.stamp-wheel button:nth-child(3){--angle:144deg}.stamp-wheel button:nth-child(4){--angle:216deg}.stamp-wheel button:nth-child(5){--angle:288deg}
+#stampPanel::after{content:"";position:absolute;top:37%;left:37%;width:26%;height:26%;border:1px solid var(--line);background:var(--panel);border-radius:50%;pointer-events:none}
+.stamp-wheel button:focus-visible .stamp-glyph{filter:drop-shadow(0 0 3px var(--fg))}
 </style>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none"><defs>
+ <path id="thumb-art" d="M4 14h5v14H4zm6 1 6-9c1-3 5-2 5 1l-1 6h6c2 0 3 2 2.5 4l-2 8.5c-.4 1.7-1.7 2.5-3.5 2.5H14l-4-2z"/>
+ <symbol id="stamp-good" viewBox="0 0 32 32"><use href="#thumb-art" fill="#319858" stroke="white" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+ <symbol id="stamp-bad" viewBox="0 0 32 32"><use href="#thumb-art" transform="rotate(180 16 16)" fill="#6586d6" stroke="white" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+ <symbol id="stamp-heart" viewBox="0 0 32 32"><path d="M16 28 5 17C-2 9 8 0 16 9 24 0 34 9 27 17z" fill="#e76e72" stroke="white" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+ <symbol id="stamp-star" viewBox="0 0 32 32"><path d="m16 2 4.3 8.5 9.4 1.4-6.8 6.6 1.6 9.5-8.5-4.5-8.5 4.5 1.6-9.5-6.8-6.6 9.4-1.4z" fill="#e7af33" stroke="white" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+ <symbol id="stamp-question" viewBox="0 0 32 32"><path d="M7 8Q9 2 16 2c6 0 10 3 10 8 0 4-3 6-6 8-1 1-1.5 2-1.5 4h-6c0-4 0-6 4-9 4-2.5 4-5 .3-5-2 0-3 1.3-3.8 3zM12.5 25h6v6h-6z" fill="#df7146" stroke="white" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+</defs></svg>
 
-<main><div class="sidehead"><h1>لوحات الفريق</h1><a id="back" hidden>العودة إلى حسابي</a></div><div class="layout" id="boardLayout"><aside id="boardSidebar"><div class="sidehead"><strong>اللوحات</strong><button id="newBoard">+ لوحة</button></div><div class="boards" id="boards"></div></aside>
+<main><div class="sidehead"><h1>لوحات</h1><a id="back" hidden>العودة إلى حسابي</a></div><div class="layout" id="boardLayout"><aside id="boardSidebar"><div class="sidehead"><strong>اللوحات</strong><button id="newBoard">+ لوحة</button></div><div class="boards" id="boards"></div></aside>
 <section class="workspace"><div class="boardhead"><div class="board-title"><button id="toggleBoards" type="button" aria-expanded="true" aria-controls="boardSidebar" aria-label="اللوحات" title="اللوحات">☰</button><div><h2 id="title"></h2><p class="muted" id="meta"></p></div></div><div class="people" id="people"></div></div>
 <div class="canvas" id="canvas"><div class="surface" id="surface"></div><p id="status" role="status" class="muted"></p><div class="zoom-controls" role="group" aria-label="تكبير اللوحة"><button id="zoomOut" type="button" aria-label="تصغير">−</button><button id="zoomLevel" type="button" title="عرض كل المحتوى" aria-label="عرض كل المحتوى">100%</button><button id="zoomIn" type="button" aria-label="تكبير">+</button></div></div>
 <div class="toolbar" aria-label="أدوات اللوحة">
@@ -107,6 +163,7 @@
   <span class="tool"><button id="newSection" type="button" aria-label="إضافة قسم" ><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2" stroke-dasharray="3 2"/><path d="M8 8h6"/></svg></button><span class="tooltip" aria-hidden="true">إضافة قسم</span></span>
   <span class="tool"><button id="newTable" type="button" aria-label="إضافة جدول" ><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17m-17 5h17M9 9.5v10m6-10v10"/></svg></button><span class="tooltip" aria-hidden="true">إضافة جدول</span></span>
   <span class="tool"><button id="newComment" type="button" aria-label="إضافة تعليق" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13.5a3 3 0 0 1-3 3H11l-5 4v-4H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h13.5a2 2 0 0 1 2 2v7zM7 9h9m-9 4h6"/></svg></button><span class="tooltip" aria-hidden="true">إضافة تعليق</span></span>
+  <span class="tool"><button id="newStamp" type="button" aria-label="ختم" aria-expanded="false" aria-controls="stampPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18h14v3H5zM4 17v-2c0-2 3-2 5-3 1-1 1-3 0-4a4 4 0 1 1 6 0c-1 1-1 3 0 4 2 1 5 1 5 3v2z"/></svg></button><span class="tooltip" aria-hidden="true">ختم</span><div id="stampPanel" class="tool-panel" hidden><div class="stamp-wheel" id="stampOptions" role="group" aria-label="الأختام"></div></div></span>
 <button type="button" id="deleteSelection" hidden>حذف المحدد</button></div>
 </section></div></main><script type="module" src="/team-boards.js"></script></html>
 <dialog id="editor"><form id="form"><h3 id="dialogTitle"></h3><div id="fields"></div><div class="actions"><button class="primary" id="submit"></button><button type="button" id="cancel">إلغاء</button></div></form></dialog>

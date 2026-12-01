@@ -1,6 +1,8 @@
+import {boardConnectors} from '/board-connectors.js';
 const get=id=>document.getElementById(id);
 const prefix=location.pathname.replace(/\/team-boards\/?$/,'');
-const endpoint=prefix+'/api/team-boards';
+const requestedBoard=new URLSearchParams(location.search).get('board');
+const endpoint=prefix+'/api/team-boards'+(new URLSearchParams(location.search).get('audience')==='employee'?'?audience=employee':'');
 let boards=[],people=[],actor,current=null,next=1,selected,hand=false,save;
 const pending=new Map();
 const button=(text,fn)=>Object.assign(document.createElement('button'),{type:'button',textContent:text,onclick:fn});
@@ -20,16 +22,20 @@ async function sendRequest(values){
   return result;
 }
 function receive(result,savedId){
-  const savedItems=boards.find(item=>item.id===savedId)?.items;
+  const previous=new Map(boards.map(item=>[item.id,item]));
   const confirmedMembers=new Map(boards.map(item=>[item.id,item.members]));
   actor=result.actor;
+  if(window.top===window&&prefix)get('back').href=actor.id==='account-owner'?prefix+'/#tasks':prefix+'/employee#view/more';
   people=result.people;
   boards=result.boards.map(item=>{
     if(savedId&&confirmedMembers.has(item.id))item={...item,members:confirmedMembers.get(item.id)};
     const local=pending.get(item.id);
-    return local?{...item,items:local.items,version:local.version}:item.id===savedId?{...item,items:savedItems??item.items}:item;
+    const prior=previous.get(item.id);
+    if(local&&['edit','owner'].includes(item.access))return {...item,items:local.items,version:local.version};
+    if(prior&&prior.access===item.access&&(item.id===savedId||prior.version===item.version))return {...item,items:prior.items};
+    return item;
   });
-  if(!boards.some(item=>item.id===current))current=boards.find(item=>item.id===new URLSearchParams(location.search).get('board'))?.id??boards[0]?.id??null;
+  if(!boards.some(item=>item.id===current))current=requestedBoard?(boards.find(item=>item.id===requestedBoard)?.id??null):(boards[0]?.id??null);
   next=Math.max(next,1,...boards.flatMap(item=>item.items.map(element=>element.id+1)));
 }
 const draftKey=id=>'dawamkom-board-draft:'+prefix+':'+actor.id+':'+id;
@@ -110,15 +116,19 @@ function renderBoards(){
  }
 }
 function render(){
+ stopPlacement();closeToolPanels();
  renderBoards();
  const currentBoard=board();
- get('title').textContent=currentBoard?.name??'ما عندك لوحة بعد';
+ get('title').textContent=currentBoard?.name??(requestedBoard?'هذه اللوحة غير متاحة لحسابك':'ما عندك لوحة بعد');
  renderPeople();
  paintCamera();
  document.querySelectorAll('.toolbar button,.toolbar select,.toolbar input').forEach(control=>control.disabled=control.id!=='hand'&&!canEdit());
+ arrows.reset();
  get('surface').replaceChildren(...(currentBoard?.items??[]).map(makeItem));
+ arrows.paint();
 }
 function pick(item,element){
+ arrows.deselect();
  clearSelection();
  selected=item;document.querySelectorAll('.item.selected').forEach(el=>el.classList.remove('selected'));element.classList.add('selected');
  get('font').value=item.font||'Segoe UI';get('ink').value=item.ink||'#173a32';
@@ -129,6 +139,7 @@ const place=(element,item)=>{
  element.style.left=item.x+'px';element.style.top=item.y+'px';
  if(item.width)element.style.width=item.width+'px';
  if(item.height)element.style.height=item.height+'px';
+ arrows.invalidate();
 };
 const boardEnglish=()=>{
  try{return localStorage.getItem(window.top===window?'dawamkom-employee-language':'dawamak-language')==='en';}
@@ -148,10 +159,10 @@ function placeNoteInSection(note,element,items){
  note.sectionId=section?.id;
  if(!section)return;
  const frame=elementFor(section.id);
- section.width=Math.max(frame.offsetWidth,element.offsetWidth+16);
- section.height=Math.max(frame.offsetHeight,element.offsetHeight+48);
- note.x=clamp(note.x,section.x+8,section.x+section.width-element.offsetWidth-8);
- note.y=clamp(note.y,section.y+38,section.y+section.height-element.offsetHeight-8);
+ section.width=Math.max(frame.offsetWidth,Math.ceil((element.offsetWidth+2*grid)/grid)*grid);
+ section.height=Math.max(frame.offsetHeight,Math.ceil((element.offsetHeight+4*grid)/grid)*grid);
+ note.x=boundedSnap(note.x,section.x+8,section.x+section.width-element.offsetWidth-8);
+ note.y=boundedSnap(note.y,section.y+38,section.y+section.height-element.offsetHeight-8);
  place(frame,section);place(element,note);
 }
 function attachBoardGesture(el,item,ownerBoard){
@@ -166,14 +177,16 @@ function attachBoardGesture(el,item,ownerBoard){
   const parent=item.sectionId&&elementFor(item.sectionId);
   const children=ownerBoard.items.filter(note=>note.sectionId===item.id).map(note=>elementFor(note.id)).filter(Boolean);
   const right=initial.left+initial.width,bottom=initial.top+initial.height;
-  const minWidth=item.type==='section'?150:115,minHeight=item.type==='section'?100:60;
+  const css=getComputedStyle(el);
+  const minWidth=Math.max(item.type==='section'?150:item.type==='stamp'?grid*2:115,parseFloat(css.minWidth)||0);
+  const minHeight=Math.max(item.type==='section'?100:item.type==='stamp'?grid*2:60,parseFloat(css.minHeight)||0);
   const boundLeft=parent?parent.offsetLeft+8:0,boundTop=parent?parent.offsetTop+38:0;
   const boundRight=parent?parent.offsetLeft+parent.offsetWidth-8:surface.clientWidth;
   const boundBottom=parent?parent.offsetTop+parent.offsetHeight-8:surface.clientHeight;
-  const left=edge.includes('w')?clamp(initial.left+dx,Math.max(boundLeft,right-3000),Math.min(right-minWidth,...children.map(child=>child.offsetLeft-8))):initial.left;
-  const top=edge.includes('n')?clamp(initial.top+dy,Math.max(boundTop,bottom-3000),Math.min(bottom-minHeight,...children.map(child=>child.offsetTop-38))):initial.top;
-  const endX=edge.includes('e')?clamp(right+dx,Math.max(left+minWidth,...children.map(child=>child.offsetLeft+child.offsetWidth+8)),Math.min(boundRight,left+3000)):right;
-  const endY=edge.includes('s')?clamp(bottom+dy,Math.max(top+minHeight,...children.map(child=>child.offsetTop+child.offsetHeight+8)),Math.min(boundBottom,top+3000)):bottom;
+  const left=edge.includes('w')?boundedSnap(initial.left+dx,Math.max(boundLeft,right-3000),Math.min(right-minWidth,...children.map(child=>child.offsetLeft-8))):initial.left;
+  const top=edge.includes('n')?boundedSnap(initial.top+dy,Math.max(boundTop,bottom-3000),Math.min(bottom-minHeight,...children.map(child=>child.offsetTop-38))):initial.top;
+  const endX=edge.includes('e')?boundedSnap(right+dx,Math.max(left+minWidth,...children.map(child=>child.offsetLeft+child.offsetWidth+8)),Math.min(boundRight,left+3000)):right;
+  const endY=edge.includes('s')?boundedSnap(bottom+dy,Math.max(top+minHeight,...children.map(child=>child.offsetTop+child.offsetHeight+8)),Math.min(boundBottom,top+3000)):bottom;
   Object.assign(item,{x:left,y:top,width:endX-left,height:endY-top});
   place(el,item);
  };
@@ -223,8 +236,8 @@ function attachBoardGesture(el,item,ownerBoard){
   const minY=Math.max(0,...companions.map(child=>start.top-child.y));
   const maxX=Math.min(surface.clientWidth-el.offsetWidth,...companions.map(child=>start.left+surface.clientWidth-child.x-elementFor(child.note.id).offsetWidth));
   const maxY=Math.min(surface.clientHeight-el.offsetHeight,...companions.map(child=>start.top+surface.clientHeight-child.y-elementFor(child.note.id).offsetHeight));
-  item.x=clamp(snap(start.left+dx),minX,maxX);
-  item.y=clamp(snap(start.top+dy),minY,maxY);
+  item.x=boundedSnap(start.left+dx,minX,maxX);
+  item.y=boundedSnap(start.top+dy,minY,maxY);
   for(const {note,x,y} of start.group??start.children){
    note.x=x+item.x-start.left;note.y=y+item.y-start.top;
    const child=elementFor(note.id);
@@ -262,7 +275,7 @@ function attachBoardGesture(el,item,ownerBoard){
   handle.dataset.edge=edge;
   handle.setAttribute('aria-label',label('تغيير الحجم · '+ar,'Resize · '+en));
   handle.onkeydown=event=>{
-   const delta={ArrowLeft:[-8,0],ArrowRight:[8,0],ArrowUp:[0,-8],ArrowDown:[0,8]}[event.key];
+   const delta={ArrowLeft:[-grid,0],ArrowRight:[grid,0],ArrowUp:[0,-grid],ArrowDown:[0,grid]}[event.key];
    if(!delta)return;
    event.preventDefault();resize(...delta,dimensions(),edge);changed(ownerBoard);
   };
@@ -275,7 +288,9 @@ function makeItem(item){
  place(el,item);el.style.color=item.ink||'';el.style.fontFamily=item.font||'';
  if(item.type==='note')el.style.background=item.paper||'#ffedaa';
  el.addEventListener('focusin',()=>pick(item,el));el.addEventListener('click',()=>pick(item,el));
- if(item.type==='table'){
+ if(item.type==='stamp'){
+  el.append(stampIcon(item.stamp));el.tabIndex=0;el.setAttribute('aria-label',stampNames[item.stamp]);
+ }else if(item.type==='table'){
   const table=document.createElement('table');(item.cells??=[['البند','المسؤول'],['',''],['','']]).forEach((row,i)=>{const tr=table.insertRow();row.forEach((value,j)=>{const td=tr.insertCell();td.contentEditable=String(canEdit());td.textContent=value;td.setAttribute('aria-label','خلية '+(i+1)+'، '+(j+1));td.oninput=()=>{item.cells[i][j]=td.textContent.slice(0,500);changed(ownerBoard)}})});el.append(table);
  }else{
   const field=document.createElement(item.type==='section'?'input':'textarea');
@@ -285,20 +300,26 @@ function makeItem(item){
   field.setAttribute('aria-label',field.placeholder);field.maxLength=item.type==='section'?120:4000;
   field.oninput=()=>{item.text=field.value;changed(ownerBoard)};el.append(field);
  }
- if(canEdit())attachBoardGesture(el,item,ownerBoard);
+ if(canEdit()){attachBoardGesture(el,item,ownerBoard);arrows.attach(el,item);}
  return el;
 }
 
 
-function add(type,paper){
+function add(type,paper,position,stamp){
  const active=board();if(!active||!canEdit())return;
- const item={id:next++,type,x:0,y:0,text:''};if(paper)item.paper=paper;
+ const item={id:next++,type,x:0,y:0,text:''};if(paper)item.paper=paper;if(stamp)item.stamp=stamp;
  const el=makeItem(item);surface.append(el);
+ item.width=Math.ceil(el.offsetWidth/grid)*grid;
+ item.height=Math.ceil(el.offsetHeight/grid)*grid;
  const {x,y,scale}=camera();
- item.x=clamp(snap((canvas.clientWidth/2-x)/scale-el.offsetWidth/2),0,surface.clientWidth-el.offsetWidth);
- item.y=clamp(snap((canvas.clientHeight/2-y)/scale-el.offsetHeight/2),0,surface.clientHeight-el.offsetHeight);
- active.items.push(item);place(el,item);changed(active);pick(item,el);
- el.querySelector('input,textarea,[contenteditable]')?.focus();
+ item.x=boundedSnap(position?.x??((canvas.clientWidth/2-x)/scale-item.width/2),0,surface.clientWidth-item.width);
+ item.y=boundedSnap(position?.y??((canvas.clientHeight/2-y)/scale-item.height/2),0,surface.clientHeight-item.height);
+ active.items.push(item);place(el,item);
+ if(type==='note')placeNoteInSection(item,el,active.items);
+ if(type==='stamp')el.focus({preventScroll:true});
+ changed(active);pick(item,el);
+ el.querySelector('input,textarea,[contenteditable]')?.focus({preventScroll:true});
+ return item;
 }
 
 function open(title,label,fields,fn){get('dialogTitle').textContent=title;get('submit').textContent=label;get('fields').replaceChildren(...fields);save=fn;get('editor').showModal();fields[0]?.focus()}
@@ -311,7 +332,8 @@ function displayedMembers(active){
  for(const change of pendingMembers){
   if(change.id!==active.id)continue;
   if(change.operation==='remove-member')members.delete(change.person.id);
-  else if(change.operation==='invite'){
+  else if(change.operation==='invite'||change.operation==='mention'){
+   if(change.person.id===active.ownerId)continue;
    if(!members.has(change.person.id)||members.get(change.person.id).access==='none')
     members.set(change.person.id,{...change.person,access:'view'});
   }else if(members.has(change.person.id))members.set(change.person.id,{...change.person,access:change.access});
@@ -319,7 +341,7 @@ function displayedMembers(active){
  return [...members.values()];
 }
 function changeMember(id,person,operation,access){
- pendingMembers.push({id,person,operation,access});
+ pendingMembers.push({id,person,operation,access,noticeId:operation==='mention'?crypto.randomUUID():undefined});
  renderPeople();
  void saveMembers();
 }
@@ -327,10 +349,10 @@ async function saveMembers(){
  if(savingMembers)return;
  savingMembers=true;
  while(pendingMembers.length){
-  const {id,person,operation,access}=pendingMembers[0];
+  const {id,person,operation,access,noticeId}=pendingMembers[0];
   let error;
   try{
-   receive(await request({id,memberId:person.id,operation,access}));
+   receive(await request({id,memberId:person.id,operation,access,noticeId}));
   }catch(failure){
    error=failure;
    try{receive(await request());}catch{/* Keep the last known permissions if the server is unreachable. */}
@@ -404,14 +426,15 @@ function closeMentions(){
  mentionPopup?.remove();mentionPopup=null;mentionField=null;
 }
 function showMentions(field){
- if(!isOwner())return;
+ if(!canEdit())return;
  const range=mentionRange(field);
  if(!range){closeMentions();return;}
  const match=range.text.slice(0,range.caret).match(/@([^@\n]{0,60})$/u);
  if(!match){closeMentions();return;}
  const query=match[1].trim().toLocaleLowerCase();
  closeMentions();
- const options=people.filter(person=>person.id!==actor.id&&person.name.toLocaleLowerCase().includes(query)).slice(0,10);
+ const allowed=new Set([board().ownerId,...board().members.filter(m=>m.access!=='none').map(m=>m.id)]);
+ const options=people.filter(person=>person.id!==actor.id&&(isOwner()||allowed.has(person.id))&&person.name.toLocaleLowerCase().includes(query)).slice(0,10);
  if(!options.length)return;
  const activeBoard=board();
  const popup=document.createElement('div');popup.className='mention-popup';popup.setAttribute('role','listbox');
@@ -431,8 +454,7 @@ function showMentions(field){
    }else{field.textContent=value;field.focus();}
    field.dispatchEvent(new Event('input',{bubbles:true}));
    closeMentions();
-   if(!displayedMembers(board()).some(member=>member.id===person.id&&member.access!=='none'))
-    changeMember(activeBoard.id,person,'invite');
+   changeMember(activeBoard.id,person,'mention');
   });
   choice.setAttribute('role','option');choice.setAttribute('aria-selected',String(index===0));
   choice.onpointerdown=event=>event.preventDefault();
@@ -486,6 +508,11 @@ const surface=get('surface');
 const canvas=get('canvas');
 const grid=17;
 const snap=value=>Math.round(value/grid)*grid;
+function boundedSnap(value,min,max){
+ const first=Math.ceil(min/grid)*grid,last=Math.floor(max/grid)*grid;
+ return first<=last?clamp(snap(value),first,last):clamp(value,min,max);
+}
+const arrows=boardConnectors({surface,canvas,board,canEdit,elementFor,camera,grid,boundedSnap,changed,add,label});
 const cameras=new Map();
 function camera(){
  if(!cameras.has(current))cameras.set(current,{x:0,y:0,scale:1});
@@ -494,7 +521,10 @@ function camera(){
 function paintCamera(){
  const {x,y,scale}=camera();
  surface.style.transform='translate('+x+'px,'+y+'px) scale('+scale+')';
- canvas.style.backgroundPosition=x+'px '+y+'px';
+ surface.style.setProperty('--port-scale',1/scale);
+ // Center each background tile's dot on the same origin as object coordinates.
+ const halfCell=grid*scale/2;
+ canvas.style.backgroundPosition=(x-halfCell)+'px '+(y-halfCell)+'px';
  canvas.style.backgroundSize=(grid*scale)+'px '+(grid*scale)+'px';
  get('zoomLevel').textContent=Math.round(scale*100)+'%';
 }
@@ -531,6 +561,7 @@ canvas.addEventListener('pointerdown',event=>{
  if(event.target.closest('.zoom-controls'))return;
  if(event.pointerType==='touch')fingers.set(event.pointerId,{x:event.clientX,y:event.clientY});
  if(fingers.size===2){
+  arrows.cancel();placementPointer=null;placementGhost.remove();
   for(const pointer of fingers.keys())if(canvas.contains(event.target))canvas.setPointerCapture(pointer);
   if(marquee){marquee.box.remove();marquee=null;clearSelection();}
  }
@@ -573,6 +604,7 @@ function clearSelection(){selection.clear();showSelection();}
 let marquee;
 canvas.addEventListener('pointerdown',event=>{
  if((event.target!==surface&&event.target!==canvas)||event.button!==0||!canEdit()||hand)return;
+ arrows.deselect();
  event.preventDefault();
  document.activeElement?.blur();
  clearSelection();
@@ -612,7 +644,10 @@ function deleteSelection(){
  if(!active||!canEdit()||!selection.size)return;
  const count=selection.size;
  active.items=active.items.filter(item=>!selection.has(item.id));
- for(const item of active.items)if(selection.has(item.sectionId))delete item.sectionId;
+ for(const item of active.items){
+  if(selection.has(item.sectionId))delete item.sectionId;
+  if(item.links)item.links=item.links.filter(link=>!selection.has(link.target));
+ }
  selected=null;
  clearSelection();
  changed(active);render();
@@ -627,13 +662,93 @@ document.addEventListener('keydown',event=>{
   for(const item of board().items)selection.add(item.id);
   showSelection();return;
  }
- if(!selection.size)return;
- if(event.key==='Escape')clearSelection();
- if(event.key==='Delete'){event.preventDefault();deleteSelection();}
+ if(event.key==='Delete'&&canEdit()&&!event.defaultPrevented){
+  if(!selection.size&&selected)selection.add(selected.id);
+  if(selection.size){event.preventDefault();deleteSelection();}
+ }else if(event.key==='Escape'&&selection.size)clearSelection();
 });
 
 
-const toolPanels = [['newNote','notePanel'],['pen','inkPanel']];
+const stampNames={good:'إعجاب',heart:'قلب',bad:'عدم إعجاب',star:'نجمة',question:'علامة استفهام'};
+function stampIcon(stamp){
+ const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ icon.setAttribute('viewBox','0 0 32 32');icon.setAttribute('aria-hidden','true');icon.setAttribute('class','stamp-glyph');
+ const use=document.createElementNS(icon.namespaceURI,'use');
+ use.setAttribute('href','#stamp-'+stamp);icon.append(use);return icon;
+}
+const paperKey=()=> 'dawamkom-board-paper:'+prefix+':'+actor.id;
+let chosenPaper='#ffedaa',chosenStamp='good',placing=null,placementPointer=null,lastPoint=null;
+const placementGhost=document.createElement('div');
+placementGhost.setAttribute('aria-hidden','true');
+function stopPlacement(){
+ placing=null;placementPointer=null;lastPoint=null;
+ placementGhost.remove();canvas.classList.remove('placing');
+ for(const id of ['newNote','newStamp'])get(id).setAttribute('aria-pressed','false');
+}
+function startPlacement(type){
+ if(!canEdit())return;
+ stopPlacement();placing=type;
+ if(hand)get('hand').click();
+ canvas.classList.add('placing');
+ get(type==='note'?'newNote':'newStamp').setAttribute('aria-pressed','true');
+ if(type==='note'){
+  try{const saved=localStorage.getItem(paperKey());if([...get('swatches').children].some(b=>b.dataset.paper===saved))chosenPaper=saved;}catch{}
+ }
+ for(const b of get('swatches').children)b.setAttribute('aria-pressed',String(b.dataset.paper===chosenPaper));
+ for(const b of get('stampOptions').children)b.setAttribute('aria-pressed',String(b.dataset.stamp===chosenStamp));
+ placementGhost.className='placement-ghost '+type;
+ placementGhost.replaceChildren(...(type==='stamp'?[stampIcon(chosenStamp)]:[]));
+ placementGhost.style.backgroundColor=type==='note'?chosenPaper:'transparent';
+ placementGhost.style.width='';placementGhost.style.height='';
+}
+function previewPlacement(x,y){
+ surface.append(placementGhost);
+ const rect=surface.getBoundingClientRect(),scale=camera().scale;
+ const width=Math.ceil(placementGhost.offsetWidth/grid)*grid,height=Math.ceil(placementGhost.offsetHeight/grid)*grid;
+ const position={x:boundedSnap((x-rect.left)/scale-width/2,0,surface.clientWidth-width),
+                 y:boundedSnap((y-rect.top)/scale-height/2,0,surface.clientHeight-height)};
+ Object.assign(placementGhost.style,{left:position.x+'px',top:position.y+'px',width:width+'px',height:height+'px'});
+ lastPoint={x,y};
+ return position;
+}
+function placeHere(position){
+ const type=placing;
+ stopPlacement();closeToolPanels();
+ if(canEdit())add(type,type==='note'?chosenPaper:undefined,position,type==='stamp'?chosenStamp:undefined);
+}
+canvas.addEventListener('pointermove',e=>{
+ if(!placing||fingers.size>1||pan||e.target.closest('.zoom-controls'))return;
+ if(e.pointerType==='touch'&&placementPointer!==e.pointerId)return;
+ previewPlacement(e.clientX,e.clientY);
+});
+canvas.addEventListener('pointerleave',()=>{placementGhost.remove();lastPoint=null;});
+canvas.addEventListener('pointerdown',e=>{
+ if(!placing||!canEdit()||fingers.size>1||pan||!e.isPrimary||e.button!==0||e.target.closest('.zoom-controls'))return;
+ e.preventDefault();e.stopImmediatePropagation();
+ placementPointer=e.pointerId;canvas.setPointerCapture(e.pointerId);
+ previewPlacement(e.clientX,e.clientY);
+},true);
+canvas.addEventListener('pointerup',e=>{
+ if(!placing||placementPointer!==e.pointerId)return;
+ e.preventDefault();placementPointer=null;
+ const rect=canvas.getBoundingClientRect();
+ if(e.clientX<rect.left||e.clientX>=rect.right||e.clientY<rect.top||e.clientY>=rect.bottom){placementGhost.remove();return;}
+ placeHere(previewPlacement(e.clientX,e.clientY));
+},true);
+canvas.addEventListener('pointercancel',()=>{placementPointer=null;placementGhost.remove();});
+canvas.addEventListener('keydown',e=>{
+ if(placing&&e.target===canvas&&e.key==='Enter'){
+  e.preventDefault();placeHere(lastPoint?previewPlacement(lastPoint.x,lastPoint.y):undefined);
+ }
+});
+for(const [stamp,name] of Object.entries(stampNames)){
+ const choice=button('',()=>{
+  chosenStamp=stamp;startPlacement('stamp');closeToolPanels();canvas.focus({preventScroll:true});
+ });
+ choice.dataset.stamp=stamp;choice.title=name;choice.setAttribute('aria-label',name);
+ choice.append(stampIcon(stamp));get('stampOptions').append(choice);
+}
+const toolPanels = [['newNote','notePanel'],['newStamp','stampPanel'],['pen','inkPanel']];
 function closeToolPanels(restoreFocus = false) {
  for(const [id,panel] of toolPanels){
   if(restoreFocus&&!get(panel).hidden)get(id).focus();
@@ -643,19 +758,25 @@ function closeToolPanels(restoreFocus = false) {
 }
 for(const [id,panel] of toolPanels)get(id).onclick=()=>{
  const open=get(panel).hidden;
- closeToolPanels();
+ stopPlacement();closeToolPanels();
  if(!open)return;
+ if(id==='newNote'||id==='newStamp')startPlacement(id==='newNote'?'note':'stamp');
  if(id==='newNote'){
   get('recolorNote').hidden=selected?.type!=='note';
   get('recolorNote').setAttribute('aria-pressed','false');
  }
  get(panel).hidden=false;
  get(id).setAttribute('aria-expanded','true');
- get(panel).querySelector('button,input')?.focus();
+ const box=get(panel);box.style.marginLeft='0px';
+ const bounds=box.getBoundingClientRect();
+ box.style.marginLeft=(Math.min(0,innerWidth-6-bounds.right)+Math.max(0,6-bounds.left))+'px';
+ (box.querySelector('[aria-pressed=true]')??box.querySelector('button,input'))?.focus({preventScroll:true});
 };
 get('recolorNote').onclick=event=>{
  const control=event.currentTarget;
- control.setAttribute('aria-pressed',String(control.getAttribute('aria-pressed')!=='true'));
+ const recoloring=control.getAttribute('aria-pressed')!=='true';
+ control.setAttribute('aria-pressed',String(recoloring));
+ if(recoloring)stopPlacement();else startPlacement('note');
  get('swatches').firstElementChild.focus();
 };
 for(const [name,paper] of [
@@ -665,19 +786,26 @@ for(const [name,paper] of [
  const swatch=button('',()=>{
   const recolor=get('recolorNote').getAttribute('aria-pressed')==='true'&&selected?.type==='note';
   closeToolPanels();
-  if(!recolor){add('note',paper);return;}
+  chosenPaper=paper;
+  try{localStorage.setItem(paperKey(),paper);}catch{}
+  if(!recolor){startPlacement('note');canvas.focus({preventScroll:true});return;}
   selected.paper=paper;
   get('surface').querySelector('[data-id="'+selected.id+'"]').style.backgroundColor=paper;
   changed(board());
   get('newNote').focus();
  });
  swatch.style.setProperty('--swatch',paper);
- swatch.title=name;
+ swatch.dataset.paper=paper;swatch.title=name;
  swatch.setAttribute('aria-label',name);
  get('swatches').append(swatch);
 }
-document.addEventListener('pointerdown',event=>{if(!event.target.closest('.tool'))closeToolPanels();});
+document.addEventListener('pointerdown',event=>{
+ if(event.target.closest('#newNote,#newStamp,#notePanel,#stampPanel')||canvas.contains(event.target))return;
+ stopPlacement();
+ if(!event.target.closest('.tool'))closeToolPanels();
+},true);
 document.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&placing){stopPlacement();closeToolPanels(true);event.preventDefault();return;}
  if(event.key==='Escape'&&toolPanels.some(([,panel])=>!get(panel).hidden)){
   event.preventDefault();
   closeToolPanels(true);
@@ -694,28 +822,39 @@ get('toggleBoards').onclick=()=>{
  const isCollapsed=get('boardLayout').classList.toggle('boards-collapsed');
  get('toggleBoards').setAttribute('aria-expanded',String(!isCollapsed));
 };
-setInterval(async()=>{
- const active=board();
- if(document.hidden||!active||active.access==='owner')return;
+let refreshingBoards=false;
+async function refreshBoards(){
+ if(refreshingBoards||document.hidden||savingMembers||!actor)return;
+ const id=current,active=board();
+ refreshingBoards=true;
  try{
   const result=await request();
-  const latest=result.boards.find(item=>item.id===active.id);
-  if(board()?.id!==active.id||latest?.access===active.access&&(latest.version===active.version||pending.has(active.id)))return;
-  if(latest?.access!==active.access&&latest?.access!=='edit'){
-   const draft=pending.get(active.id);
-   if(draft)clearTimeout(draft.timer);
-   pending.delete(active.id);
-   storeDraft(active.id,null);
+  if(current!==id||savingMembers)return;
+  const latest=result.boards.find(item=>item.id===id);
+  const catalog=items=>JSON.stringify(items.map(item=>[item.id,item.name,item.access,item.members]));
+  const listChanged=catalog(result.boards)!==catalog(boards);
+  const accessChanged=active?.access!==latest?.access;
+  const contentChanged=active?.version!==latest?.version&&!pending.has(id);
+  if(!listChanged&&!contentChanged)return;
+  if(active&&accessChanged&&latest?.access!=='edit'&&latest?.access!=='owner'){
+   clearTimeout(pending.get(id)?.timer);pending.delete(id);storeDraft(id,null);
   }
-  receive(result);selected=null;clearSelection();closeMentions();render();
- }catch{}
-},20000);
+  // Event handlers on the current canvas retain these item references during edits.
+  if(active&&latest&&!accessChanged&&!contentChanged)latest.items=active.items;
+  receive(result);
+  if(active&&board()?.id===id&&!accessChanged&&!contentChanged){renderBoards();renderPeople();return;}
+  selected=null;clearSelection();closeMentions();render();
+ }catch{/* Refresh on the next visit or poll. */}finally{refreshingBoards=false;}
+}
+setInterval(refreshBoards,15000);
+window.addEventListener('focus',refreshBoards);
+document.addEventListener('visibilitychange',refreshBoards);
 try{
  receive(await request());
  for(const item of boards){
    try{
      const draft=JSON.parse(sessionStorage.getItem(draftKey(item.id))||'null');
-     if(!draft)continue;
+     if(!draft||!['owner','edit'].includes(item.access))continue;
      item.items=draft.items;
      pending.set(item.id,{...draft,sequence:1});
      void flush(item.id);
