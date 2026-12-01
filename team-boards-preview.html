@@ -1,0 +1,80 @@
+<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>لوحات الفريق | دوامكم</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2ee;color:#173a32;font:15px "Segoe UI",Tahoma,sans-serif}button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;padding:8px 12px;border:1px solid #b5c9bf;background:#fff;border-radius:8px}button:focus-visible{outline:2px solid #357660;outline-offset:2px}button[aria-pressed=true],.selected{outline:2px solid #377d69}.primary{background:#205749;color:white;border-color:#205749}header{background:#173c33;color:#fff;padding:14px 4%;display:flex;gap:22px;align-items:center}header strong{font-size:20px}main{padding:20px 4%}h1,h2,h3,p{margin:0}h1{font-size:26px}h2{font-size:21px}.muted{color:#526a61}.layout{display:grid;grid-template-columns:218px minmax(0,1fr);gap:14px;margin-top:16px}aside,.workspace{background:white;border:1px solid #c8d6ce;border-radius:14px;overflow:hidden}aside{padding:14px}.sidehead,.boardhead,.people,.toolbar,.actions{display:flex;align-items:center;gap:8px}.sidehead,.boardhead{justify-content:space-between}.boards button{display:block;width:100%;text-align:right;margin:7px 0}.boards .active{background:#e0eee5}.boards h3{font-size:14px;margin-top:16px}.boardhead{padding:13px 17px;flex-wrap:wrap}.boardhead p{font-size:13px}.avatar{border-radius:50%;width:34px;height:34px;display:grid;place-items:center;background:#d7ebdf;border:1px solid #8eb4a0;color:#183b32;font-weight:bold;padding:0}.avatar:nth-child(even){background:#e6ddf9}.canvas{height:clamp(390px,62vh,630px);position:relative;overflow:auto;background:#f8faf8 radial-gradient(#b8c9c0 1px,transparent 1px) 0 0/17px 17px}.surface{position:relative;min-width:690px;min-height:100%;isolation:isolate}.item{position:absolute;border:1px solid #cbd7ce;padding:10px;border-radius:8px;min-width:115px;touch-action:none}.item:not(.section){z-index:1}.item:focus-within{z-index:3}.item.selected{z-index:2}.item textarea{display:block;resize:vertical;width:100%;min-height:65px;max-height:180px;border:0;background:transparent;padding:1px;touch-action:pan-y}.note{width:170px;min-height:108px;box-shadow:0 4px 10px #18392d16}.section{background:#e1eee450;border:2px dashed #839f90;z-index:0;resize:both;overflow:auto;min-height:100px}.section input{background:#f9fcf9;border:0;border-radius:4px;width:min(100%,175px);padding:3px}.comment{background:#fbfdff;border-color:#97b8d2;width:175px}.tableitem{background:white}.tableitem table{border-collapse:collapse}.tableitem td{border:1px solid #a8bfb1;min-width:54px;padding:5px}.handle{cursor:grab;font-size:12px;margin:0 0 4px;padding:2px 7px}.moving .item[data-id]{cursor:grab}.item:active .handle{cursor:grabbing}.toolbar{padding:10px 14px;flex-wrap:wrap;border-top:1px solid #c9d9d0;background:#fbfdfb}.toolbar label{display:flex;align-items:center;gap:5px;font-size:13px}.toolbar input[type=color]{width:31px;height:28px;padding:2px;border:1px solid #a8bbb3;border-radius:5px}.toolbar select{padding:5px;border:1px solid #a8bbb3;border-radius:6px;background:white}dialog{width:min(390px,94vw);border:1px solid #9db6a8;border-radius:12px;padding:17px;color:inherit}dialog::backdrop{background:#102e2866}dialog input,dialog select{display:block;width:100%;padding:8px;margin:10px 0;border:1px solid #b6c7bd;border-radius:6px}#status{padding:0 14px 8px;min-height:22px}@media(max-width:720px){main{padding:12px}.layout{grid-template-columns:1fr}.canvas{height:420px}}
+</style>
+<header><strong>دوامكم</strong><span>المهام / لوحات الفريق</span></header>
+<main><h1>لوحات الفريق</h1><div class="layout"><aside><div class="sidehead"><strong>اللوحات</strong><button id="newBoard">+ لوحة</button></div><div class="boards" id="boards"></div></aside>
+<section class="workspace"><div class="boardhead"><div><h2 id="title"></h2><p class="muted" id="meta"></p></div><div class="people" id="people"></div></div>
+<div class="canvas" id="canvas"><div class="surface" id="surface"></div></div>
+<div class="toolbar" aria-label="أدوات اللوحة"><button id="newNote">+ ملاحظة</button><button id="hand" aria-pressed="false">✋ تحريك</button><button id="newComment">◌ تعليق</button><button id="newTable">▦ جدول</button><button id="newSection">□ سكشن</button>
+<label>الخط <select id="font"><option value="Segoe UI">الأساسي</option><option value="Tahoma">Tahoma</option><option value="Arial">Arial</option></select></label><label>لون الخط <input id="ink" type="color" value="#173a32"></label><label>لون الملاحظة <input id="paper" type="color" value="#ffedaa"></label></div><p id="status" role="status" class="muted"></p>
+</section></div></main>
+<dialog id="editor"><form id="form"><h3 id="dialogTitle"></h3><div id="fields"></div><div class="actions"><button class="primary" id="submit"></button><button type="button" id="cancel">إلغاء</button></div></form></dialog>
+<script>
+const get=id=>document.getElementById(id), team=['سارة القحطاني','عمر العتيبي','نورة الحربي','خالد الغامدي'];
+const boards=[
+{name:'تحسين تجربة الدوام',people:['سارة القحطاني','عمر العتيبي'],items:[{id:1,type:'note',x:480,y:42,text:'اختصار خطوات تعديل الحضور',paper:'#ffedaa'},{id:2,type:'note',x:274,y:92,text:'عرض الطلبات المعلّقة بالرئيسية',paper:'#dbe8fb'},{id:3,type:'note',x:85,y:53,text:'مراجعة التنبيهات على الجوال',paper:'#f6d5dc'},{id:4,type:'comment',x:380,y:221,text:'نجربها مع فريق العمليات هذا الأسبوع'}]},
+{name:'اجتماع الفريق الأسبوعي',people:[],items:[]},
+{name:'تهيئة الموظفين الجدد',inviter:'نورة الحربي',people:['نورة الحربي'],items:[{id:5,type:'note',x:450,y:56,text:'تجهيز دليل الأسبوع الأول',paper:'#d9efdf'}]}
+];
+let current=0,next=6,selected,hand=false,save;
+const button=(text,fn)=>Object.assign(document.createElement('button'),{type:'button',textContent:text,onclick:fn});
+const board=()=>boards[current];
+function renderBoards(){
+ const list=get('boards');list.replaceChildren();
+ for(const [label,shared] of [['لوحاتي',false],['لوحات مشاركة معي',true]]){
+  const title=document.createElement('h3');title.textContent=label;list.append(title);
+  boards.forEach((item,index)=>{if(Boolean(item.inviter)!==shared)return;const b=button(item.name,()=>{current=index;selected=null;get('status').textContent='';render()});if(index===current){b.className='active';b.setAttribute('aria-current','true')}list.append(b)});
+ }
+}
+function render(){
+ renderBoards();get('title').textContent=board().name;get('meta').textContent=board().inviter?'منشن من '+board().inviter:board().people.length+' مشاركين';
+ const invite=button('@ منشن زميل',openInvite);invite.className='primary';get('people').replaceChildren(...board().people.map(name=>{
+ const b=button(name.split(' ').map(word=>word[0]).slice(0,2).join(''),()=>get('status').textContent=name+' · مشارك في اللوحة');b.className='avatar';b.title=name;b.setAttribute('aria-label',name);return b;
+ }),invite);
+ get('surface').replaceChildren(...board().items.map(makeItem));
+}
+function pick(item,element){
+ selected=item;document.querySelectorAll('.item.selected').forEach(el=>el.classList.remove('selected'));element.classList.add('selected');
+ get('font').value=item.font||'Segoe UI';get('ink').value=item.ink||'#173a32';get('paper').value=item.paper||'#ffedaa';get('paper').disabled=item.type!=='note';
+}
+function makeItem(item){
+ const el=document.createElement('article');el.className='item '+({table:'tableitem'}[item.type]||item.type);el.dataset.id=item.id;
+ el.style.left=item.x+'px';el.style.top=item.y+'px';el.style.color=item.ink||'';el.style.fontFamily=item.font||'';
+ if(item.type==='note')el.style.background=item.paper||'#ffedaa';
+ if(item.type==='section'){el.style.width=(item.width||270)+'px';el.style.height=(item.height||165)+'px'}
+ const grip=button('⠿',()=>pick(item,el));grip.className='handle';grip.setAttribute('aria-label','مقبض التحريك');el.append(grip);
+ el.addEventListener('focusin',()=>pick(item,el));el.addEventListener('click',()=>pick(item,el));
+ if(item.type==='table'){
+  const table=document.createElement('table');(item.cells??=[['البند','المسؤول'],['',''],['','']]).forEach((row,i)=>{const tr=table.insertRow();row.forEach((value,j)=>{const td=tr.insertCell();td.contentEditable='true';td.textContent=value;td.setAttribute('aria-label','خلية '+(i+1)+'، '+(j+1));td.oninput=()=>{item.cells[i][j]=td.textContent}})});el.append(table);
+ }else{
+  const field=document.createElement(item.type==='section'?'input':'textarea');field.value=item.text||'';field.placeholder=item.type==='section'?'عنوان السكشن':item.type==='comment'?'اكتب تعليقًا':'اكتب ملاحظة';field.setAttribute('aria-label',field.placeholder);field.oninput=()=>item.text=field.value;el.append(field);
+  if(item.type==='note'){
+   if(item.task){const meta=document.createElement('small');meta.textContent=item.task.owner+' · '+item.task.due;el.append(meta)}
+   else el.append(button('تحويل إلى مهمة',()=>{const owner=document.createElement('select'),due=document.createElement('input');owner.setAttribute('aria-label','المسؤول');due.setAttribute('aria-label','الموعد');due.type='date';due.required=true;team.forEach(name=>owner.add(new Option(name,name)));open('تحويل إلى مهمة','حفظ المهمة',[owner,due],()=>{item.task={owner:owner.value,due:due.value}})}));
+  }
+  if(item.type==='section')new ResizeObserver(()=>{if(el.isConnected){item.width=el.offsetWidth;item.height=el.offsetHeight}}).observe(el);
+ }
+ let start;
+ el.onpointerdown=e=>{if(e.button!==0||(!hand&&e.target!==grip))return;e.preventDefault();pick(item,el);start={x:e.clientX,y:e.clientY,left:item.x,top:item.y};el.setPointerCapture(e.pointerId)};
+ el.onpointermove=e=>{if(!start)return;const surface=get('surface');item.x=Math.max(0,Math.min(surface.clientWidth-el.offsetWidth,start.left+e.clientX-start.x));item.y=Math.max(0,Math.min(surface.clientHeight-el.offsetHeight,start.top+e.clientY-start.y));el.style.left=item.x+'px';el.style.top=item.y+'px'};
+ el.onpointerup=el.onpointercancel=()=>{start=null};return el;
+}
+function add(type){const offset=(board().items.length%5)*27;const item={id:next++,type,x:360+offset,y:110+offset,text:''};if(type==='section'){item.x=220;item.y=150}board().items.push(item);render();const el=get('surface').querySelector('[data-id="'+item.id+'"]');pick(item,el);el.querySelector('input,textarea,[contenteditable]')?.focus()}
+function open(title,label,fields,fn){get('dialogTitle').textContent=title;get('submit').textContent=label;get('fields').replaceChildren(...fields);save=fn;get('editor').showModal();fields[0]?.focus()}
+function openInvite(){
+ const select=document.createElement('select');select.setAttribute('aria-label','عضو الفريق');
+ team.filter(name=>!board().people.includes(name)).forEach(name=>select.add(new Option(name,name)));
+ open('منشن زميل','دعوة للمشاركة',[select],()=>{if(select.value){board().people.push(select.value);get('status').textContent='معاينة دعوة '+select.value+' إلى هذه اللوحة.'}});
+}
+get('form').onsubmit=e=>{e.preventDefault();save();get('editor').close();render()};
+get('cancel').onclick=()=>get('editor').close();
+get('newBoard').onclick=()=>{const input=document.createElement('input');input.required=true;input.maxLength=80;input.placeholder='اسم اللوحة';open('لوحة جديدة','إنشاء',[input],()=>{if(input.value.trim()){boards.push({name:input.value.trim(),people:[],items:[]});current=boards.length-1;selected=null}})};
+for(const [id,type] of [['newNote','note'],['newComment','comment'],['newTable','table'],['newSection','section']])get(id).onclick=()=>add(type);
+get('hand').onclick=()=>{hand=!hand;get('hand').setAttribute('aria-pressed',String(hand));get('surface').classList.toggle('moving',hand)};
+for(const [control,prop,css] of [['font','font','fontFamily'],['ink','ink','color'],['paper','paper','backgroundColor']])get(control).oninput=e=>{
+ if(!selected||(prop==='paper'&&selected.type!=='note'))return;selected[prop]=e.target.value;
+ get('surface').querySelector('[data-id="'+selected.id+'"]').style[css]=e.target.value;
+};
+render();
+</script></html>
