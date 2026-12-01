@@ -91,7 +91,8 @@ function render(){
  const currentBoard=board();
  get('title').textContent=currentBoard?.name??'ما عندك لوحة بعد';
  renderPeople();
- document.querySelectorAll('.toolbar button,.toolbar select,.toolbar input').forEach(control=>control.disabled=!canEdit());
+ paintCamera();
+ document.querySelectorAll('.toolbar button,.toolbar select,.toolbar input').forEach(control=>control.disabled=control.id!=='hand'&&!canEdit());
  get('surface').replaceChildren(...(currentBoard?.items??[]).map(makeItem));
 }
 function pick(item,element){
@@ -160,17 +161,31 @@ function attachBoardGesture(el,item,ownerBoard){
  };
  const dimensions=()=>({left:item.x,top:item.y,width:el.offsetWidth,height:el.offsetHeight});
  el.onpointerdown=event=>{
-  if(event.button!==0||!event.isPrimary)return;
+  if(hand||event.button!==0||!event.isPrimary)return;
   const resizing=Boolean(event.target.closest('.resize-item'));
-  start={...dimensions(),pointer:event.pointerId,x:event.clientX,y:event.clientY,resizing,
+  start={...dimensions(),original:{x:item.x,y:item.y,width:item.width??el.offsetWidth,height:item.height??el.offsetHeight},pointer:event.pointerId,x:event.clientX,y:event.clientY,resizing,
    children:ownerBoard.items.filter(note=>note.sectionId===item.id).map(note=>({note,x:note.x,y:note.y}))};
+  if(event.shiftKey&&!resizing){
+   event.preventDefault();
+   if(!selection.size&&selected)selection.add(selected.id);
+   if(selection.has(item.id))selection.delete(item.id);else selection.add(item.id);
+   selected=null;el.parentElement.querySelector('.selected')?.classList.remove('selected');
+   showSelection();start=null;return;
+  }
+  if(!resizing&&selection.has(item.id)){
+   const group=new Set(selection);
+   for(const child of ownerBoard.items)if(group.has(child.sectionId))group.add(child.id);
+   start.group=ownerBoard.items.filter(child=>child!==item&&group.has(child.id))
+    .map(note=>({note,x:note.x,y:note.y}));
+  }
   if(resizing){event.preventDefault();event.target.focus();el.setPointerCapture(event.pointerId);}
   else event.target.setPointerCapture(event.pointerId);
  };
  el.onpointermove=event=>{
   if(!start||event.pointerId!==start.pointer)return;
-  const dx=event.clientX-start.x,dy=event.clientY-start.y;
-  if(!start.moving&&Math.hypot(dx,dy)<5)return;
+  const screenX=event.clientX-start.x,screenY=event.clientY-start.y;
+  const dx=screenX/camera().scale,dy=screenY/camera().scale;
+  if(!start.moving&&Math.hypot(screenX,screenY)<5)return;
   if(!start.moving){
    start.moving=true;
    el.setPointerCapture(event.pointerId);
@@ -179,14 +194,14 @@ function attachBoardGesture(el,item,ownerBoard){
     if(el.contains(document.activeElement))document.activeElement.blur();
    }
    getSelection()?.removeAllRanges();
-   pick(item,el);
+   if(!start.group)pick(item,el);
   }
   event.preventDefault();
   if(start.resizing){resize(dx,dy,start);return;}
   const surface=get('surface');
   item.x=clamp(start.left+dx,0,Math.max(0,surface.clientWidth-el.offsetWidth));
   item.y=clamp(start.top+dy,0,Math.max(0,surface.clientHeight-el.offsetHeight));
-  for(const {note,x,y} of start.children){
+  for(const {note,x,y} of start.group??start.children){
    note.x=x+item.x-start.left;note.y=y+item.y-start.top;
    const child=elementFor(note.id);
    if(child)place(child,note);
@@ -202,8 +217,15 @@ function attachBoardGesture(el,item,ownerBoard){
   showDropTarget(null);
   el.classList.remove('is-dragging');
   if(start.moving){
-   if(!start.resizing&&item.type==='note')placeNoteInSection(item,el,ownerBoard.items);
-   changed(ownerBoard);
+   if(event.type==='pointercancel'){
+    Object.assign(item,start.original);place(el,item);
+    for(const {note,x,y} of start.group??start.children){Object.assign(note,{x,y});place(elementFor(note.id),note);}
+   }else{
+    const moved=[item,...(start.group??[]).map(entry=>entry.note)];
+    for(const note of moved)if(!start.resizing&&note.type==='note'&&!moved.some(parent=>parent.id===note.sectionId))
+     placeNoteInSection(note,elementFor(note.id),ownerBoard.items);
+    changed(ownerBoard);
+   }
   }
   start=null;
  };
@@ -283,16 +305,7 @@ function renderPeople(){
   }
   return group;
  }));
- if(isOwner()){
-  const quick=button('@',()=>{
-   const field=document.createElement('input');
-   field.id='quickMention';field.type='search';field.value='@';field.setAttribute('aria-label',label('البحث عن عضو','Find a team member'));
-   quick.replaceWith(field);field.focus();field.setSelectionRange(1,1);showMentions(field);
-  });
-  quick.className='quick-mention';quick.title=label('إشارة إلى عضو','Mention a team member');
-  quick.setAttribute('aria-label',quick.title);
-  get('people').prepend(quick);
- }
+
 }
 function mentionRange(field){
  if(field.matches('input,textarea'))return {text:field.value,caret:field.selectionStart};
@@ -351,7 +364,7 @@ function showMentions(field){
  popup.style.top=(rect.bottom+height+8<=innerHeight?rect.bottom+4:Math.max(8,rect.top-height-4))+'px';
 }
 document.addEventListener('input',event=>{
- if(event.target.matches('#surface input,#surface textarea,#surface [contenteditable=true],#quickMention'))showMentions(event.target);
+ if(event.target.matches('#surface input,#surface textarea,#surface [contenteditable=true]'))showMentions(event.target);
 });
 document.addEventListener('pointerdown',event=>{
  if(mentionPopup&&!mentionPopup.contains(event.target)&&event.target!==mentionField)closeMentions();
@@ -359,7 +372,7 @@ document.addEventListener('pointerdown',event=>{
 document.addEventListener('keydown',event=>{
  if(!mentionPopup||event.target!==mentionField)return;
  const choices=[...mentionPopup.children];
- if(event.key==='Escape'){event.preventDefault();const quick=mentionField.id==='quickMention';closeMentions();if(quick)renderPeople();return;}
+ if(event.key==='Escape'){event.preventDefault();closeMentions();return;}
  if(event.key==='Enter'){event.preventDefault();choices[mentionIndex].click();return;}
  if(!['ArrowUp','ArrowDown'].includes(event.key))return;
  event.preventDefault();mentionIndex=(mentionIndex+(event.key==='ArrowUp'?-1:1)+choices.length)%choices.length;
@@ -389,6 +402,80 @@ get('newSection').setAttribute('aria-label',sectionLabel);
 get('newSection').nextElementSibling.textContent=sectionLabel;
 const selection=new Set();
 const surface=get('surface');
+const canvas=get('canvas');
+const cameras=new Map();
+function camera(){
+ if(!cameras.has(current))cameras.set(current,{x:0,y:0,scale:1});
+ return cameras.get(current);
+}
+function paintCamera(){
+ const {x,y,scale}=camera();
+ surface.style.transform='translate('+x+'px,'+y+'px) scale('+scale+')';
+ canvas.style.backgroundPosition=x+'px '+y+'px';
+ canvas.style.backgroundSize=(17*scale)+'px '+(17*scale)+'px';
+ get('zoomLevel').textContent=Math.round(scale*100)+'%';
+}
+function zoomAt(factor,x=canvas.clientWidth/2,y=canvas.clientHeight/2){
+ const view=camera(),scale=clamp(view.scale*factor,.25,2.5),ratio=scale/view.scale;
+ Object.assign(view,{x:x-(x-view.x)*ratio,y:y-(y-view.y)*ratio,scale});
+ paintCamera();
+}
+get('zoomIn').onclick=()=>zoomAt(1.25);
+get('zoomOut').onclick=()=>zoomAt(.8);
+get('zoomLevel').onclick=()=>{
+ const items=[...surface.querySelectorAll('.item')];
+ if(!items.length){Object.assign(camera(),{x:0,y:0,scale:1});paintCamera();return;}
+ const left=Math.min(...items.map(el=>el.offsetLeft)),top=Math.min(...items.map(el=>el.offsetTop));
+ const width=Math.max(...items.map(el=>el.offsetLeft+el.offsetWidth))-left;
+ const height=Math.max(...items.map(el=>el.offsetTop+el.offsetHeight))-top;
+ const scale=clamp(Math.min((canvas.clientWidth-48)/width,(canvas.clientHeight-48)/height),.25,1);
+ Object.assign(camera(),{scale,x:(canvas.clientWidth-width*scale)/2-left*scale,y:(canvas.clientHeight-height*scale)/2-top*scale});
+ paintCamera();
+};
+canvas.addEventListener('wheel',event=>{
+ if(event.target.closest('textarea,[contenteditable]')&&event.target===document.activeElement&&!event.ctrlKey)return;
+ event.preventDefault();
+ const bounds=canvas.getBoundingClientRect();
+ if(event.ctrlKey||event.metaKey)zoomAt(Math.exp(-event.deltaY*.012),event.clientX-bounds.left,event.clientY-bounds.top);
+ else{camera().x-=event.deltaX;camera().y-=event.deltaY;paintCamera();}
+},{passive:false});
+const fingers=new Map();
+let pan;
+canvas.addEventListener('pointerdown',event=>{
+ if(event.target.closest('.zoom-controls'))return;
+ if(event.pointerType==='touch')fingers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+ if(fingers.size===2){
+  for(const pointer of fingers.keys())if(canvas.contains(event.target))canvas.setPointerCapture(pointer);
+  if(marquee){marquee.box.remove();marquee=null;clearSelection();}
+ }
+ if(!(hand&&event.button===0)&&event.button!==1&&fingers.size!==2)return;
+ event.preventDefault();event.stopPropagation();
+ canvas.setPointerCapture(event.pointerId);
+ pan={id:event.pointerId,x:event.clientX,y:event.clientY};
+ canvas.classList.add('panning');
+},true);
+canvas.addEventListener('pointermove',event=>{
+ if(fingers.has(event.pointerId)){
+  const before=fingers.get(event.pointerId);
+  const other=[...fingers].find(([id])=>id!==event.pointerId)?.[1];
+  fingers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+  if(other){
+   const bounds=canvas.getBoundingClientRect();
+   const dx=(event.clientX-before.x)/2,dy=(event.clientY-before.y)/2;
+   camera().x+=dx;camera().y+=dy;
+   zoomAt(Math.hypot(event.clientX-other.x,event.clientY-other.y)/Math.max(1,Math.hypot(before.x-other.x,before.y-other.y)),
+    (event.clientX+other.x)/2-bounds.left,(event.clientY+other.y)/2-bounds.top);
+   return;
+  }
+ }
+ if(pan?.id!==event.pointerId)return;
+ camera().x+=event.clientX-pan.x;camera().y+=event.clientY-pan.y;
+ pan.x=event.clientX;pan.y=event.clientY;paintCamera();
+});
+for(const type of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(type,event=>{
+ if(type!=='lostpointercapture'||event.target===canvas)fingers.delete(event.pointerId);
+ if(pan?.id===event.pointerId){pan=null;canvas.classList.remove('panning');}
+});
 const removeSelection=get('deleteSelection');
 function showSelection(){
  for(const element of surface.querySelectorAll('.item')){
@@ -398,8 +485,8 @@ function showSelection(){
 }
 function clearSelection(){selection.clear();showSelection();}
 let marquee;
-surface.addEventListener('pointerdown',event=>{
- if(event.target!==surface||event.button!==0||!canEdit())return;
+canvas.addEventListener('pointerdown',event=>{
+ if((event.target!==surface&&event.target!==canvas)||event.button!==0||!canEdit()||hand)return;
  event.preventDefault();
  clearSelection();
  selected=null;
@@ -408,13 +495,13 @@ surface.addEventListener('pointerdown',event=>{
  const box=document.createElement('div');
  box.className='selection-box';
  surface.append(box);
- marquee={box,pointer:event.pointerId,x:event.clientX-bounds.left,y:event.clientY-bounds.top};
- surface.setPointerCapture(event.pointerId);
+ marquee={box,pointer:event.pointerId,x:(event.clientX-bounds.left)/camera().scale,y:(event.clientY-bounds.top)/camera().scale};
+ canvas.setPointerCapture(event.pointerId);
 });
-surface.addEventListener('pointermove',event=>{
+canvas.addEventListener('pointermove',event=>{
  if(marquee?.pointer!==event.pointerId)return;
  const bounds=surface.getBoundingClientRect();
- const x=event.clientX-bounds.left,y=event.clientY-bounds.top;
+ const x=(event.clientX-bounds.left)/camera().scale,y=(event.clientY-bounds.top)/camera().scale;
  const left=Math.min(x,marquee.x),top=Math.min(y,marquee.y);
  const width=Math.abs(x-marquee.x),height=Math.abs(y-marquee.y);
  Object.assign(marquee.box.style,{left:left+'px',top:top+'px',width:width+'px',height:height+'px'});
@@ -428,8 +515,8 @@ surface.addEventListener('pointermove',event=>{
  }
  showSelection();
 });
-for(const event of ['pointerup','pointercancel','lostpointercapture'])surface.addEventListener(event,()=>{
- if(!marquee)return;
+for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,pointer=>{
+ if(!marquee||marquee.pointer!==pointer.pointerId)return;
  marquee.box.remove();marquee=null;
  if(event==='pointercancel')clearSelection();
 });
