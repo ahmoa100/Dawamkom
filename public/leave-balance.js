@@ -160,3 +160,37 @@ export function leaveBalancePreview(person,today,preferences={}) {
     return {balance:null,maximum,exceedsAccrued:true};
   return {balance:annualLeaveBalance(person,today,[],preferences),maximum};
 }
+
+// Contractual accrual and recorded use since hire, independent of yearly carryover.
+export function cumulativeAnnualLeave(person, today, requests = []) {
+  if (!valid(person.joinDate) || !valid(today) || !Number.isFinite(person.annualLeaveDays)) return null;
+  const start = Date.parse(person.joinDate);
+  const end = [today, person.termination?.date].filter(valid).sort()[0];
+  const through = Date.parse(end);
+  if (through < start) return null;
+  const joined = new Date(start);
+  const anniversary = year => {
+    const month = joined.getUTCMonth();
+    const targetYear = joined.getUTCFullYear() + year;
+    return Date.UTC(targetYear, month, Math.min(joined.getUTCDate(), new Date(Date.UTC(targetYear, month + 1, 0)).getUTCDate()));
+  };
+  let earned = 0;
+  for (let year = 0; anniversary(year) <= through; year++) {
+    const from = anniversary(year), until = anniversary(year + 1);
+    earned += person.annualLeaveDays * (Math.min(through + day, until) - from) / (until - from);
+  }
+  const byDay = new Map();
+  const record = (item, archived) => {
+    if (!usesAnnualBalance(item.type) || !valid(item.date) || !valid(item.end ?? item.date)) return;
+    const from = Date.parse(item.date), to = Date.parse(item.end ?? item.date);
+    if (to < from) return;
+    const rate = archived && Number.isFinite(item.days) ? item.days / ((to - from) / day + 1) : 1;
+    for (let when = Math.max(start, from); when <= Math.min(to, through); when += day) {
+      byDay.set(when, Math.max(byDay.get(when) ?? 0, rate));
+    }
+  };
+  for (const item of person.historicalLeave ?? []) if (item.source === 'jisr' || item.status === 'Approved') record(item, true);
+  for (const item of requests) if (item.staffId === person.id && item.status === 'Approved') record(item, false);
+  const used = [...byDay.values()].reduce((sum, days) => sum + days, 0);
+  return { earned, used, remaining: earned - used };
+}

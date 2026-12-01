@@ -3193,7 +3193,10 @@ export async function handleRequest(req, res, punchBatch) {
               (item.cells===undefined||(item.type==='table'&&Array.isArray(item.cells)&&item.cells.length<=20&&
                 item.cells.every(row=>Array.isArray(row)&&row.length<=10&&row.every(cell=>validText(cell,500)))))))
             return send(400,{error:'بعض عناصر اللوحة غير صالحة أو تجاوزت الحد المسموح.'});
-          board.items=items.map(({id,type,x,y,text,ink,paper,font,width,height,cells})=>({id,type,x,y,text,ink,paper,font,width,height,cells}));
+          const sections=new Set(items.filter(item=>item.type==='section').map(item=>item.id));
+          if(items.some(item=>item.sectionId!==undefined&&(item.type!=='note'||!sections.has(item.sectionId))))
+            return send(400,{error:'ارتباط الملاحظة بالقسم غير صالح.'});
+          board.items=items.map(({id,type,x,y,text,ink,paper,font,width,height,cells,sectionId})=>({id,type,x,y,text,ink,paper,font,width,height,cells,sectionId}));
           board.version++;
         }else return send(400,{error:'الإجراء غير صالح.'});
       }

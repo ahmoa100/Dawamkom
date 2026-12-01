@@ -22,7 +22,7 @@ import { displayProfileAvatar } from './profile-avatar.js';
 import { normalizeIban, validSaudiIban, ibanBank } from './saudi-iban.js';
 import { employeeGreetings } from './employee-greetings.js';
 import { canResumeSetupGuide, mountSetupGuide, restartSetupGuide, setupGuideSaved } from './setup-guide.js';
-import { leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, annualLeaveRequired, futureAnnualLeave, settlementLeaveBalance, leaveBalanceBreakdown } from './leave-balance.js';
+import { leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, annualLeaveRequired, futureAnnualLeave, settlementLeaveBalance, leaveBalanceBreakdown, cumulativeAnnualLeave } from './leave-balance.js';
 import ar from './ar.js';
 import { downloadReport } from './report-files.js';
 import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
@@ -2745,6 +2745,11 @@ function staffLeaveDetails(person) {
         L(' يوم محجوز للطلبات المعلقة', ' days reserved for pending requests') : ''],
     [balance?.endDate ? L('الرصيد النهائي', 'Final balance') : L('المتاح للاستخدام', 'Available to use'), breakdown?.available],
   ];
+  const cumulative = cumulativeAnnualLeave(person, state.today, state.requests);
+  if (cumulative) fields.push(
+    [L('إجمالي الاستحقاق من تاريخ التعيين', 'Total entitlement since hire'), cumulative.earned],
+    [L('إجمالي الإجازة السنوية المستخدمة من تاريخ التعيين', 'Total annual leave used since hire'), cumulative.used],
+    [L('الرصيد التراكمي من تاريخ التعيين', 'Cumulative balance since hire'), cumulative.remaining]);
   const summary = '<dl class="staff-leave-summary">' + fields.map(([label, value, detail]) =>
     '<div><dt>' + esc(label) + (detail ? '<br><small>' + esc(detail) + '</small>' : '') +
     '</dt><dd><bdi>' + esc(typeof value === 'string' ? dateText(value) : format(value)) + '</bdi></dd></div>').join('') + '</dl>';
