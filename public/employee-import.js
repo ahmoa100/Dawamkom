@@ -80,10 +80,30 @@ export async function xlsxRows(file,{worksheet,metadata=false,rowLimit=501,xmlLi
   const doc=new DOMParser().parseFromString(new TextDecoder().decode(data),'application/xml');if(doc.querySelector('parsererror'))throw Error('Invalid worksheet.');return doc;
  };
  const worksheets=[...entries.keys()].filter(k=>/^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
- if(metadata){const book=await xml('xl/workbook.xml');const relations=await xml('xl/_rels/workbook.xml.rels');const paths=new Map([...(relations?.getElementsByTagName('Relationship')??[])].map(x=>[x.getAttribute('Id'),x.getAttribute('Target').replace(/^\//,'').replace(/^(?!xl\/)/,'xl/')]));return [...(book?.getElementsByTagName('sheet')??[])].map(x=>({name:x.getAttribute('name'),path:paths.get(x.getAttribute('r:id'))})).filter(x=>worksheets.includes(x.path));}
- const strings=[...(await xml('xl/sharedStrings.xml'))?.getElementsByTagName('si')??[]].map(si=>[...si.getElementsByTagName('t')].map(t=>t.textContent).join(''));
+ const elements=(node,name)=>[...(node?.getElementsByTagNameNS('*',name)??[])];
+ if(metadata){
+  const book=await xml('xl/workbook.xml'), relations=await xml('xl/_rels/workbook.xml.rels');
+  const paths=new Map(elements(relations,'Relationship').map(x=>[x.getAttribute('Id'),x.getAttribute('Target').replace(/^\//,'').replace(/^(?!xl\/)/,'xl/')]));
+  const relationship='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  return elements(book,'sheet').map(x=>({name:x.getAttribute('name'),path:paths.get(x.getAttributeNS(relationship,'id'))}))
+   .filter(x=>worksheets.includes(x.path));
+ }
+ const text=node=>elements(node,'t').map(part=>part.textContent).join('');
+ const strings=elements(await xml('xl/sharedStrings.xml'),'si').map(text);
  const sheet=worksheet??worksheets[0];if(!worksheets.includes(sheet))throw Error('No worksheet.');
- const doc=await xml(sheet);return [...doc.getElementsByTagName('row')].slice(0,rowLimit).map(row=>{const values=[];for(const cell of row.getElementsByTagName('c')){let col=0;for(const c of(cell.getAttribute('r')??'A').replace(/\d/g,''))col=col*26+c.charCodeAt(0)-64;if(col>100)continue;const value=cell.getElementsByTagName('v')[0]?.textContent??[...cell.getElementsByTagName('t')].map(t=>t.textContent).join('');values[col-1]=cell.getAttribute('t')==='s'?strings[Number(value)]??'':value;}return values;}).filter(row=>row.some(Boolean));
+ return elements(await xml(sheet),'row').slice(0,rowLimit).map(row=>{
+  const values=[];
+  let nextColumn=1;
+  for(const cell of elements(row,'c')){
+   const reference=cell.getAttribute('r')?.match(/^[A-Z]+/)?.[0];
+   const column=reference?[...reference].reduce((index,letter)=>index*26+letter.charCodeAt(0)-64,0):nextColumn;
+   nextColumn=column+1;
+   if(column>100)continue;
+   const value=elements(cell,'v')[0]?.textContent??text(cell);
+   values[column-1]=cell.getAttribute('t')==='s'?strings[Number(value)]??'':value;
+  }
+  return values;
+ }).filter(row=>row.some(Boolean));
 }
 export async function employeeFileRows(file){
  if(file.size>2*1024*1024)throw Error('Maximum file size is 2 MB.');

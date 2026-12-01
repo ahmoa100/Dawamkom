@@ -84,6 +84,7 @@ const files = new Map([
   ['/bank-payroll.js', ['bank-payroll.js', 'text/javascript']],
   ['/payroll.js', ['payroll.js', 'text/javascript']],
   ['/recruitment.js', ['recruitment.js', 'text/javascript']],
+  ['/recruitment-contacts-template.xlsx', ['recruitment-contacts-template.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']],
   ['/payroll-model.js', ['payroll-model.js', 'text/javascript']],
   ['/device-interface.js', ['device-interface.js', 'text/javascript']],
   ['/setup-guide.js', ['setup-guide.js', 'text/javascript']],

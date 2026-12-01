@@ -20,6 +20,10 @@ const aliases = {
   language:['اللغات','مستوى اللغة الإنجليزية "1 للمستوى المنخفض, 5 للمستوى المتقدم"'],
   accommodation:['حالة الإعاقة','هل المتقدم من ذوي الإحتياجات الخاصة؟'],
 };
+const importTemplateHeaders = {
+  jadarat: ['اسم الباحث عن العمل','رقم التواصل','رقم طلب التقديم'],
+  tamheer: ['اسم المتقدم على التدريب','رقم الجوال','رقم الفرصة التدريبية'],
+};
 const normalizeHeader = value => lookup(value).replace(/[\u064b-\u065f\u0640]/g,'').replace(/[ة]/g,'ه').replace(/[^\p{L}\p{N}]/gu,'');
 const phoneKey = phone => String(phone??'').normalize('NFKC').replace(/[٠-٩۰-۹]/g,digit=>String(digit.charCodeAt(0)%16)).replace(/[^0-9]/g,'').replace(/^(?:00966|966|0)(?=5\d{8}$)/,'');
 const stageNames = { hr: 'مقابلة الموارد البشرية', language: 'اختبار اللغة', manager: 'مقابلة المدير العام', decision: 'مراجعة القرار' };
@@ -95,7 +99,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   };
   try { data = await api(); } catch (error) { host.textContent = error.message; return; }
   if (!host.isConnected) return;
-  let contactSource='all', city='', ownerFilter='', contactId='', cardTab='info', contactPage=0;
+  let city='', ownerFilter='', contactId='', cardTab='info', contactPage=0;
   let boardId='', boardQuery='', boardSource='all', suggestionsOpen=false;
   const pageSize=10;
   const sources = ()=>data.sources;
@@ -109,7 +113,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const history = id => data.campaigns.flatMap(item => item.members.filter(member => member.candidateId === id).map(member => ({campaign:item,member})));
   const isActive = id => history(id).some(({campaign:old,member})=>member.outcome==='active' && old.deadline >= data.today);
   const poolPeople = () => data.candidates.filter(item =>
-    (contactSource==='all' || item.source===contactSource) && (!city || item.city===city) && (!ownerFilter || (item.contactOwnerId||'unassigned')===ownerFilter) &&
+    (!city || item.city===city) && (!ownerFilter || (item.contactOwnerId||'unassigned')===ownerFilter) &&
     (poolFilter==='all' || (poolFilter==='active' ? isActive(item.id) :
       poolFilter==='blocked' ? item.excluded || item.doNotContact : (item.intakeStatus??'pool')===poolFilter)) &&
     matchesQuery(item,query));
@@ -165,7 +169,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const panels={info:'البيانات',activity:'سجل التواصل',scores:'التقييمات',campaigns:'الترشيحات'};
     const ratings=Object.entries(latestScores(item.id));
     const memberships=history(item.id);
-    const fields=['phone','email','city','specialty'];
+    const basicFields=['phone','email','city','specialty'];
+    const fields=[...basicFields,...Object.keys(candidateLabels).filter(key=>key!=='name'&&!basicFields.includes(key)&&item[key])];
     const contents={
       info:'<dl class="recruitment-contact-fields"><div><dt>المصدر</dt><dd>'+esc(sources()[item.source])+'</dd></div>'+
         fields.map(key=>'<div><dt>'+candidateLabels[key]+'</dt><dd><bdi>'+esc(item[key]||'—')+'</bdi></dd></div>').join('')+
@@ -202,8 +207,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   };
   const pool = () => {
     const cities=Object.fromEntries([...new Set(data.candidates.map(item=>item.city).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar')).map(value=>[value,value]));
-    return '<div class="recruitment-split"><section class="recruitment-workspace"><div class="recruitment-toolbar recruitment-pool-toolbar"><div class="recruitment-tabs">'+
-      tabs(sourceOptions(),contactSource,'contact-source')+(data.access.edit?button('+','new-source'):'')+'</div>'+
+    return '<div class="recruitment-split"><section class="recruitment-workspace"><div class="recruitment-toolbar recruitment-pool-toolbar"><span>الكل</span>'+
       (data.access.edit?'<div class="recruitment-pool-actions">'+button('إضافة شخص','candidate',true)+button('إضافة من ملف','import')+'</div>':'')+
       '</div><div class="recruitment-toolbar recruitment-filters">'+field('query','بحث بالاسم أو الجوال',false,'search')+
       '<label>حالة التواصل<select data-contact-filter>'+options({all:'الكل',...intakeStatuses,active:'في ترشيح نشط',blocked:'القائمة السوداء وعدم التواصل'},poolFilter)+'</select></label>'+
@@ -507,28 +511,45 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       editIntake(item);
     });
   };
-  const openImport = source => {
-    drawer('إضافة من ملف · '+sources()[source],form('<label>ملف Excel أو CSV<input type="file" accept=".xlsx,.csv,.tsv" required></label><div data-import-sheets></div><div data-import-mapping></div><div data-import-results></div>'),async (_,element)=>{
+  const openImport = () => {
+    let source = '';
+    const dialog=drawer('إضافة من ملف',form(
+      '<label>مصدر جهات الاتصال<select name="source" required>'+options({'':'اختر المصدر',tamheer:sources().tamheer,jadarat:sources().jadarat,other:sources().other})+'</select></label>'+
+      '<div data-import-upload hidden><p data-import-template hidden><a href="/recruitment-contacts-template.xlsx" class="button secondary" data-download-template download="قالب جهات الاتصال.xlsx">تنزيل قالب Excel لجهات الاتصال</a></p>'+
+      '<label>رفع الملف<input type="file" accept=".xlsx,.csv,.tsv" required></label></div>'+
+      '<div data-import-sheets></div><div data-import-mapping></div><div data-import-results></div>'
+    ),async ()=>{
       const chosen=[...(dialog.recruitmentSelected??[])].map(index=>rows[index]);
       if(!chosen.length||chosen.length>100) throw new Error('حدد من ١ إلى ١٠٠ اسم للحفظ.');
       await update({operation:'import',source,rows:chosen});
     });
-    const dialog=document.querySelector('dialog.recruitment-drawer[open]');
+    const sourcePicker=dialog.querySelector('[name=source]'), upload=dialog.querySelector('[data-import-upload]');
+    const template=dialog.querySelector('[data-import-template]');
     const file=dialog.querySelector('[type=file]'), sheetHost=dialog.querySelector('[data-import-sheets]'),
       mappingHost=dialog.querySelector('[data-import-mapping]'), results=dialog.querySelector('[data-import-results]'),
       error=dialog.querySelector('[role=alert]'), save=dialog.querySelector('[type=submit]');
     let rows=[], revision=0;
     save.disabled=true;
+    sourcePicker.onchange=()=>{
+      source=sourcePicker.value;
+      upload.hidden=!source;
+      template.hidden=source!=='other';
+      file.value='';
+      file.onchange();
+    };
     const prepare = raw => {
       const headers=raw[0]??[];
       if(!headers.length) throw new Error('الورقة فارغة.');
+      const normalizedHeaders=Array.from(headers,normalizeHeader);
+      const recognizedTemplate=importTemplateHeaders[source]?.every(label=>normalizedHeaders.includes(normalizeHeader(label)));
       const columnOptions=Object.fromEntries([['','تجاهل'],...Array.from(headers,(header,i)=>[String(i),header||'عمود '+(i+1)])]);
       let remembered={};
       try { remembered=JSON.parse(localStorage.getItem('dawamkom-recruit-import-'+source)??'{}'); } catch {}
       mappingHost.innerHTML='<details><summary>مطابقة الأعمدة</summary>'+Object.entries(candidateLabels).map(([key,label])=>{
         const names=[label,...(aliases[key]??[])].map(normalizeHeader);
         const stored=headers.indexOf(remembered[key]);
-        const index=stored>=0?stored:headers.findIndex(header=>names.includes(normalizeHeader(header)));
+        const detected=normalizedHeaders.findIndex(header=>names.includes(header));
+        const index=recognizedTemplate&&detected>=0?detected:stored>=0?stored:detected;
         return '<label>'+label+'<select data-field="'+key+'">'+options(columnOptions,index>=0?String(index):'')+'</select></label>';
       }).join('')+'<button type="button" class="button secondary" data-remember>حفظ المطابقة لهذا المصدر</button></details>';
       const mapping=()=>Object.fromEntries([...mappingHost.querySelectorAll('select')].map(select=>[select.dataset.field,select.value]));
@@ -551,7 +572,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         let page=0;
         const checked=new Set();
         const drawPage=()=>{
-          results.innerHTML='<p>'+rows.length+' جاهز · '+duplicates+' مكرر · '+invalid+' يحتاج تصحيح</p>'+
+          results.innerHTML=(recognizedTemplate?'<p>تم التعرّف على قالب '+esc(sources()[source])+'.</p>':'')+'<p>'+rows.length+' جاهز · '+duplicates+' مكرر · '+invalid+' يحتاج تصحيح</p>'+
             (rows.length>perPage?'<div class="recruitment-toolbar"><button type="button" data-prev '+(!page?'disabled':'')+'>السابق</button><span>'+(page+1)+' / '+Math.ceil(rows.length/perPage)+'</span><button type="button" data-next '+((page+1)*perPage>=rows.length?'disabled':'')+'>التالي</button></div>':'')+
             '<div class="recruit-import-preview">'+rows.slice(page*perPage,(page+1)*perPage).map((item,i)=>{
               const index=page*perPage+i;
@@ -571,7 +592,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         } catch {error.textContent='تعذر حفظ المطابقة على هذا المتصفح.';}
       };
       refresh();
-      if(!rows.length) mappingHost.querySelector('details').open=true;
+      if(!rows.length && !recognizedTemplate) mappingHost.querySelector('details').open=true;
     };
     file.onchange=async()=>{
       const current=++revision, chosen=file.files[0];save.disabled=true;error.textContent='';results.replaceChildren();mappingHost.replaceChildren();sheetHost.replaceChildren();
@@ -635,8 +656,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const control = event.target.closest('[data-recruit]');
     if (!control) return;
     const {recruit:action,id} = control.dataset;
-    if(action==='contact-source'){contactSource=id;contactPage=0;draw();}
-    else if(action==='contact-page'){contactPage+=Number(id);draw();}
+    if(action==='contact-page'){contactPage+=Number(id);draw();}
     else if(action==='contact-card'){contactId=id;cardTab='info';draw();}
     else if(action==='card-tab'){cardTab=id;draw();}
     else if(action==='close-card'){contactId='';boardId='';draw();}
@@ -654,7 +674,6 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       catch(error){host.querySelector('[data-recruit-error]').textContent=error.message;control.disabled=false;}
     }
     else if(action==='home'){resetRecruitmentNavigation();selected.clear();draw();}
-    else if(action==='new-source'){drawer('إضافة مصدر',form(field('label','اسم المصدر',true)),async values=>{await update({operation:'source',label:values.get('label')});contactSource=Object.keys(data.sources).at(-1);contactPage=0;});}
     else if(action==='add-criterion'){
       drawer('إضافة معيار',form(field('label','اسم المعيار',true)+'<fieldset><legend>اختر أيقونة</legend><div class="recruitment-icon-library">'+
         Object.entries(criterionIcons).map(([icon,label])=>'<label><input type="radio" name="icon" required value="'+esc(icon)+'">'+criterionBadge(icon)+' '+esc(label)+'</label>').join('')+
@@ -669,11 +688,11 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     } else if (action==='person') {
       details(person(id));
     } else if (action==='import') {
-      openImport(contactSource==='all'?source:contactSource);
+      openImport();
     } else if (action==='candidate') {
       drawer('إضافة شخص',form(field('name','الاسم',true)+field('phone','الجوال',true,'tel')+
-        '<label>المصدر<select name="source">'+options(sources(),contactSource==='all'?source:contactSource)+'</select></label><label>حالة التسجيل<select name="intakeStatus">'+options(intakeStatuses,'contact')+'</select></label>'+Object.entries(candidateLabels).filter(([key])=>!['name','phone'].includes(key)).map(([key,label])=>field(key,label)).join('')),async values=>{
-        await update({operation:'candidate',...Object.fromEntries(values)});contactSource=values.get('source');contactPage=0;query='';
+        '<label>المصدر<select name="source">'+options(sources(),source)+'</select></label><label>حالة التسجيل<select name="intakeStatus">'+options(intakeStatuses,'contact')+'</select></label>'+Object.entries(candidateLabels).filter(([key])=>!['name','phone'].includes(key)).map(([key,label])=>field(key,label)).join('')),async values=>{
+        await update({operation:'candidate',...Object.fromEntries(values)});contactPage=0;query='';
       });
     } else if (action==='campaign') {
       const picker = criterionPicker();

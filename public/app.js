@@ -4970,9 +4970,14 @@ $('#main').addEventListener('click', (event) => {
   if (leaveAdjustment) { openLeaveBalanceAdjustment(leaveAdjustment.dataset.adjustLeaveBalance); return; }
   if (event.target.closest('[data-rejected-punches]')) { void openRejectedPunches(); return; }
   const staffRow = event.target.closest('.staff-directory tbody tr');
-  if (staffRow && !event.target.closest('details, summary, a, button, input, select, textarea, label')) {
+  if (staffRow) {
+    const control = event.target.closest('summary, a, button, input, select, textarea, label, [role="button"], [contenteditable="true"]');
     const profileLink = staffRow.querySelector('.staff-profile-name');
-    if (profileLink) { location.hash = profileLink.hash; return; }
+    // A branch disclosure wraps the table. Only controls inside this row own the click.
+    if (profileLink && !event.defaultPrevented && !staffRow.contains(control)) {
+      profileLink.click();
+      return;
+    }
   }
 
   if (event.target.closest('#restart-setup-guide')) { void restartSetupGuide(); return; }

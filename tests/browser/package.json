@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node calendar-check.mjs && node wallet-compact-check.mjs && node decision-countdown-check.mjs"
+    "test": "node calendar-check.mjs && node wallet-compact-check.mjs && node decision-countdown-check.mjs && node staff-directory-check.mjs"
   },
   "devDependencies": {
     "playwright": "1.65.1"
