@@ -35,7 +35,7 @@ import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from
 import { employeePage } from './employee-page.mjs';
 import { handleAdmin, isAdmin, companyViewAccess, beginCompanyView, endCompanyView } from './admin-auth.mjs';
 import { openStorage, storageConflict } from './storage.mjs';
-import { notifyAttendance, validExpoPushToken, notifyApproval, pushPublicKey, pushSubscription } from './push.mjs';
+import { notifyAttendance, validExpoPushToken, notifyRequestDecision, pushPublicKey, pushSubscription } from './push.mjs';
 import { allowsScheduledPunchAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, defaultPeriodIds, effectivePeriodIds, flexibleDayTotals, isDefaultRestDay, isFlexiblePeriod, isScheduleRestDay, nextPeriodColor, periodColors, periodDisplayColor,
   periodBounds, periodOnDay, periodSchedule, punchTiming, punchSession, canRecordUnpairedCheckout, scheduleWeekday, periodActiveOn, validPeriodColor, reassignShiftPunches, periodDurationMinutes, periodsOverlap, periodAvailableFor, assignedStaffForPeriod } from './public/work-schedule.js';
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './public/staff-options.js';
@@ -3217,7 +3217,7 @@ export async function handleRequest(req, res, punchBatch) {
         try { mutate(next, '/api/decision', body, employee.id, employee); }
         catch (error) { return send(400, { error: error.message }); }
         await saveWorkspace(next);
-        if (request.status === 'Approved') void notifyApproval(person.account, companyPrefix, request.id);
+        void notifyRequestDecision(person.account, companyPrefix, request.id, request.status);
         return send(200, { saved: true, forwarded: request.status === 'Pending' });
       }
       if (path === '/api/employee/notification-language') {
@@ -3364,6 +3364,7 @@ export async function handleRequest(req, res, punchBatch) {
           person.account.sessionHash=hash(sessionCredential);person.account.employeeSessionExpires=Date.now()+age*1000;
           person.account.lastDeviceDecision={decision:'approve',at:now,by:'system'};
           await saveWorkspace(next);cookie=[employeeCookie(credential,companyPrefix),employeeSessionCookie(sessionCredential,companyPrefix,age)];
+          void notifyRequestDecision(workspace.staff.find(item => item.id === person.id)?.account, companyPrefix, requestId, 'Approved');
           return send(200,{approved:true,autoApproved:true});
         }
         let browserSteps;
@@ -3442,7 +3443,7 @@ export async function handleRequest(req, res, punchBatch) {
         const previousAccount = workspace.staff.find(item => item.id === person.id).account;
         if (body.decision === 'approve') delete person.account.pushSubscriptions;
         await saveWorkspace(next);
-        if (body.decision === 'approve') void notifyApproval(previousAccount, companyPrefix, body.requestId);
+        void notifyRequestDecision(previousAccount, companyPrefix, body.requestId, body.decision === 'approve' ? 'Approved' : 'Declined');
         return send(200, { saved: true });
       }
       if (path === '/api/employee/punch-area') {
@@ -3504,6 +3505,10 @@ export async function handleRequest(req, res, punchBatch) {
         showEncouragement = decision.show;
       }
       await saveWorkspace(next);
+      if (action === '/api/requests') {
+        const submitted = next.requests.at(-1);
+        if (submitted?.autoApproved) void notifyRequestDecision(applicant.account, companyPrefix, submitted.id, submitted.status);
+      }
       return send(200, { saved: true, ...(queuedPunch?{receipt:{id:queuedPunch.id,status:'accepted',receivedAt:queuedPunch.receivedAt}}:{}), ...(showEncouragement === undefined ? {} : { showEncouragement }) });
     }
     const source = demo?.state ?? workspace;
@@ -3705,10 +3710,10 @@ export async function handleRequest(req, res, punchBatch) {
         const person=next.staff.find(item=>item.id===body.staffId);
         if(person?.termination)void notifyEmployment(next,person).catch(error=>console.error('Employment mail unavailable:',error.name));
       }
-      if (path === '/api/decision' && body.status === 'Approved') {
+      if (path === '/api/decision' && ['Approved', 'Declined'].includes(body.status)) {
         const request = next.requests.find(item => item.id === body.id);
         const recipient = next.staff.find(person => person.id === request.staffId && person.status === 'Active');
-        if (request.status === 'Approved') void notifyApproval(recipient?.account, companyPrefix, request.id);
+        void notifyRequestDecision(recipient?.account, companyPrefix, request.id, request.status);
       }
     }
     return send(200, { ...publicState(visibleWorkspace(next)), admin, isCompanyOwner: Boolean(signedIntoCompany), canManageCompany });
@@ -3897,7 +3902,7 @@ function runApprovalQueue() {
     }
     if (changed) {
       await persistPlatform(nextPartners,platformProfile);
-      for (const {account,prefix,id} of notifications) void notifyApproval(account,prefix,id);
+      for (const {account,prefix,id} of notifications) void notifyRequestDecision(account,prefix,id,'Approved');
     }
   }).catch(error=>console.error('Approval queue unavailable:',error.name))
     .finally(()=>{processingApprovals=false;});

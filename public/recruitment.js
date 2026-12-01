@@ -70,6 +70,12 @@ const submit = name => '<button class="button primary" type="submit">'+name+'</b
 const lookup = text => String(text ?? '').normalize('NFKC').toLowerCase().replace(/[أإآ]/g,'ا').trim();
 const personDetails = ({specialty,language,experience,availability}) => [specialty,language,experience,availability].filter(Boolean);
 let source = 'jadarat', mode = 'landing', campaignId = '', query = '', poolFilter = 'all';
+export function resetRecruitmentNavigation() {
+  mode = 'landing';
+  campaignId = '';
+  query = '';
+  poolFilter = 'all';
+}
 const selected = new Map();
 
 export function recruitmentMarkup() {
@@ -591,7 +597,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       try{await update({operation:'review',campaignId,candidateId:boardId,stage:next.id,priority:record.priority,outcome:record.outcome,note:'',rating:''});draw();}
       catch(error){host.querySelector('[data-recruit-error]').textContent=error.message;control.disabled=false;}
     }
-    else if(action==='home'){mode='landing';campaignId='';selected.clear();draw();}
+    else if(action==='home'){resetRecruitmentNavigation();selected.clear();draw();}
     else if(action==='new-source'){drawer('إضافة مصدر',form(field('label','اسم المصدر',true)),async values=>{await update({operation:'source',label:values.get('label')});contactSource=Object.keys(data.sources).at(-1);contactPage=0;});}
     else if(action==='add-criterion'){
       drawer('إضافة معيار',form(field('label','اسم المعيار',true)+'<fieldset><legend>اختر أيقونة</legend><div class="recruitment-icon-library">'+

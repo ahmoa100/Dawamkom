@@ -14,7 +14,7 @@ import { mountManagerUX, mountRequestFilters, mountAttendanceFilters, columnChoo
 import { approvedAttendanceLeaves, approvedLeaveTypesOn, attendanceState, compareAttendanceRows, normalizeSearch, homeReviewGroups } from './ux-model.js';
 import { notificationDisplay, newNotificationIds } from './notification-display.js';
 import { isAdministrator, roleBranches, roleIsAdministrator, eligibleDirectManager, needsDirectManager } from './branch-roles.js';
-import { recruitmentMarkup, mountRecruitment } from './recruitment.js';
+import { recruitmentMarkup, mountRecruitment, resetRecruitmentNavigation } from './recruitment.js';
 import { payrollMarkup, mountPayroll } from './payroll.js';
 import { employeeRequestTypes, effectiveRequestPreferences, requestContractTypes, displayLeaveType } from './request-settings.js';
 import { isMobileDevice } from './device-interface.js';
@@ -4807,6 +4807,14 @@ async function refreshDraftPayroll() {
     render();
   } catch { /* Keep the current view until the workspace is reachable. */ }
 }
+$('#nav').addEventListener('click', event => {
+  if (!event.target.closest('a[href="#recruitment"]') || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  resetRecruitmentNavigation();
+  if (state && location.hash === '#recruitment') {
+    event.preventDefault();
+    render();
+  }
+});
 window.addEventListener('hashchange', event => {
   if (!state) return;
   const previous = new URL(event.oldURL).hash.slice(1).split('?')[0];
