@@ -16,7 +16,7 @@ for (const person of staff.values()) {
     archived.set(item.id, { person, item });
   }
 }
-const counts = { added: 0, existing: 0, overlaps: 0, unmatched: 0 };
+const counts = { added: 0, existing: 0, deductionsUpdated: 0, overlaps: 0, unmatched: 0 };
 for (const row of read(rowsFile)) {
   const account = row.id.match(/^((?:1|wwse)\.jisr\.net):\d+$/)?.[1];
   if (!account || seen.has(row.id)) throw Error('Invalid or duplicate source identifier');
@@ -32,11 +32,20 @@ for (const row of read(rowsFile)) {
   if (![row.date, row.end].every(value => /^\d{4}-\d{2}-\d{2}$/.test(value)) ||
       row.date > row.end || row.end >= date || !Number.isFinite(row.days) || row.days < 0 ||
       typeof row.type !== 'string' || !row.type.trim()) throw Error('Invalid archived leave');
+  const hasDeduction = row.deductedDays !== undefined;
+  if (hasDeduction && (!Number.isFinite(row.deductedDays) || row.deductedDays < 0))
+    throw Error('Invalid source deduction');
   const item = { id: row.id, source: 'jisr', type: row.type, date: row.date, end: row.end, days: row.days };
+  if (hasDeduction) item.deductedDays = row.deductedDays;
   const existing = archived.get(item.id);
   if (existing) {
-    if (existing.person !== person || Object.keys(item).some(key => item[key] !== existing.item[key]))
+    if (existing.person !== person || Object.keys(item).some(key => key !== 'deductedDays' && item[key] !== existing.item[key]))
       throw Error('Existing archive conflicts with source');
+    if (hasDeduction && existing.item.deductedDays !== item.deductedDays) {
+      if (existing.item.deductedDays !== undefined) throw Error('Existing deduction conflicts with source');
+      existing.item.deductedDays = item.deductedDays;
+      counts.deductionsUpdated++;
+    }
     counts.existing++;
     continue;
   }

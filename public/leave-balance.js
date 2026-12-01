@@ -6,7 +6,12 @@ const requestDay = value => valid(value) ? Date.parse(value) :
   Math.floor((Date.parse(value) + 10800000) / day) * day;
 export const futureAnnualLeave = 'Annual leave from future balance';
 const usesAnnualBalance = type => type === 'Annual leave' || type === futureAnnualLeave;
-export const isAnnualLeaveType = type => usesAnnualBalance(type) || /^(?:سنوية|إجازة سنوية(?: من رصيد مستقبلي)?)$/u.test(type);
+export const isAnnualLeaveType = type => usesAnnualBalance(type) || /^(?:[اإ]جازة\s+)?(?:سنوية(?: من رصيد مستقبلي)?|اعتيادية|اضطرارية|طارئة)$/u.test(type?.trim());
+export function leaveDeductedDays(item, duration) {
+  if (Number.isFinite(item.deductedDays) && item.deductedDays >= 0) return item.deductedDays;
+  return item.source === 'jisr' && Number.isFinite(item.days) ? item.days : duration;
+}
+
 export function annualLeaveBalance(person, today, requests = [], preferences = {}) {
   if (!valid(person.joinDate) || !valid(today)) return null;
   const joined = new Date(person.joinDate);
@@ -52,17 +57,20 @@ export function annualLeaveBalance(person, today, requests = [], preferences = {
   }
   for (const request of requests) {
     if (request.staffId !== person.id || request.status !== 'Approved') continue;
-    if (request.type === 'Leave cancellation' && usesAnnualBalance(request.originalLeaveType) && snapshotAt !== null &&
+    if (request.type === 'Leave cancellation' && isAnnualLeaveType(request.originalLeaveType) && snapshotAt !== null &&
       Date.parse(request.originalApprovalAt) <= snapshotAt && Date.parse(request.decidedAt) > snapshotAt &&
       Number.isFinite(request.refundedDays)) {
       add(requestDay(request.decidedAt), 'refund', request.refundedDays);
     }
-    if (!usesAnnualBalance(request.type) || !valid(request.date) || !valid(request.end ?? request.date)) continue;
+    if (!isAnnualLeaveType(request.type) || !valid(request.date) || !valid(request.end ?? request.date)) continue;
     const approvedAt = request.decidedAt ?? request.submittedAt ?? request.submittedOn ?? request.date;
     const timestamp = Date.parse(approvedAt);
     if (snapshotAt !== null && timestamp <= snapshotAt) continue;
     const lastDay = Date.parse(request.end ?? request.date);
-    const bookedDays = ((endDate ? Math.min(lastDay, until) : lastDay) - Date.parse(request.date)) / day + 1;
+    const firstDay = Date.parse(request.date);
+    const duration = (lastDay - firstDay) / day + 1;
+    const includedDays = ((endDate ? Math.min(lastDay, until) : lastDay) - firstDay) / day + 1;
+    const bookedDays = duration > 0 ? leaveDeductedDays(request, duration) * includedDays / duration : 0;
     const approvalDay = requestDay(approvedAt);
     if (bookedDays > 0) add(endDate ? Math.min(approvalDay, until) : approvalDay, 'used', bookedDays);
   }
@@ -126,7 +134,7 @@ export function leaveBalanceBreakdown(person, balance, approvedAnnualLeaves, res
     if (!Number.isFinite(first) || !Number.isFinite(last) || last < first) return sum;
     const countedDays = Math.max(0, (Math.min(last, end) - Math.max(first, start)) / day + 1);
     const span = (last - first) / day + 1;
-    return sum + (item.source === 'jisr' && Number.isFinite(item.days) ? item.days * countedDays / span : countedDays);
+    return sum + leaveDeductedDays(item, span) * countedDays / span;
   }, 0);
   const reserved = balance.endDate ? 0 : reservedDays;
   const cents = value => Math.round(value * 100);
@@ -181,17 +189,18 @@ export function cumulativeAnnualLeave(person, today, requests = []) {
     earned += person.annualLeaveDays * (Math.min(through + day, until) - from) / (until - from);
   }
   const byDay = new Map();
-  const record = (item, archived) => {
+  const record = item => {
     if (!isAnnualLeaveType(item.type) || !valid(item.date) || !valid(item.end ?? item.date)) return;
     const from = Date.parse(item.date), to = Date.parse(item.end ?? item.date);
     if (to < from) return;
-    const rate = archived && Number.isFinite(item.days) ? item.days / ((to - from) / day + 1) : 1;
+    const duration = (to - from) / day + 1;
+    const rate = leaveDeductedDays(item, duration) / duration;
     for (let when = Math.max(start, from); when <= Math.min(to, through); when += day) {
       byDay.set(when, Math.max(byDay.get(when) ?? 0, rate));
     }
   };
-  for (const item of person.historicalLeave ?? []) if (item.source === 'jisr' || item.status === 'Approved') record(item, true);
-  for (const item of requests) if (item.staffId === person.id && item.status === 'Approved') record(item, false);
+  for (const item of person.historicalLeave ?? []) if (item.source === 'jisr' || item.status === 'Approved') record(item);
+  for (const item of requests) if (item.staffId === person.id && item.status === 'Approved') record(item);
   const priorUsed = Number.isFinite(person.priorDocumentedLeaveDays) ? person.priorDocumentedLeaveDays : 0;
   const used = [...byDay.values()].reduce((sum, days) => sum + days, priorUsed);
   return { earned, used, remaining: earned - used };

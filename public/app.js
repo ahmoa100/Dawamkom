@@ -23,7 +23,7 @@ import { displayProfileAvatar } from './profile-avatar.js';
 import { normalizeIban, validSaudiIban, ibanBank } from './saudi-iban.js';
 import { employeeGreetings } from './employee-greetings.js';
 import { canResumeSetupGuide, mountSetupGuide, restartSetupGuide, setupGuideSaved } from './setup-guide.js';
-import { leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, futureAnnualLeave, settlementLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview } from './leave-balance.js';
+import { leaveDeductedDays, leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, futureAnnualLeave, settlementLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview } from './leave-balance.js';
 import ar from './ar.js';
 import { downloadReport } from './report-files.js';
 import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
@@ -2720,30 +2720,34 @@ function staffLeaveDetails(person) {
   let totalDays = 0;
   const rows = items.filter(item => !staffLeaveFilter.type || displayLeaveType(item.type) === staffLeaveFilter.type).map(item => {
     const end = item.end ?? item.date;
-    const days = item.source === 'jisr' ? item.days : (Date.parse(end) - Date.parse(item.date)) / 86400000 + 1;
+    const duration = (Date.parse(end) - Date.parse(item.date)) / 86400000 + 1;
+    const days = item.source === 'jisr' && Number.isFinite(item.days) ? item.days : duration;
+    const deducted = leaveDeductedDays(item, duration);
     if (Number.isFinite(days) && days > 0) totalDays += days;
     const type = displayLeaveType(item.type);
     const status = item.source === 'jisr' ? ' ' + badge('Approved') : ' ' + badge(item.status);
     return [esc(t(type)) + status, esc(dateText(item.date)), esc(dateText(end)),
-      '<bdi>' + esc(format(days > 0 ? days : null)) + '</bdi>', esc(item.note || '—')];
+      '<bdi>' + esc(format(days >= 0 ? days : null)) + '</bdi>',
+      '<bdi>' + esc(format(deducted >= 0 ? deducted : null)) + '</bdi>', esc(item.note || '—')];
   });
   if (!staffLeaveFilter.type && Number.isFinite(person.priorDocumentedLeaveDays)) {
     totalDays += person.priorDocumentedLeaveDays;
     const days = number.format(person.priorDocumentedLeaveDays);
-    rows.push([esc(L('إجازات موثقة بتوثيق سابق · ' + days + ' يومًا',
-      'Previously documented leave · ' + days + ' days')), '', '', '', '']);
+    rows.push([esc(L('إجازة موثقة سابقاً', 'Previously documented leave')), '', '',
+      '<bdi>' + esc(days) + '</bdi>', '<bdi>' + esc(days) + '</bdi>',
+      esc(L('إجازة تم توثيقها بأنظمة قديمة', 'Leave recorded in legacy systems'))]);
   }
   const totalLabel = L('إجمالي الأيام', 'Total days');
   const total = '<strong>' + esc(totalLabel) + '</strong> · <bdi>' + esc(format(totalDays)) + '</bdi>';
   if (rows.length) rows.push(['<strong>' + esc(totalLabel) + '</strong>', '', '',
-    '<strong><bdi>' + esc(format(totalDays)) + '</bdi></strong>', '']);
+    '<strong><bdi>' + esc(format(totalDays)) + '</bdi></strong>', '', '']);
   const typeLabel = esc(t('Leave type'));
   const typeFilter = '<select id="staff-leave-type-filter" aria-label="' + typeLabel + '">' +
     '<option value="">' + typeLabel + ' · ' + esc(L('الكل', 'All')) + '</option>' +
     types.map(type => '<option value="' + esc(type) + '"' + (type === staffLeaveFilter.type ? ' selected' : '') +
       '>' + esc(t(type)) + '</option>').join('') + '</select>';
   const headings = [typeFilter, L('تاريخ البداية', 'Start date'), L('تاريخ النهاية', 'End date'),
-    L('عدد الأيام', 'Number of days'), L('السبب', 'Reason')];
+    L('عدد الأيام', 'Number of days'), L('الرصيد المستقطع', 'Deducted balance'), L('السبب', 'Reason')];
   const cumulative = availableAnnualLeaveSinceHire(person, state.today, state.requests);
   const fields = [
     [L('الاستحقاق السنوي حسب العقد', 'Annual entitlement under the contract'), balance?.entitlement],
