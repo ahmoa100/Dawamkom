@@ -647,9 +647,11 @@ function validateLeaveOverlap(workspace, staffId, start, end, reviewingId) {
     : 'These dates overlap with another pending or approved leave. Choose different dates.');
 }
 
-function validateAnnualLeaveEntitlement(person) {
+function validateAnnualLeaveEntitlement(person, end) {
   demand(person?.annualLeaveDays > 0 && validDate(person.joinDate) && person.joinDate <= date(),
     'The employee must have an annual leave entitlement to borrow from.');
+  demand(!person.leaveSettlement || end <= person.leaveSettlement.date,
+    'Annual leave cannot extend beyond the last working day.');
 }
 function applyLeaveCancellation(original, cancellation, cancelledFrom) {
   const originalEnd = original.end ?? original.date;
@@ -1578,7 +1580,7 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       demand(!(maxDays > 0) || (Date.parse(end) - Date.parse(start)) / 86400000 + 1 <= maxDays,
         'The request exceeds the maximum number of days.');
       if (leave) validateLeaveOverlap(next, employeeId, start, end);
-      if (type === 'Annual leave' || type === futureAnnualLeave) validateAnnualLeaveEntitlement(applicant);
+      if (type === 'Annual leave' || type === futureAnnualLeave) validateAnnualLeaveEntitlement(applicant, end);
       const details = type === 'Loan request' ? loanRequestTerms(body) : {};
       if (type === punchSiteChange) {
         const site = requestPunchSites(next).find(location=>location.id===body.punchSiteId);
@@ -1703,7 +1705,7 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
         validateLeaveOverlap(next, request.staffId, request.date, request.end ?? request.date, request.id);
       }
       if (body.status === 'Approved' && request.type === 'Annual leave') {
-        validateAnnualLeaveEntitlement(next.staff.find(person => person.id === request.staffId));
+        validateAnnualLeaveEntitlement(next.staff.find(person => person.id === request.staffId), request.end ?? request.date);
       }
       if (request.approvalSteps) {
         demand((reviewer?.accountOwnerAction||eligibleApprover(reviewer,next)) && approvalStepMembers(next,request).includes(reviewer.id),
@@ -2071,9 +2073,10 @@ const publicState = workspace => ({
   documentAiProvider,
   issuedReports: (workspace.issuedReports ?? []).map(({ rows, ...report }) => report),
   requests: workspace.requests.map(item=>requestSummary(item,workspace)),
-  staff: workspace.staff.map(({ account, leaveBalanceAdjustments, ...person }) => ({
+  staff: workspace.staff.map(({ account, leaveBalanceAdjustments, leaveSettlement, ...person }) => ({
     ...person, approvedDevice: canUseMultipleDevices(workspace,person) ? null : account?.browserDevice ?? null,
     leaveBalanceAdjustments: leaveBalanceAdjustments?.map(({at, days}) => ({at, days})),
+    leaveSettlement: leaveSettlement && {id:leaveSettlement.id, date:leaveSettlement.date, balance:leaveSettlement.balance},
     canCopyActivation: person.status === 'Pending activation' && Boolean(account),
     activationLinkExpiresAt: person.status === 'Pending activation' ? account?.activationExpires ?? null : null,
     activationEmailSent: person.status === 'Pending activation' && activationEmailSent(account,person.email),
@@ -2805,7 +2808,9 @@ export async function handleRequest(req, res, punchBatch) {
       const names = new Map(workspace.staff.map(item => [item.id, item.nameAr || item.name]));
       const adjustments = (person.leaveBalanceAdjustments ?? []).slice(-30).reverse().map(({at, days, note, actor}) =>
         ({at, days, note, actor: actor === 'account-owner' ? null : names.get(actor) ?? ''}));
-      return send(200, {adjustments});
+      const settlement = person.leaveSettlement;
+      return send(200, {adjustments, settlement: settlement && {date:settlement.date, balance:settlement.balance,
+        at:settlement.at, note:settlement.note, actor:settlement.actor === 'account-owner' ? null : names.get(settlement.actor) ?? ''}});
     }
     if (req.method === 'GET' && path === '/api/attendance/rejected-attempts') {
       if (!partner || (!signedIntoCompany && !branchManager)) return send(403, {error:'Attendance access required.'});
@@ -2969,7 +2974,7 @@ export async function handleRequest(req, res, punchBatch) {
           const requests = workspace.requests.map(item => ({ ...item, status: requestStatus(item, now) }));
           const balance = annualLeaveBalance(employee, today, requests, workspace.leavePreferences);
           if (!balance) return null;
-          return { ...balance, available: balance.available === null ? null :
+          return { ...balance, available: balance.available === null || balance.endDate ? balance.available :
             balance.available - annualLeaveRequired(requests, employee.id, today, {}) };
         })(),
         ownLeaveRequests: ownRequests.filter(item => workspace.leaveTypes.includes(item.type))
@@ -3529,19 +3534,42 @@ export async function handleRequest(req, res, punchBatch) {
     }
     if (path === '/api/leave-balances/adjust') {
       if (!partner || (!signedIntoCompany && !branchManager)) return send(403, {error:'Employee editing permission is required.'});
-      const person = next.staff.find(item => item.id === body.staffId && item.status !== 'Removed');
       const {operation, days, requestId} = body;
+      const person = next.staff.find(item => item.id === body.staffId &&
+        (item.status !== 'Removed' || (operation === 'settle' && item.termination)));
       const note = string(body.note).trim();
       const balance = person && annualLeaveBalance(person, date(), next.requests, next.leavePreferences);
       if (balance?.accrued == null || person.joinDate > date())
         return send(400, {error:'Set the employee contract and annual leave entitlement first.'});
+      const actor = signedIntoCompany ? 'account-owner' : employee.id;
+      if (operation === 'settle') {
+        const {endDate, finalBalance, expectedSettlementId} = body;
+        if (!validDate(endDate) || endDate < person.joinDate || endDate > date() ||
+            (person.termination && endDate > person.termination.date) ||
+            !Number.isFinite(finalBalance) || Math.abs(finalBalance) > 99999 ||
+            Math.abs(finalBalance * 100 - Math.round(finalBalance * 100)) > 1e-7 ||
+            !note || note.length > 1000 || typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId))
+          return send(400, {error:'Enter a valid last working day, final balance and audit note.'});
+        const previous = person.leaveSettlement;
+        if (previous?.id === requestId) {
+          if (previous.date !== endDate || previous.balance !== finalBalance || previous.note !== note || previous.actor !== actor)
+            return send(409, {error:'This adjustment was already submitted with different details.'});
+        } else {
+          if ((previous?.id ?? null) !== expectedSettlementId)
+            return send(409, {error:'The leave settlement changed. Reload and try again.'});
+          person.leaveSettlement = {id:requestId, at:new Date().toISOString(), date:endDate, balance:finalBalance, note, actor};
+          await saveWorkspace(next);
+        }
+        return send(200, {...publicState(visibleWorkspace(next)), admin, isCompanyOwner:Boolean(signedIntoCompany), canManageCompany});
+      }
+      if (balance.endDate)
+        return send(409, {error:'Update the final leave settlement for this employee.'});
       if (!['add', 'deduct'].includes(operation) || !Number.isFinite(days) || days <= 0 || days > 99999 ||
           Math.abs(days * 100 - Math.round(days * 100)) > 1e-7 || !note || note.length > 1000 ||
           typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId))
         return send(400, {error:'Enter a valid number of days and a note up to 1000 characters.'});
       const entries = person.leaveBalanceAdjustments ??= [];
       const delta = operation === 'add' ? days : -days;
-      const actor = signedIntoCompany ? 'account-owner' : employee.id;
       const previous = entries.find(entry => entry.id === requestId);
       if (previous && (previous.days !== delta || previous.note !== note || previous.actor !== actor))
         return send(409, {error:'This adjustment was already submitted with different details.'});

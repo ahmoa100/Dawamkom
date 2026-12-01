@@ -2700,7 +2700,7 @@ function staffLeaveDetails(person) {
   const number = new Intl.NumberFormat(language, {maximumFractionDigits: 2});
   const format = value => Number.isFinite(value) ? number.format(value) : '—';
   const balance = annualLeaveBalance(person, state.today, state.requests);
-  const available = balance?.available == null ? null :
+  const available = balance?.available == null ? null : balance.endDate ? balance.available :
     balance.available - annualLeaveRequired(state.requests, person.id, state.today, {});
   const requests = state.requests.filter(item => item.staffId === person.id && item.status === 'Approved' &&
     (state.leaveTypes.includes(item.type) || item.type === 'Annual leave' || item.type === futureAnnualLeave));
@@ -2730,14 +2730,16 @@ function staffLeaveDetails(person) {
   const headings = [typeFilter, L('تاريخ البداية', 'Start date'), L('تاريخ النهاية', 'End date'),
     L('عدد الأيام', 'Number of days'), L('السبب', 'Reason')];
   const fields = [
+    ...(balance?.endDate ? [[L('آخر يوم عمل', 'Last working day'), balance.endDate]] : []),
     [L('الاستحقاق السنوي حسب العقد', 'Annual entitlement under the contract'), balance?.entitlement],
-    [L('المكتسب في السنة التعاقدية حتى اليوم', 'Earned this contractual year to date'), balance?.earned],
+    [balance?.endDate ? L('المكتسب حتى آخر يوم عمل', 'Earned through the last working day') :
+      L('المكتسب في السنة التعاقدية حتى اليوم', 'Earned this contractual year to date'), balance?.earned],
     [L('الرصيد الافتتاحي للسنة', 'Opening balance for the year'), balance?.opening],
-    [L('الرصيد المستحق حتى اليوم', 'Accrued balance to date'), balance?.accrued],
+    [balance?.endDate ? L('الرصيد النهائي', 'Final balance') : L('الرصيد المستحق حتى اليوم', 'Accrued balance to date'), balance?.accrued],
     [L('المتاح للاستخدام', 'Available to use'), available],
   ];
   const summary = '<dl class="staff-leave-summary">' + fields.map(([label, value]) =>
-    '<div><dt>' + esc(label) + '</dt><dd><bdi>' + esc(format(value)) + '</bdi></dd></div>').join('') + '</dl>';
+    '<div><dt>' + esc(label) + '</dt><dd><bdi>' + esc(typeof value === 'string' ? dateText(value) : format(value)) + '</bdi></dd></div>').join('') + '</dl>';
   return '<div class="staff-leave-layout">' + card(L('طلبات الإجازات', 'Leave requests'),
     table(headings, rows, t('No requests to show.'), 'staff-leave-requests') +
     (rows.length ? '' : '<p>' + total + '</p>')) +
@@ -2813,15 +2815,21 @@ function bindSideDrawer(dialog, onDismiss) {
 }
 function openLeaveBalanceAdjustment(staffId) {
   if (!canAdjustLeaveBalance()) return;
-  const person = state.staff.find(item => item.id === staffId && item.status !== 'Removed');
+  const person = state.staff.find(item => item.id === staffId && (item.status !== 'Removed' || item.termination));
   if (!person) return;
   const dialog = document.createElement('dialog');
   const close = bindSideDrawer(dialog);
   dialog.setAttribute('aria-label', L('تعديل رصيد الإجازة','Adjust leave balance'));
   dialog.innerHTML = '<h2>' + esc(L('تعديل رصيد الإجازة', 'Adjust leave balance')) + '</h2><p>' + esc(staffName(person)) +
-    '</p><form><label>' + L('العملية', 'Operation') + '<select name="operation"><option value="add">' +
-    L('إضافة', 'Add') + '</option><option value="deduct">' + L('خصم', 'Deduct') + '</option></select></label><label>' +
-    L('عدد الأيام', 'Number of days') + '<input name="days" type="number" min="0.01" max="99999" step="0.01" required></label><label>' +
+    '</p><form><label>' + L('العملية', 'Operation') + '<select name="operation">' +
+    (person.termination || person.leaveSettlement ? '' : '<option value="add">' + L('إضافة', 'Add') +
+      '</option><option value="deduct">' + L('خصم', 'Deduct') + '</option>') +
+    '<option value="settle">' + L('تصفية رصيد الإجازة', 'Settle leave balance') + '</option></select></label><label>' +
+    L('عدد الأيام', 'Number of days') + '<input name="days" type="number" min="0.01" max="99999" step="0.01" required></label>' +
+    '<label>' + L('آخر يوم عمل', 'Last working day') + '<input name="endDate" type="date" min="' + esc(person.joinDate) +
+    '" max="' + esc(state.today) + '" value="' + esc(person.termination?.date ?? person.leaveSettlement?.date ?? '') + '"></label>' +
+    '<label>' + L('الرصيد النهائي بالأيام', 'Final balance in days') + '<input name="finalBalance" type="number" min="-99999" max="99999" step="0.01" value="' +
+    esc(person.leaveSettlement?.balance ?? '') + '"></label><label>' +
     L('ملاحظة للتوثيق', 'Audit note') + '<textarea name="note" maxlength="1000" required></textarea></label><p role="status"></p>' +
     '<button type="submit" class="button primary">' + L('حفظ', 'Save') + '</button> ' +
     '<button type="button" class="button secondary" data-close>' + L('إلغاء', 'Cancel') + '</button></form>' +
@@ -2839,6 +2847,16 @@ function openLeaveBalanceAdjustment(staffId) {
   dialog.showModal();
   const form = dialog.querySelector('form');
   const status = form.querySelector('[role="status"]');
+  const updateFields = () => {
+    const settling = form.elements.operation.value === 'settle';
+    form.elements.days.disabled = form.elements.days.closest('label').hidden = settling;
+    for (const control of [form.elements.endDate, form.elements.finalBalance]) {
+      control.disabled = control.closest('label').hidden = !settling;
+      control.required = settling;
+    }
+  };
+  form.elements.operation.onchange = updateFields;
+  updateFields();
   let requestId = crypto.randomUUID();
   form.addEventListener('input', () => { requestId = crypto.randomUUID(); });
   actions.querySelector('[data-close]').onclick = close;
@@ -2849,13 +2867,16 @@ function openLeaveBalanceAdjustment(staffId) {
     const parked = parkSaveDrawer(event.submitter);
     for (const control of form.elements) control.disabled = true;
     try {
-      await save('leave-balances/adjust', {staffId, requestId, operation:fields.get('operation'),
-        days:Number(fields.get('days')), note:fields.get('note')});
+      const operation = fields.get('operation');
+      const payload = operation === 'settle' ? {endDate:fields.get('endDate'), finalBalance:Number(fields.get('finalBalance')),
+        expectedSettlementId:person.leaveSettlement?.id ?? null} : {days:Number(fields.get('days'))};
+      await save('leave-balances/adjust', {staffId, requestId, operation, ...payload, note:fields.get('note')});
       await close();
       say(L('تم تعديل الرصيد.', 'Balance adjusted.'));
     } catch (error) {
       status.textContent = t(error.message);
       for (const control of form.elements) control.disabled = false;
+      updateFields();
       if (parked) showDrawerSaveFailure(error, parked.restore);
     } finally { parked?.finish(); }
   };
@@ -2867,11 +2888,14 @@ function openLeaveBalanceAdjustment(staffId) {
     try {
       const response = await fetch(companyPrefix + '/api/leave-balances/adjustments?staffId=' + encodeURIComponent(staffId), {cache:'no-store'});
       if (!response.ok) throw new Error('Could not load adjustments.');
-      const {adjustments} = await response.json();
-      history.innerHTML = adjustments.length ? '<ul>' + adjustments.map(entry => '<li>' +
+      const {adjustments, settlement} = await response.json();
+      history.innerHTML = (settlement ? '<p>' + esc(L('تصفية رصيد الإجازة', 'Leave settlement')) + ' · ' +
+        esc(dateText(settlement.date)) + ' · <bdi>' + esc(settlement.balance) + '</bdi> · ' +
+        esc(settlement.actor ?? L('مسؤول الحساب', 'Account owner')) + ' · ' + esc(settlement.note) + '</p>' : '') +
+        (adjustments.length ? '<ul>' + adjustments.map(entry => '<li>' +
         esc(dateText(entry.at.slice(0,10))) + ' · <bdi>' + esc((entry.days > 0 ? '+' : '') + entry.days) +
         '</bdi> · ' + esc(entry.actor ?? L('مسؤول الحساب', 'Account owner')) + ' · ' + esc(entry.note) + '</li>').join('') + '</ul>' :
-        esc(L('لا توجد تعديلات يدوية.', 'No manual adjustments.'));
+        esc(L('لا توجد تعديلات يدوية.', 'No manual adjustments.')));
     } catch { history.textContent = L('تعذّر تحميل التعديلات.', 'Could not load adjustments.'); }
   });
 }

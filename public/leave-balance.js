@@ -14,7 +14,12 @@ export function annualLeaveBalance(person, today, requests = [], preferences = {
     const index = joined.getUTCMonth() + month;
     return Date.UTC(year, index, Math.min(joined.getUTCDate(), new Date(Date.UTC(year, index + 1, 0)).getUTCDate()));
   };
-  const until = Date.parse(today);
+  const settlement = person.leaveSettlement;
+  const settled = valid(settlement?.date) && settlement.date >= person.joinDate &&
+    settlement.date <= today && Number.isFinite(settlement.balance);
+  const endDate = [person.termination?.date, settled ? settlement.date : null]
+    .filter(value => valid(value) && value >= person.joinDate && value <= today).sort()[0];
+  const until = Date.parse(endDate ?? today);
   let currentYear = 0, currentUsed = 0, earned = 0, opening = 0;
   const entitlement = Number.isFinite(person.annualLeaveDays) ? person.annualLeaveDays : null;
   const mode = preferences.availability ?? 'full';
@@ -36,7 +41,7 @@ export function annualLeaveBalance(person, today, requests = [], preferences = {
     return Math.min(daysInYear,Math.max(0,(when-start)/day+1))*entitlement/daysInYear;
   };
   const snapshot = Number.isFinite(person.currentLeaveBalance) && valid(person.currentLeaveBalanceDate)
-    && person.currentLeaveBalanceDate <= today ? Date.parse(person.currentLeaveBalanceDate) : null;
+    && Date.parse(person.currentLeaveBalanceDate) <= until ? Date.parse(person.currentLeaveBalanceDate) : null;
   if (snapshot !== null) add(snapshot, 'snapshot', person.currentLeaveBalance);
   const snapshotAt = snapshot === null ? null : Date.parse(person.currentLeaveBalanceAt ?? (person.currentLeaveBalanceDate + 'T23:59:59.999+03:00'));
   for (const entry of person.leaveBalanceAdjustments ?? []) {
@@ -55,8 +60,10 @@ export function annualLeaveBalance(person, today, requests = [], preferences = {
     const approvedAt = request.decidedAt ?? request.submittedAt ?? request.submittedOn ?? request.date;
     const timestamp = Date.parse(approvedAt);
     if (snapshotAt !== null && timestamp <= snapshotAt) continue;
-    const bookedDays = (Date.parse(request.end ?? request.date) - Date.parse(request.date)) / day + 1;
-    if (bookedDays > 0) add(requestDay(approvedAt), 'used', bookedDays);
+    const lastDay = Date.parse(request.end ?? request.date);
+    const bookedDays = ((endDate ? Math.min(lastDay, until) : lastDay) - Date.parse(request.date)) / day + 1;
+    const approvalDay = requestDay(approvedAt);
+    if (bookedDays > 0) add(endDate ? Math.min(approvalDay, until) : approvalDay, 'used', bookedDays);
   }
   for (const [when, event] of [...events].sort((a, b) => a[0] - b[0])) {
     earned = earnedAt(when);
@@ -89,29 +96,24 @@ export function annualLeaveBalance(person, today, requests = [], preferences = {
   }
   earned = earnedAt(until);
   const started = until >= anniversary(0);
-  const current = entitlement === null ? null : started ? earned - currentUsed : 0;
+  if (settled && settlement.date === endDate && entitlement !== null) {
+    opening = Math.min(opening, Math.max(0, settlement.balance));
+    currentUsed = earned + opening - settlement.balance;
+  }
+  const current = entitlement === null ? null : settled && settlement.date === endDate
+    ? settlement.balance - opening : started ? earned - currentUsed : 0;
   return { start: iso(anniversary(currentYear * 12)), end: iso(anniversary(currentYear * 12 + 12) - day),
     entitlement, earned, used: currentUsed, opening,
     openingExpires: currentYear > 0 ? iso(anniversary(currentYear * 12 + 12)) : null,
     currentExpires: iso(anniversary(currentYear * 12 + 24)), current,
     accrued: current === null ? null : opening + current,
-    available: entitlement === null ? null : !started ? 0 : opening + (mode === 'full' ? entitlement - currentUsed : current),
+    available: entitlement === null ? null : !started ? 0 : opening + (mode === 'full' && !endDate ? entitlement - currentUsed : current),
+    endDate,
     remaining: current === null ? null : opening + current };
 }
 
 export function settlementLeaveBalance(person, end, requests, preferences) {
-  const cutoff = Date.parse(end);
-  const used = requests.flatMap(request => {
-    if (request.staffId !== person.id || request.status !== 'Approved' || !usesAnnualBalance(request.type)) return [request];
-    if (request.date > end) return [];
-    const approvedAt = request.decidedAt ?? request.submittedAt ?? request.submittedOn ?? request.date;
-    return [{
-      ...request,
-      end: (request.end ?? request.date) > end ? end : request.end,
-      ...(requestDay(approvedAt) > cutoff ? {decidedAt:end + 'T23:59:59.999+03:00'} : {}),
-    }];
-  });
-  return annualLeaveBalance(person,end,used,preferences);
+  return annualLeaveBalance({...person, termination:{date:end}},end,requests,preferences);
 }
 
 export function annualLeaveRequired(requests, staffId, today, candidate, excludeId) {

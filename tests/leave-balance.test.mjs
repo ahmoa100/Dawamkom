@@ -16,6 +16,36 @@ test('approved future annual leave creates debt and daily accrual repays it acro
 const employee = { id: 'a', joinDate: '2000-01-01', annualLeaveDays: 21 };
 const leave = (date, end, extra = {}) => ({ id: 'request', staffId: 'a', type: 'Annual leave', status: 'Approved', date, end, ...extra });
 const close=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-12,`${actual} != ${expected}`);
+
+test('a verified final balance replaces a stored starting point only from the last working day', () => {
+  const endDate = '2026-11-30';
+  const person = {id:'a', joinDate:'2025-07-05', annualLeaveDays:21,
+    currentLeaveBalance:0.93, currentLeaveBalanceDate:'2026-11-19',
+    leaveSettlement:{date:endDate, balance:-2.43}};
+  const requests = [leave('2026-11-01','2026-11-02',{decidedAt:'2026-11-25T10:00:00Z'}),
+    leave('2026-11-19','2026-11-19',{decidedAt:'2026-11-26T10:00:00Z'})];
+  close(balance(person,'2026-11-29',requests).accrued,0.93+10*21/365-3);
+  for (const today of [endDate,'2026-12-01','2027-07-05']) {
+    const result = balance(person,today,requests);
+    close(result.earned,149*21/365);
+    assert.equal(result.endDate,endDate);
+    assert.equal(result.accrued,-2.43);
+    assert.equal(result.available,-2.43);
+  }
+});
+
+test('contract termination caps accrual and only charges leave through the last working day', () => {
+  const endDate = '2001-02-10';
+  const person = {...employee,termination:{date:endDate}};
+  const requests = [leave('2001-02-09','2001-02-12',{decidedAt:'2001-02-11T10:00:00Z'}),
+    leave('2001-02-13','2001-02-14',{decidedAt:'2001-02-08T10:00:00Z'})];
+  const result = balance(person,'2002-01-01',requests,{remaining:'reset'});
+  assert.equal(result.endDate,endDate);
+  close(result.earned,41*21/365);
+  close(result.accrued,41*21/365-2);
+  assert.equal(result.available,result.accrued);
+  close(balance(employee,'2001-02-08',requests,{remaining:'reset'}).accrued,39*21/365-2);
+});
 test('manual additions and deductions apply on their dates without double counting a later imported balance',()=>{
  const today='2001-05-01';
  const adjustments=[{at:'2001-04-30T17:00:00Z',days:2.5},{at:'2001-05-01T08:00:00Z',days:-1}];

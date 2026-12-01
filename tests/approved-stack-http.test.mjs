@@ -277,6 +277,35 @@ test('HTTP adjusts annual leave once per request and keeps audit notes within th
  workspace.staff[1].roleBranchIds={Manager:['a']};
  workspace.rolePermissions.HR.values.staffEdit=false;
 }));
+test('HTTP settles leave at the last working day with scoped, replay-safe audit and a frozen balance',async()=>fixture(async({call,read,today,yesterday})=>{
+ const route='/api/leave-balances/adjust';
+ const history='/api/leave-balances/adjustments?staffId=s';
+ const settlement={staffId:'s',requestId:'490194de-0a4c-4813-a28d-3817c0618380',operation:'settle',
+   endDate:yesterday,finalBalance:-2.43,expectedSettlementId:null,note:'Reconciled against the source leave ledger'};
+ const before=read();
+ assert.equal((await call(route,'m',{...settlement,staffId:'other'})).status,403);
+ assert.equal((await call(route,'owner',{...settlement,endDate:'2099-01-01'})).status,400);
+ const saved=await call(route,'owner',settlement);
+ assert.equal(saved.status,200,saved.data.error);
+ assert.deepEqual(saved.data.staff.find(person=>person.id==='s').leaveSettlement,
+   {id:settlement.requestId,date:yesterday,balance:-2.43});
+ assert.equal((await call(route,'owner',settlement)).status,200);
+ assert.equal((await call(route,'owner',{...settlement,finalBalance:-2})).status,409);
+ assert.equal((await call(route,'owner',{...settlement,requestId:'8dec1d86-7a01-4e31-b479-0664775233be'})).status,409);
+ assert.equal((await call(history,'other')).status,403);
+ const audit=(await call(history,'owner')).data.settlement;
+ assert.equal(audit.note,settlement.note);
+ assert.equal(audit.date,yesterday);
+ assert.equal(audit.at.slice(0,10),new Date().toISOString().slice(0,10));
+ const session=(await call('/api/employee/session','s')).data;
+ assert.equal(session.leaveBalance.accrued,-2.43);
+ assert.equal(session.leaveBalance.available,-2.43);
+ assert.equal(session.leaveBalance.endDate,yesterday);
+ assert.equal(session.today,today);
+ const after=read();
+ assert.deepEqual(after.requests,before.requests);
+ assert.deepEqual(after.staff.find(person=>person.id==='s').account,before.staff.find(person=>person.id==='s').account);
+},workspace=>{workspace.staff[1].roleBranchIds={Manager:['a']};}));
 test('HTTP request toggles return only the persisted effective setting for the current scope',async()=>fixture(async({call,read})=>{
  const toggle=(who,enabled)=>call('/api/request-preferences',who,{type:'Shift change',enabled,compact:true});
  assert.deepEqual((await toggle('m',false)).data,{preference:{enabled:false}});
