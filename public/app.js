@@ -4912,6 +4912,13 @@ $('#management-notifications').onclick = async () => {
   await refreshManagementAlerts();
 };
 $('#close-management-notifications').onclick = closeManagementPopup;
+window.addEventListener('message', event => {
+  const boardFrame = $('iframe.team-board-frame');
+  if (event.origin !== location.origin || !boardFrame || event.source !== boardFrame.contentWindow ||
+      event.data?.type !== 'dawamkom-board-interaction') return;
+  $('#account-menu').open = false;
+  closeManagementPopup();
+});
 const notificationPanel=$('#management-notification-dialog');
 const pausePopup=()=>clearTimeout(managementPopupTimer);
 const resumePopup=()=>{if(notificationPanel.dataset.manual!=='true'&&!notificationPanel.matches(':hover')&&!notificationPanel.contains(document.activeElement))managementPopupTimer=setTimeout(closeManagementPopup,notificationDisplay(state.notificationSettings?.display).seconds*1000);};

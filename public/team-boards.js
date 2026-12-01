@@ -683,7 +683,12 @@ document.addEventListener('keydown',event=>{
  }
 });
 if(window.top===window&&prefix){get('back').hidden=false;get('back').href=prefix+'/employee#view/more';}
-if(window.top!==window)document.documentElement.classList.add('embedded-board');
+if(window.top!==window){
+ document.documentElement.classList.add('embedded-board');
+ document.addEventListener('pointerdown',()=>{
+  window.parent.postMessage({type:'dawamkom-board-interaction'},location.origin);
+ },true);
+}
 get('toggleBoards').onclick=()=>{
  const isCollapsed=get('boardLayout').classList.toggle('boards-collapsed');
  get('toggleBoards').setAttribute('aria-expanded',String(!isCollapsed));
