@@ -91,9 +91,9 @@
 .item .resize-item:is([data-edge=n],[data-edge=s]){cursor:ns-resize!important}
 .item .resize-item:is([data-edge=w],[data-edge=e]){cursor:ew-resize!important}
 .item textarea{min-height:0}
-.tableitem{overflow:visible}
+.tableitem{width:240px;height:126px;overflow:visible}
 .tableitem table{width:100%;height:100%;table-layout:fixed}
-.tableitem td{overflow-wrap:anywhere}
+.tableitem td{min-width:0;overflow-wrap:anywhere}
 </style>
 
 <main><div class="sidehead"><h1>لوحات الفريق</h1><a id="back" hidden>العودة إلى حسابي</a></div><div class="layout" id="boardLayout"><aside id="boardSidebar"><div class="sidehead"><strong>اللوحات</strong><button id="newBoard">+ لوحة</button></div><div class="boards" id="boards"></div></aside>

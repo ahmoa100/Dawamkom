@@ -6,7 +6,14 @@ const pending=new Map();
 const button=(text,fn)=>Object.assign(document.createElement('button'),{type:'button',textContent:text,onclick:fn});
 const board=()=>boards.find(item=>item.id===current);
 const status=text=>get('status').textContent=text;
-async function request(values){
+let writeQueue=Promise.resolve();
+function request(values){
+ if(!values)return sendRequest();
+ const write=writeQueue.then(()=>sendRequest(values));
+ writeQueue=write.catch(()=>{});
+ return write;
+}
+async function sendRequest(values){
   const response=await fetch(endpoint,values?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)}:{cache:'no-store'});
   const result=await response.json();
   if(!response.ok)throw Error(result.error||'تعذّر الاتصال. حاول مجددًا.');
@@ -14,9 +21,11 @@ async function request(values){
 }
 function receive(result,savedId){
   const savedItems=boards.find(item=>item.id===savedId)?.items;
+  const confirmedMembers=new Map(boards.map(item=>[item.id,item.members]));
   actor=result.actor;
   people=result.people;
   boards=result.boards.map(item=>{
+    if(savedId&&confirmedMembers.has(item.id))item={...item,members:confirmedMembers.get(item.id)};
     const local=pending.get(item.id);
     return local?{...item,items:local.items,version:local.version}:item.id===savedId?{...item,items:savedItems??item.items}:item;
   });
@@ -294,7 +303,43 @@ function add(type,paper){
 function open(title,label,fields,fn){get('dialogTitle').textContent=title;get('submit').textContent=label;get('fields').replaceChildren(...fields);save=fn;get('editor').showModal();fields[0]?.focus()}
 const isOwner=()=>board()?.access==='owner';
 const canEdit=()=>['owner','edit'].includes(board()?.access);
-let accessBusy=false;
+const pendingMembers=[];
+let savingMembers=false;
+function displayedMembers(active){
+ const members=new Map(active.members.map(person=>[person.id,person]));
+ for(const change of pendingMembers){
+  if(change.id!==active.id)continue;
+  if(change.operation==='remove-member')members.delete(change.person.id);
+  else if(change.operation==='invite'){
+   if(!members.has(change.person.id)||members.get(change.person.id).access==='none')
+    members.set(change.person.id,{...change.person,access:'view'});
+  }else if(members.has(change.person.id))members.set(change.person.id,{...change.person,access:change.access});
+ }
+ return [...members.values()];
+}
+function changeMember(id,person,operation,access){
+ pendingMembers.push({id,person,operation,access});
+ renderPeople();
+ void saveMembers();
+}
+async function saveMembers(){
+ if(savingMembers)return;
+ savingMembers=true;
+ while(pendingMembers.length){
+  const {id,person,operation,access}=pendingMembers[0];
+  let error;
+  try{
+   receive(await request({id,memberId:person.id,operation,access}));
+  }catch(failure){
+   error=failure;
+   try{receive(await request());}catch{/* Keep the last known permissions if the server is unreachable. */}
+  }
+  pendingMembers.shift();
+  renderPeople();
+  if(error)status(label('تعذّر تأكيد تغيير مشاركة ','Could not confirm the sharing change for ')+person.name+'. '+error.message);
+ }
+ savingMembers=false;
+}
 const accessIcons={
  eye:'<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/>',
  pen:'<path d="m4 20 1.5-6 10-10 4.5 4.5-10 10L4 20zm1.5-6 4.5 4.5M14 6l4.5 4.5"/>',
@@ -314,14 +359,8 @@ function accessButton(person,type){
  const next=type==='eye'?(enabled?'none':'view'):(enabled?'view':'edit');
  const title=(type==='eye'?(enabled?label('إلغاء الوصول','Revoke access'):label('السماح بالمشاهدة','Allow viewing')):
   enabled?label('إيقاف التعديل','Disable editing'):label('السماح بالتعديل','Allow editing'))+' · '+person.name;
- const control=button('',async()=>{
-  if(accessBusy)return;
-  accessBusy=true;control.disabled=true;
-  const id=board().id;
-  try{receive(await request({operation:'access',id,memberId:person.id,access:next}));renderPeople();}
-  catch(error){status(error.message);}
-  finally{accessBusy=false;control.disabled=false;}
- });
+ const control=button('',()=>changeMember(board().id,person,'access',next));
+ control.dataset.member=person.id;control.dataset.accessControl=type;
  control.className='access-button';
  control.title=title;control.setAttribute('aria-label',title);control.setAttribute('aria-pressed',String(enabled));
  control.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24">'+accessIcons[type]+(enabled?'':'<path d="M3 3l18 18"/>')+'</svg>';
@@ -329,11 +368,13 @@ function accessButton(person,type){
 }
 function renderPeople(){
  const currentBoard=board();
- const count=currentBoard?.members.filter(person=>person.access!=='none').length;
+ const members=currentBoard?displayedMembers(currentBoard):[];
+ const count=members.filter(person=>person.access!=='none').length;
+ const {member,accessControl}=document.activeElement?.dataset??{};
  get('meta').textContent=currentBoard?.invitedBy?
   label('شاركها معك ','Shared by ')+currentBoard.invitedBy.name:
   currentBoard?count+label(' مشاركين',' participants'):label('أنشئ لوحة لبدء العمل','Create a board to get started');
- const participants=currentBoard?[...currentBoard.members,...(currentBoard.ownerId!==actor.id&&currentBoard.owner?[currentBoard.owner]:[])]:[];
+ const participants=currentBoard?[...members,...(currentBoard.ownerId!==actor.id&&currentBoard.owner?[currentBoard.owner]:[])]:[];
  get('people').replaceChildren(...participants.map(person=>{
   const group=document.createElement('span');
   group.className='participant';
@@ -341,16 +382,13 @@ function renderPeople(){
   b.className='avatar';b.title=person.name;b.setAttribute('aria-label',person.name);group.append(b);
   if(isOwner()){
    const name=document.createElement('span');name.textContent=person.name;group.append(name,accessButton(person,'eye'),accessButton(person,'pen'),
-    removeControl(label('إزالة المشارك','Remove participant'),person.name,async()=>{
-     if(accessBusy)return;
-     accessBusy=true;
-     try{receive(await request({operation:'remove-member',id:currentBoard.id,memberId:person.id}));renderPeople();}
-     finally{accessBusy=false;}
-    }));
+    removeControl(label('إزالة المشارك','Remove participant'),person.name,
+     ()=>changeMember(currentBoard.id,person,'remove-member')));
+
   }
   return group;
  }));
-
+ if(member&&accessControl)get('people').querySelector(`[data-member="${CSS.escape(member)}"][data-access-control="${accessControl}"]`)?.focus();
 }
 function mentionRange(field){
  if(field.matches('input,textarea'))return {text:field.value,caret:field.selectionStart};
@@ -379,24 +417,21 @@ function showMentions(field){
  popup.setAttribute('aria-label',label('أعضاء الفريق','Team members'));
  mentionPopup=popup;mentionField=field;mentionIndex=0;
  options.forEach((person,index)=>{
-  const choice=button(person.name,async()=>{
+  const choice=button(person.name,()=>{
+   const latest=mentionRange(field)??range;
    closeMentions();
-   try{
-    receive(await request({operation:'invite',id:activeBoard.id,memberId:person.id}));
-    if(board()?.id!==activeBoard.id)return;
-    const latest=mentionRange(field)??range;
-    renderPeople();
-    if(!field.isConnected)return;
-    if(latest.text.slice(0,range.caret)!==range.text.slice(0,range.caret))return;
-    const from=range.caret-match[1].length-1;
-    const inserted='@'+person.name+' ';
-    const value=latest.text.slice(0,from)+inserted+latest.text.slice(range.caret);
-    if(field.matches('input,textarea')){
-     field.value=value;field.focus();field.setSelectionRange(from+inserted.length,from+inserted.length);
-    }else{field.textContent=value;field.focus();}
-    field.dispatchEvent(new Event('input',{bubbles:true}));
-    closeMentions();
-   }catch(error){status(error.message);}
+   if(board()?.id!==activeBoard.id||!field.isConnected)return;
+   if(latest.text.slice(0,range.caret)!==range.text.slice(0,range.caret))return;
+   const from=range.caret-match[1].length-1;
+   const inserted='@'+person.name+' ';
+   const value=latest.text.slice(0,from)+inserted+latest.text.slice(range.caret);
+   if(field.matches('input,textarea')){
+    field.value=value;field.focus();field.setSelectionRange(from+inserted.length,from+inserted.length);
+   }else{field.textContent=value;field.focus();}
+   field.dispatchEvent(new Event('input',{bubbles:true}));
+   closeMentions();
+   if(!displayedMembers(board()).some(member=>member.id===person.id&&member.access!=='none'))
+    changeMember(activeBoard.id,person,'invite');
   });
   choice.setAttribute('role','option');choice.setAttribute('aria-selected',String(index===0));
   choice.onpointerdown=event=>event.preventDefault();
