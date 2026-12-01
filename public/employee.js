@@ -2552,7 +2552,7 @@ function offlineAsset(url) {
   reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob);
  }));
 }
-function snapshotOfflineHome(employee) {
+function snapshotOfflineHome(employee, attempt=0) {
  clearTimeout(offlineHomeTimer);
  if(!employee?.offlinePunchPolicy||!window.dawamkomOfflineAttendance)return;
  offlineHomeTimer=setTimeout(async()=>{
@@ -2564,11 +2564,11 @@ function snapshotOfflineHome(employee) {
    }))).then(async styles=>{
     let css=styles.join('\n').replace(/<\/style/gi,'');
     const fonts=[...new Set(css.match(/\/font-[a-z0-9-]+\.woff2/gi)??[])];
-    const inline=await Promise.all(fonts.map(async url=>[url,await offlineAsset(url)]));
-    for(const [url,data] of inline)css=css.replaceAll(url,data);
+    const inline=await Promise.all(fonts.map(async url=>[url,await offlineAsset(url).catch(()=>null)]));
+    for(const [url,data] of inline)if(data)css=css.replaceAll(url,data);
     return css;
    });
-   offlineHomeAssets??=Promise.all(['/punch-fingerprint.png','/apple-touch-icon.png'].map(offlineAsset));
+   offlineHomeAssets??=Promise.all(['/punch-fingerprint.png','/apple-touch-icon.png'].map(url=>offlineAsset(url).catch(()=>null)));
    const [css,[fingerprint,logo]]=await Promise.all([offlineHomeStyles,offlineHomeAssets]);
    if(!session?.ok||session.staffId!==employee.staffId||dashboard.hidden)return;
    const copy=(source)=>{
@@ -2578,6 +2578,7 @@ function snapshotOfflineHome(employee) {
     for(const attr of source.attributes)if(offlineHomeAttrs.has(attr.name.toLowerCase()))target.setAttribute(attr.name,attr.value);
     if(source.localName==='img'){
      if(!source.classList.contains('employee-punch-icon'))return null;
+     if(!fingerprint)return null;
      target.src=fingerprint;target.alt='';
     }
     if(source.localName==='button'){
@@ -2589,7 +2590,7 @@ function snapshotOfflineHome(employee) {
    };
    const header=copy(document.querySelector('.employee-topbar'));
    const brand=header.querySelector('.brand .mark');
-   if(brand){brand.style.backgroundImage='url("'+logo+'")';brand.style.backgroundSize='cover';}
+   if(brand&&logo){brand.style.backgroundImage='url("'+logo+'")';brand.style.backgroundSize='cover';}
    const nav=copy($('#employee-bottom-nav'));
    for(const button of nav.querySelectorAll('[data-employee-page]')){
     if(button.dataset.employeePage==='home')button.setAttribute('aria-current','page');
@@ -2611,8 +2612,11 @@ function snapshotOfflineHome(employee) {
     design:root.dataset.design==='local'?'local':'',language:employeeLanguage,
     manager:document.body.classList.contains('manager-preview'),mobile:document.body.classList.contains('mobile-attendance-card'),
    }));
-  }catch{offlineHomeStyles=undefined;offlineHomeAssets=undefined;}
- },600);
+  }catch{
+   offlineHomeStyles=undefined;offlineHomeAssets=undefined;
+   if(attempt<2&&session?.staffId===employee.staffId)snapshotOfflineHome(employee,attempt+1);
+  }
+ },600*(attempt+1));
 }
 
 
