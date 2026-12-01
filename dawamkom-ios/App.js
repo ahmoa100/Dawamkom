@@ -1,3 +1,4 @@
+import OfflineHome, {validOfflineHome} from './OfflineHome';
 import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Image, Linking, Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -68,16 +69,25 @@ async function attendancePosition() {
   return { coords, timestamp };
 }
 
+const clockFormat=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Riyadh',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const timeAt=value=>clockFormat.format(value);
+
 function Dawamkom() {
   const web = useRef(null);
   const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
   const [theme, setTheme] = useState('dark');
   const [snapshot, setSnapshot] = useState(null);
+  const [employeeReady, setEmployeeReady] = useState(false);
   const [pending, setPending] = useState([]);
   const [notice, setNotice] = useState(null);
   const [now, setNow] = useState(Date.now);
   const [busy, setBusy] = useState(false);
+  useEffect(()=>{
+    if(!notice||notice.tone==='pending')return;
+    const timer=setTimeout(()=>setNotice(null),4500);
+    return ()=>clearTimeout(timer);
+  },[notice]);
   const captureLock = useRef(false);
   const liveSnapshot = useRef(null);
   const setPolicy = value => {
@@ -94,14 +104,14 @@ function Dawamkom() {
     }).catch(() => {});
   }, []);
   useEffect(() => {
-    if (!failed) return;
+    if (!failed&&!showOfflineHome) return;
     setNow(Date.now());
     const clock = setInterval(() => setNow(Date.now()), 1000);
     const retry = setInterval(() => {
-      if (AppState.currentState === 'active' && !captureLock.current) web.current?.reload();
+      if (failed && AppState.currentState === 'active' && !captureLock.current) web.current?.reload();
     }, 8000);
     return () => { clearInterval(clock); clearInterval(retry); };
-  }, [failed]);
+  }, [failed,showOfflineHome]);
   const plan = offlinePunchPlan(snapshot?.policy,pending,now + (snapshot?.clockOffset ?? 0));
   const english = snapshot?.language === 'en';
   const label = (ar,en) => english ? en : ar;
@@ -145,7 +155,7 @@ function Dawamkom() {
       }
       const {kind,shiftStart,shiftEnd,flexible} = check.timing;
       await attendanceStorage(async () => {
-        if (liveSnapshot.current !== active) throw new Error('Attendance policy changed');
+        if (liveSnapshot.current?.policy !== active.policy) throw new Error('Attendance policy changed');
         await savePunch({...coords,kind,shiftStart,shiftEnd,flexible,capturedAt,
           punchId:randomUUID(),queuedStaffId:active.policy.staffId});
         setPending(await readPunches(active.policy.staffId));
@@ -159,7 +169,8 @@ function Dawamkom() {
     }
   }
 
-  const appearance = nativeAppearance[theme];
+  const showOfflineHome=Boolean(snapshot?.home&&(failed||!employeeReady));
+  const appearance = nativeAppearance[showOfflineHome?snapshot.home.theme:theme];
   const frameStyle = {backgroundColor:appearance.background};
 
   async function handleMessage({ nativeEvent }) {
@@ -169,7 +180,19 @@ function Dawamkom() {
     const nextTheme = nativeThemeMessage(nativeEvent.url, message);
     if (nextTheme) { setTheme(nextTheme); return; }
     if (!isEmployeePage(nativeEvent.url)) return;
+    if (message.type === 'offline-home-template' && validOfflineHome(message)) {
+      void attendanceStorage(async () => {
+        const active=liveSnapshot.current;
+        if (!active||active.policy.staffId!==message.staffId) return;
+        const {type,staffId,...home}=message;
+        const value={...active,home};
+        await writePolicy(value);
+        setPolicy(value);
+      }).catch(() => {});
+      return;
+    }
     if (message.type === 'offline-attendance-unreachable') {
+      setEmployeeReady(false);
       setFailed(true);
       return;
     }
@@ -184,10 +207,13 @@ function Dawamkom() {
           return;
         }
         const clockOffset = message.policy ? policy.serverNow - Date.now() : liveSnapshot.current.clockOffset;
-        const value = {policy,clockOffset,language:message.language};
+        const previous=liveSnapshot.current;
+        const value = {policy,clockOffset,language:message.language,
+          home:previous?.policy.staffId===policy.staffId?previous.home:undefined};
         await writePolicy(value);
         setPolicy(value);
         setFailed(false);
+        setEmployeeReady(true);
         setNotice(null);
         for (const punch of (Array.isArray(message.pending) ? message.pending : [])) {
           if (punch.queuedStaffId === policy.staffId) await savePunch(punch);
@@ -255,13 +281,14 @@ function Dawamkom() {
       startInLoadingState
       renderLoading={() => <View style={[styles.loading,frameStyle]} accessibilityRole="progressbar" accessibilityLabel="جارٍ تحميل دوامكم"><Image source={require('./assets/icon.png')} style={styles.loadingLogo} /><Text style={[styles.loadingName,{color:appearance.text}]}>دوامكم</Text></View>}
       renderError={() => <View />}
-      onError={() => setFailed(true)}
+      onError={() => {setEmployeeReady(false);setFailed(true);}}
       onLoad={({nativeEvent}) => {
         if (nativeEvent.url.startsWith(origin + '/') && !isEmployeePage(nativeEvent.url)) {
-          setFailed(false);
-          setNotice(null);
+          if(!liveSnapshot.current?.home) setFailed(false);
         }
         if (nativeEvent.url.startsWith(origin + '/') && nativeEvent.url.includes('?signed-out=1')) {
+          setEmployeeReady(true);
+          setFailed(false);
           void attendanceStorage(async () => {
             setPolicy(null);
             setPending([]);
@@ -274,7 +301,14 @@ function Dawamkom() {
       }}
       onContentProcessDidTerminate={() => web.current?.reload()}
     />
-    {failed && <View style={[styles.recovery,frameStyle]}>
+    {showOfflineHome&&<OfflineHome home={snapshot.home} onPunch={captureOfflinePunch} states={{
+      kind:plan?.timing.kind,busy,notice,
+      inLabel:label('تسجيل حضور','Clock in'),outLabel:label('تسجيل انصراف','Clock out'),
+      time:timeAt(now+(snapshot.clockOffset??0)),
+      arrival:pending.findLast(punch=>punch.kind==='in') ? timeAt(pending.findLast(punch=>punch.kind==='in').capturedAt) : null,
+      departure:pending.findLast(punch=>punch.kind==='out') ? timeAt(pending.findLast(punch=>punch.kind==='out').capturedAt) : null,
+    }}/>}
+    {failed && !showOfflineHome && <View style={[styles.recovery,frameStyle]}>
       {plan ? <>
         <Text style={[styles.loadingName,{color:appearance.text}]}>{label('الحضور والانصراف','Attendance')}</Text>
         <Pressable accessibilityRole="button" disabled={busy} style={styles.retry} onPress={captureOfflinePunch}>

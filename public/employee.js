@@ -2527,8 +2527,88 @@ function pendingWebPunches(employee) {
     }).sort((left,right) => left.punch.capturedAt - right.punch.capturedAt);
   } catch { return []; }
 }
+
+let offlineHomeStyles;
+let offlineHomeAssets;
+let offlineHomeTimer;
+const offlineHomeTags = new Set('a article b bdi button circle dd div dl dt g h1 h2 h3 header img li main nav p path polygon polyline rect section small span strong svg time ul'.split(' '));
+const offlineHomeAttrs = new Set('id class hidden dir role aria-hidden aria-label aria-current aria-pressed data-employee-page viewBox d x y x1 x2 y1 y2 r rx ry cx cy width height points fill stroke stroke-width stroke-linecap stroke-linejoin'.split(' ').map(name=>name.toLowerCase()));
+function offlineAsset(url) {
+ return fetch(url).then(response=>{
+  if(!response.ok)throw Error('Asset unavailable');
+  return response.blob();
+ }).then(blob=>new Promise((resolve,reject)=>{
+  const reader=new FileReader();
+  reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob);
+ }));
+}
+function snapshotOfflineHome(employee) {
+ clearTimeout(offlineHomeTimer);
+ if(!employee?.offlinePunchPolicy||!window.dawamkomOfflineAttendance)return;
+ offlineHomeTimer=setTimeout(async()=>{
+  if(!session?.ok||session.staffId!==employee.staffId||dashboard.hidden)return;
+  try{
+   offlineHomeStyles??=Promise.all(['/style.css','/theme.css'].map(url=>fetch(url).then(response=>{
+    if(!response.ok)throw Error('Styles unavailable');
+    return response.text();
+   }))).then(async styles=>{
+    let css=styles.join('\n').replace(/<\/style/gi,'');
+    const fonts=[...new Set(css.match(/\/font-[a-z0-9-]+\.woff2/gi)??[])];
+    const inline=await Promise.all(fonts.map(async url=>[url,await offlineAsset(url)]));
+    for(const [url,data] of inline)css=css.replaceAll(url,data);
+    return css;
+   });
+   offlineHomeAssets??=Promise.all(['/punch-fingerprint.png','/apple-touch-icon.png'].map(offlineAsset));
+   const [css,[fingerprint,logo]]=await Promise.all([offlineHomeStyles,offlineHomeAssets]);
+   if(!session?.ok||session.staffId!==employee.staffId||dashboard.hidden)return;
+   const copy=(source)=>{
+    if(source.nodeType===Node.TEXT_NODE)return document.createTextNode(source.textContent);
+    if(source.nodeType!==Node.ELEMENT_NODE||!offlineHomeTags.has(source.localName))return null;
+    const target=source.namespaceURI==='http://www.w3.org/2000/svg'?document.createElementNS(source.namespaceURI,source.localName):document.createElement(source.localName);
+    for(const attr of source.attributes)if(offlineHomeAttrs.has(attr.name.toLowerCase()))target.setAttribute(attr.name,attr.value);
+    if(source.localName==='img'){
+     if(!source.classList.contains('employee-punch-icon'))return null;
+     target.src=fingerprint;target.alt='';
+    }
+    if(source.localName==='button'){
+     target.type='button';
+     if(source.id!=='employee-punch')target.setAttribute('aria-disabled','true');
+    }
+    for(const child of source.childNodes){const element=copy(child);if(element)target.append(element);}
+    return target;
+   };
+   const header=copy(document.querySelector('.employee-topbar'));
+   const brand=header.querySelector('.brand .mark');
+   if(brand){brand.style.backgroundImage='url("'+logo+'")';brand.style.backgroundSize='cover';}
+   const nav=copy($('#employee-bottom-nav'));
+   for(const button of nav.querySelectorAll('[data-employee-page]')){
+    if(button.dataset.employeePage==='home')button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+   }
+   const source=dashboard.querySelector('[data-employee-view=home]');
+   const home=copy(source);home.hidden=false;home.dataset.employeeView='home';
+   // Keep the home cards and layout, excluding names and details of other employees.
+   for(const id of ['employee-home-requests-list','employee-assigned-tasks-list','employee-team-requests','employee-team-leave','manager-attendance-attention']){
+    const list=home.querySelector('#'+id);if(list)list.replaceChildren();
+   }
+   for(const id of ['manager-punch-area','employee-login-password'])home.querySelector('#'+id)?.remove();
+   const root=document.documentElement;
+   window.ReactNativeWebView.postMessage(JSON.stringify({
+    type:'offline-home-template',staffId:employee.staffId,css,
+    header:header.outerHTML,home:home.outerHTML,nav:nav.outerHTML,
+    classes:Array.from(root.classList).filter(name=>name.startsWith('employee-')&&name!=='employee-loading').join(' '),
+    theme:root.dataset.theme==='light'?'light':'dark',
+    design:root.dataset.design==='local'?'local':'',language:employeeLanguage,
+    manager:document.body.classList.contains('manager-preview'),mobile:document.body.classList.contains('mobile-attendance-card'),
+   }));
+  }catch{offlineHomeStyles=undefined;offlineHomeAssets=undefined;}
+ },600);
+}
+
+
 function publishOfflineAttendance(employee) {
   if (!window.dawamkomOfflineAttendance) return;
+  snapshotOfflineHome(employee);
   window.ReactNativeWebView.postMessage(JSON.stringify({
     type:'offline-attendance-policy', staffId:employee?.staffId,
     policy:employee?.offlinePunchPolicy, language:employeeLanguage,
