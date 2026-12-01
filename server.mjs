@@ -3167,7 +3167,10 @@ export async function handleRequest(req, res, punchBatch) {
       const boards=structuredClone(workspace.teamBoards??[]);
       const index=boards.findIndex(board=>board.id===body.id);
       const board=boards[index];
-      if(body.operation==='create'){
+      if(body.operation==='delete'){
+        if(!board||board.ownerId!==boardActor.id)return send(404,{error:'اللوحة غير متاحة.'});
+        boards.splice(index,1);
+      }else if(body.operation==='create'){
         if(typeof body.id!=='string'||!/^[a-f0-9-]{36}$/.test(body.id))
           return send(400,{error:'معرّف اللوحة غير صالح.'});
         if(board){
@@ -3188,6 +3191,9 @@ export async function handleRequest(req, res, punchBatch) {
           if(boardAccess(board,body.memberId)!=='none')return send(200,boardPayload(boards));
           if(Object.hasOwn(board.members,body.memberId))board.members[body.memberId]={by:boardActor.id,at:new Date().toISOString(),access:'view'};
           else Object.defineProperty(board.members,body.memberId,{value:{by:boardActor.id,at:new Date().toISOString(),access:'view'},enumerable:true});
+        }else if(body.operation==='remove-member'){
+          if(board.ownerId!==boardActor.id)return send(403,{error:'إدارة الوصول متاحة لمالك اللوحة.'});
+          delete board.members[body.memberId];
         }else if(body.operation==='access'){
           if(board.ownerId!==boardActor.id)return send(403,{error:'إدارة الوصول متاحة لمالك اللوحة.'});
           if(!Object.hasOwn(board.members,body.memberId)||!['none','view','edit'].includes(body.access)||
