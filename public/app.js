@@ -2727,6 +2727,11 @@ function staffLeaveDetails(person) {
     return [esc(t(type)) + status, esc(dateText(item.date)), esc(dateText(end)),
       '<bdi>' + esc(format(days > 0 ? days : null)) + '</bdi>', esc(item.note || '—')];
   });
+  if (!staffLeaveFilter.type && Number.isFinite(person.priorDocumentedLeaveDays)) {
+    const days = number.format(person.priorDocumentedLeaveDays);
+    rows.push([esc(L('إجازات موثقة بتوثيق سابق · ' + days + ' يومًا',
+      'Previously documented leave · ' + days + ' days')), '', '', '', '']);
+  }
   const totalLabel = L('إجمالي الأيام', 'Total days');
   const total = '<strong>' + esc(totalLabel) + '</strong> · <bdi>' + esc(format(totalDays)) + '</bdi>';
   if (rows.length) rows.push(['<strong>' + esc(totalLabel) + '</strong>', '', '',
