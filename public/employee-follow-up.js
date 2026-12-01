@@ -1,6 +1,6 @@
 import {beginSaveControl,ticketClosureDialog} from './background-save.js';
 import {employeeText} from './employee-chinese.js';
-import {employeeActionDialog,escapeHtml as esc} from './employee-experience.js';
+import {employeeActionDialog,enableCommentDismiss,escapeHtml as esc} from './employee-experience.js';
 import {dateText} from './date-format.js';
 
 const route='follow-up/tickets';
@@ -55,6 +55,7 @@ export async function showEmployeeFollowUp(api, language, itemId) {
     const creating=!ticket;
     const requestId=creating?crypto.randomUUID():null;
     const editor=employeeActionDialog(creating?L('فتح تذكرة','Open ticket'):ticket.name,L('إغلاق','Close'),'employee-follow-up');
+    if(!creating)enableCommentDismiss(editor);
     const branches=data.branches.filter(b=>b.assignees.length);
     const branch=data.branches.find(b=>b.id===ticket?.branchId);
     const form=document.createElement('form');

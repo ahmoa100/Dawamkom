@@ -195,3 +195,13 @@ export function cumulativeAnnualLeave(person, today, requests = []) {
   const used = [...byDay.values()].reduce((sum, days) => sum + days, 0);
   return { earned, used, remaining: earned - used };
 }
+
+export function manualAnnualLeaveAdjustment(person, through) {
+  if (!valid(through)) return null;
+  const cutoff = Date.parse(through);
+  const joined = valid(person.joinDate) ? Date.parse(person.joinDate) : -Infinity;
+  return (person.leaveBalanceAdjustments ?? []).reduce((sum, entry) => {
+    const when = requestDay(entry.at);
+    return Number.isFinite(entry.days) && when >= joined && when <= cutoff ? sum + entry.days : sum;
+  }, 0);
+}

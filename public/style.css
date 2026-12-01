@@ -3049,3 +3049,17 @@ button[data-save-pending]::after {
 [data-stage-contact-results] label { display:flex; align-items:center; gap:8px; }
 
 html #main:has(> .team-board-frame){padding:0;max-inline-size:none}
+
+.comment-dismissible{touch-action:pan-y}
+.comment-dismissible > header{
+  position:sticky;inset-block-start:0;z-index:5;
+  padding-block-start:8px;background:var(--portal-surface,var(--surface));
+}
+.comment-dismissible > header :is(h2, h3){min-width:0;overflow-wrap:anywhere}
+.comment-dismissible > header button{flex-shrink:0}
+.comment-dismissible.comment-swiping{translate:var(--comment-swipe-x,0px) 0}
+
+.staff-leave-summary > div:last-child{
+  margin-block-start:6px;padding-inline:10px;
+  background:color-mix(in srgb,currentColor 6%,transparent);border-radius:8px;font-weight:700;
+}

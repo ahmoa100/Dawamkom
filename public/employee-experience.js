@@ -44,3 +44,44 @@ export function employeeActionDialog(title, closeLabel, className) {
   document.body.append(dialog);
   return dialog;
 }
+
+export function enableCommentDismiss(dialog, close = () => dialog.close()) {
+  dialog.classList.add('comment-dismissible');
+  let gesture;
+  const reset = () => {
+    gesture = undefined;
+    dialog.classList.remove('comment-swiping');
+    dialog.style.removeProperty('--comment-swipe-x');
+  };
+  dialog.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'touch' || !event.isPrimary ||
+        !dialog.contains(event.target) ||
+        event.target.closest('input,textarea,select,button,a,[contenteditable]')) return;
+    gesture = {id:event.pointerId, x:event.clientX, y:event.clientY};
+  });
+  dialog.addEventListener('pointermove', event => {
+    if (gesture?.id !== event.pointerId) return;
+    const dx = event.clientX - gesture.x;
+    const dy = event.clientY - gesture.y;
+    if (!gesture.horizontal) {
+      if (Math.hypot(dx, dy) < 12) return;
+      if (Math.abs(dx) < Math.abs(dy) * 1.5) { reset(); return; }
+      gesture.horizontal = true;
+      dialog.setPointerCapture(event.pointerId);
+      dialog.classList.add('comment-swiping');
+    }
+    dialog.style.setProperty('--comment-swipe-x', Math.max(-150, Math.min(150, dx)) + 'px');
+  });
+  dialog.addEventListener('pointerup', event => {
+    if (gesture?.id !== event.pointerId) return;
+    const dx = Math.abs(event.clientX - gesture.x);
+    const dy = Math.abs(event.clientY - gesture.y);
+    const dismiss = gesture.horizontal && dx >= Math.min(100, dialog.clientWidth * .24) && dx > dy * 1.5;
+    reset();
+    if (dismiss) close();
+  });
+  dialog.addEventListener('lostpointercapture', event => {
+    if (event.target === dialog) reset();
+  });
+  dialog.addEventListener('pointercancel', reset);
+}

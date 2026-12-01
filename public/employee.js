@@ -1,6 +1,6 @@
 import {beginSaveControl, saveInBackground} from './background-save.js';
 import {employeeText} from './employee-chinese.js';
-import {escapeHtml as esc,requestCounts,filterRequests,availableLeave,cardIcons,requestIcon,iconBox,requestCardMarkup,recordedDuration,employeeActionDialog} from './employee-experience.js';
+import {escapeHtml as esc,requestCounts,filterRequests,availableLeave,cardIcons,requestIcon,iconBox,requestCardMarkup,recordedDuration,employeeActionDialog,enableCommentDismiss} from './employee-experience.js';
 import {renderDocumentWallet} from './document-wallet.js';
 import {showEmployeeFollowUp} from './employee-follow-up.js';
 import {futureAnnualLeave} from './leave-balance.js';
@@ -1949,8 +1949,9 @@ function notificationReadStore(latest){
  const read=new Set(Array.isArray(ids)?ids:[]);
  return {read,save(){try{localStorage.setItem(key,JSON.stringify([...read].slice(-250)));}catch{}}};
 }
-function openFollowUpCommentNotice(notice) {
+function openFollowUpCommentNotice(notice, onRead) {
  const dialog=employeeActionDialog(notice.name,L('إغلاق','Close'),'employee-task-dialog');
+ enableCommentDismiss(dialog);
  const thread=document.createElement('div');
  thread.className='follow-up-messages';
  const feedback=document.createElement('p');
@@ -1980,7 +1981,7 @@ function openFollowUpCommentNotice(notice) {
  };
  dialog.append(thread,form,feedback);
  dialog.showModal();
- refresh(notice.commentId).catch(error=>{feedback.textContent=error.message;});
+ refresh(notice.commentId).then(()=>{if(dialog.open)onRead?.();}).catch(error=>{feedback.textContent=error.message;});
  return dialog;
 }
 function employeeNotices(latest) {
@@ -1993,7 +1994,7 @@ function employeeNotices(latest) {
  for(const comment of latest.followUpCommentAlerts??[])items.push({
   id:'task-comment:'+comment.itemId+':'+comment.commentId,action:false,
   title:L('تعليق جديد على مهمة','New task comment'),body:comment.name,
-  date:comment.at,open:()=>openFollowUpCommentNotice(comment),
+  date:comment.at,markAfterLoad:true,open:onRead=>openFollowUpCommentNotice(comment,onRead),
  });
  for(const board of latest.teamBoardInvites??[])items.push({id:'team-board:'+board.id+':'+board.at,action:true,title:L('دعوة إلى لوحة فريق','Team board invitation'),body:board.name,date:board.at,open:()=>openTeamBoard(board.id)});
  for(const task of latest.assignedTasks??[]){if(task.status==='completed')continue;items.push({id:'task:'+task.id+':'+task.version,action:task.status==='new',title:task.deliveryPending?L('بانتظار اعتماد التسليم','Awaiting delivery approval'):L('مهمة مسندة إليك','Assigned task'),body:task.name,date:task.assignedAt||task.dueOn||task.expiresOn,task});}
@@ -2051,8 +2052,9 @@ async function openEmployeeNotices(documentsOnly = false) {
     (compact && dateLabel?' · <bdi>'+esc(dateLabel)+'</bdi>':'')+'</small>'+
     (!compact && dateLabel?'<time>'+esc(dateLabel)+'</time>':'')+'</span>'+(compact?'':'<span aria-hidden="true">‹</span>');
    card.onclick=()=>{
-    store.read.add(item.id);store.save();updateEmployeeBell();
-    const detail=item.open?.()??employeeActionDialog(item.title,L('إغلاق','Close'),'employee-notice-detail');
+    const markRead=()=>{store.read.add(item.id);store.save();updateEmployeeBell();};
+    if(!item.markAfterLoad)markRead();
+    const detail=item.open?.(markRead)??employeeActionDialog(item.title,L('إغلاق','Close'),'employee-notice-detail');
     if(!item.open){
      const description=document.createElement('p');description.textContent=item.body;detail.append(description);
      if(item.date){const date=document.createElement('p');date.textContent=dateText(item.date);detail.append(date);}

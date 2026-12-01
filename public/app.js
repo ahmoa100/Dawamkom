@@ -1,3 +1,4 @@
+import {enableCommentDismiss} from './employee-experience.js';
 import {beginSaveControl, saveInBackground, ticketClosureDialog} from './background-save.js';
 import {approvalRequestTypes,canReviewBrowserRequest} from './browser-approval.js';
 import {documentReminderDays, documentExpiryStatus} from './notification-preferences.js';
@@ -22,7 +23,7 @@ import { displayProfileAvatar } from './profile-avatar.js';
 import { normalizeIban, validSaudiIban, ibanBank } from './saudi-iban.js';
 import { employeeGreetings } from './employee-greetings.js';
 import { canResumeSetupGuide, mountSetupGuide, restartSetupGuide, setupGuideSaved } from './setup-guide.js';
-import { leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, annualLeaveRequired, futureAnnualLeave, settlementLeaveBalance, leaveBalanceBreakdown, cumulativeAnnualLeave } from './leave-balance.js';
+import { leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, annualLeaveRequired, futureAnnualLeave, settlementLeaveBalance, leaveBalanceBreakdown, cumulativeAnnualLeave, manualAnnualLeaveAdjustment } from './leave-balance.js';
 import ar from './ar.js';
 import { downloadReport } from './report-files.js';
 import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
@@ -2733,24 +2734,17 @@ function staffLeaveDetails(person) {
       '>' + esc(t(type)) + '</option>').join('') + '</select>';
   const headings = [typeFilter, L('تاريخ البداية', 'Start date'), L('تاريخ النهاية', 'End date'),
     L('عدد الأيام', 'Number of days'), L('السبب', 'Reason')];
-  const fields = [
-    ...(balance?.endDate ? [[L('آخر يوم عمل', 'Last working day'), balance.endDate]] : []),
-    [L('الاستحقاق السنوي حسب العقد', 'Annual entitlement under the contract'), balance?.entitlement],
-    [balance?.endDate ? L('المكتسب حتى آخر يوم عمل', 'Earned through the last working day') :
-      L('المكتسب في السنة التعاقدية حتى اليوم', 'Earned this contractual year to date'), balance?.earned],
-    [L('الرصيد الافتتاحي للسنة', 'Opening balance for the year'), balance?.opening],
-    [L('الرصيد المستحق قبل الخصم', 'Leave balance before deductions'), breakdown?.due],
-    [balance?.endDate ? L('الرصيد المستهلك حتى آخر يوم عمل', 'Leave used through the last working day') :
-      L('المستهلك في السنة التعاقدية الحالية', 'Used this contractual year'), breakdown?.consumed,
-      breakdown?.reserved ? L('يشمل ', 'Includes ') + format(breakdown.reserved) +
-        L(' يوم محجوز للطلبات المعلقة', ' days reserved for pending requests') : ''],
-    [balance?.endDate ? L('الرصيد النهائي', 'Final balance') : L('المتاح للاستخدام', 'Available to use'), breakdown?.available],
-  ];
   const cumulative = cumulativeAnnualLeave(person, state.today, state.requests);
-  if (cumulative) fields.push(
-    [L('إجمالي الاستحقاق من تاريخ التعيين', 'Total entitlement since hire'), cumulative.earned],
-    [L('إجمالي الإجازة السنوية المستخدمة من تاريخ التعيين', 'Total annual leave used since hire'), cumulative.used],
-    [L('الرصيد التراكمي من تاريخ التعيين', 'Cumulative balance since hire'), cumulative.remaining]);
+  const manual = manualAnnualLeaveAdjustment(person, balance?.endDate ?? state.today);
+  const fields = [
+    [L('الاستحقاق السنوي حسب العقد', 'Annual entitlement under the contract'), balance?.entitlement],
+    [L('المكتسب في السنة التعاقدية حتى اليوم', 'Earned this contractual year to date'), balance?.earned],
+    [L('الرصيد الافتتاحي للسنة', 'Opening balance for the year'), balance?.opening],
+    [L('إجمالي الاستحقاق من تاريخ التعيين', 'Total entitlement since hire'), cumulative?.earned],
+    [L('إجمالي الإجازة المستخدمة من تاريخ التعيين', 'Total leave used since hire'), cumulative?.used],
+    [L('رصيد مضاف يدويًا', 'Manual balance adjustments'), manual],
+    [L('المتاح للاستخدام', 'Available to use'), breakdown?.available],
+  ];
   const summary = '<dl class="staff-leave-summary">' + fields.map(([label, value, detail]) =>
     '<div><dt>' + esc(label) + (detail ? '<br><small>' + esc(detail) + '</small>' : '') +
     '</dt><dd><bdi>' + esc(typeof value === 'string' ? dateText(value) : format(value)) + '</bdi></dd></div>').join('') + '</dl>';
@@ -4102,6 +4096,7 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
  const L=followUpLabel,r=item.assignment??{},people=options?.assignees??[];
  const dialog=document.createElement('dialog');dialog.className='catalog-dialog follow-up-dialog';dialog.id='follow-up-workflow-dialog';dialog.setAttribute('aria-labelledby','follow-up-dialog-title');
  const closeDrawer=bindSideDrawer(dialog);
+ enableCommentDismiss(dialog,closeDrawer);
  if((!options?.canManage&&!options?.canComment)||(item.kind==='document'&&!state.isCompanyOwner&&r.assigneeId!==accountIdentity?.id)){
   dialog.innerHTML='<header><h2 id="follow-up-dialog-title">'+esc(item.name)+'</h2><button type="button" class="button secondary compact" aria-label="'+t('Close')+'">×</button></header><p>'+L('تاريخ الاستحقاق: ','Expiry date: ')+esc(dateText(item.expiresOn)||'—')+'</p><p>'+L('الحالة: ','Status: ')+followUpStatus(item.status)+'</p><p class="hint">'+L('هذا تنبيه للاطلاع. إدارة المهمة متاحة للمسؤول المسندة إليه.','This is a notice. The assigned administrator manages the task.')+'</p>';
   document.body.append(dialog);dialog.querySelector('button').onclick=closeDrawer;dialog.onclose=()=>dialog.remove();dialog.showModal();return;
