@@ -4254,7 +4254,7 @@ document.addEventListener('click',event=>{
  const trigger=event.target.closest('[data-follow-up-open]');if(trigger)openFollowUp(trigger.dataset.followUpOpen);
 });
 document.addEventListener('change',event=>{if(event.target.matches('[data-follow-up-kind]')){followUpKind=event.target.value;render();}});
-function tasks() { return '<iframe title="لوحات الفريق" src="'+esc(companyPrefix+'/team-boards')+'" style="display:block;width:100%;height:calc(100dvh - 86px);min-height:540px;border:0"></iframe>'; }
+function tasks() { return '<iframe class="team-board-frame" title="لوحات الفريق" src="'+esc(companyPrefix+'/team-boards')+'" style="display:block;width:100%;height:calc(100dvh - 56px);min-height:540px;border:0"></iframe>'; }
 const views = { recruitment: recruitmentMarkup, followup, tasks, payroll, account: accountPage, home, requests, staff, 'staff-profile': staffProfile, attendance, leaves, reports, documents, settings, mobile };
 function partnersPage() {
   return '<h1>' + t('Partners') + '</h1><section class="card partners-card">' +

@@ -31,6 +31,7 @@ function storeDraft(id,draft){
   }catch {/* Storage may be unavailable. */}
 }
 function changed(item){
+  if(!canEdit())return;
   item=boards.find(candidate=>candidate.id===item?.id);
   if(!item)return;
   let draft=pending.get(item.id);
@@ -91,14 +92,8 @@ function render(){
  get('title').textContent=currentBoard?.name??'ما عندك لوحة بعد';
  get('meta').textContent=currentBoard?.invitedBy?'منشن من '+currentBoard.invitedBy.name:
    currentBoard?currentBoard.members.length+' مشاركين':'أنشئ لوحة لبدء العمل';
- const invite=button('@ منشن زميل',openInvite);invite.className='primary';
- const participants=currentBoard?[...currentBoard.members,...(currentBoard.ownerId!==actor.id&&currentBoard.owner?[currentBoard.owner]:[])]:[];
- get('people').replaceChildren(...participants.map(person=>{
-   const b=button(person.name.split(' ').map(word=>word[0]).slice(0,2).join(''),()=>status(person.name+' · مشارك في اللوحة'));
-   b.className='avatar';b.title=person.name;b.setAttribute('aria-label',person.name);return b;
- }));
- if(currentBoard?.ownerId===actor.id)get('people').append(invite);
- document.querySelectorAll('.toolbar button,.toolbar select,.toolbar input').forEach(control=>control.disabled=!currentBoard);
+ renderPeople();
+ document.querySelectorAll('.toolbar button,.toolbar select,.toolbar input').forEach(control=>control.disabled=!canEdit());
  get('surface').replaceChildren(...(currentBoard?.items??[]).map(makeItem));
 }
 function pick(item,element){
@@ -232,32 +227,145 @@ function makeItem(item){
  if(item.type==='note')el.style.background=item.paper||'#ffedaa';
  el.addEventListener('focusin',()=>pick(item,el));el.addEventListener('click',()=>pick(item,el));
  if(item.type==='table'){
-  const table=document.createElement('table');(item.cells??=[['البند','المسؤول'],['',''],['','']]).forEach((row,i)=>{const tr=table.insertRow();row.forEach((value,j)=>{const td=tr.insertCell();td.contentEditable='true';td.textContent=value;td.setAttribute('aria-label','خلية '+(i+1)+'، '+(j+1));td.oninput=()=>{item.cells[i][j]=td.textContent.slice(0,500);changed(ownerBoard)}})});el.append(table);
+  const table=document.createElement('table');(item.cells??=[['البند','المسؤول'],['',''],['','']]).forEach((row,i)=>{const tr=table.insertRow();row.forEach((value,j)=>{const td=tr.insertCell();td.contentEditable=String(canEdit());td.textContent=value;td.setAttribute('aria-label','خلية '+(i+1)+'، '+(j+1));td.oninput=()=>{item.cells[i][j]=td.textContent.slice(0,500);changed(ownerBoard)}})});el.append(table);
  }else{
   const field=document.createElement(item.type==='section'?'input':'textarea');
   field.value=item.text||'';
+  field.readOnly=!canEdit();
   field.placeholder=item.type==='section'?label('عنوان القسم','Section title'):item.type==='comment'?'اكتب تعليقًا':'اكتب ملاحظة';
   field.setAttribute('aria-label',field.placeholder);field.maxLength=item.type==='section'?120:4000;
   field.oninput=()=>{item.text=field.value;changed(ownerBoard)};el.append(field);
  }
- attachBoardGesture(el,item,ownerBoard);
+ if(canEdit())attachBoardGesture(el,item,ownerBoard);
  return el;
 }
 
 
 function add(type,paper){const offset=(board().items.length%5)*27;const item={id:next++,type,x:360+offset,y:110+offset,text:''};if(paper)item.paper=paper;if(type==='section'){item.x=220;item.y=150}board().items.push(item);changed(board());render();const el=get('surface').querySelector('[data-id="'+item.id+'"]');pick(item,el);el.querySelector('input,textarea,[contenteditable]')?.focus()}
 function open(title,label,fields,fn){get('dialogTitle').textContent=title;get('submit').textContent=label;get('fields').replaceChildren(...fields);save=fn;get('editor').showModal();fields[0]?.focus()}
-function openInvite(){
- const currentBoard=board();
- const select=document.createElement('select');select.setAttribute('aria-label','عضو الفريق');select.required=true;
- select.add(new Option('اختر عضوًا من الفريق',''));
- people.filter(person=>person.id!==actor.id&&!currentBoard.members.some(item=>item.id===person.id))
-   .forEach(person=>select.add(new Option(person.name,person.id)));
- open('منشن زميل','دعوة للمشاركة',[select],async()=>{
-   receive(await request({operation:'invite',id:currentBoard.id,memberId:select.value}));
-   status('تمت مشاركة اللوحة مع '+select.selectedOptions[0].textContent+'.');
+const isOwner=()=>board()?.access==='owner';
+const canEdit=()=>['owner','edit'].includes(board()?.access);
+let accessBusy=false;
+const accessIcons={
+ eye:'<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/>',
+ pen:'<path d="m4 20 1.5-6 10-10 4.5 4.5-10 10L4 20zm1.5-6 4.5 4.5M14 6l4.5 4.5"/>',
+};
+function accessButton(person,type){
+ const enabled=type==='eye'?person.access!=='none':person.access==='edit';
+ const next=type==='eye'?(enabled?'none':'view'):(enabled?'view':'edit');
+ const title=(type==='eye'?(enabled?label('إلغاء الوصول','Revoke access'):label('السماح بالمشاهدة','Allow viewing')):
+  enabled?label('إيقاف التعديل','Disable editing'):label('السماح بالتعديل','Allow editing'))+' · '+person.name;
+ const control=button('',async()=>{
+  if(accessBusy)return;
+  accessBusy=true;control.disabled=true;
+  const id=board().id;
+  try{receive(await request({operation:'access',id,memberId:person.id,access:next}));renderPeople();}
+  catch(error){status(error.message);}
+  finally{accessBusy=false;control.disabled=false;}
  });
+ control.className='access-button';
+ control.title=title;control.setAttribute('aria-label',title);control.setAttribute('aria-pressed',String(enabled));
+ control.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24">'+accessIcons[type]+(enabled?'':'<path d="M3 3l18 18"/>')+'</svg>';
+ return control;
 }
+function renderPeople(){
+ const currentBoard=board();
+ const participants=currentBoard?[...currentBoard.members,...(currentBoard.ownerId!==actor.id&&currentBoard.owner?[currentBoard.owner]:[])]:[];
+ get('people').replaceChildren(...participants.map(person=>{
+  const group=document.createElement('span');
+  group.className='participant';
+  const b=button(person.name.split(' ').map(word=>word[0]).slice(0,2).join(''),()=>status(person.name));
+  b.className='avatar';b.title=person.name;b.setAttribute('aria-label',person.name);group.append(b);
+  if(isOwner()){
+   const name=document.createElement('span');name.textContent=person.name;group.append(name,accessButton(person,'eye'),accessButton(person,'pen'));
+  }
+  return group;
+ }));
+ if(isOwner()){
+  const quick=button('@',()=>{
+   const field=document.createElement('input');
+   field.id='quickMention';field.type='search';field.value='@';field.setAttribute('aria-label',label('البحث عن عضو','Find a team member'));
+   quick.replaceWith(field);field.focus();field.setSelectionRange(1,1);showMentions(field);
+  });
+  quick.className='quick-mention';quick.title=label('إشارة إلى عضو','Mention a team member');
+  quick.setAttribute('aria-label',quick.title);
+  get('people').prepend(quick);
+ }
+}
+function mentionRange(field){
+ if(field.matches('input,textarea'))return {text:field.value,caret:field.selectionStart};
+ const selection=getSelection();
+ if(!selection?.rangeCount||!field.contains(selection.anchorNode))return null;
+ const before=selection.getRangeAt(0).cloneRange();
+ before.selectNodeContents(field);before.setEnd(selection.anchorNode,selection.anchorOffset);
+ return {text:field.textContent,caret:before.toString().length};
+}
+let mentionPopup, mentionField, mentionIndex;
+function closeMentions(){
+ mentionPopup?.remove();mentionPopup=null;mentionField=null;
+}
+function showMentions(field){
+ if(!isOwner())return;
+ const range=mentionRange(field);
+ if(!range){closeMentions();return;}
+ const match=range.text.slice(0,range.caret).match(/@([^@\n]{0,60})$/u);
+ if(!match){closeMentions();return;}
+ const query=match[1].trim().toLocaleLowerCase();
+ closeMentions();
+ const options=people.filter(person=>person.id!==actor.id&&person.name.toLocaleLowerCase().includes(query)).slice(0,10);
+ if(!options.length)return;
+ const activeBoard=board();
+ const popup=document.createElement('div');popup.className='mention-popup';popup.setAttribute('role','listbox');
+ popup.setAttribute('aria-label',label('أعضاء الفريق','Team members'));
+ mentionPopup=popup;mentionField=field;mentionIndex=0;
+ options.forEach((person,index)=>{
+  const choice=button(person.name,async()=>{
+   closeMentions();
+   try{
+    receive(await request({operation:'invite',id:activeBoard.id,memberId:person.id}));
+    if(board()?.id!==activeBoard.id)return;
+    const latest=mentionRange(field)??range;
+    renderPeople();
+    if(!field.isConnected)return;
+    if(latest.text.slice(0,range.caret)!==range.text.slice(0,range.caret))return;
+    const from=range.caret-match[1].length-1;
+    const inserted='@'+person.name+' ';
+    const value=latest.text.slice(0,from)+inserted+latest.text.slice(range.caret);
+    if(field.matches('input,textarea')){
+     field.value=value;field.focus();field.setSelectionRange(from+inserted.length,from+inserted.length);
+    }else{field.textContent=value;field.focus();}
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+    closeMentions();
+   }catch(error){status(error.message);}
+  });
+  choice.setAttribute('role','option');choice.setAttribute('aria-selected',String(index===0));
+  choice.onpointerdown=event=>event.preventDefault();
+  popup.append(choice);
+ });
+ // A dialog is a separate focus layer. Keep its suggestions inside that layer.
+ (field.closest('dialog[open]')??document.body).append(popup);
+ const rect=field.getBoundingClientRect(), width=popup.offsetWidth, height=popup.offsetHeight;
+ popup.style.left=clamp(rect.left,8,innerWidth-width-8)+'px';
+ popup.style.top=(rect.bottom+height+8<=innerHeight?rect.bottom+4:Math.max(8,rect.top-height-4))+'px';
+}
+document.addEventListener('input',event=>{
+ if(event.target.matches('#surface input,#surface textarea,#surface [contenteditable=true],#quickMention'))showMentions(event.target);
+});
+document.addEventListener('pointerdown',event=>{
+ if(mentionPopup&&!mentionPopup.contains(event.target)&&event.target!==mentionField)closeMentions();
+});
+document.addEventListener('keydown',event=>{
+ if(!mentionPopup||event.target!==mentionField)return;
+ const choices=[...mentionPopup.children];
+ if(event.key==='Escape'){event.preventDefault();const quick=mentionField.id==='quickMention';closeMentions();if(quick)renderPeople();return;}
+ if(event.key==='Enter'){event.preventDefault();choices[mentionIndex].click();return;}
+ if(!['ArrowUp','ArrowDown'].includes(event.key))return;
+ event.preventDefault();mentionIndex=(mentionIndex+(event.key==='ArrowUp'?-1:1)+choices.length)%choices.length;
+ choices.forEach((choice,index)=>choice.setAttribute('aria-selected',String(index===mentionIndex)));
+ choices[mentionIndex].scrollIntoView({block:'nearest'});
+});
+
+
 get('form').onsubmit=async e=>{
  e.preventDefault();const submit=get('submit');if(submit.disabled)return;
  submit.disabled=true;const form=get('form');
@@ -289,7 +397,7 @@ function showSelection(){
 function clearSelection(){selection.clear();showSelection();}
 let marquee;
 surface.addEventListener('pointerdown',event=>{
- if(event.target!==surface||event.button!==0||!board())return;
+ if(event.target!==surface||event.button!==0||!canEdit())return;
  event.preventDefault();
  clearSelection();
  selected=null;
@@ -325,7 +433,7 @@ for(const event of ['pointerup','pointercancel','lostpointercapture'])surface.ad
 });
 function deleteSelection(){
  const active=board();
- if(!active||!selection.size)return;
+ if(!active||!canEdit()||!selection.size)return;
  const count=selection.size;
  active.items=active.items.filter(item=>!selection.has(item.id));
  for(const item of active.items)if(selection.has(item.sectionId))delete item.sectionId;
@@ -394,6 +502,26 @@ document.addEventListener('keydown',event=>{
 });
 if(window.top===window&&prefix){get('back').hidden=false;get('back').href=prefix+'/employee#view/more';}
 if(window.top!==window)document.documentElement.classList.add('embedded-board');
+get('toggleBoards').onclick=()=>{
+ const isCollapsed=get('boardLayout').classList.toggle('boards-collapsed');
+ get('toggleBoards').setAttribute('aria-expanded',String(!isCollapsed));
+};
+setInterval(async()=>{
+ const active=board();
+ if(document.hidden||!active||active.access==='owner')return;
+ try{
+  const result=await request();
+  const latest=result.boards.find(item=>item.id===active.id);
+  if(board()?.id!==active.id||latest?.access===active.access&&(latest.version===active.version||pending.has(active.id)))return;
+  if(latest?.access!==active.access&&latest?.access!=='edit'){
+   const draft=pending.get(active.id);
+   if(draft)clearTimeout(draft.timer);
+   pending.delete(active.id);
+   storeDraft(active.id,null);
+  }
+  receive(result);selected=null;clearSelection();closeMentions();render();
+ }catch{}
+},20000);
 try{
  receive(await request());
  for(const item of boards){

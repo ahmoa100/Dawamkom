@@ -1995,7 +1995,7 @@ function employeeNotices(latest) {
   title:L('تعليق جديد على مهمة','New task comment'),body:comment.name,
   date:comment.at,open:()=>openFollowUpCommentNotice(comment),
  });
- for(const board of latest.teamBoardInvites??[])items.push({id:'team-board:'+board.id,action:true,title:L('دعوة إلى لوحة فريق','Team board invitation'),body:board.name,date:board.at,open:()=>openTeamBoard(board.id)});
+ for(const board of latest.teamBoardInvites??[])items.push({id:'team-board:'+board.id+':'+board.at,action:true,title:L('دعوة إلى لوحة فريق','Team board invitation'),body:board.name,date:board.at,open:()=>openTeamBoard(board.id)});
  for(const task of latest.assignedTasks??[]){if(task.status==='completed')continue;items.push({id:'task:'+task.id+':'+task.version,action:task.status==='new',title:task.deliveryPending?L('بانتظار اعتماد التسليم','Awaiting delivery approval'):L('مهمة مسندة إليك','Assigned task'),body:task.name,date:task.assignedAt||task.dueOn||task.expiresOn,task});}
  for(const r of pendingTeamRequests(latest.teamRequests??[]))items.push({id:r.browser?'browser:'+r.id+':'+r.approvalIndex:'approval:'+r.id,action:true,title:r.browser?L('طلب تغيير متصفح','Browser change request'):L('طلب يحتاج موافقتك','Request awaiting your approval'),body:r.employee+' · '+employeeRequestLabel(r.type),employee:r.employee,requestType:r.browser?null:employeeRequestLabel(r.type),date:r.submittedAt||r.submittedOn,open:()=>openTeamApproval(r)});
  for(const alert of latest.documentAlerts??[])items.push({id:'document:'+alert.id+':'+alert.name+':'+alert.expiresOn,documentAlert:true,action:true,title:L('مستند يحتاج انتباهك','Document needs attention'),body:alert.name,date:alert.expiresOn});

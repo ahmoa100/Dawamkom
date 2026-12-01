@@ -2776,13 +2776,20 @@ export async function handleRequest(req, res, punchBatch) {
       : employee?.status==='Active' ? {id:employee.id,name:employee.nameAr||employee.name} : null);
     const boardPeople = boardActor ? [ ...(workspace.staff??[]).filter(person=>person.status==='Active')
       .map(person=>({id:person.id,name:person.nameAr||person.name})), {id:'account-owner',name:partner.contactName||partner.name} ] : [];
+    const boardAccess = (board, id) => board.ownerId === id ? 'owner' :
+      Object.hasOwn(board.members, id) ? board.members[id].access ?? 'edit' : 'none';
     const boardPayload = boards => ({
       actor:boardActor,
       people:boardPeople,
-      boards:boards.filter(board=>board.ownerId===boardActor.id||Object.hasOwn(board.members,boardActor.id))
+      boards:boards.filter(board=>boardAccess(board,boardActor.id)!=='none')
         .map(({members,...board})=>({...board,owner:boardPeople.find(person=>person.id===board.ownerId)??null,
-          members:Object.keys(members).map(id=>boardPeople.find(person=>person.id===id)).filter(Boolean),
-          invitedBy:members[boardActor.id] ? boardPeople.find(person=>person.id===members[boardActor.id].by)??null : null})),
+          access:boardAccess({...board,members},boardActor.id),
+          members:Object.keys(members).flatMap(id=>{
+            const person=boardPeople.find(person=>person.id===id);
+            const access=members[id].access??'edit';
+            return person&&(access!=='none'||board.ownerId===boardActor.id)?[{...person,access}]:[];
+          }),
+          invitedBy:Object.hasOwn(members,boardActor.id) ? boardPeople.find(person=>person.id===members[boardActor.id].by)??null : null})),
     });
     if(req.method==='GET'&&path==='/api/team-boards'){
       if(!boardActor)return send(401,{error:'سجّل الدخول للوصول إلى اللوحات.'});
@@ -3027,7 +3034,7 @@ export async function handleRequest(req, res, punchBatch) {
         punchedOutToday: lastPunch?.kind === 'out' && lastPunch.date === today && (!shift || Date.parse(lastPunch.time) >= shift.start),
         documentAlerts:documentAlerts(workspace,today,employee),
         followUpCommentAlerts:followUpCommentAlerts(workspace,today,employee),
-        teamBoardInvites:(workspace.teamBoards??[]).filter(board=>Object.hasOwn(board.members,employee.id))
+        teamBoardInvites:(workspace.teamBoards??[]).filter(board=>Object.hasOwn(board.members,employee.id)&&board.members[employee.id].access!=='none')
           .map(board=>({id:board.id,name:board.name,at:board.members[employee.id].at})),
         offlinePunchPolicy: req.headers['x-dawamkom-offline-attendance'] === '1' && queuedPunchEnabled(employee) ? {
           staffId:employee.id, today, serverNow:now, expiresAt:midnight + dayMilliseconds,
@@ -3171,15 +3178,24 @@ export async function handleRequest(req, res, punchBatch) {
           return send(400,{error:'أدخل اسمًا صالحًا للوحة. الحد الأقصى 100 لوحة لكل عضو.'});
         boards.push({id:body.id,name,ownerId:boardActor.id,members:{},items:[],version:0});
       }else{
-        if(!board||(board.ownerId!==boardActor.id&&!Object.hasOwn(board.members,boardActor.id)))
+        if(!board||boardAccess(board,boardActor.id)==='none')
           return send(404,{error:'اللوحة غير متاحة.'});
         if(body.operation==='invite'){
           if(board.ownerId!==boardActor.id)return send(403,{error:'الدعوة متاحة لمالك اللوحة.'});
           if(!boardPeople.some(person=>person.id===body.memberId)||body.memberId===board.ownerId)
             return send(400,{error:'اختر عضوًا نشطًا من الفريق.'});
-          if(Object.hasOwn(board.members,body.memberId))return send(200,boardPayload(boards));
-          Object.defineProperty(board.members,body.memberId,{value:{by:boardActor.id,at:new Date().toISOString()},enumerable:true});
+          if(boardAccess(board,body.memberId)!=='none')return send(200,boardPayload(boards));
+          if(Object.hasOwn(board.members,body.memberId))board.members[body.memberId]={by:boardActor.id,at:new Date().toISOString(),access:'view'};
+          else Object.defineProperty(board.members,body.memberId,{value:{by:boardActor.id,at:new Date().toISOString(),access:'view'},enumerable:true});
+        }else if(body.operation==='access'){
+          if(board.ownerId!==boardActor.id)return send(403,{error:'إدارة الوصول متاحة لمالك اللوحة.'});
+          if(!Object.hasOwn(board.members,body.memberId)||!['none','view','edit'].includes(body.access)||
+             !boardPeople.some(person=>person.id===body.memberId))
+            return send(400,{error:'صلاحية المشاركة غير صالحة.'});
+          const member=board.members[body.memberId];
+          board.members[body.memberId]={...member,access:body.access,...(member.access==='none'&&body.access!=='none'?{at:new Date().toISOString()}:{})};
         }else if(body.operation==='save'){
+          if(!['owner','edit'].includes(boardAccess(board,boardActor.id)))return send(403,{error:'لديك صلاحية مشاهدة اللوحة فقط.'});
           if(body.version!==board.version)return send(409,{error:'حدّث زميلك اللوحة. احتفظنا بمسودتك.'});
           const items=body.items;
           const validText=(value,max)=>typeof value==='string'&&value.length<=max;
