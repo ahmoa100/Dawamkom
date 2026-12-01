@@ -2740,7 +2740,7 @@ function staffLeaveDetails(person) {
     [L('الرصيد الافتتاحي للسنة', 'Opening balance for the year'), balance?.opening],
     [L('الرصيد المستحق قبل الخصم', 'Leave balance before deductions'), breakdown?.due],
     [balance?.endDate ? L('الرصيد المستهلك حتى آخر يوم عمل', 'Leave used through the last working day') :
-      L('الرصيد المستهلك حتى اليوم', 'Leave used to date'), breakdown?.consumed,
+      L('المستهلك في السنة التعاقدية الحالية', 'Used this contractual year'), breakdown?.consumed,
       breakdown?.reserved ? L('يشمل ', 'Includes ') + format(breakdown.reserved) +
         L(' يوم محجوز للطلبات المعلقة', ' days reserved for pending requests') : ''],
     [balance?.endDate ? L('الرصيد النهائي', 'Final balance') : L('المتاح للاستخدام', 'Available to use'), breakdown?.available],
@@ -4253,7 +4253,7 @@ document.addEventListener('click',event=>{
  const trigger=event.target.closest('[data-follow-up-open]');if(trigger)openFollowUp(trigger.dataset.followUpOpen);
 });
 document.addEventListener('change',event=>{if(event.target.matches('[data-follow-up-kind]')){followUpKind=event.target.value;render();}});
-function tasks() { return title(L('مساحتي','My space'), '') + '<iframe title="لوحات الفريق" src="'+esc(companyPrefix+'/team-boards')+'" style="display:block;width:100%;min-height:78vh;border:0"></iframe>'; }
+function tasks() { return '<iframe title="لوحات الفريق" src="'+esc(companyPrefix+'/team-boards')+'" style="display:block;width:100%;height:calc(100dvh - 86px);min-height:540px;border:0"></iframe>'; }
 const views = { recruitment: recruitmentMarkup, followup, tasks, payroll, account: accountPage, home, requests, staff, 'staff-profile': staffProfile, attendance, leaves, reports, documents, settings, mobile };
 function partnersPage() {
   return '<h1>' + t('Partners') + '</h1><section class="card partners-card">' +

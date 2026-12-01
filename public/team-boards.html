@@ -22,6 +22,24 @@
 .selection-box{position:absolute;z-index:6;pointer-events:none;border:1px solid var(--focus);background:color-mix(in srgb,var(--focus) 18%,transparent)}
   .item.group-selected{outline:2px solid var(--focus);outline-offset:2px}
   #deleteSelection[hidden]{display:none}
+
+  main{display:flex;flex-direction:column;height:100dvh;min-height:540px;padding:12px 14px;gap:10px}
+  main>.sidehead h1{font-size:20px}
+  .embedded-board main{padding:0}
+  .embedded-board main>.sidehead{display:none}
+  .layout{flex:1;min-height:0;grid-template-columns:176px minmax(0,1fr);margin:0;gap:10px}
+  .layout aside{overflow:auto}
+  .workspace{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;min-width:0}
+  .canvas{height:auto;min-height:0}
+  .boardhead{padding:9px 12px;min-height:49px}
+  .toolbar{padding:7px 10px}
+  #status:empty{display:none}
+  .item.is-dragging:not(.section){z-index:4;box-shadow:0 8px 18px #0004;transform:scale(1.025);cursor:grabbing}
+  .is-dragging *{cursor:grabbing!important}
+  .section[data-drop-label]{border-style:solid;border-color:var(--focus);background:color-mix(in srgb,var(--focus) 12%,transparent);box-shadow:inset 0 0 0 1px var(--focus)}
+  .section[data-drop-label]::after{content:attr(data-drop-label);position:absolute;inset-block-start:7px;inset-inline-end:7px;padding:4px 7px;border-radius:5px;background:var(--fg);color:var(--page);font-size:12px;pointer-events:none}
+  @media(max-width:720px){main{min-height:650px;padding:8px}.layout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.layout aside{max-height:148px;padding:8px 10px}.boards h3{margin-top:7px}.boards button{margin:3px 0}}
+  @media(prefers-reduced-motion:no-preference){.item{transition:box-shadow 120ms ease,transform 120ms ease}.section{transition:background-color 120ms ease,border-color 120ms ease}}
 </style>
 
 <main><div class="sidehead"><h1>لوحات الفريق</h1><a id="back" hidden>العودة إلى حسابي</a></div><div class="layout"><aside><div class="sidehead"><strong>اللوحات</strong><button id="newBoard">+ لوحة</button></div><div class="boards" id="boards"></div></aside>

@@ -1,4 +1,4 @@
-import { futureAnnualLeave, isAnnualLeaveType } from './leave-balance.js';
+import { isAnnualLeaveType } from './leave-balance.js';
 
 export const standardEmployeeRequests = ['Missed punch','Attendance excuse','Leave cancellation','Loan request','Shift change','Punch location change'];
 export const legacySickLeave = type =>

@@ -118,13 +118,16 @@ const boardEnglish=()=>{
  catch{return false;}
 };
 const label=(ar,en)=>boardEnglish()?en:ar;
-function placeNoteInSection(note,element,items){
+function sectionAtNote(note,element,items){
  const cx=note.x+element.offsetWidth/2,cy=note.y+element.offsetHeight/2;
- const section=[...items].reverse().find(candidate=>{
+ return [...items].reverse().find(candidate=>{
   if(candidate.type!=='section')return false;
   const frame=elementFor(candidate.id);
   return frame&&cx>=candidate.x&&cx<=candidate.x+frame.offsetWidth&&cy>=candidate.y&&cy<=candidate.y+frame.offsetHeight;
  });
+}
+function placeNoteInSection(note,element,items){
+ const section=sectionAtNote(note,element,items);
  note.sectionId=section?.id;
  if(!section)return;
  const frame=elementFor(section.id);
@@ -135,7 +138,13 @@ function placeNoteInSection(note,element,items){
  place(frame,section);place(element,note);
 }
 function attachBoardGesture(el,item,ownerBoard){
- let start;
+ let start, dropTarget;
+ const showDropTarget=target=>{
+  if(target===dropTarget)return;
+  dropTarget?.removeAttribute('data-drop-label');
+  dropTarget=target;
+  if(dropTarget)dropTarget.dataset.dropLabel=label('أفلت الملاحظة هنا','Drop note here');
+ };
  const resize=(dx,dy,initial)=>{
   const children=ownerBoard.items.filter(note=>note.sectionId===item.id);
   const leftLimit=children.reduce((edge,note)=>Math.min(edge,note.x-8),Infinity);
@@ -172,7 +181,10 @@ function attachBoardGesture(el,item,ownerBoard){
   if(!start.moving){
    start.moving=true;
    el.setPointerCapture(event.pointerId);
-   if(!start.resizing&&el.contains(document.activeElement))document.activeElement.blur();
+   if(!start.resizing){
+    el.classList.add('is-dragging');
+    if(el.contains(document.activeElement))document.activeElement.blur();
+   }
    getSelection()?.removeAllRanges();
    pick(item,el);
   }
@@ -187,9 +199,15 @@ function attachBoardGesture(el,item,ownerBoard){
    if(child)place(child,note);
   }
   place(el,item);
+  if(item.type==='note'){
+   const section=sectionAtNote(item,el,ownerBoard.items);
+   showDropTarget(section ? elementFor(section.id) : null);
+  }
  };
  el.onpointerup=el.onpointercancel=event=>{
   if(!start||event.pointerId!==start.pointer)return;
+  showDropTarget(null);
+  el.classList.remove('is-dragging');
   if(start.moving){
    if(!start.resizing&&item.type==='note')placeNoteInSection(item,el,ownerBoard.items);
    changed(ownerBoard);
@@ -375,6 +393,7 @@ document.addEventListener('keydown',event=>{
  }
 });
 if(window.top===window&&prefix){get('back').hidden=false;get('back').href=prefix+'/employee#view/more';}
+if(window.top!==window)document.documentElement.classList.add('embedded-board');
 try{
  receive(await request());
  for(const item of boards){
