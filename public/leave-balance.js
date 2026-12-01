@@ -192,7 +192,8 @@ export function cumulativeAnnualLeave(person, today, requests = []) {
   };
   for (const item of person.historicalLeave ?? []) if (item.source === 'jisr' || item.status === 'Approved') record(item, true);
   for (const item of requests) if (item.staffId === person.id && item.status === 'Approved') record(item, false);
-  const used = [...byDay.values()].reduce((sum, days) => sum + days, 0);
+  const priorUsed = Number.isFinite(person.priorDocumentedLeaveDays) ? person.priorDocumentedLeaveDays : 0;
+  const used = [...byDay.values()].reduce((sum, days) => sum + days, priorUsed);
   return { earned, used, remaining: earned - used };
 }
 

@@ -2756,6 +2756,9 @@ export async function handleRequest(req, res, punchBatch) {
         leaveSettings: { [futureAnnualLeave]: { ...defaultLeaveSettings[futureAnnualLeave] }, ...partner.workspace.leaveSettings },
         organization: partnerOrganization(partner, partner.workspace.organization) }
       : demo?.state ?? state;
+    const withPriorDocumentedLeave = person =>
+      partner?.id === '7387c1fa-9b73-4e33-b39e-135b0ee306de' && person?.id === 'be076281-690a-4920-865b-6fe73a82ec27'
+        ? { ...person, priorDocumentedLeaveDays: 164 } : person;
     const employee = partner ? companyEmployee : signedInEmployee(workspace, browser, sessionHash);
     const branchManager = partner && !signedIntoCompany && canManageCompany ? { ...employee,
       branchId: managesBranch(employee, employee.branchId) ? employee.branchId : roleBranches(employee)[0] ?? null } : null;
@@ -2823,8 +2826,7 @@ export async function handleRequest(req, res, punchBatch) {
     if (req.method === 'GET' && path === '/api/state') {
       const visible = publicState(visibleWorkspace(demo?.state ?? workspace));
       if (partner?.id === '7387c1fa-9b73-4e33-b39e-135b0ee306de') {
-        visible.staff = visible.staff.map(person => person.id === 'be076281-690a-4920-865b-6fe73a82ec27'
-          ? { ...person, priorDocumentedLeaveDays: 164 } : person);
+        visible.staff = visible.staff.map(withPriorDocumentedLeave);
       }
       return send(200, { ...visible, admin, isCompanyOwner: Boolean(signedIntoCompany), canManageCompany });
     }
@@ -2988,7 +2990,7 @@ export async function handleRequest(req, res, punchBatch) {
       const scopedRequests = visibleWorkspace(workspace).requests;
       const teamRequestCard = ({ id, staffId, type, date, end, status, submittedOn, submittedAt, note, loanAmount, repaymentInstallments, periodId, periodName, punchSiteName, proposedIn, proposedOut, periodCorrections, excuseTime }) => ({
         id, staffId, type, date, end, status, submittedOn, submittedAt, note, loanAmount, repaymentInstallments, periodId, periodName, punchSiteName, proposedIn, proposedOut, periodCorrections, excuseTime,
-        leaveApproval:annualLeaveApprovalPreview(team.get(staffId)??workspace.staff.find(person=>person.id===staffId),today,workspace.requests,{id,staffId,type,date,end,status}),
+        leaveApproval:annualLeaveApprovalPreview(withPriorDocumentedLeave(team.get(staffId)??workspace.staff.find(person=>person.id===staffId)),today,workspace.requests,{id,staffId,type,date,end,status}),
         employee: workspace.staff.find(person => person.id === staffId)?.nameAr ||
           workspace.staff.find(person => person.id === staffId)?.name,
       });
@@ -3018,7 +3020,7 @@ export async function handleRequest(req, res, punchBatch) {
           const requests = workspace.requests.map(item => ({ ...item, status: requestStatus(item, now) }));
           const balance = annualLeaveBalance(employee, today, requests, workspace.leavePreferences);
           if (!balance) return null;
-          const cumulative = availableAnnualLeaveSinceHire(employee, today, requests);
+          const cumulative = availableAnnualLeaveSinceHire(withPriorDocumentedLeave(employee), today, requests);
           return { ...balance, available:cumulative?.available ?? null };
         })(),
         ownLeaveRequests: ownRequests.filter(item => workspace.leaveTypes.includes(item.type))

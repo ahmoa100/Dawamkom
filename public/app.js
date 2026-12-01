@@ -2728,6 +2728,7 @@ function staffLeaveDetails(person) {
       '<bdi>' + esc(format(days > 0 ? days : null)) + '</bdi>', esc(item.note || '—')];
   });
   if (!staffLeaveFilter.type && Number.isFinite(person.priorDocumentedLeaveDays)) {
+    totalDays += person.priorDocumentedLeaveDays;
     const days = number.format(person.priorDocumentedLeaveDays);
     rows.push([esc(L('إجازات موثقة بتوثيق سابق · ' + days + ' يومًا',
       'Previously documented leave · ' + days + ' days')), '', '', '', '']);
