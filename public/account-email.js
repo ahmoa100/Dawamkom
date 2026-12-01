@@ -56,7 +56,7 @@ export function endedEmploymentEmail({person,branch,company,leaveDays}) {
       ['بند الإنهاء',terminationReasons.find(([id])=>id===reason)?.[1]],
       ['بداية العقد',mailDate(person.joinDate),'ltr'],['نهاية العقد',mailDate(date),'ltr'],
       ['رصيد الإجازة السنوية',Number.isFinite(days)?String(Number(days.toFixed(2))).replace('-','−')+' يوم':''],
-      ...(!awardIncluded?[['مكافأة نهاية الخدمة التقديرية',asMoney(award?.amount)]]:[]),
+      ...(!awardIncluded?[[settlement?'مكافأة نهاية الخدمة التقديرية خارج التسوية':'مكافأة نهاية الخدمة التقديرية',asMoney(award?.amount)]]:[]),
       ...(settlement ? [
         ...settlement.items.map(item=>[settlementItems.find(([id])=>id===item.id)?.[1],asMoney(item.amount)]),
         ...(settlement.total<0?[['صافي التسوية',asMoney(settlement.total)]]:[]),

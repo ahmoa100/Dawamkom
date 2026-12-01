@@ -58,11 +58,13 @@ test('HTTP contract creation and termination email only the selected active admi
      assert.match(tamheerMail.text,/رقم الآيبان — غير مسجل/);
      const ended=messages().find(item=>item.subject.includes('إنهاء عقد'));
      assert.match(ended.text,/طرف الإنهاء — الإدارة/);
-     assert.match(ended.text,/تاريخ انتهاء الخدمة/);
+     assert.match(ended.text,/نهاية العقد/);
      assert.match(ended.html,/&lt;ملاحظة&gt;/);
      assert.match(ended.text,/إجمالي المبلغ المطلوب تحويله/);
-     assert.doesNotMatch(ended.text,/مكافأة نهاية الخدمة|قيمة رصيد الإجازة/);
-     assert.ok(messages().every(item=>item.html.includes('background:#172b33')));
+     assert.match(ended.text,/مكافأة نهاية الخدمة التقديرية خارج التسوية/);
+     assert.doesNotMatch(ended.text,/قيمة رصيد الإجازة/);
+     assert.match(ended.text,/إجمالي المبلغ المطلوب تحويله — 123\.45/);
+     assert.ok(messages().every(item=>item.html.includes('background:#1b4043')));
      assert.equal(read().staff.filter(item=>item.email.startsWith('fictional-')).length,2);
    },workspace=>{
      workspace.employmentMailSettings={enabled:true,recipientIds:['s','other','other']};
