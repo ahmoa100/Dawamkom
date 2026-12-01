@@ -2906,7 +2906,7 @@ export async function handleRequest(req, res, punchBatch) {
       return send(200, { payrollAlerts:payrollAlerts(source,employee), documentAlerts:documentAlerts(demo?.state??workspace,date(),signedIntoCompany?null:employee),requests: current.requests.map(item=>requestSummary(item,source)), leaveTypes: current.leaveTypes,
         residencyAlerts: residencyAlerts(current,date(),signedIntoCompany?null:employee),
         followUpCommentAlerts:followUpCommentAlerts(source,date(),employee,signedIntoCompany),
-        followUpAlerts:followUpItems(current,date()).filter(i=>i.status!=='completed'&&(signedIntoCompany?i.overdue&&!followUpReminderDeferred(i)||i.assignment?.closureRequest:i.assignment?.assigneeId===employee?.id&&!followUpReminderDeferred(i)||i.assignment?.mentionIds?.includes(employee?.id)||(canManageTicketClosure(i.assignment,employee?.id)&&i.assignment?.closureRequest))).map(i=>({id:i.id,name:i.name,overdue:i.overdue,dueOn:i.dueOn,version:i.assignment?.version??0,mentioned:!signedIntoCompany&&i.assignment?.mentionIds?.includes(employee?.id),closureRequested:Boolean(i.assignment?.closureRequest&&(signedIntoCompany||canManageTicketClosure(i.assignment,employee?.id))),receivable:!signedIntoCompany&&hasRolePermission(workspace,employee,'tasks')&&i.assignment?.assigneeId===employee?.id&&i.status==='new'})),
+        followUpAlerts:followUpItems(current,date()).filter(i=>i.status!=='completed'&&(signedIntoCompany?i.overdue&&!followUpReminderDeferred(i)||i.assignment?.closureRequest:i.assignment?.assigneeId===employee?.id&&!followUpReminderDeferred(i)||i.assignment?.mentionIds?.includes(employee?.id)||(canManageTicketClosure(i.assignment,employee?.id)&&i.assignment?.closureRequest))).map(i=>({id:i.id,name:i.name,overdue:i.overdue,dueOn:i.dueOn,at:i.assignment?.closureRequest?.at??i.assignment?.assignedAt,version:i.assignment?.version??0,mentioned:!signedIntoCompany&&i.assignment?.mentionIds?.includes(employee?.id),closureRequested:Boolean(i.assignment?.closureRequest&&(signedIntoCompany||canManageTicketClosure(i.assignment,employee?.id))),receivable:!signedIntoCompany&&hasRolePermission(workspace,employee,'tasks')&&i.assignment?.assigneeId===employee?.id&&i.status==='new'})),
         ...deviceRequestInbox(current, employee, signedIntoCompany), deviceReviewerId: employee?.id,
         reviewerId: eligibleApprover(reviewer,source) ? reviewer.id : undefined, companyReviewer: signedIntoCompany,
         staff: current.staff.map(({ id, name, nameAr, nameEn, jobTitle, managerId }) => ({ id, name, nameAr, nameEn, jobTitle, managerId })) });
@@ -2954,8 +2954,8 @@ export async function handleRequest(req, res, punchBatch) {
         (lastPunch.date === today || (shift && shift.assignment.date === lastPunch.date && shift.end > now));
       const ownRequests = workspace.requests.filter(item => item.staffId === employee.id).reverse();
       const displayRequest = request => {
-        const {id,type,date,end,status,submittedOn,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,note,rejectionNote,decidedAt,autoApproved,periodCorrections,excuseTime} = request;
-        return { id,type,date,end,status,submittedOn,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,note,rejectionNote,decidedAt,autoApproved,periodCorrections,excuseTime,
+        const {id,type,date,end,status,submittedOn,submittedAt,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,note,rejectionNote,decidedAt,autoApproved,periodCorrections,excuseTime} = request;
+        return { id,type,date,end,status,submittedOn,submittedAt,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,note,rejectionNote,decidedAt,autoApproved,periodCorrections,excuseTime,
           ...(request.attachment ? {attachmentName:request.attachment.name} : {}),
           approvalSteps:(request.approvalSteps??[]).map((approverId,index)=>{const person=workspace.staff.find(p=>p.id===approverId);const history=request.approvalHistory?.find(h=>h.stepIndex===index||(h.stepIndex===undefined&&h.approverId===approverId));const role=approvalRole(approverId);
             return {name:role||person?.nameAr||person?.name||'—',nameEn:role||person?.nameEn||person?.name||'—',status:history?.status??(index<(request.approvalIndex??0)||status==='Approved'?'Approved':index===(request.approvalIndex??0)&&status==='Pending'?'Pending':'Waiting'),at:history?.at};}),
@@ -2973,8 +2973,8 @@ export async function handleRequest(req, res, punchBatch) {
         (!branchManager || managesBranch(branchManager, person.branchId)))
         .map(person => [person.id, person])) : new Map();
       const scopedRequests = visibleWorkspace(workspace).requests;
-      const teamRequestCard = ({ id, staffId, type, date, end, status, submittedOn, note, loanAmount, repaymentInstallments, periodId, periodName, punchSiteName, proposedIn, proposedOut, periodCorrections, excuseTime }) => ({
-        id, staffId, type, date, end, status, submittedOn, note, loanAmount, repaymentInstallments, periodId, periodName, punchSiteName, proposedIn, proposedOut, periodCorrections, excuseTime,
+      const teamRequestCard = ({ id, staffId, type, date, end, status, submittedOn, submittedAt, note, loanAmount, repaymentInstallments, periodId, periodName, punchSiteName, proposedIn, proposedOut, periodCorrections, excuseTime }) => ({
+        id, staffId, type, date, end, status, submittedOn, submittedAt, note, loanAmount, repaymentInstallments, periodId, periodName, punchSiteName, proposedIn, proposedOut, periodCorrections, excuseTime,
         employee: workspace.staff.find(person => person.id === staffId)?.nameAr ||
           workspace.staff.find(person => person.id === staffId)?.name,
       });
@@ -3041,7 +3041,7 @@ export async function handleRequest(req, res, punchBatch) {
           }])),
         } : undefined,
         queuedPunchEnabled:queuedPunchEnabled(employee),
-        assignedTasks:hasAdministration(workspace,employee)?followUpItems(workspace,today,employee).filter(item=>(item.assignment?.assigneeId===employee.id||item.assignment?.delivery?.state==='pending'&&item.assignment.delivery.reviewerId===employee.id)&&item.status!=='completed'&&(!followUpReminderDeferred(item)||item.assignment?.delivery?.state==='pending')).map(({id,name,kind,expiresOn,dueOn,status,overdue,assignment})=>({id,name,kind,expiresOn,dueOn,status,overdue,deliveryPending:assignment?.delivery?.state==='pending',version:assignment?.version??0})):[],
+        assignedTasks:hasAdministration(workspace,employee)?followUpItems(workspace,today,employee).filter(item=>(item.assignment?.assigneeId===employee.id||item.assignment?.delivery?.state==='pending'&&item.assignment.delivery.reviewerId===employee.id)&&item.status!=='completed'&&(!followUpReminderDeferred(item)||item.assignment?.delivery?.state==='pending')).map(({id,name,kind,expiresOn,dueOn,status,overdue,assignment})=>({id,name,kind,expiresOn,dueOn,status,overdue,assignedAt:assignment?.assignedAt,deliveryPending:assignment?.delivery?.state==='pending',version:assignment?.version??0})):[],
         ticketNotices:hasRolePermission(workspace,employee,'tasks')?followUpItems(workspace,today,employee).filter(item=>item.kind==='ticket'&&item.status!=='completed').flatMap(({id,name,assignment})=>{
           const mention=assignment.comments?.findLast(comment=>comment.mentionIds?.includes(employee.id));
           const closure=canManageTicketClosure(assignment,employee.id)?assignment.closureRequest:null;

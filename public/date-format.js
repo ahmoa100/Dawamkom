@@ -29,3 +29,14 @@ export function dateFormatter(locale='en-GB',options={}){
   return text;
  },formatRange(start,end){return this.format(start)+' — '+this.format(end);}};
 }
+
+const notificationClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone:'Asia/Riyadh',hour:'2-digit',minute:'2-digit',hourCycle:'h23',
+});
+export function notificationDateText(value) {
+  if (typeof value === 'string' && validIso(value)) return dateText(value);
+  if (!(Number.isFinite(value) || typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value))) return '';
+  const instant = new Date(value);
+  if (!Number.isFinite(instant.getTime())) return '';
+  return dateText(instant)+' · '+notificationClock.format(instant);
+}

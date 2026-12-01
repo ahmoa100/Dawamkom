@@ -2,7 +2,7 @@ import {beginSaveControl, saveInBackground, ticketClosureDialog} from './backgro
 import {approvalRequestTypes,canReviewBrowserRequest} from './browser-approval.js';
 import {documentReminderDays, documentExpiryStatus} from './notification-preferences.js';
 import {documentAlertPresenter} from './document-alert-popup.js';
-import {dateText,dateFormatter} from './date-format.js';
+import {dateText,dateFormatter,notificationDateText} from './date-format.js';
 import './date-controls.js';
 import {updateStaffFinancialFields} from './staff-financial.js';
 import {openEmployeeImport} from './employee-import.js';
@@ -910,6 +910,7 @@ function managementAlertMarkup(alerts, manual) {
     '<div class="management-alert-row">' + (alert.page
       ? '<a class="management-alert" data-management-alert="' + esc(alert.id) + '" href="#' + esc(alert.page) + '">'
       : '<div class="management-alert">') + '<strong>' + esc(alert.label) + '</strong><small>' + esc(alert.detail) + '</small>' +
+    (notificationDateText(alert.at) ? '<small><bdi>'+esc(notificationDateText(alert.at))+'</bdi></small>' : '') +
     (alert.page ? '</a>' : '</div>') +
     (manual && !read.has(alert.id) ? '<button type="button" class="button secondary compact" data-management-read="' +
       esc(alert.id) + '">' + label + '</button>' : '') +
@@ -960,9 +961,9 @@ async function refreshManagementAlerts() {
     documentNotices.update(unreadManagementDocuments(),managementDocumentIdentity);
     const staff = new Map(snapshot.staff.map(person => [person.id, person]));
     managementAlerts = snapshot.requests.filter(request => canDecideInboxRequest(request, snapshot, staff.get(request.staffId))).map(request => ({
-        id: 'request-' + request.id + '-' + (request.approverId ?? ''), page: 'requests', label: t(request.type), detail: staff.get(request.staffId) ? staffName(staff.get(request.staffId)) : '',
+        id: 'request-' + request.id + '-' + (request.approverId ?? ''), page: 'requests', label: t(request.type), at:request.submittedAt??request.submittedOn, detail: staff.get(request.staffId) ? staffName(staff.get(request.staffId)) : '',
       })).concat((snapshot.deviceRequests ?? []).filter(request => canReviewBrowserRequest(request, snapshot.reviewerId)).map(request => ({
-        id: 'browser-' + request.staffId + '-' + request.requestId, page: 'requests', label: t('Browser change'), detail: request.name,
+        id: 'browser-' + request.staffId + '-' + request.requestId, page: 'requests', label: t('Browser change'), detail: request.name, at:request.requestId,
       })), (snapshot.documentAlerts ?? []).map(document => ({
         id: 'document-' + document.id + '-' + document.expiresOn, page: 'followup', label: document.kind?(language==='ar'?(document.kind==='residence'?'تنبيه انتهاء إقامة':'تنبيه انتهاء رخصة عمل'):(document.kind==='residence'?'Residence permit expiry':'Work permit expiry')):t(document.days<0?'Expired documents':'Document expiring soon'), detail: document.name+' · '+dateText(document.expiresOn),
       })), (snapshot.residencyAlerts??[]).filter(alert=>!(snapshot.documentAlerts??[]).some(d=>d.id==='residence:'+alert.staffId)).map(alert=>({
@@ -970,14 +971,14 @@ async function refreshManagementAlerts() {
         page:'staff/'+encodeURIComponent(alert.staffId)+'/overview',
         label:t(alert.daysRemaining<0?'Residence permit expired':'Residence permit expiring soon'),
         detail:staffName(alert)+' · '+t('Residence expiry date')+': '+dateText(alert.expiresOn),
-      })),(snapshot.followUpAlerts??[]).map(item=>({id:'follow-up-'+item.id+'-'+item.version+'-'+item.overdue,page:'followup',comment:item.mentioned||item.closureRequested?{itemId:item.id}:null,label:item.closureRequested?followUpLabel('طلب إقفال','Closure requested'):item.mentioned?followUpLabel('تمت الإشارة إليك في تذكرة','You were mentioned in a ticket'):followUpLabel(item.overdue?'متابعة متأخرة':'متابعة مسندة إليك',item.overdue?'Overdue follow-up':'Follow-up assigned to you'),detail:item.name+(item.dueOn?' · '+dateText(item.dueOn):''),receive:item.receivable?{itemId:item.id,expectedVersion:item.version}:null})));
+      })),(snapshot.followUpAlerts??[]).map(item=>({id:'follow-up-'+item.id+'-'+item.version+'-'+item.overdue,page:'followup',comment:item.mentioned||item.closureRequested?{itemId:item.id}:null,label:item.closureRequested?followUpLabel('طلب إقفال','Closure requested'):item.mentioned?followUpLabel('تمت الإشارة إليك في تذكرة','You were mentioned in a ticket'):followUpLabel(item.overdue?'متابعة متأخرة':'متابعة مسندة إليك',item.overdue?'Overdue follow-up':'Follow-up assigned to you'),at:item.at,detail:item.name+(item.dueOn?' · '+dateText(item.dueOn):''),receive:item.receivable?{itemId:item.id,expectedVersion:item.version}:null})));
     managementAlerts.push(...(snapshot.followUpCommentAlerts??[]).map(item=>({
       id:'follow-up-comment-'+item.itemId+'-'+item.commentId,page:'followup',
-      label:followUpPerson(item.by)+followUpLabel(' أضاف تعليقًا',' added a comment'),detail:item.name,
+      label:followUpPerson(item.by)+followUpLabel(' أضاف تعليقًا',' added a comment'),detail:item.name,at:item.at,
       comment:item,
     })));
     managementAlerts.push(...(snapshot.payrollAlerts ?? []).map(item=>({
-      id:'payroll-'+item.id,page:item.canOpen?'payroll/'+item.month:null,label:t('Payroll approved'),detail:item.month,
+      id:'payroll-'+item.id,page:item.canOpen?'payroll/'+item.month:null,label:t('Payroll approved'),detail:item.month,at:item.approvedAt,
     })));
     drawManagementAlerts();
     const fresh = newNotificationIds(managementAlerts, seenManagementAlerts);
@@ -4809,7 +4810,7 @@ async function run(control, action, success, onError = error => say(error.messag
     const result = action(continueInBackground);
     parkTimer = setTimeout(continueInBackground, 0);
     await result;
-    if (success) say(success);
+    if (success && !parked) say(success);
   } catch (error) {
     if (parked) showDrawerSaveFailure(error, parked.restore);
     else { actionError(t(error.message)); onError(error); }

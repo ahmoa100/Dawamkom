@@ -5,7 +5,7 @@ import {renderDocumentWallet} from './document-wallet.js';
 import {showEmployeeFollowUp} from './employee-follow-up.js';
 import {futureAnnualLeave} from './leave-balance.js';
 import {documentAlertPresenter} from './document-alert-popup.js';
-import {dateText,dateFormatter} from './date-format.js';
+import {dateText,dateFormatter,notificationDateText} from './date-format.js';
 import {createPickerWheel} from './date-controls.js';
 import {submitPunch,punchMessages,queuedPunchRejection} from './punch-feedback.js';
 import './ux.js';
@@ -1082,7 +1082,7 @@ function queueTeamDecision(request, decision, dialog) {
 }
 
 function pendingTeamRequests(requests=session.teamRequests??[]) {
- return requests.filter(r=>r.status==='Pending').concat((sampleRequestPreview?[]:session.deviceRequests??[]).map(r=>({id:r.requestId,staffId:r.staffId,employee:r.name,type:tr('طلب تغيير الجوال'),status:'Pending',submittedOn:r.submittedOn,browser:true,approvalIndex:r.approvalIndex,approvalCount:r.approvalCount}))).filter(r=>!hiddenTeamDecisions.has(r.id));
+ return requests.filter(r=>r.status==='Pending').concat((sampleRequestPreview?[]:session.deviceRequests??[]).map(r=>({id:r.requestId,staffId:r.staffId,employee:r.name,type:tr('طلب تغيير الجوال'),status:'Pending',submittedOn:r.submittedOn,submittedAt:r.requestId,browser:true,approvalIndex:r.approvalIndex,approvalCount:r.approvalCount}))).filter(r=>!hiddenTeamDecisions.has(r.id));
 }
 
 function openTeamApproval(request) {
@@ -1996,11 +1996,11 @@ function employeeNotices(latest) {
   date:comment.at,open:()=>openFollowUpCommentNotice(comment),
  });
  for(const board of latest.teamBoardInvites??[])items.push({id:'team-board:'+board.id,action:true,title:L('دعوة إلى لوحة فريق','Team board invitation'),body:board.name,date:board.at,open:()=>openTeamBoard(board.id)});
- for(const task of latest.assignedTasks??[]){if(task.status==='completed')continue;items.push({id:'task:'+task.id+':'+task.version,action:task.status==='new',title:task.deliveryPending?L('بانتظار اعتماد التسليم','Awaiting delivery approval'):L('مهمة مسندة إليك','Assigned task'),body:task.name,date:task.dueOn||task.expiresOn,task});}
- for(const r of pendingTeamRequests(latest.teamRequests??[]))items.push({id:r.browser?'browser:'+r.id+':'+r.approvalIndex:'approval:'+r.id,action:true,title:r.browser?L('طلب تغيير متصفح','Browser change request'):L('طلب يحتاج موافقتك','Request awaiting your approval'),body:r.employee+' · '+employeeRequestLabel(r.type),employee:r.employee,requestType:r.browser?null:employeeRequestLabel(r.type),date:r.submittedOn,open:()=>openTeamApproval(r)});
+ for(const task of latest.assignedTasks??[]){if(task.status==='completed')continue;items.push({id:'task:'+task.id+':'+task.version,action:task.status==='new',title:task.deliveryPending?L('بانتظار اعتماد التسليم','Awaiting delivery approval'):L('مهمة مسندة إليك','Assigned task'),body:task.name,date:task.assignedAt||task.dueOn||task.expiresOn,task});}
+ for(const r of pendingTeamRequests(latest.teamRequests??[]))items.push({id:r.browser?'browser:'+r.id+':'+r.approvalIndex:'approval:'+r.id,action:true,title:r.browser?L('طلب تغيير متصفح','Browser change request'):L('طلب يحتاج موافقتك','Request awaiting your approval'),body:r.employee+' · '+employeeRequestLabel(r.type),employee:r.employee,requestType:r.browser?null:employeeRequestLabel(r.type),date:r.submittedAt||r.submittedOn,open:()=>openTeamApproval(r)});
  for(const alert of latest.documentAlerts??[])items.push({id:'document:'+alert.id+':'+alert.name+':'+alert.expiresOn,documentAlert:true,action:true,title:L('مستند يحتاج انتباهك','Document needs attention'),body:alert.name,date:alert.expiresOn});
- for(const r of latest.ownRequests??[])items.push({id:'request:'+r.id+':'+r.status,action:false,title:employeeRequestLabel(r.type),body:tr(ar[r.status]??r.status),date:r.decidedAt||r.submittedOn||r.date,open:()=>openRequestDetails(r)});
- for(const r of latest.attendanceReminders??[])items.push({id:'reminder:'+r.id+':'+r.bodyAr,action:false,title:L('تذكير الدوام','Attendance reminder'),body:L(r.bodyAr,r.bodyEn),expiresAt:r.expiresAt});
+ for(const r of latest.ownRequests??[])items.push({id:'request:'+r.id+':'+r.status,action:false,title:employeeRequestLabel(r.type),body:tr(ar[r.status]??r.status),date:r.decidedAt||r.submittedAt||r.submittedOn||r.date,open:()=>openRequestDetails(r)});
+ for(const r of latest.attendanceReminders??[])items.push({id:'reminder:'+r.id+':'+r.bodyAr,action:false,title:L('تذكير الدوام','Attendance reminder'),body:L(r.bodyAr,r.bodyEn),date:r.createdAt,expiresAt:r.expiresAt});
  return items.filter(i=>!i.expiresAt||i.expiresAt>Date.now());
 }
 function openTeamBoard(id) {
@@ -2039,13 +2039,13 @@ async function openEmployeeNotices(documentsOnly = false) {
   toolbar.innerHTML='<div class="employee-notification-filters"><button type="button" data-notice-filter="focus" aria-pressed="'+(filter==='focus')+'">'+L('الجديدة','New')+' · '+unread+'</button><button type="button" data-notice-filter="all" aria-pressed="'+(filter==='all')+'">'+L('الكل','All')+'</button></div><button type="button" class="button secondary compact employee-notification-read">'+L('تعليم الكل كمقروء','Mark all as read')+'</button>';
   toolbar.querySelectorAll('[data-notice-filter]').forEach(button=>button.onclick=()=>{filter=button.dataset.noticeFilter;draw();});
   toolbar.querySelector('.employee-notification-read').onclick=()=>{active.forEach(i=>store.read.add(i.id));store.save();draw();};list.replaceChildren();
-  const visible=active.filter(i=>documentsOnly||filter==='all'||!store.read.has(i.id)).sort((a,b)=>String(b.date??'').localeCompare(String(a.date??'')));
+  const visible=active.filter(i=>documentsOnly||filter==='all'||!store.read.has(i.id)).sort((a,b)=>(new Date(b.date??0).getTime()||0)-(new Date(a.date??0).getTime()||0));
   if(!visible.length){const empty=document.createElement('p');empty.className='employee-empty-state';empty.textContent=documentsOnly ? L('لا توجد مستندات تحتاج متابعة.','No documents need attention.') : L('لا توجد تنبيهات هنا.','No notifications here.');list.append(empty);}
   for(const item of visible){const card=document.createElement('button');card.type='button';card.className='employee-notification-card'+(store.read.has(item.id)?' is-read':' is-unread');
    const compact=managerPreview();
    const title=compact ? item.requestType || item.title : item.title;
    const description=compact && item.requestType ? item.employee : item.body;
-   const dateLabel=item.date ? dateText(item.date) : '';
+   const dateLabel=notificationDateText(item.date);
    card.innerHTML=(compact?'<span class="manager-notice-avatar" aria-hidden="true">'+esc(Array.from(String(item.employee||title).trim())[0]||'•')+'</span>':'')+
     '<span class="notice-copy"><strong>'+esc(title)+'</strong><small>'+esc(description||'')+
     (compact && dateLabel?' · <bdi>'+esc(dateLabel)+'</bdi>':'')+'</small>'+

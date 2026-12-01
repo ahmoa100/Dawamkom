@@ -1,78 +1,18 @@
 const active = new Set();
-let indicator;
-let notice;
-let timer;
-let outcome = 'saved';
-let pendingTimer;
 const warn = event => {
   event.preventDefault();
   event.returnValue = '';
 };
 
-function show(state) {
-  if (!indicator) {
-    indicator = document.createElement('aside');
-    indicator.className = 'background-save';
-    if (typeof indicator.showPopover === 'function') indicator.popover = 'manual';
-    notice = document.createElement('span');
-    notice.setAttribute('role', 'status');
-    const spinner = document.createElement('span');
-    spinner.className = 'background-save-spinner';
-    spinner.setAttribute('aria-hidden', 'true');
-    for (let index = 0; index < 8; index++) {
-      const spoke = document.createElement('i');
-      spoke.style.setProperty('--spoke', index);
-      spinner.append(spoke);
-    }
-    indicator.append(spinner, notice);
-    indicator.onclick = () => {
-      if (!active.size) hide();
-    };
-    document.body.append(indicator);
-  }
-  const ar = document.documentElement.lang.startsWith('ar');
-  notice.textContent = {
-    saving: ar ? 'جارٍ الحفظ… يمكنك متابعة العمل' : 'Saving… You can keep working',
-    saved: ar ? 'تم الحفظ' : 'Saved',
-    failed: ar ? 'تعذّر الحفظ. راجع المدخلات وحاول مجددًا.' : 'Save failed. Check your input and try again.',
-    unknown: ar ? 'لم يصل تأكيد الحفظ. تحقّق من النتيجة قبل إعادة المحاولة.' : 'Save unconfirmed. Check the result before retrying.',
-  }[state];
-  indicator.dataset.state = state;
-  indicator.hidden = false;
-  if (indicator.popover && !indicator.matches(':popover-open')) indicator.showPopover();
-}
-
-function hide() {
-  if (indicator.popover && indicator.matches(':popover-open')) indicator.hidePopover();
-  indicator.hidden = true;
-}
-
 export async function saveInBackground(url, options) {
   const operation = Symbol();
-  if (!active.size) {
-    window.addEventListener('beforeunload', warn);
-    outcome = 'saved';
-  }
+  if (!active.size) window.addEventListener('beforeunload', warn);
   active.add(operation);
-  clearTimeout(timer);
-  if (active.size === 1) pendingTimer = setTimeout(() => show('saving'), 150);
   try {
-    const response = await fetch(url, options);
-    const result = await response.clone().json().catch(() => null);
-    if (response.status >= 500 || !result) outcome = 'unknown';
-    else if ((!response.ok || result.ok === false) && outcome !== 'unknown') outcome = 'failed';
-    return response;
-  } catch (error) {
-    outcome = 'unknown';
-    throw error;
+    return await fetch(url, options);
   } finally {
     active.delete(operation);
-    if (!active.size) {
-      clearTimeout(pendingTimer);
-      window.removeEventListener('beforeunload', warn);
-      show(outcome);
-      if (outcome === 'saved') timer = setTimeout(hide, 2500);
-    }
+    if (!active.size) window.removeEventListener('beforeunload', warn);
   }
 }
 
