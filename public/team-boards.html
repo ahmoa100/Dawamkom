@@ -25,14 +25,14 @@
 
   main{display:flex;flex-direction:column;height:100dvh;min-height:540px;padding:12px 14px;gap:10px}
   main>.sidehead h1{font-size:20px}
-  .embedded-board main{padding:0}
+  .embedded-board main{padding:0;min-height:0}
   .embedded-board main>.sidehead{display:none}
   .layout{flex:1;min-height:0;grid-template-columns:176px minmax(0,1fr);margin:0;gap:10px}
   .layout aside{overflow:auto}
   .workspace{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-width:0}
   .canvas{height:auto;min-height:0}
   .boardhead{padding:9px 12px;min-height:49px}
-  .toolbar{padding:3px 10px}
+  .toolbar{padding:3px 10px;flex-shrink:0}
   #status{position:absolute;z-index:7;inset-block-start:8px;inset-inline-end:8px;max-width:calc(100% - 16px);min-height:0;padding:4px 8px;border-radius:6px}
   #status:empty{display:none}
   .item.is-dragging:not(.section){z-index:4;box-shadow:0 8px 18px #0004;transform:scale(1.025);cursor:grabbing}

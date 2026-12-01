@@ -16,7 +16,7 @@ function request(values){
 async function sendRequest(values){
   const response=await fetch(endpoint,values?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)}:{cache:'no-store'});
   const result=await response.json();
-  if(!response.ok)throw Error(result.error||'تعذّر الاتصال. حاول مجددًا.');
+  if(!response.ok)throw Object.assign(Error(result.error||'تعذّر الاتصال. حاول مجددًا.'),{httpStatus:response.status});
   return result;
 }
 function receive(result,savedId){
@@ -64,7 +64,7 @@ async function flush(id){
     receive(result,id);
   }catch(error){
     draft.conflict=true;
-    status(error.message+' مسودتك محفوظة في هذه التبويبة.');
+    status(error.httpStatus===409?'':error.message);
     const retry=button('التحقق وإعادة المحاولة',async()=>{
       retry.disabled=true;
       try{
@@ -74,15 +74,16 @@ async function flush(id){
           if(saved && JSON.stringify(saved.items)===JSON.stringify(draft.items)){
             pending.delete(id);storeDraft(id,null);receive(result);render();status('');return;
           }
-          status('اللوحة تغيّرت على الخادم. بقيت مسودتك في هذه التبويبة.');return;
+          status('');
+        }else{
+          draft.conflict=false;
+          await flush(id);
         }
-        draft.conflict=false;
-        await flush(id);
       }catch(failure){status(failure.message)}
       finally{retry.disabled=false}
-      if(draft.conflict)get('status').append(' ',retry);
+      if(draft.conflict)get('status').append(retry);
     });
-    get('status').append(' ',retry);
+    get('status').append(retry);
   }finally{
     draft.saving=false;
     if(!draft.conflict&&pending.has(id)&&draft.sequence!==sequence)void flush(id);
@@ -717,7 +718,6 @@ try{
      if(!draft)continue;
      item.items=draft.items;
      pending.set(item.id,{...draft,sequence:1});
-     if(draft.version!==item.version)status('هناك مسودة محلية تحتاج التحقق قبل إعادة الحفظ.');
      void flush(item.id);
    }catch {/* Ignore an unreadable draft. */}
  }
