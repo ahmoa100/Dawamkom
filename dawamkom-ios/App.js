@@ -83,6 +83,7 @@ function Dawamkom() {
   const [notice, setNotice] = useState(null);
   const [now, setNow] = useState(Date.now);
   const [busy, setBusy] = useState(false);
+  const showOfflineHome=Boolean(snapshot?.home&&(failed||!employeeReady));
   useEffect(()=>{
     if(!notice||notice.tone==='pending')return;
     const timer=setTimeout(()=>setNotice(null),4500);
@@ -169,7 +170,6 @@ function Dawamkom() {
     }
   }
 
-  const showOfflineHome=Boolean(snapshot?.home&&(failed||!employeeReady));
   const appearance = nativeAppearance[showOfflineHome?snapshot.home.theme:theme];
   const frameStyle = {backgroundColor:appearance.background};
 
