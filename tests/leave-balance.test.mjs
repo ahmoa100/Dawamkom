@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { annualLeaveBalance as balance, annualLeaveRequired, futureAnnualLeave } from '../public/leave-balance.js';
+import { annualLeaveBalance as balance, annualLeaveRequired, futureAnnualLeave, leaveBalanceBreakdown } from '../public/leave-balance.js';
 
 test('approved future annual leave creates debt and daily accrual repays it across renewal', () => {
   const person = {id:'borrower', joinDate:'2025-01-01', annualLeaveDays:30};
@@ -32,6 +32,20 @@ test('a verified final balance replaces a stored starting point only from the la
     assert.equal(result.accrued,-2.43);
     assert.equal(result.available,-2.43);
   }
+});
+
+test('desktop balance breakdown reconciles posted annual leave and pending reservations', () => {
+  const person = { id:'a', joinDate:'2025-07-05', annualLeaveDays:21 };
+  const initial = {available:26.63,start:'2026-07-05',end:'2027-07-04'};
+  const archive = {date:'2026-07-05',end:'2026-07-06',source:'jisr',days:1.5};
+  const records = [archive, leave('2026-11-01','2026-11-01'), leave('2026-07-04','2026-07-04')];
+  assert.deepEqual(leaveBalanceBreakdown(person, initial, records, 2),
+    {due:29.13,consumed:4.5,available:24.63,reserved:2});
+  const settled = {available:-2.43,endDate:'2026-11-30'};
+  const historical = [{date:'2025-09-01',end:'2025-10-02',source:'jisr',days:32}, leave('2026-12-01','2026-12-01')];
+  assert.deepEqual(leaveBalanceBreakdown(person, settled, historical, 2),
+    {due:29.57,consumed:32,available:-2.43,reserved:0});
+  assert.equal(leaveBalanceBreakdown(person,null,records),null);
 });
 
 test('contract termination caps accrual and only charges leave through the last working day', () => {

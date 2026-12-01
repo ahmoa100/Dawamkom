@@ -22,7 +22,7 @@ import { displayProfileAvatar } from './profile-avatar.js';
 import { normalizeIban, validSaudiIban, ibanBank } from './saudi-iban.js';
 import { employeeGreetings } from './employee-greetings.js';
 import { canResumeSetupGuide, mountSetupGuide, restartSetupGuide, setupGuideSaved } from './setup-guide.js';
-import { leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, annualLeaveRequired, futureAnnualLeave, settlementLeaveBalance } from './leave-balance.js';
+import { leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, annualLeaveRequired, futureAnnualLeave, settlementLeaveBalance, leaveBalanceBreakdown } from './leave-balance.js';
 import ar from './ar.js';
 import { downloadReport } from './report-files.js';
 import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
@@ -2700,12 +2700,12 @@ function staffLeaveDetails(person) {
   const number = new Intl.NumberFormat(language, {maximumFractionDigits: 2});
   const format = value => Number.isFinite(value) ? number.format(value) : '—';
   const balance = annualLeaveBalance(person, state.today, state.requests);
-  const available = balance?.available == null ? null : balance.endDate ? balance.available :
-    balance.available - annualLeaveRequired(state.requests, person.id, state.today, {});
   const requests = state.requests.filter(item => item.staffId === person.id && item.status === 'Approved' &&
     (state.leaveTypes.includes(item.type) || item.type === 'Annual leave' || item.type === futureAnnualLeave));
   const archived = (person.historicalLeave ?? []).filter(item => item.source === 'jisr' || item.status === 'Approved');
   const items = [...requests, ...archived].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+  const breakdown = leaveBalanceBreakdown(person, balance, items.filter(item => displayLeaveType(item.type) === 'Annual leave'),
+    annualLeaveRequired(state.requests, person.id, state.today, {}));
   const types = [...new Set(items.map(item => displayLeaveType(item.type)))].sort((a, b) => t(a).localeCompare(t(b), language));
   if (!types.includes(staffLeaveFilter.type)) staffLeaveFilter.type = '';
   let totalDays = 0;
@@ -2735,11 +2735,16 @@ function staffLeaveDetails(person) {
     [balance?.endDate ? L('المكتسب حتى آخر يوم عمل', 'Earned through the last working day') :
       L('المكتسب في السنة التعاقدية حتى اليوم', 'Earned this contractual year to date'), balance?.earned],
     [L('الرصيد الافتتاحي للسنة', 'Opening balance for the year'), balance?.opening],
-    [balance?.endDate ? L('الرصيد النهائي', 'Final balance') : L('الرصيد المستحق حتى اليوم', 'Accrued balance to date'), balance?.accrued],
-    [L('المتاح للاستخدام', 'Available to use'), available],
+    [L('الرصيد المستحق قبل الخصم', 'Leave balance before deductions'), breakdown?.due],
+    [balance?.endDate ? L('الرصيد المستهلك حتى آخر يوم عمل', 'Leave used through the last working day') :
+      L('الرصيد المستهلك حتى اليوم', 'Leave used to date'), breakdown?.consumed,
+      breakdown?.reserved ? L('يشمل ', 'Includes ') + format(breakdown.reserved) +
+        L(' يوم محجوز للطلبات المعلقة', ' days reserved for pending requests') : ''],
+    [balance?.endDate ? L('الرصيد النهائي', 'Final balance') : L('المتاح للاستخدام', 'Available to use'), breakdown?.available],
   ];
-  const summary = '<dl class="staff-leave-summary">' + fields.map(([label, value]) =>
-    '<div><dt>' + esc(label) + '</dt><dd><bdi>' + esc(typeof value === 'string' ? dateText(value) : format(value)) + '</bdi></dd></div>').join('') + '</dl>';
+  const summary = '<dl class="staff-leave-summary">' + fields.map(([label, value, detail]) =>
+    '<div><dt>' + esc(label) + (detail ? '<br><small>' + esc(detail) + '</small>' : '') +
+    '</dt><dd><bdi>' + esc(typeof value === 'string' ? dateText(value) : format(value)) + '</bdi></dd></div>').join('') + '</dl>';
   return '<div class="staff-leave-layout">' + card(L('طلبات الإجازات', 'Leave requests'),
     table(headings, rows, t('No requests to show.'), 'staff-leave-requests') +
     (rows.length ? '' : '<p>' + total + '</p>')) +

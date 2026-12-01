@@ -116,6 +116,24 @@ export function settlementLeaveBalance(person, end, requests, preferences) {
   return annualLeaveBalance({...person, termination:{date:end}},end,requests,preferences);
 }
 
+export function leaveBalanceBreakdown(person, balance, approvedAnnualLeaves, reservedDays = 0) {
+  if (!Number.isFinite(balance?.available)) return null;
+  const start = Date.parse(balance.endDate ? person.joinDate : balance.start);
+  const end = Date.parse(balance.endDate ?? balance.end);
+  const approved = approvedAnnualLeaves.reduce((sum, item) => {
+    const first = Date.parse(item.date), last = Date.parse(item.end ?? item.date);
+    if (!Number.isFinite(first) || !Number.isFinite(last) || last < first) return sum;
+    const countedDays = Math.max(0, (Math.min(last, end) - Math.max(first, start)) / day + 1);
+    const span = (last - first) / day + 1;
+    return sum + (item.source === 'jisr' && Number.isFinite(item.days) ? item.days * countedDays / span : countedDays);
+  }, 0);
+  const reserved = balance.endDate ? 0 : reservedDays;
+  const cents = value => Math.round(value * 100);
+  const consumed = cents(approved + reserved);
+  const available = cents(balance.available - reserved);
+  return { consumed:consumed / 100, available:available / 100, due:(available + consumed) / 100, reserved };
+}
+
 export function annualLeaveRequired(requests, staffId, today, candidate, excludeId) {
   const intervals = requests.filter(item => item.id !== excludeId && item.staffId === staffId && item.type === 'Annual leave' &&
     item.status === 'Pending').map(item => ({...item, end: item.end ?? item.date,
