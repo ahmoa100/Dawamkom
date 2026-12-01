@@ -105,13 +105,13 @@ export function materializeRecurringFollowUps(workspace,today,now=new Date().toI
  return changed;
 }
 
-export function createFollowUpTicket(workspace,body,viewer,today,now=new Date().toISOString(),occurrence=null){
+export function createFollowUpTicket(workspace,body,viewer,today,now=new Date().toISOString(),occurrence=null,{unassigned=false}={}){
  if(viewer&&!hasRolePermission(workspace,viewer,'tasks'))throw Error('Follow-up centre permission is required.');
  const {requestId,branchId,assigneeId,dueOn,attachments=[]}=body;
  const name=typeof body.name==='string'?body.name.trim():'';
  const text=typeof body.text==='string'?body.text.trim():'';
  if(typeof requestId!=='string'||!/^[-a-f0-9]{36}$/.test(requestId)||!name||name.length>180||text.length>2000)throw Error('Enter a valid subject and comment.');
- if(!workspace.locations.some(branch=>branch.id===branchId)||(viewer&&!managesBranch(viewer,branchId)))throw Error('Choose an authorized branch.');
+ if((!(unassigned&&branchId===null)&&!workspace.locations.some(branch=>branch.id===branchId))||(viewer&&!managesBranch(viewer,branchId)))throw Error('Choose an authorized branch.');
  const id='ticket:'+requestId+(occurrence?':'+occurrence:'');
  const records=workspace.followUpAssignments??[];
  const previous=records.find(record=>record.itemId===id);
@@ -126,8 +126,8 @@ export function createFollowUpTicket(workspace,body,viewer,today,now=new Date().
    !validDay(recurrence.firstOn)||recurrence.firstOn<today||dueOn<recurrence.firstOn))
   throw Error('Choose a valid recurring start date on or before the completion deadline.');
  const snapshot={id,kind:'ticket',name,branchId,...(recurrence?{recurring:true,opensOn:recurrence.firstOn}:{})};
- if(!eligibleFollowUpAssignees(workspace,snapshot,viewer).some(person=>person.id===assigneeId))throw Error('Choose an active administrator authorized for this branch.');
- if(!/^\d{4}-\d{2}-\d{2}$/.test(dueOn??'')||!Number.isFinite(Date.parse(dueOn))||new Date(dueOn).toISOString().slice(0,10)!==dueOn||dueOn<today)throw Error('Choose today or a future completion deadline.');
+ if(!(unassigned&&assigneeId===null)&&!eligibleFollowUpAssignees(workspace,snapshot,viewer).some(person=>person.id===assigneeId))throw Error('Choose an active administrator authorized for this branch.');
+ if(!(unassigned&&dueOn===null)&&(!/^\d{4}-\d{2}-\d{2}$/.test(dueOn??'')||!Number.isFinite(Date.parse(dueOn))||new Date(dueOn).toISOString().slice(0,10)!==dueOn||dueOn<today))throw Error('Choose today or a future completion deadline.');
  if(!Array.isArray(attachments)||attachments.length>3)throw Error('Choose up to three attachments.');
  const files=attachments.map(followUpAttachment);
  const used=new Set([...followUpItems(workspace,today).map(item=>item.number),...records.map(record=>record.snapshot?.number).filter(Boolean)]);

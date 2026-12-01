@@ -158,6 +158,14 @@ test('HTTP employment termination preserves the employee profile and punches and
  assert.equal(response.status,200,response.data.error);
  const after=read(),employee=after.staff.find(person=>person.id==='s');
  assert.deepEqual(employee.termination,{date:today,details:'End of contract'});
+ const tickets=after.followUpAssignments.filter(record=>record.snapshot?.name.startsWith('إكمال إجراءات إنهاء عقد '));
+ assert.equal(tickets.length,1);
+ assert.equal(tickets[0].snapshot.branchId,employee.branchId);
+ assert.equal(tickets[0].status,'new');
+ assert.equal(tickets[0].assigneeId,null);
+ assert.deepEqual(tickets[0].comments,[]);
+ assert.equal((await call('/api/staff/remove','owner',{staffId:'s',details:'End of contract'})).status,400);
+ assert.equal(read().followUpAssignments.filter(record=>record.snapshot?.name.startsWith('إكمال إجراءات إنهاء عقد ')).length,1);
  assert.equal(employee.branchId,before.staff.find(person=>person.id==='s').branchId);
  assert.equal(employee.email,before.staff.find(person=>person.id==='s').email);
  assert.equal(employee.account,undefined);

@@ -1476,6 +1476,12 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
         next.staff[next.staff.indexOf(person)] = { ...profile, status: 'Removed', termination: {
           date:end??date(),details,...(structured?{party,reason}:{}),...(award?{award}:{}),...(settlement?{settlement}:{}),
         } };
+        createFollowUpTicket(next, {
+          requestId: randomUUID(),
+          name: ('إكمال إجراءات إنهاء عقد '+(nameAr||name||nameEn||'الموظف')).slice(0,180),
+          branchId: next.locations.some(branch=>branch.id===person.branchId)?person.branchId:null,
+          assigneeId:null, dueOn:null,
+        }, null, date(), undefined, null, {unassigned:true});
       } else {
         next.staff[next.staff.indexOf(person)] = { id, name, nameAr, nameEn, role, status: 'Removed' };
       }
