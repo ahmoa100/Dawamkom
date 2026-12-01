@@ -1094,6 +1094,14 @@ function openTeamApproval(request) {
 function teamApprovalActions(request,dialog) {
  const panel=document.createElement('div');
  panel.className='employee-approval-controls';
+ if(request.leaveApproval){
+  const number=new Intl.NumberFormat(employeeLanguage,{maximumFractionDigits:2});
+  const balance=document.createElement('p');
+  balance.className='hint';
+  balance.textContent=L('المتاح اليوم: ','Available today: ')+number.format(request.leaveApproval.before)+
+   ' · '+L('بعد الاعتماد حتى اليوم: ','After approval through today: ')+number.format(request.leaveApproval.after);
+  panel.append(balance);
+ }
  const actions=document.createElement('div');
  actions.className='employee-team-actions';
  const form=document.createElement('form');
@@ -1325,10 +1333,10 @@ function renderEmployeeLeaveProfile() {
   const days = new Intl.NumberFormat(employeeLanguage, { style: 'unit', unit: 'day', unitDisplay: 'long', maximumFractionDigits: 2 });
   $('#employee-leave-contract-label').textContent = L('الاستحقاق السنوي حسب العقد', 'Annual entitlement under the contract');
   $('#employee-leave-contract-entitlement').textContent = Number.isFinite(balance?.entitlement) ? days.format(balance.entitlement) : '—';
-  $('#employee-leave-entitlement').textContent = value(balance?.current);
+  $('#employee-leave-entitlement').textContent = value(balance?.earned);
   $('#employee-leave-entitlement').previousElementSibling.textContent = L('المكتسب في السنة التعاقدية حتى اليوم', 'Earned this contractual year to date');
   let explanation=$('#employee-leave-explanation');if(!explanation){explanation=document.createElement('p');explanation.id='employee-leave-explanation';explanation.className='hint';$('#employee-leave-balance-summary').append(explanation);}
-  explanation.textContent=(L('المتاح = المكتسب هذا العام + الرصيد المرحل. يُستهلك الأقدم أولًا. الرصيد السالب يعني استخدام رصيد مقدمًا.', 'Available = earned this year + carried-over balance. The oldest balance is used first. A negative balance means leave was taken in advance.'));
+  explanation.textContent=(L('المتاح = إجمالي الاستحقاق من تاريخ التعيين − الإجازة المستخدمة + صافي التعديلات اليدوية.', 'Available = entitlement since hire − leave used + net manual adjustments.'));
   $('#employee-leave-opening').textContent = value(balance?.opening);
   $('#employee-leave-expiry').textContent = balance?.openingExpires ?? '—';
   const available = availableLeave(balance);

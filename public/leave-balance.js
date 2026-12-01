@@ -205,3 +205,21 @@ export function manualAnnualLeaveAdjustment(person, through) {
     return Number.isFinite(entry.days) && when >= joined && when <= cutoff ? sum + entry.days : sum;
   }, 0);
 }
+
+export function availableAnnualLeaveSinceHire(person, today, requests) {
+  const cumulative = cumulativeAnnualLeave(person, today, requests);
+  if (!cumulative) return null;
+  const through = [today, person.termination?.date].filter(valid).sort()[0];
+  const manual = manualAnnualLeaveAdjustment(person, through);
+  return { ...cumulative, manual, available: cumulative.earned - cumulative.used + manual };
+}
+
+export function annualLeaveApprovalPreview(person, today, requests, request) {
+  if (!person || request.status !== 'Pending' || !isAnnualLeaveType(request.type)) return null;
+  const before = availableAnnualLeaveSinceHire(person, today, requests);
+  const after = availableAnnualLeaveSinceHire(person, today, [
+    ...requests.filter(item => item.id !== request.id),
+    { ...request, staffId:person.id, status:'Approved' },
+  ]);
+  return before && after ? { before:before.available, after:after.available } : null;
+}

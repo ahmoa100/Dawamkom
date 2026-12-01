@@ -23,7 +23,7 @@ import { displayProfileAvatar } from './profile-avatar.js';
 import { normalizeIban, validSaudiIban, ibanBank } from './saudi-iban.js';
 import { employeeGreetings } from './employee-greetings.js';
 import { canResumeSetupGuide, mountSetupGuide, restartSetupGuide, setupGuideSaved } from './setup-guide.js';
-import { leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, annualLeaveRequired, futureAnnualLeave, settlementLeaveBalance, leaveBalanceBreakdown, cumulativeAnnualLeave, manualAnnualLeaveAdjustment } from './leave-balance.js';
+import { leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, futureAnnualLeave, settlementLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview } from './leave-balance.js';
 import ar from './ar.js';
 import { downloadReport } from './report-files.js';
 import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
@@ -474,6 +474,8 @@ function requestDetailTemplate(item, employee, approver, attachment) {
       [L('وقت الانصراف المطلوب','Requested check-out time') + shift, period.proposedOut || (item.type === 'Missed punch' ? noCheckout : '')],
     ];
   });
+  const leave = annualLeaveApprovalPreview(employee, state.today, state.requests, item);
+  const leaveDays = new Intl.NumberFormat(language,{maximumFractionDigits:2});
   const rows = [
     [t('Request number'), item.id],
     [t('Staff member'), employee ? staffName(employee) : item.name],
@@ -481,6 +483,10 @@ function requestDetailTemplate(item, employee, approver, attachment) {
     [t('Request day'), dateText(item.submittedOn)],
     [t('Date'), date],
     [t('Approver'), approver],
+    ...(leave ? [
+      [L('المتاح للاستخدام اليوم','Available today'), leaveDays.format(leave.before)],
+      [L('المتاح بعد الاعتماد حتى اليوم','Available after approval through today'), leaveDays.format(leave.after)],
+    ] : []),
     [L('وقت الاستئذان','Permission time'), item.excuseTime],
     ...times,
     [L('السبب','Reason'), t(item.correctionReason || item.reason || item.excuseType || '')],
@@ -2709,8 +2715,6 @@ function staffLeaveDetails(person) {
     (state.leaveTypes.includes(item.type) || item.type === 'Annual leave' || item.type === futureAnnualLeave));
   const archived = (person.historicalLeave ?? []).filter(item => item.source === 'jisr' || item.status === 'Approved');
   const items = [...requests, ...archived].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
-  const breakdown = leaveBalanceBreakdown(person, balance, items.filter(item => displayLeaveType(item.type) === 'Annual leave'),
-    annualLeaveRequired(state.requests, person.id, state.today, {}));
   const types = [...new Set(items.map(item => displayLeaveType(item.type)))].sort((a, b) => t(a).localeCompare(t(b), language));
   if (!types.includes(staffLeaveFilter.type)) staffLeaveFilter.type = '';
   let totalDays = 0;
@@ -2734,16 +2738,15 @@ function staffLeaveDetails(person) {
       '>' + esc(t(type)) + '</option>').join('') + '</select>';
   const headings = [typeFilter, L('تاريخ البداية', 'Start date'), L('تاريخ النهاية', 'End date'),
     L('عدد الأيام', 'Number of days'), L('السبب', 'Reason')];
-  const cumulative = cumulativeAnnualLeave(person, state.today, state.requests);
-  const manual = manualAnnualLeaveAdjustment(person, balance?.endDate ?? state.today);
+  const cumulative = availableAnnualLeaveSinceHire(person, state.today, state.requests);
   const fields = [
     [L('الاستحقاق السنوي حسب العقد', 'Annual entitlement under the contract'), balance?.entitlement],
     [L('المكتسب في السنة التعاقدية حتى اليوم', 'Earned this contractual year to date'), balance?.earned],
     [L('الرصيد الافتتاحي للسنة', 'Opening balance for the year'), balance?.opening],
     [L('إجمالي الاستحقاق من تاريخ التعيين', 'Total entitlement since hire'), cumulative?.earned],
     [L('إجمالي الإجازة المستخدمة من تاريخ التعيين', 'Total leave used since hire'), cumulative?.used],
-    [L('رصيد مضاف يدويًا', 'Manual balance adjustments'), manual],
-    [L('المتاح للاستخدام', 'Available to use'), breakdown?.available],
+    [L('رصيد مضاف يدويًا', 'Manual balance adjustments'), cumulative?.manual],
+    [L('المتاح للاستخدام', 'Available to use'), cumulative?.available],
   ];
   const summary = '<dl class="staff-leave-summary">' + fields.map(([label, value, detail]) =>
     '<div><dt>' + esc(label) + (detail ? '<br><small>' + esc(detail) + '</small>' : '') +
@@ -2782,12 +2785,12 @@ function leaveBalanceTable() {
     const balance = annualLeaveBalance(person, state.today, state.requests);
     return ['<strong>' + esc(staffName(person)) + '</strong>',
       ...[balance?.start, balance?.end, balance?.opening, balance?.openingExpires,
-        balance?.current, balance?.currentExpires, balance?.accrued]
+        balance?.current, balance?.currentExpires, availableAnnualLeaveSinceHire(person,state.today,state.requests)?.available]
         .map(value => '<bdi>' + esc(typeof value === 'number' ? number.format(value) : value ?? '—') + '</bdi>'),
       ...(canAdjust ? [leaveBalanceEditButton(person, balance) || '—'] : [])];
   });
   return table(['Staff member', 'Entitlement year start', 'Entitlement year end',
-    'Year opening balance', 'Opening balance expiry date', 'Current year balance', 'Current year balance expiry date', 'Balance accrued to today'].map(t)
+    'Year opening balance', 'Opening balance expiry date', 'Current year balance', 'Current year balance expiry date', 'Available to use'].map(t)
     .concat(canAdjust ? [L('إجراء', 'Action')] : []),
     rows, query || leaveBalanceBranch ? L('لا يوجد موظفون مطابقون.', 'No matching employees.') : t('No staff members yet.'),
     canAdjust ? 'leave-balance-table has-leave-balance-actions' : 'leave-balance-table');

@@ -26,7 +26,7 @@ import { scheduleApprovedLoan } from './loans.mjs';
 import { mutatePayroll, syncDraftPayrollSalary, publicPayrollRuns, canApprovePayrollRun, payrollAlerts, canConfigurePayrollNotices } from './payroll.mjs';
 import { updatedCompanyCredentials } from './company-credentials.mjs';
 import { encouragementSettings, validateEncouragementPhrases, dailyGreetingDecision } from './public/employee-greetings.js';
-import { annualLeaveBalance, annualLeaveRequired, futureAnnualLeave, settlementLeaveBalance } from './public/leave-balance.js';
+import { annualLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview, futureAnnualLeave, settlementLeaveBalance } from './public/leave-balance.js';
 import { approvedAttendanceLeaves } from './public/ux-model.js';
 import { createServer } from 'node:http';
 import { gzip, gzipSync } from 'node:zlib';
@@ -1713,7 +1713,7 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       if (body.status === 'Approved' && next.leaveTypes.includes(request.type)) {
         validateLeaveOverlap(next, request.staffId, request.date, request.end ?? request.date, request.id);
       }
-      if (body.status === 'Approved' && request.type === 'Annual leave') {
+      if (body.status === 'Approved' && (request.type === 'Annual leave' || request.type === futureAnnualLeave)) {
         validateAnnualLeaveEntitlement(next.staff.find(person => person.id === request.staffId), request.end ?? request.date);
       }
       if (request.approvalSteps) {
@@ -2982,6 +2982,7 @@ export async function handleRequest(req, res, punchBatch) {
       const scopedRequests = visibleWorkspace(workspace).requests;
       const teamRequestCard = ({ id, staffId, type, date, end, status, submittedOn, submittedAt, note, loanAmount, repaymentInstallments, periodId, periodName, punchSiteName, proposedIn, proposedOut, periodCorrections, excuseTime }) => ({
         id, staffId, type, date, end, status, submittedOn, submittedAt, note, loanAmount, repaymentInstallments, periodId, periodName, punchSiteName, proposedIn, proposedOut, periodCorrections, excuseTime,
+        leaveApproval:annualLeaveApprovalPreview(team.get(staffId)??workspace.staff.find(person=>person.id===staffId),today,workspace.requests,{id,staffId,type,date,end,status}),
         employee: workspace.staff.find(person => person.id === staffId)?.nameAr ||
           workspace.staff.find(person => person.id === staffId)?.name,
       });
@@ -3011,8 +3012,8 @@ export async function handleRequest(req, res, punchBatch) {
           const requests = workspace.requests.map(item => ({ ...item, status: requestStatus(item, now) }));
           const balance = annualLeaveBalance(employee, today, requests, workspace.leavePreferences);
           if (!balance) return null;
-          return { ...balance, available: balance.available === null || balance.endDate ? balance.available :
-            balance.available - annualLeaveRequired(requests, employee.id, today, {}) };
+          const cumulative = availableAnnualLeaveSinceHire(employee, today, requests);
+          return { ...balance, available:cumulative?.available ?? null };
         })(),
         ownLeaveRequests: ownRequests.filter(item => workspace.leaveTypes.includes(item.type))
           .map(item => ({ id: item.id, type: item.type, date: item.date, end: item.end ?? item.date, status: requestStatus(item, now) })),
