@@ -124,6 +124,12 @@ export function mountWalletCards(root, entries, L, toolbar = root) {
     };
     controls.append(check);
     row.append(controls);
+    row.addEventListener('click', event => {
+      if (event.defaultPrevented || !(event.target instanceof Element) ||
+          event.target.closest('a, button, input, select, textarea, label, summary, [role="button"], [contenteditable]') ||
+          !check.getClientRects().length || window.getSelection()?.type === 'Range') return;
+      check.click();
+    });
   }
 }
 
