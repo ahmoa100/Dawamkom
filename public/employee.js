@@ -2510,7 +2510,6 @@ function pendingWebPunches(employee) {
   } catch { return []; }
 }
 let syncingWebPunches = false;
-let foregroundPunchId;
 async function syncWebPunches() {
   const employee = session;
   if (syncingWebPunches || navigator.onLine === false || !employee?.queuedPunchEnabled) return;
@@ -2528,12 +2527,8 @@ async function syncWebPunches() {
       localStorage.removeItem(key);
       if (receipt.status === 'accepted') {
         accepted = true;
-        if (punch.punchId === foregroundPunchId) {
-          showPunchFeedback(punch.kind === 'in' ? punchMessages.savedIn : punchMessages.savedOut, 'success');
-        }
       }
       else showPunchFeedback(queuedPunchRejection(receipt.error),'error');
-      if (punch.punchId === foregroundPunchId) foregroundPunchId = undefined;
     }
   } catch {
     // Retry the same identifier after reconnecting or when the page is active again.
@@ -2558,7 +2553,7 @@ punch.onclick = async () => {
     const previous = pendingWebPunches(employee).at(-1)?.punch;
     if (queued && previous?.kind === timing.kind && previous.shiftStart === timing.shiftStart &&
         previous.capturedAt >= Date.parse(employee.today + 'T00:00:00+03:00')) {
-      showPunchFeedback(punchMessages.savedOnDevice, 'pending');
+      showPunchFeedback(punchMessages.savedOnDevice, 'success');
       return;
     }
     const result = await submitPunch({
@@ -2580,7 +2575,6 @@ punch.onclick = async () => {
           ...values, punchId, capturedAt, queuedStaffId:employee.staffId,
           shiftStart:timing.shiftStart,shiftEnd:timing.shiftEnd,flexible:timing.flexible,
         }));
-        foregroundPunchId = navigator.onLine === false ? undefined : punchId;
       } : undefined,
       send: values => api('punch', values, 20000), feedback: showPunchFeedback,
     });

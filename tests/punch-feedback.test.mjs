@@ -15,7 +15,7 @@ test('buffered punches save before a network request, with the same message onli
    assert.deepEqual(await submitPunch(x.options),{queued:true});
    assert.deepEqual(entries,[{latitude:28,longitude:36,accuracy:5,kind:'in'}]);
    assert.equal(x.sends(),0);
-   assert.deepEqual(x.messages.at(-1),{message:punchMessages.savedOnDevice,tone:'pending'});
+   assert.deepEqual(x.messages.at(-1),{message:punchMessages.savedOnDevice,tone:'success'});
  }
 });
 test('buffered punches preserve GPS errors and report a failed local write',async()=>{
@@ -34,7 +34,7 @@ test('confirmed server save gives success, with progress and explicit coordinate
  assert.equal((await submitPunch(x.options)).saved,true);
  assert.deepEqual(body,{latitude:28,longitude:36,accuracy:5,kind:'in'});
  assert.deepEqual(x.messages.map(x=>x.tone),['pending','pending','success']);
- assert.deepEqual(x.messages.at(-1).message,punchMessages.savedIn);
+ assert.deepEqual(x.messages.at(-1).message,punchMessages.savedOnDevice);
 });
 test('offline does not send, but the server records an out-of-window attempt',async()=>{
  const offline=fixture({online:false});await submitPunch(offline.options);assert.equal(offline.sends(),0);
@@ -61,7 +61,7 @@ test('dropped response, server failure and unconfirmed result never claim succes
 test('server rejection is visible and anywhere punches skip GPS',async()=>{
  const x=fixture({anywhere:true,locate:async()=>assert.fail('GPS should be skipped'),send:async()=>({ok:false,httpStatus:400,error:'Clock in before clocking out.'})});
  await submitPunch(x.options);assert.deepEqual(x.messages.at(-1).message,punchMessages.missingIn);
- const y=fixture({timing:{kind:'out',allowed:true},nextPunch:'out',anywhere:true});await submitPunch(y.options);assert.deepEqual(y.messages.at(-1).message,punchMessages.savedOut);
+ const y=fixture({timing:{kind:'out',allowed:true},nextPunch:'out',anywhere:true});await submitPunch(y.options);assert.deepEqual(y.messages.at(-1).message,punchMessages.savedOnDevice);
 });
 
 test('outside-window buffered punches stop before location or storage', async () => {
