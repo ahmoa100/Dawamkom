@@ -3048,4 +3048,4 @@ button[data-save-pending]::after {
 [data-stage-contact-results] { display:grid; gap:6px; max-block-size:45vh; overflow:auto; }
 [data-stage-contact-results] label { display:flex; align-items:center; gap:8px; }
 
-#main:has(> .team-board-frame){padding:0;max-width:none}
+html #main:has(> .team-board-frame){padding:0;max-inline-size:none}

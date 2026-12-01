@@ -90,8 +90,6 @@ function render(){
  renderBoards();
  const currentBoard=board();
  get('title').textContent=currentBoard?.name??'ما عندك لوحة بعد';
- get('meta').textContent=currentBoard?.invitedBy?'منشن من '+currentBoard.invitedBy.name:
-   currentBoard?currentBoard.members.length+' مشاركين':'أنشئ لوحة لبدء العمل';
  renderPeople();
  document.querySelectorAll('.toolbar button,.toolbar select,.toolbar input').forEach(control=>control.disabled=!canEdit());
  get('surface').replaceChildren(...(currentBoard?.items??[]).map(makeItem));
@@ -270,6 +268,10 @@ function accessButton(person,type){
 }
 function renderPeople(){
  const currentBoard=board();
+ const count=currentBoard?.members.filter(person=>person.access!=='none').length;
+ get('meta').textContent=currentBoard?.invitedBy?
+  label('شاركها معك ','Shared by ')+currentBoard.invitedBy.name:
+  currentBoard?count+label(' مشاركين',' participants'):label('أنشئ لوحة لبدء العمل','Create a board to get started');
  const participants=currentBoard?[...currentBoard.members,...(currentBoard.ownerId!==actor.id&&currentBoard.owner?[currentBoard.owner]:[])]:[];
  get('people').replaceChildren(...participants.map(person=>{
   const group=document.createElement('span');

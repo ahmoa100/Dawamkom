@@ -226,6 +226,7 @@ html[data-design=local]:not(.super-admin-layout) .shell { margin-inline-start:21
 html[data-design=local] .topbar { min-height:52px; gap:12px; padding:6px clamp(12px,2.5vw,32px); background:var(--ui-surface); border-color:var(--local-divider); box-shadow:none; }
 html[data-design=local] #crumb { font-size:13px; color:var(--muted); }
 html[data-design=local] #main { inline-size:100%; max-inline-size:1540px; margin-inline:auto; padding:24px clamp(12px,2.5vw,32px) 40px; }
+html[data-design=local] #main:has(> .team-board-frame){padding:0;max-inline-size:none}
 html[data-design=local] #main h1 { font-size:clamp(23px,2vw,30px); line-height:1.25; letter-spacing:normal; font-weight:750; margin-block:0 16px; }
 html[data-design=local] #main h2 { font-size:17px; line-height:1.4; font-weight:750; }
 html[data-design=local] .local-overview-queue { display:grid; grid-template-columns:minmax(0,2fr) minmax(240px,1fr); gap:16px; align-items:start; }
