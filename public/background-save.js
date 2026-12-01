@@ -1,7 +1,9 @@
 const active = new Set();
 let indicator;
+let notice;
 let timer;
 let outcome = 'saved';
+let pendingTimer;
 const warn = event => {
   event.preventDefault();
   event.returnValue = '';
@@ -11,16 +13,25 @@ function show(state) {
   if (!indicator) {
     indicator = document.createElement('aside');
     indicator.className = 'background-save';
-    const notice = document.createElement('span');
+    if (typeof indicator.showPopover === 'function') indicator.popover = 'manual';
+    notice = document.createElement('span');
     notice.setAttribute('role', 'status');
-    indicator.append(notice);
+    const spinner = document.createElement('span');
+    spinner.className = 'background-save-spinner';
+    spinner.setAttribute('aria-hidden', 'true');
+    for (let index = 0; index < 8; index++) {
+      const spoke = document.createElement('i');
+      spoke.style.setProperty('--spoke', index);
+      spinner.append(spoke);
+    }
+    indicator.append(spinner, notice);
     indicator.onclick = () => {
-      if (!active.size) indicator.hidden = true;
+      if (!active.size) hide();
     };
     document.body.append(indicator);
   }
   const ar = document.documentElement.lang.startsWith('ar');
-  indicator.firstChild.textContent = {
+  notice.textContent = {
     saving: ar ? 'جارٍ الحفظ… يمكنك متابعة العمل' : 'Saving… You can keep working',
     saved: ar ? 'تم الحفظ' : 'Saved',
     failed: ar ? 'تعذّر الحفظ. راجع المدخلات وحاول مجددًا.' : 'Save failed. Check your input and try again.',
@@ -28,6 +39,12 @@ function show(state) {
   }[state];
   indicator.dataset.state = state;
   indicator.hidden = false;
+  if (indicator.popover && !indicator.matches(':popover-open')) indicator.showPopover();
+}
+
+function hide() {
+  if (indicator.popover && indicator.matches(':popover-open')) indicator.hidePopover();
+  indicator.hidden = true;
 }
 
 export async function saveInBackground(url, options) {
@@ -38,7 +55,7 @@ export async function saveInBackground(url, options) {
   }
   active.add(operation);
   clearTimeout(timer);
-  show('saving');
+  if (active.size === 1) pendingTimer = setTimeout(() => show('saving'), 150);
   try {
     const response = await fetch(url, options);
     const result = await response.clone().json().catch(() => null);
@@ -51,9 +68,25 @@ export async function saveInBackground(url, options) {
   } finally {
     active.delete(operation);
     if (!active.size) {
+      clearTimeout(pendingTimer);
       window.removeEventListener('beforeunload', warn);
       show(outcome);
-      if (outcome === 'saved') timer = setTimeout(() => { indicator.hidden = true; }, 2500);
+      if (outcome === 'saved') timer = setTimeout(hide, 2500);
     }
   }
+}
+
+// Keep the operation's control busy without blocking unrelated controls.
+export function beginSaveControl(control) {
+  if (!control || control.disabled) return null;
+  const previousBusy = control.getAttribute('aria-busy');
+  control.disabled = true;
+  control.setAttribute('aria-busy', 'true');
+  control.setAttribute('data-save-pending', '');
+  return () => {
+    control.removeAttribute('data-save-pending');
+    if (previousBusy === null) control.removeAttribute('aria-busy');
+    else control.setAttribute('aria-busy', previousBusy);
+    control.disabled = false;
+  };
 }

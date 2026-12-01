@@ -1,4 +1,4 @@
-import {saveInBackground} from './background-save.js';
+import {beginSaveControl, saveInBackground} from './background-save.js';
 import {xlsxRows, delimitedRows} from './employee-import.js';
 import { dateText } from './date-format.js';
 
@@ -152,11 +152,11 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const form = dialog.querySelector('form');
     if (form && onSubmit) form.onsubmit = async event => {
       event.preventDefault();
-      if (event.submitter.disabled) return;
-      event.submitter.disabled = true;
+      const finish = beginSaveControl(event.submitter);
+      if (!finish) return;
       try { await onSubmit(new FormData(form), form); await close(); draw(); }
       catch (error) { form.querySelector('[role=alert]').textContent = error.message; }
-      finally { event.submitter.disabled = false; }
+      finally { finish(); }
     };
     dialog.showModal();
     return dialog;

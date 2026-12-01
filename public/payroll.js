@@ -1,3 +1,4 @@
+import {beginSaveControl} from './background-save.js';
 import {dateText,dateFormatter} from './date-format.js';
 import { normalizeSearch } from './ux-model.js';
 import { readPageFilter, writePageFilter, actionError } from './ux.js';
@@ -140,7 +141,7 @@ export function mountPayroll(options) {
  const personDialog=main.querySelector('#payroll-person-dialog');
  const closePerson=()=>{selectedEmployee=null;personDialog?.close();};
  if(personDialog){personDialog.querySelector('[data-close-payroll-person]').onclick=closePerson;personDialog.addEventListener('cancel',closePerson);personDialog.showModal();}
- const perform=async(control,action)=>{control.disabled=true;try{await action();}catch(error){say(error.message,true);}finally{control.disabled=false;}};
+ const perform=async(control,action)=>{const finish=beginSaveControl(control);if(!finish)return;try{await action();}catch(error){say(error.message,true);}finally{finish();}};
  const action=body=>save('payroll',{month,expectedVersion:run?.version??0,...body});
  const openDialog=(title,content,submit,{sliding=false}={})=>{
   const dialog=main.querySelector('#payroll-dialog');
@@ -255,7 +256,7 @@ export function mountPayroll(options) {
   for(const row of rows)row.hidden=monthStatusFilter!=='all'&&row.dataset.payrollMonthStatus!==monthStatusFilter;
   main.querySelector('#payroll-month-filter-empty').hidden=rows.some(row=>!row.hidden);
  };
- for(const button of main.querySelectorAll('[data-open-payroll]'))button.onclick=()=>perform(button,async()=>{if(!state.payrollRuns?.some(run=>run.month===button.dataset.openPayroll))await save('payroll',{operation:'prepare',month:button.dataset.openPayroll});selectedEmployee=null;location.hash='payroll/'+button.dataset.openPayroll;});
+ for(const button of main.querySelectorAll('[data-open-payroll]'))button.onclick=()=>perform(button,async()=>{const origin=payrollPage();if(!state.payrollRuns?.some(run=>run.month===button.dataset.openPayroll))await save('payroll',{operation:'prepare',month:button.dataset.openPayroll});if(payrollPage()===origin){selectedEmployee=null;location.hash='payroll/'+button.dataset.openPayroll;}});
  for(const button of main.querySelectorAll('[data-payroll-person]'))button.onclick=()=>{selectedEmployee=button.dataset.payrollPerson; const old=main.querySelector('#payroll-person-dialog');old?.remove();main.insertAdjacentHTML('beforeend',drawer(entries.find(entry=>entry.staffId===selectedEmployee),locked,language,esc,state));mountPayroll(options);if(button.hasAttribute('data-payroll-adjustments'))main.querySelector('[data-payroll-adjustment-list]')?.scrollIntoView({block:'nearest'});};
  for(const select of main.querySelectorAll('[data-adjustment-category]'))select.onchange=()=>{if(select.value)adjustment(select.dataset.adjustmentCategory,select.value);};
  for(const button of main.querySelectorAll('[data-payroll-payment]'))button.onclick=()=>payment(button.dataset.payrollPayment);
@@ -269,7 +270,7 @@ export function mountPayroll(options) {
   if(item)adjustment(id,item.category,item);
  };
  const search=main.querySelector('#payroll-search');if(search){search.value=readPageFilter(payrollPreference('search'),'');search.oninput=()=>{const text=normalizeSearch(search.value);for(const row of main.querySelectorAll('[data-payroll-row]'))row.hidden=!normalizeSearch(row.dataset.payrollRow).includes(text);writePageFilter(payrollPreference('search'),search.value);};search.oninput();}
- main.querySelector('#approve-payroll')?.addEventListener('click',event=>{if(confirm(L('اعتماد المسير وإيقاف التعديل عليه؟ راجع جميع الرواتب والإضافات والخصومات أولًا.','Approve and lock this payroll? Review all salaries and adjustments first.')))void perform(event.currentTarget,async()=>{await action({operation:'approve',resolvedAbsenceIds:resolvedPayrollAbsenceIds(payrollEntries(state,month))});selectedEmployee=null;location.hash='payroll/'+nextPayrollMonth(month);});});
+ main.querySelector('#approve-payroll')?.addEventListener('click',event=>{if(confirm(L('اعتماد المسير وإيقاف التعديل عليه؟ راجع جميع الرواتب والإضافات والخصومات أولًا.','Approve and lock this payroll? Review all salaries and adjustments first.')))void perform(event.currentTarget,async()=>{const origin=payrollPage();await action({operation:'approve',resolvedAbsenceIds:resolvedPayrollAbsenceIds(payrollEntries(state,month))});if(payrollPage()===origin){selectedEmployee=null;location.hash='payroll/'+nextPayrollMonth(month);}});});
  for(const button of main.querySelectorAll('[data-payroll-export]'))button.onclick=()=>perform(button,async()=>{
   const bankTemplate=button.dataset.payrollExport==='bank';
   if(bankTemplate){

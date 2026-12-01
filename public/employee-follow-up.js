@@ -1,3 +1,4 @@
+import {beginSaveControl} from './background-save.js';
 import {employeeText} from './employee-chinese.js';
 import {employeeActionDialog,escapeHtml as esc} from './employee-experience.js';
 import {dateText} from './date-format.js';
@@ -113,17 +114,20 @@ export async function showEmployeeFollowUp(api, language, itemId) {
         const button=document.createElement('button');
         button.type='button';button.className='button secondary';button.textContent=label;
         button.onclick=async()=>{
-          button.disabled=true;
+          if(operation==='close-ticket'&&!confirm(L('إغلاق هذه التذكرة؟','Close this ticket?')))return;
+          const finish=beginSaveControl(button);
+          if(!finish)return;
           try{
             const result=await api(route,{operation,itemId:ticket.id,expectedVersion:ticket.version});
             if(!result.ok)throw Error(result.error);
             editor.close();await load();
           }catch(error){feedback.textContent=error.message;}
-          finally{button.disabled=false;}
+          finally{finish();}
         };
         actions.append(button);
       };
-      addAction(ticket.canRequestClose,'request-close',L('إغلاق التذكرة','Request ticket closure'));
+      addAction(ticket.canCloseTicket,'close-ticket',L('إغلاق التذكرة','Close ticket'));
+      addAction(ticket.canRequestClose&&!ticket.canCloseTicket,'request-close',L('طلب إغلاق التذكرة','Request ticket closure'));
       addAction(ticket.canCancelClose,'cancel-close',L('إلغاء طلب الإقفال','Cancel closure request'));
       addAction(ticket.canDecideClose,'approve-close',L('الموافقة على الإقفال','Approve closure'));
       addAction(ticket.canDecideClose,'reject-close',L('رفض الإقفال','Reject closure'));

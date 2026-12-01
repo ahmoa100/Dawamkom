@@ -2832,6 +2832,8 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 #workspace-password-status:empty { display: none; }
 .background-save {
   position: fixed;
+  inset: auto;
+  margin: 0;
   inset-block-start: calc(env(safe-area-inset-top, 0px) + 8px);
   inset-inline-start: 50%;
   translate: -50% 0;
@@ -2845,7 +2847,55 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
   font-size: .875rem;
   pointer-events: none;
 }
+.background-save::backdrop { background: transparent; pointer-events: none; }
 [dir="rtl"] .background-save { translate: 50% 0; }
+.background-save[data-state="saving"]:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.background-save-spinner { display: none; }
+.background-save[data-state="saving"] .background-save-spinner {
+  display: block;
+  position: relative;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  animation: background-save-spin 800ms steps(8) infinite;
+}
+.background-save-spinner i {
+  position: absolute;
+  inset: 0;
+  transform: rotate(calc(var(--spoke) * 45deg));
+  opacity: calc(1 - var(--spoke) * .105);
+}
+.background-save-spinner i::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: calc(50% - 1px);
+  width: 2px;
+  height: 6px;
+  border-radius: 2px;
+  background: currentColor;
+}
+button[data-save-pending]::after {
+  content: '';
+  display: inline-block;
+  inline-size: .8em;
+  block-size: .8em;
+  margin-inline-start: .55em;
+  vertical-align: -.08em;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: background-save-spin 750ms linear infinite;
+}
+@keyframes background-save-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .background-save[data-state="saving"] .background-save-spinner, button[data-save-pending]::after { animation: none; }
+}
+
 .background-save:is([data-state="failed"], [data-state="unknown"]) {
   border-color: #b27a47;
   pointer-events: auto;

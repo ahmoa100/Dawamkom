@@ -232,10 +232,15 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
   record.status='completed';
   record.completedAt=now;
   record.events.push({...event,type:'delivery-approved'});
- }else if(['request-close','cancel-close','approve-close','reject-close'].includes(body.operation)){
+ }else if(['close-ticket','request-close','cancel-close','approve-close','reject-close'].includes(body.operation)){
   if(item.kind!=='ticket'||item.status==='completed'||body.expectedVersion===undefined)throw Error('Choose an open ticket.');
   const pending=old.closureRequest;
-  if(body.operation==='request-close'){
+  if(body.operation==='close-ticket'){
+   if(viewer&&old.createdBy!==actor)throw Error('Only the ticket creator or account administrator can close the ticket.');
+   if(pending||old.delivery?.state==='pending')throw Error('Resolve the pending request before closing this ticket.');
+   record.status='completed';
+   record.completedAt=now;
+  }else if(body.operation==='request-close'){
    if(!viewer||viewer.id!==old.assigneeId||pending)throw Error('Only the assigned administrator can request closure.');
    record.closureRequest={by:actor,at:now};
   }else{

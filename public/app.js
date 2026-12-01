@@ -1,4 +1,4 @@
-import {saveInBackground} from './background-save.js';
+import {beginSaveControl, saveInBackground} from './background-save.js';
 import {approvalRequestTypes,canReviewBrowserRequest} from './browser-approval.js';
 import {documentReminderDays, documentExpiryStatus} from './notification-preferences.js';
 import {documentAlertPresenter} from './document-alert-popup.js';
@@ -109,6 +109,8 @@ const activationLinks=new Map();
 let activationExpiryTimer;
 const recentInvitations = new Map();
 async function save(action, body, { refreshView = true } = {}) {
+  const originalHash = location.hash;
+  const openDialogs = new Set(document.querySelectorAll('dialog[open]'));
   const response = await saveInBackground(companyPrefix + '/api/' + action, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
@@ -126,7 +128,8 @@ async function save(action, body, { refreshView = true } = {}) {
   }
   if(result.invitation?.staffId)recentInvitations.set(result.invitation.staffId,result.invitation.delivery??"link-ready");
   state = result;
-  if (refreshView) render();
+  if (refreshView && location.hash === originalHash &&
+      [...document.querySelectorAll('dialog[open]')].every(dialog => openDialogs.has(dialog))) render();
   return result;
 }
 function requestRows(items, decisions = false) {
@@ -759,7 +762,7 @@ function flushApprovalClicks() {
 }
 window.addEventListener('pagehide', flushApprovalClicks);
 async function fetchApprovalQueue(body) {
-  const response = await fetch(companyPrefix+'/api/approval-queue', body ? {
+  const response = await (body ? saveInBackground : fetch)(companyPrefix+'/api/approval-queue', body ? {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), keepalive:true, signal:AbortSignal.timeout(15000),
   } : {cache:'no-store',signal:AbortSignal.timeout(6000)});
   const isJson = response.headers.get('content-type')?.includes('application/json');
@@ -1286,7 +1289,7 @@ function openStaffProfileAction(person, action) {
     sending=true; confirm.disabled=true;
     try {
       if (recovery) {
-        const response=await fetch(companyPrefix+'/api/staff/recovery-link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({staffId:person.id})});
+        const response=await saveInBackground(companyPrefix+'/api/staff/recovery-link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({staffId:person.id})});
         if(!response.ok)throw Error((await response.json()).error);
       } else {
         await save(termination?'staff/remove':'staff/password',{staffId:person.id,...values});
@@ -3461,12 +3464,13 @@ function mountReportExport(panel, type, start, end) {
       const body = { type, start, end, language, format: option.dataset.reportFormat, rows };
       menu.open = false;
       menu.querySelector('summary').focus();
-      for (const button of options) button.disabled = true;
+      for (const button of options) if (button !== option) button.disabled = true;
+      const reportHash = location.hash;
       run(option, async () => {
         const result = await save('issued-reports', body);
         const issued = result.issuedReports[0];
         downloadReport({ ...body, title: issued.title });
-        location.hash = 'reports/issued';
+        if (location.hash === reportHash) location.hash = 'reports/issued';
       }, 'Report added to issued history.').finally(() => {
         for (const button of options) button.disabled = false;
       });
@@ -4056,7 +4060,7 @@ function renderBulkFollowUp(entries,options){
  const dialog=document.createElement('dialog');dialog.className='catalog-dialog';
  dialog.innerHTML='<header><h2>'+L('إسناد الكل','Assign all')+'</h2><button type="button" class="button secondary compact" data-close aria-label="'+t('Close')+'">×</button></header><p>'+L('إسناد المهام المعروضة غير المكتملة: ','Assign displayed incomplete tasks: ')+'<bdi>'+entries.length+'</bdi></p><p class="hint">'+L('سيتم تغيير المسؤول للمهام المعروضة فقط، مع الاحتفاظ بمواعيدها وحالاتها.','Only displayed tasks will be reassigned. Deadlines and statuses are preserved.')+'</p>'+(people.length?'<form><label>'+L('إسناد إلى','Assign to')+'<select name="assigneeId" required><option value="">'+L('اختر الإداري','Choose administrator')+'</option>'+people.map(p=>'<option value="'+esc(p.id)+'">'+esc(staffName(p))+'</option>').join('')+'</select></label><button type="submit" class="button primary">'+L('إسناد الكل','Assign all')+'</button><p role="status"></p></form>':'<p>'+L('لا يوجد إداري لديه صلاحية على جميع المهام المعروضة. اعرض مجموعة أصغر من المهام.','No administrator is authorized for every displayed task. Filter to a smaller group.')+'</p>');
  document.body.append(dialog);dialog.querySelector('[data-close]').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
- const form=dialog.querySelector('form');if(form)form.onsubmit=e=>{e.preventDefault();e.stopPropagation();const button=e.submitter;button.disabled=true;void(async()=>{try{await save('follow-up/assign-bulk',{items:entries,assigneeId:form.elements.assigneeId.value});dialog.close();}catch(error){form.querySelector('[role=status]').textContent=t(error.message);}finally{button.disabled=false;}})();};
+ const form=dialog.querySelector('form');if(form)form.onsubmit=e=>{e.preventDefault();e.stopPropagation();const finish=beginSaveControl(e.submitter);if(!finish)return;void(async()=>{try{await save('follow-up/assign-bulk',{items:entries,assigneeId:form.elements.assigneeId.value});dialog.close();}catch(error){form.querySelector('[role=status]').textContent=t(error.message);}finally{finish();}})();};
  dialog.showModal();
 }
 function followUpConversation(id, item, record) {
@@ -4102,7 +4106,7 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
   const message=[...dialog.querySelectorAll('[data-follow-up-comment]')].find(node=>node.dataset.followUpComment===commentId);
   if(message){message.classList.add('is-highlighted');message.focus({preventScroll:true});message.scrollIntoView({block:'center'});}
  });
- const submit=async(body)=>{await save('follow-up/update',{itemId:id,expectedVersion:r.version??0,...body});await closeDrawer();if(body.operation!=='details')openFollowUp(id);};
+ const submit=async(body)=>{const origin=location.hash;await save('follow-up/update',{itemId:id,expectedVersion:r.version??0,...body});await closeDrawer();if(!['details','close-ticket','approve-close'].includes(body.operation)&&location.hash===origin&&!document.querySelector('dialog[open]'))openFollowUp(id);};
  for(const control of dialog.querySelectorAll('[data-delete-comment]'))control.onclick=()=>{
   if(!window.confirm(L('هل تريد حذف هذه الرسالة؟','Delete this message?')))return;
   run(control,()=>submit({operation:'delete-comment',commentId:control.dataset.deleteComment}));
@@ -4141,10 +4145,12 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
   const addAction=(operation,label)=>{
    const control=document.createElement('button');
    control.type='button';control.className='button secondary';control.textContent=label;
-   control.onclick=()=>run(control,()=>submit({operation}));
+   control.onclick=()=>{if(operation==='close-ticket'&&!confirm(L('إغلاق هذه التذكرة؟','Close this ticket?')))return;void run(control,()=>submit({operation}));};
    dialog.querySelector('.side-drawer-actions').append(control);
   };
-  if(r.assigneeId===accountIdentity?.id&&!r.closureRequest&&!deliveryPending)addAction('request-close',L('إغلاق التذكرة','Request ticket closure'));
+  const canCloseTicket=state.isCompanyOwner||r.createdBy===accountIdentity?.id;
+  if(canCloseTicket&&!r.closureRequest&&!deliveryPending)addAction('close-ticket',L('إغلاق التذكرة','Close ticket'));
+  if(!canCloseTicket&&r.assigneeId===accountIdentity?.id&&!r.closureRequest&&!deliveryPending)addAction('request-close',L('طلب إغلاق التذكرة','Request ticket closure'));
   if(r.closureRequest?.by===accountIdentity?.id&&r.closureRequest)addAction('cancel-close',L('إلغاء طلب الإقفال','Cancel closure request'));
   if(r.closureRequest&&(state.isCompanyOwner||r.createdBy===accountIdentity?.id)){
    addAction('approve-close',L('الموافقة على الإقفال','Approve closure'));
@@ -4776,7 +4782,8 @@ function showDrawerSaveFailure(error, restore) {
   host.append(notice);
 }
 async function run(control, action, success, onError = error => say(error.message, true)) {
-  control.disabled = true;
+  const finishControl = beginSaveControl(control);
+  if (!finishControl) return;
   let parked;
   let finished = false;
   let parkTimer;
@@ -4793,7 +4800,7 @@ async function run(control, action, success, onError = error => say(error.messag
     finished = true;
     clearTimeout(parkTimer);
     parked?.finish();
-    control.disabled = false;
+    finishControl();
   }
 }
 
@@ -5315,7 +5322,7 @@ $('#main').addEventListener('click', (event) => {
   }
   if(target.dataset.staffRecovery){
     run(target,async()=>{
-      const response=await fetch(companyPrefix+'/api/staff/recovery-link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({staffId:target.dataset.staffRecovery})});
+      const response=await saveInBackground(companyPrefix+'/api/staff/recovery-link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({staffId:target.dataset.staffRecovery})});
       const result=await response.json();if(!response.ok)throw Error(result.error);
     },'Password recovery email sent.');
     return;

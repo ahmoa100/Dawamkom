@@ -1,4 +1,4 @@
-import {saveInBackground} from './background-save.js';
+import {beginSaveControl, saveInBackground} from './background-save.js';
 import {employeeText} from './employee-chinese.js';
 import {escapeHtml as esc,requestCounts,filterRequests,availableLeave,cardIcons,requestIcon,iconBox,requestCardMarkup,recordedDuration,employeeActionDialog} from './employee-experience.js';
 import {renderDocumentWallet} from './document-wallet.js';
@@ -1969,13 +1969,13 @@ function openFollowUpCommentNotice(notice) {
  form.innerHTML='<label>'+L('اكتب تعليقًا','Write a comment')+'<textarea name="text" required maxlength="2000"></textarea></label><button class="button primary">'+L('إرسال','Send')+'</button>';
  form.onsubmit=async event=>{
   event.preventDefault();
-  const submit=event.submitter;submit.disabled=true;feedback.textContent='';
+  const finishControl=beginSaveControl(event.submitter);if(!finishControl)return;feedback.textContent='';
   try{
    const result=await api('follow-up/tickets',{operation:'comment',itemId:notice.itemId,expectedVersion:Number(form.dataset.version),text:form.elements.text.value});
    if(!result.ok)throw Error(result.error);
    form.reset();await refresh();
   }catch(error){feedback.textContent=error.message;}
-  finally{submit.disabled=false;}
+  finally{finishControl();}
  };
  dialog.append(thread,form,feedback);
  dialog.showModal();
@@ -2310,10 +2310,11 @@ async function authenticate(requestChange = false) {
   }
 }
 async function run(control, action, feedback = status) {
-  control.disabled = true;
+  const finishControl = beginSaveControl(control);
+  if (!finishControl) return;
   try { await action(); }
   catch { feedback.textContent = tr('تعذّر إكمال الإجراء. حاول مرة أخرى.');if(!$('#employee-retry')){const retry=document.createElement('button');retry.id='employee-retry';retry.type='button';retry.className='button secondary';retry.textContent=L('إعادة المحاولة', 'Retry');retry.onclick=()=>{retry.remove();run(control,action,feedback);};feedback.after(retry);} }
-  finally { control.disabled = false; }
+  finally { finishControl(); }
 }
 form.onsubmit = event => {
   event.preventDefault();

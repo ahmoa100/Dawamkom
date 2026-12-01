@@ -3031,7 +3031,7 @@ export async function handleRequest(req, res, punchBatch) {
       }
       const tickets=items.filter(item=>!followUpReminderDeferred(item)).map(({id,number,name,branchId,kind,status,dueOn,overdue,autoCompleted,assignment,recurring})=>({
         id,number,name,branchId,kind,status,dueOn,overdue,recurring,canClose:kind!=='ticket',editable:!autoCompleted&&(kind==='ticket'?managesBranch(employee,branchId):(kind!=='document'||assignment?.assigneeId===employee.id)),
-        closureRequested:Boolean(assignment?.closureRequest),canRequestClose:kind==='ticket'&&status!=='completed'&&assignment?.assigneeId===employee.id&&!assignment.closureRequest,canCancelClose:assignment?.closureRequest?.by===employee.id,canDecideClose:Boolean(assignment?.closureRequest&&assignment.createdBy===employee.id),
+        closureRequested:Boolean(assignment?.closureRequest),canCloseTicket:kind==='ticket'&&status!=='completed'&&managesBranch(employee,branchId)&&assignment?.createdBy===employee.id&&!assignment.closureRequest&&assignment.delivery?.state!=='pending',canRequestClose:kind==='ticket'&&status!=='completed'&&assignment?.assigneeId===employee.id&&!assignment.closureRequest,canCancelClose:assignment?.closureRequest?.by===employee.id,canDecideClose:Boolean(assignment?.closureRequest&&assignment.createdBy===employee.id),
         assigneeId:assignment?.assigneeId??null,version:assignment?.version??0,
       }));
       return send(200,{tickets,branches:branches.map(branch=>({...branch,assignees:assignees({branchId:branch.id})})),today:date()});
@@ -3399,7 +3399,7 @@ export async function handleRequest(req, res, punchBatch) {
         let record;
         try{
           if(body.operation==='create')record=createFollowUpTicket(next,body,employee,date());
-          else if(['details','comment','submit-delivery','approve-delivery','request-close','cancel-close','approve-close','reject-close'].includes(body.operation)&&Number.isSafeInteger(body.expectedVersion))record=updateFollowUp(next,body,employee,date());
+          else if(['details','comment','submit-delivery','approve-delivery','close-ticket','request-close','cancel-close','approve-close','reject-close'].includes(body.operation)&&Number.isSafeInteger(body.expectedVersion))record=updateFollowUp(next,body,employee,date());
           else return send(400,{error:'Choose a valid follow-up operation.'});
         }catch(error){return send(400,{error:error.message});}
         await saveWorkspace(next);

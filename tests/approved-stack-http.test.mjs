@@ -247,7 +247,17 @@ test('HTTP creates a scoped, numbered follow-up ticket with attachments and idem
  assert.equal((await call(mobile,'hr',deletion)).status,200);
  assert.equal((await download('hr')).status,404);
  assert.ok(!(await call(mobile,'hr')).data.tickets.some(t=>t.id===saved.itemId));
- const desktopDelete={itemId:'ticket:8dec1d86-7a01-4e31-b479-0664775233be',expectedVersion:1};
+ const newTicketId='ticket:8dec1d86-7a01-4e31-b479-0664775233be';
+ const close={operation:'close-ticket',itemId:newTicketId,expectedVersion:1};
+ assert.equal((await change('hr','close-ticket',9)).status,400);
+ assert.ok((await call(mobile,'hr')).data.tickets.some(ticket=>ticket.id===newTicketId&&ticket.canCloseTicket));
+ assert.notEqual((await call(mobile,'other',close)).status,200);
+ assert.equal((await call(mobile,'hr',close)).status,200);
+ assert.ok(read().followUpAssignments.some(record=>record.itemId===newTicketId&&record.status==='completed'&&record.events.at(-1).type==='close-ticket'));
+ const ownerCreated=await call('/api/follow-up/create','owner',{...body,requestId:'585536eb-bdb1-447e-a842-15c31c0247cc'});
+ assert.equal(ownerCreated.status,200);
+ assert.equal((await call('/api/follow-up/update','owner',{...close,itemId:'ticket:585536eb-bdb1-447e-a842-15c31c0247cc'})).status,200);
+ const desktopDelete={itemId:newTicketId,expectedVersion:2};
  assert.equal((await call('/api/follow-up/delete','other',desktopDelete)).status,404);
  assert.equal((await call('/api/follow-up/delete','owner',desktopDelete)).status,200);
  assert.ok(!read().followUpAssignments.some(r=>r.itemId===desktopDelete.itemId));
