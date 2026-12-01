@@ -93,7 +93,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const endpoint = companyPrefix+'/api/recruitment';
   let data;
   const api = async body => {
-    const response = await (body ? saveInBackground : fetch)(endpoint, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {cache:'no-store'});
+    const response = await (body ? saveInBackground : fetch)(endpoint, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {cache:'no-store',signal:AbortSignal.timeout(8000)});
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'تعذر حفظ التغيير.');
     return result;
@@ -143,7 +143,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const stage = current.stages.find(stage => missing.length || stage.id==='manager' || !reviews.some(review => review.stage === stage.id && ['اجتاز','مرتفع','متقدم'].includes(review.rating))) ?? current.stages.at(-1);
     return {item, stage, matched, missing};
   };
-  const drawer = (title, content, onSubmit) => {
+  const drawer = (title, content, onSubmit, routine) => {
     const dialog = document.createElement('dialog');
     dialog.className = 'catalog-dialog recruitment-drawer';
     dialog.setAttribute('aria-label', title);
@@ -152,10 +152,20 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const close = bindSideDrawer(dialog, ()=>dialog.remove());
     dialog.querySelector('[data-close]').onclick = close;
     const form = dialog.querySelector('form');
-    if (form && onSubmit) form.onsubmit = async event => {
+    if (form && (onSubmit || routine)) form.onsubmit = async event => {
       event.preventDefault();
       const finish = beginSaveControl(event.submitter);
       if (!finish) return;
+      if (routine) {
+        try {
+          const values=routine(new FormData(form),form);
+          if (values.stages?.some(stage=>!stage.id)) {
+            await update(values); await close(); draw();
+          } else await saveRoutine(values,dialog,close);
+        } catch (error) { form.querySelector('[role=alert]').textContent=error.message; }
+        finally { finish(); }
+        return;
+      }
       try { await onSubmit(new FormData(form), form); await close(); draw(); }
       catch (error) { form.querySelector('[role=alert]').textContent = error.message; }
       finally { finish(); }
@@ -163,7 +173,91 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     dialog.showModal();
     return dialog;
   };
-  const update = async values => { data = await api({version:data.version,...values}); };
+  let routinePending=false;
+  let writes=0;
+  const update = async values => {
+    if (routinePending) throw Error('انتظر تأكيد التعديل السابق ثم حاول مجددًا.');
+    writes++;
+    try { data = await api({version:data.version,...values}); }
+    finally { writes--; }
+  };
+  async function saveRoutine(values,dialog,close) {
+    if (routinePending || writes) throw Error('انتظر تأكيد التعديل السابق ثم حاول مجددًا.');
+    const previous=data;
+    const patch = snapshot => {
+      if (values.operation==='criteria') return {...snapshot,criteria:values.criteria};
+      return {...snapshot,campaigns:snapshot.campaigns.map(item=>item.id===values.campaignId
+        ? {...item,stages:values.stages} : item)};
+    };
+    const matches = snapshot => {
+      if (values.operation==='criteria') return snapshot.criteria===values.criteria;
+      const stages=snapshot.campaigns.find(item=>item.id===values.campaignId)?.stages;
+      return stages?.length===values.stages.length && stages.every((stage,index)=>
+        stage.id===values.stages[index].id && stageName(stage)===values.stages[index].label);
+    };
+    const version=previous.version;
+    routinePending=true;
+    data=patch(previous);
+    const closed=close();
+    draw();
+    let confirmed;
+    try {
+      for(let attempt=0;attempt<3;attempt++){
+        let response;
+        try {
+          response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({version,...values}),signal:AbortSignal.timeout(8000)});
+          const result=await response.json().catch(()=>null);
+          if(response.ok && result){data=result;return;}
+          if(result && response.status<500 && ![408,429].includes(response.status))
+            throw Object.assign(new Error(result.error||'تعذر حفظ التغيير.'),{rejected:true});
+        } catch(error){if(error.rejected)throw error;}
+        confirmed=await api();
+        if(matches(confirmed)){data=confirmed;return;}
+        if(confirmed.version!==version)throw Error('تغيّرت البيانات. راجع التعديل قبل إعادة الحفظ.');
+        if(attempt<2)await new Promise(resolve=>setTimeout(resolve,250*2**attempt));
+      }
+      throw Error('تعذر حفظ التغيير. يمكنك الرجوع للتعديل والمحاولة مجددًا.');
+    } catch(error){
+      confirmed=await api().catch(()=>confirmed);
+      if(confirmed && matches(confirmed)){data=confirmed;return;}
+      data=confirmed??previous;
+      const notice=document.createElement('aside');
+      notice.className='drawer-save-failure';
+      const message=document.createElement('span');
+      message.setAttribute('role','alert');
+      message.textContent=confirmed?error.message:'لم يصل تأكيد الحفظ. أعد الاتصال للتحقق قبل إعادة المحاولة.';
+      const restore=document.createElement('button');
+      restore.type='button';
+      restore.className='button secondary compact';
+      restore.textContent='الرجوع للتعديل';
+      restore.onclick=async()=>{
+        if(!confirmed){
+          confirmed=await api().catch(()=>null);
+          if(!confirmed)return;
+          if(matches(confirmed)){notice.remove();data=confirmed;if(host.isConnected)draw();return;}
+          data=confirmed;
+          if(host.isConnected)draw();
+        }
+        await closed;
+        if(!host.isConnected){
+          message.textContent='ارجع إلى صفحة التوظيف لمراجعة التعديل.';
+          return;
+        }
+        notice.remove();
+        document.body.append(dialog);
+        dialog.showModal();
+        dialog.querySelector('input,textarea')?.focus();
+      };
+      notice.append(message,restore);
+      let notices=document.querySelector('#drawer-save-failures');
+      if(!notices){notices=document.createElement('div');notices.id='drawer-save-failures';document.body.append(notices);}
+      notices.append(notice);
+    } finally {
+      routinePending=false;
+      if(host.isConnected)draw();
+    }
+  }
   const tabs = (items, chosen, action) => '<div class="recruitment-tabs" role="group">'+Object.entries(items).map(([id,label]) =>
     '<button type="button" class="button secondary" data-recruit="'+action+'" data-id="'+id+'" aria-pressed="'+(id===chosen)+'">'+esc(label)+'</button>').join('')+'</div>';
   const contactPanel = item => {
@@ -271,6 +365,9 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     return '<section class="recruitment-board-column" data-board-stage="'+esc(stage.id)+'"><div class="recruitment-stage-heading"><h3 title="'+esc(stageName(stage))+'">'+
       esc(stageName(stage))+'</h3><span class="recruitment-status">'+members.length+(members.length!==total?' من '+total:'')+'</span>'+
       (data.access.edit&&!current.members.length?'<span class="recruitment-stage-grip" data-stage-grip title="اسحب لتغيير ترتيب المرحلة" aria-hidden="true">⠿</span>':'')+actions+'</div><div class="recruitment-stage-body">'+
+      (data.access.edit?'<button class="button secondary compact" type="button" data-recruit="stage-add-contact" data-id="'+
+        esc(stage.id)+'" title="إضافة مرشحين من جهات الاتصال" aria-label="إضافة مرشحين من جهات الاتصال">+</button>':'')+
+
       members.map(({member,item})=>{
         const movable=data.access.edit && canMove({member,item});
         return '<button type="button" class="recruitment-person'+(item.id===boardId?' is-selected':'')+
@@ -783,6 +880,43 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       boardId=id;draw();
     }
     else if(action==='board-review'){const item=person(boardId);if(item)details(item);}
+    else if(action==='stage-add-contact'){
+      const current=campaign();
+      const stage=current.stages.find(item=>item.id===id);
+      if(!stage)return;
+      const alreadyAdded=new Set(current.members.map(member=>member.candidateId));
+      const contacts=data.candidates.filter(item=>!alreadyAdded.has(item.id)&&!item.excluded&&
+        !item.doNotContact&&(item.intakeStatus??'pool')==='pool');
+      const chosen=new Set();
+      const dialog=drawer('إضافة مرشحين إلى '+stageName(stage),form(
+        '<label>البحث في جهات الاتصال<input type="search" data-stage-contact-search autofocus></label>'+
+        '<div data-stage-contact-results></div><p role="status" data-stage-contact-count></p>'),
+        async()=>update({operation:'add',campaignId:current.id,members:[...chosen].map(id=>({id,stage:stage.id}))}));
+      dialog.querySelector('button[type=submit]').textContent='إضافة المحددين';
+      const search=dialog.querySelector('[data-stage-contact-search]');
+      const results=dialog.querySelector('[data-stage-contact-results]');
+      const count=dialog.querySelector('[data-stage-contact-count]');
+      const refresh=()=>{
+        count.textContent='المحدد: '+chosen.size+' من 100';
+        dialog.querySelector('button[type=submit]').disabled=!chosen.size;
+      };
+      const renderContacts=()=>{
+        const matches=contacts.filter(item=>matchesQuery(item,search.value));
+        results.innerHTML=matches.slice(0,50).map(item=>'<label><input type="checkbox" value="'+esc(item.id)+
+          '"'+(chosen.has(item.id)?' checked':'')+'> '+esc(item.name)+(item.phone?' · '+esc(item.phone):'')+'</label>').join('')+
+          (!matches.length?'<p class="hint">لا توجد جهات اتصال متاحة.</p>':
+            matches.length>50?'<p class="hint">استخدم البحث لعرض بقية النتائج.</p>':'');
+        refresh();
+      };
+      search.oninput=renderContacts;
+      results.onchange=event=>{
+        const input=event.target;
+        if(input.checked&&chosen.size>=100){input.checked=false;return;}
+        if(input.checked)chosen.add(input.value);else chosen.delete(input.value);
+        refresh();
+      };
+      renderContacts();
+    }
     else if(action==='show-suggestions'){suggestionsOpen=!suggestionsOpen;draw();}
     else if(action==='board-next'){
       const current=campaign(), record=current?.members.find(member=>member.candidateId===boardId);
@@ -798,7 +932,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         Object.entries(criterionIcons).map(([icon,label])=>'<label><input type="radio" name="icon" required value="'+esc(icon)+'">'+criterionBadge(icon)+' '+esc(label)+'</label>').join('')+
         '</div></fieldset>'),async values=>update({operation:'add-criterion',...Object.fromEntries(values)}));
     }
-    else if(action==='edit-criteria'){drawer('معايير الاختيار',form('<label>المعايير الافتراضية<textarea name="criteria" maxlength="500">'+esc(data.criteria)+'</textarea></label>'),async values=>update({operation:'criteria',criteria:values.get('criteria')}));}
+    else if(action==='edit-criteria'){drawer('معايير الاختيار',form('<label>المعايير الافتراضية<textarea name="criteria" maxlength="500">'+esc(data.criteria)+'</textarea></label>'),null, values=>({operation:'criteria',criteria:values.get('criteria').trim()}));}
     else if (action==='mode') {
       mode=id;query='';
       campaignId='';selected.clear();draw();
@@ -833,8 +967,25 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         '<span class="recruitment-stage-number"></span><input aria-label="اسم المرحلة" required maxlength="70" value="'+esc(stage.id?stageName(stage):'')+'">'+
         '<button type="button" class="button secondary compact recruitment-stage-handle" data-stage-handle '+(orderLocked?'disabled ':'')+'aria-label="إعادة ترتيب المرحلة" title="اسحب لتغيير الترتيب"><span aria-hidden="true">⠿</span></button>'+
         '<button type="button" class="button secondary compact" data-remove aria-label="حذف">×</button></div>';
+      const readStages = element => [...element.querySelectorAll('[data-stage]')].map(stage=>{
+        const input=stage.querySelector('input');
+        const label=input.value.trim();
+        if(!label){
+          input.setCustomValidity('أدخل اسم المرحلة.');
+          input.reportValidity();
+          input.addEventListener('input',()=>input.setCustomValidity(''),{once:true});
+          throw Error('أدخل اسم المرحلة.');
+        }
+        return {id:stage.dataset.stage,label};
+      });
+      const editingCampaignId=campaignId;
       const dialog = drawer('تعديل مسار الترشيح',form((orderLocked?'<p class="hint">ترتيب المراحل ثابت بعد إضافة مرشح.</p>':'')+'<div data-stages>'+campaign().stages.map(row).join('')+'</div><button type="button" class="button secondary" data-stage-new>إضافة مرحلة</button>'),
-        async (_,element)=>update({operation:'stages',campaignId,stages:[...element.querySelectorAll('[data-stage]')].map(stage=>({id:stage.dataset.stage,label:stage.querySelector('input').value}))}));
+        null,
+        (_,element)=>{
+          const stages=readStages(element);
+          if(!stages.length || stages.length>12)throw Error('أضف من مرحلة واحدة إلى 12 مرحلة.');
+          return {operation:'stages',campaignId:editingCampaignId,stages};
+        });
       const list = dialog.querySelector('[data-stages]');
       const renumber = () => [...list.children].forEach((stage,index)=>{
         stage.querySelector('.recruitment-stage-number').textContent=index+1;

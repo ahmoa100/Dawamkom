@@ -268,6 +268,15 @@ test('HTTP creates a scoped, numbered follow-up ticket with attachments and idem
  const ownerCreated=await call('/api/follow-up/create','owner',{...body,requestId:'585536eb-bdb1-447e-a842-15c31c0247cc'});
  assert.equal(ownerCreated.status,200);
  assert.equal((await call('/api/follow-up/update','owner',{...close,itemId:'ticket:585536eb-bdb1-447e-a842-15c31c0247cc'})).status,200);
+ const reassignedId='ticket:31561e5c-00b6-4533-9a69-f7d8bad623bb';
+ assert.equal((await create('owner',{requestId:reassignedId.slice(7)})).status,200);
+ assert.equal((await call('/api/follow-up/update','hr',{itemId:reassignedId,expectedVersion:1,operation:'details',assigneeId:'m',dueOn:today,status:'new'})).status,200);
+ assert.ok((await call(mobile,'hr')).data.tickets.some(ticket=>ticket.id===reassignedId&&ticket.canCloseTicket));
+ assert.equal((await call('/api/employee/follow-up/receive','m',{itemId:reassignedId,expectedVersion:2})).status,200);
+ assert.equal((await call(mobile,'m',{itemId:reassignedId,expectedVersion:3,operation:'submit-delivery'})).status,200);
+ assert.equal((await call('/api/follow-up/update','m',{itemId:reassignedId,expectedVersion:4,operation:'close-ticket'})).status,400);
+ assert.equal((await call('/api/follow-up/update','hr',{itemId:reassignedId,expectedVersion:4,operation:'close-ticket'})).status,200);
+ assert.ok(read().followUpAssignments.some(record=>record.itemId===reassignedId&&record.delivery.state==='approved'&&record.status==='completed'));
  const desktopDelete={itemId:newTicketId,expectedVersion:2};
  assert.equal((await call('/api/follow-up/delete','other',desktopDelete)).status,404);
  assert.equal((await call('/api/follow-up/delete','owner',desktopDelete)).status,200);

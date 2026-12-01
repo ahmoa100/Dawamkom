@@ -7,7 +7,7 @@ import './date-controls.js';
 import {updateStaffFinancialFields} from './staff-financial.js';
 import {openEmployeeImport} from './employee-import.js';
 import {rolePermissionGroups,permissionsFor,payrollNoticeEligible,eligibleRequestApprover,approvalRoleStep,eligibleApprovalRoles,hasAdministration} from './role-permissions.js';
-import {followUpItems,followUpReminderDeferred,pendingFollowUpCount,eligibleFollowUpAssignees} from './follow-up.js';
+import {followUpItems,followUpReminderDeferred,pendingFollowUpCount,eligibleFollowUpAssignees,canManageTicketClosure} from './follow-up.js';
 import {documentDisplayName,uploadDocuments} from './document-reader.js';
 import {officialHolidays,holidaySettings,holidayOccurrences,officialHolidaysOn,holidayDefaultDays} from './official-holidays.js';
 import { mountManagerUX, mountRequestFilters, mountAttendanceFilters, columnChooser, resetPageFilters, fieldError, actionError, icon } from './ux.js';
@@ -4153,11 +4153,11 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
    note.textContent=L('ملاحظة الإغلاق: ','Closure note: ')+r.closureRequest.note;
    dialog.querySelector('.side-drawer-actions').before(note);
   }
-  const canCloseTicket=state.isCompanyOwner||Boolean(accountIdentity?.id&&r.createdBy===accountIdentity.id);
-  if(canCloseTicket&&!r.closureRequest&&!deliveryPending)addAction('close-ticket',L('إغلاق التذكرة','Close ticket'));
+  const canCloseTicket=canManageTicketClosure(r,state.isCompanyOwner?'account-administrator':accountIdentity?.id);
+  if(canCloseTicket&&!r.closureRequest)addAction('close-ticket',L('إغلاق التذكرة','Close ticket'));
   if(!canCloseTicket&&r.assigneeId===accountIdentity?.id&&!r.closureRequest&&!deliveryPending)addAction('request-close',L('تسليم المهمة وطلب الإغلاق','Submit task for closure'));
   if(r.closureRequest?.by===accountIdentity?.id&&r.closureRequest)addAction('cancel-close',L('إلغاء طلب الإقفال','Cancel closure request'));
-  if(r.closureRequest&&(state.isCompanyOwner||r.createdBy===accountIdentity?.id)){
+  if(r.closureRequest&&canCloseTicket){
    addAction('approve-close',L('الموافقة على الإقفال','Approve closure'));
    addAction('reject-close',L('رفض الإقفال','Reject closure'));
   }
@@ -4723,6 +4723,7 @@ function parkSaveDrawer(control) {
   if (control?.type !== 'submit') return;
   const drawer = control.closest('dialog.side-drawer[open]') ?? control.form?.closest('dialog.side-drawer[open]');
   if (!drawer || pendingSaveDrawers.has(drawer) || drawer !== [...document.querySelectorAll('dialog[open]')].at(-1)) return;
+  if (drawer.matches('#approval-dialog, .role-permissions-dialog') || control.form?.dataset.configureAdministrators!==undefined) return;
   const inline = $('#main').contains(drawer);
   const originalHash = location.hash;
   const snapshot = {

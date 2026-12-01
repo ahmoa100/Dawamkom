@@ -184,6 +184,11 @@ export function followUpDeliveryReviewer(record) {
  return assignedBy&&assignedBy!==record.assigneeId?assignedBy:'account-administrator';
 }
 
+export function canManageTicketClosure(record, actor) {
+ return Boolean(actor && (actor==='account-administrator'||actor===record?.createdBy||
+   (actor!==record?.assigneeId&&(actor===record?.assignedBy||actor===record?.delivery?.reviewerId))));
+}
+
 export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().toISOString()){
  if(viewer&&!hasRolePermission(workspace,viewer,'tasks'))throw Error('Follow-up centre permission is required.');
  const item=followUpItems(workspace,today,viewer).find(i=>i.id===body.itemId);
@@ -240,8 +245,8 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
    throw Error('Enter a closure note up to 2000 characters.');
   const note=submitting?body.closureNote?.trim():pending?.note;
   if(body.operation==='close-ticket'){
-   if(viewer&&old.createdBy!==actor)throw Error('Only the ticket creator or account administrator can close the ticket.');
-   if(pending||old.delivery?.state==='pending')throw Error('Resolve the pending request before closing this ticket.');
+   if(!canManageTicketClosure(old,actor))throw Error('Only the ticket manager can close the ticket.');
+   if(pending)throw Error('Resolve the pending closure request before closing this ticket.');
    record.status='completed';
    record.completedAt=now;
   }else if(body.operation==='request-close'){
@@ -251,11 +256,14 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
    if(!pending)throw Error('There is no pending closure request.');
    if(body.operation==='cancel-close'){
     if(!viewer||pending.by!==actor)throw Error('Only the requester can cancel closure.');
-   }else if(viewer&&old.createdBy!==actor)throw Error('Only the ticket creator or account administrator can decide closure.');
+   }else if(!canManageTicketClosure(old,actor))throw Error('Only the ticket manager can decide closure.');
    delete record.closureRequest;
    if(body.operation==='approve-close'){record.status='completed';record.completedAt=now;}
   }
-  if(record.status==='completed')record.completedClosure={...event,note:note||''};
+  if(record.status==='completed'){
+   if(old.delivery?.state==='pending')record.delivery={...old.delivery,state:'approved',decidedAt:now,decidedBy:actor};
+   record.completedClosure={...event,note:note||''};
+  }
   record.events.push({...event,type:body.operation,...(note?{note}:{}),from:{status:old.status},to:{status:record.status,assigneeId:record.assigneeId,dueOn:record.dueOn}});
  }else if(body.operation==='delete-comment'){
   if(body.expectedVersion===undefined)throw Error('Follow-up changed. Refresh and try again.');
