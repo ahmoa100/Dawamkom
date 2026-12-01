@@ -1868,6 +1868,7 @@ dashboard.addEventListener('click', event => {
       case 'settings': showEmployeeView('profile'); break;
       case 'documents': if(session.canViewDocuments) $('#employee-document-wallet').click(); break;
       case 'followup': if(session.canManageFollowUp) void showEmployeeFollowUp(api,employeeLanguage); break;
+      case 'boards': openTeamBoard(); break;
       case 'tasks': {
         const tasks=$('#employee-assigned-tasks');
         if (!tasks.hidden) {
@@ -1994,12 +1995,17 @@ function employeeNotices(latest) {
   title:L('تعليق جديد على مهمة','New task comment'),body:comment.name,
   date:comment.at,open:()=>openFollowUpCommentNotice(comment),
  });
+ for(const board of latest.teamBoardInvites??[])items.push({id:'team-board:'+board.id,action:true,title:L('دعوة إلى لوحة فريق','Team board invitation'),body:board.name,date:board.at,open:()=>openTeamBoard(board.id)});
  for(const task of latest.assignedTasks??[]){if(task.status==='completed')continue;items.push({id:'task:'+task.id+':'+task.version,action:task.status==='new',title:task.deliveryPending?L('بانتظار اعتماد التسليم','Awaiting delivery approval'):L('مهمة مسندة إليك','Assigned task'),body:task.name,date:task.dueOn||task.expiresOn,task});}
  for(const r of pendingTeamRequests(latest.teamRequests??[]))items.push({id:r.browser?'browser:'+r.id+':'+r.approvalIndex:'approval:'+r.id,action:true,title:r.browser?L('طلب تغيير متصفح','Browser change request'):L('طلب يحتاج موافقتك','Request awaiting your approval'),body:r.employee+' · '+employeeRequestLabel(r.type),employee:r.employee,requestType:r.browser?null:employeeRequestLabel(r.type),date:r.submittedOn,open:()=>openTeamApproval(r)});
  for(const alert of latest.documentAlerts??[])items.push({id:'document:'+alert.id+':'+alert.name+':'+alert.expiresOn,documentAlert:true,action:true,title:L('مستند يحتاج انتباهك','Document needs attention'),body:alert.name,date:alert.expiresOn});
  for(const r of latest.ownRequests??[])items.push({id:'request:'+r.id+':'+r.status,action:false,title:employeeRequestLabel(r.type),body:tr(ar[r.status]??r.status),date:r.decidedAt||r.submittedOn||r.date,open:()=>openRequestDetails(r)});
  for(const r of latest.attendanceReminders??[])items.push({id:'reminder:'+r.id+':'+r.bodyAr,action:false,title:L('تذكير الدوام','Attendance reminder'),body:L(r.bodyAr,r.bodyEn),expiresAt:r.expiresAt});
  return items.filter(i=>!i.expiresAt||i.expiresAt>Date.now());
+}
+function openTeamBoard(id) {
+ const prefix=location.pathname.replace(/\/employee\/?$/, '');
+ location.href=prefix+'/team-boards'+(id?'?board='+encodeURIComponent(id):'');
 }
 function updateEmployeeBell(latest=session){
  const count=$('#employee-device-count');
@@ -2138,7 +2144,7 @@ async function refreshVisibleSession(afterPunch = false) {
     const latest = await api('session');
     if (!latest.ok || refreshId !== visibleSessionRefresh || current !== session || dashboard.hidden) return;
     const changed = JSON.stringify([current.homeRequests, current.ownRequests]) !== JSON.stringify([latest.homeRequests, latest.ownRequests]);
-    const tasksChanged=JSON.stringify([current.assignedTasks,current.followUpCommentAlerts])!==JSON.stringify([latest.assignedTasks,latest.followUpCommentAlerts]);
+    const tasksChanged=JSON.stringify([current.assignedTasks,current.followUpCommentAlerts,current.teamBoardInvites])!==JSON.stringify([latest.assignedTasks,latest.followUpCommentAlerts,latest.teamBoardInvites]);
     current.followUpCommentAlerts=latest.followUpCommentAlerts;
     const documentsChanged=JSON.stringify(current.documentAlerts)!==JSON.stringify(latest.documentAlerts);
     current.documentAlerts=latest.documentAlerts;documentNotices.update(latest.documentAlerts,location.pathname+'|'+current.email);
@@ -2162,7 +2168,7 @@ async function refreshVisibleSession(afterPunch = false) {
       shiftStartsAt: latest.shiftStartsAt, shiftEndsAt: latest.shiftEndsAt,
       punchedInAt: latest.punchedInAt, punchedOutToday: latest.punchedOutToday });
     current.attendanceReminders = latest.attendanceReminders;
-    current.teamSummary=latest.teamSummary;current.ownRequestsTruncated=latest.ownRequestsTruncated;current.canManageFollowUp=latest.canManageFollowUp;current.assignedTasks=latest.assignedTasks;current.canManageCompany=latest.canManageCompany;renderAssignedTasks(current);
+    current.teamSummary=latest.teamSummary;current.ownRequestsTruncated=latest.ownRequestsTruncated;current.canManageFollowUp=latest.canManageFollowUp;current.assignedTasks=latest.assignedTasks;current.teamBoardInvites=latest.teamBoardInvites;current.canManageCompany=latest.canManageCompany;renderAssignedTasks(current);
     showAttendanceReminders(current);
     renderEmployeeGreeting();
     $('#employee-location-note').hidden = current.hasLocations;

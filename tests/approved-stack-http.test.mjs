@@ -1048,3 +1048,30 @@ test('employee location change lists configured sites across branches and applie
  Object.assign(workspace.locations[1],{latitude:28.02,longitude:36.02,radius:100});
  workspace.locations[1].additionalLocations=[{id:'remote-b',name:'Annex',latitude:28.01,longitude:36.01,radius:100}];
 }));
+
+test('HTTP team boards persist edits, share with a mentioned employee, and isolate other accounts',async()=>fixture(async({call,read,base,tokens})=>{
+ const route='/api/team-boards',id='79d47bc0-a139-4c2e-8095-a7fae53b5c50';
+ assert.equal((await call(route)).status,401);
+ assert.equal((await call(route,'owner',{operation:'create',id,name:'لوحة الاختبار'})).status,200);
+ assert.deepEqual((await call(route,'s')).data.boards,[]);
+ const items=[{id:1,type:'note',x:20,y:40,text:'ملاحظة محفوظة',paper:'#ffedaa'}];
+ assert.equal((await call(route,'owner',{operation:'save',id,version:0,items})).status,200);
+ assert.equal((await call(route,'other',{operation:'save',id,version:1,items:[]})).status,404);
+ const invited=await call(route,'owner',{operation:'invite',id,memberId:'s'});
+ assert.equal(invited.status,200);
+ assert.deepEqual(invited.data.boards[0].members,[{id:'s',name:'s'}]);
+ const shared=(await call(route,'s')).data.boards[0];
+ assert.equal(shared.id,id);
+ assert.equal(shared.invitedBy.id,'account-owner');
+ assert.equal(shared.items[0].text,items[0].text);
+ assert.equal((await call(route,'s',{operation:'invite',id,memberId:'other'})).status,403);
+ assert.deepEqual((await call(route,'other')).data.boards,[]);
+ assert.equal((await call('/api/state','owner')).data.teamBoards,undefined);
+ assert.equal((await call('/api/employee/session','s')).data.teamBoardInvites[0].id,id);
+ assert.equal((await call(route,'s',{operation:'save',id,version:1,items:[]})).status,200);
+ assert.equal((await call(route,'owner',{operation:'save',id,version:1,items})).status,409);
+ assert.deepEqual(read().teamBoards[0].items,[]);
+ const page=await fetch(base+'/team-boards',{headers:{Cookie:'dawamkom_company='+tokens.owner}});
+ assert.equal(page.status,200);
+ assert.match(await page.text(),/team-boards\.js/);
+}));

@@ -83,6 +83,8 @@ const files = new Map([
   ['/official-holidays.js', ['official-holidays.js', 'text/javascript']],
   ['/bank-payroll.js', ['bank-payroll.js', 'text/javascript']],
   ['/payroll.js', ['payroll.js', 'text/javascript']],
+  ['/team-boards', ['team-boards.html', 'text/html']],
+  ['/team-boards.js', ['team-boards.js', 'text/javascript']],
   ['/recruitment.js', ['recruitment.js', 'text/javascript']],
   ['/recruitment-contacts-template.xlsx', ['recruitment-contacts-template.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']],
   ['/payroll-model.js', ['payroll-model.js', 'text/javascript']],
@@ -2069,6 +2071,7 @@ function punchDeviceDetails(req) {
 const publicState = workspace => ({
   ...workspace,
   recruitment: undefined,
+  teamBoards: undefined,
   pendingApprovals: undefined,
   approvalQueueFailures: undefined,
   rejectedPunchAttempts: undefined,
@@ -2525,7 +2528,8 @@ export async function handleRequest(req, res, punchBatch) {
         await persistPlatform(partners.map(item => item.id === current.id ? updated : item), platformProfile);
         return send(200, { url: companyPrefix + '/' });
       }
-      if (path !== '/employee' && !path.startsWith('/api/employee/')) {
+      if (path !== '/employee' && !path.startsWith('/api/employee/') &&
+          !(companyEmployee?.status==='Active' && ['/team-boards','/api/team-boards'].includes(path))) {
         if (!hasCompanyAccess) {
           if (path.startsWith('/api/')) return send(401, { error: 'سجّل الدخول إلى حساب الشركة.' });
           res.writeHead(303, { Location: companyPrefix + '/login', 'Cache-Control': 'no-store' });
@@ -2566,7 +2570,7 @@ export async function handleRequest(req, res, punchBatch) {
             'Set-Cookie': manager ? [clearCompany, employeeSessionCookie('', companyPrefix)] : clearCompany });
           return res.end();
         }
-        if (path !== '/' && !path.startsWith('/api/')) return send(404, { error: 'Page not found.' });
+        if (!['/','/team-boards'].includes(path) && !path.startsWith('/api/')) return send(404, { error: 'Page not found.' });
       }
     }
     if (!partner && (path === '/super-admin' || path === '/api/partners' || path === '/api/platform-organization')) {
@@ -2767,6 +2771,23 @@ export async function handleRequest(req, res, punchBatch) {
       }
       await persistPlatform(partners.map(item => item.id === partner.id ? { ...item, ...(path==='/api/organization/name'?{name:next.company}:{}), workspace: next } : item), platformProfile);
     };
+    const boardActor = path==='/api/team-boards' && partner && (signedIntoCompany
+      ? {id:'account-owner',name:partner.contactName||partner.name}
+      : employee?.status==='Active' ? {id:employee.id,name:employee.nameAr||employee.name} : null);
+    const boardPeople = boardActor ? [ ...(workspace.staff??[]).filter(person=>person.status==='Active')
+      .map(person=>({id:person.id,name:person.nameAr||person.name})), {id:'account-owner',name:partner.contactName||partner.name} ] : [];
+    const boardPayload = boards => ({
+      actor:boardActor,
+      people:boardPeople,
+      boards:boards.filter(board=>board.ownerId===boardActor.id||Object.hasOwn(board.members,boardActor.id))
+        .map(({members,...board})=>({...board,owner:boardPeople.find(person=>person.id===board.ownerId)??null,
+          members:Object.keys(members).map(id=>boardPeople.find(person=>person.id===id)).filter(Boolean),
+          invitedBy:members[boardActor.id] ? boardPeople.find(person=>person.id===members[boardActor.id].by)??null : null})),
+    });
+    if(req.method==='GET'&&path==='/api/team-boards'){
+      if(!boardActor)return send(401,{error:'سجّل الدخول للوصول إلى اللوحات.'});
+      return send(200,boardPayload(workspace.teamBoards??[]));
+    }
     const recruitmentAccess = {view: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentView')),
       edit: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentEdit')),
       decide: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentDecide'))};
@@ -3006,6 +3027,8 @@ export async function handleRequest(req, res, punchBatch) {
         punchedOutToday: lastPunch?.kind === 'out' && lastPunch.date === today && (!shift || Date.parse(lastPunch.time) >= shift.start),
         documentAlerts:documentAlerts(workspace,today,employee),
         followUpCommentAlerts:followUpCommentAlerts(workspace,today,employee),
+        teamBoardInvites:(workspace.teamBoards??[]).filter(board=>Object.hasOwn(board.members,employee.id))
+          .map(board=>({id:board.id,name:board.name,at:board.members[employee.id].at})),
         queuedPunchEnabled:queuedPunchEnabled(employee),
         assignedTasks:hasAdministration(workspace,employee)?followUpItems(workspace,today,employee).filter(item=>(item.assignment?.assigneeId===employee.id||item.assignment?.delivery?.state==='pending'&&item.assignment.delivery.reviewerId===employee.id)&&item.status!=='completed'&&(!followUpReminderDeferred(item)||item.assignment?.delivery?.state==='pending')).map(({id,name,kind,expiresOn,dueOn,status,overdue,assignment})=>({id,name,kind,expiresOn,dueOn,status,overdue,deliveryPending:assignment?.delivery?.state==='pending',version:assignment?.version??0})):[],
         ticketNotices:hasRolePermission(workspace,employee,'tasks')?followUpItems(workspace,today,employee).filter(item=>item.kind==='ticket'&&item.status!=='completed').flatMap(({id,name,assignment})=>{
@@ -3104,7 +3127,7 @@ export async function handleRequest(req, res, punchBatch) {
       const chunks = [];
       for await (const part of req) {
         size += part.length;
-        if (size > (path === '/api/organization' ? organizationBodyLimit : path === '/api/documents' ? documentBodyLimit : path === '/api/recruitment' ? 512 * 1024 : path === '/api/documents/suggest' ? 160000 : ['/api/account/avatar','/api/employee/avatar'].includes(path) ? 700000 : ['/api/follow-up/create','/api/employee/follow-up/tickets'].includes(path) ? 6 * attachmentBodyLimit : ['/api/employee/requests', '/api/payroll', '/api/work-assignments', '/api/follow-up/update','/api/follow-up/choices'].includes(path) ? attachmentBodyLimit :
+        if (size > (path === '/api/organization' ? organizationBodyLimit : path === '/api/documents' ? documentBodyLimit : ['/api/recruitment','/api/team-boards'].includes(path) ? 512 * 1024 : path === '/api/documents/suggest' ? 160000 : ['/api/account/avatar','/api/employee/avatar'].includes(path) ? 700000 : ['/api/follow-up/create','/api/employee/follow-up/tickets'].includes(path) ? 6 * attachmentBodyLimit : ['/api/employee/requests', '/api/payroll', '/api/work-assignments', '/api/follow-up/update','/api/follow-up/choices'].includes(path) ? attachmentBodyLimit :
           path === '/api/issued-reports' ? 2 * 1024 * 1024 : path === '/api/encouragement-settings' ? 256 * 1024 : 8192)) {
           return send(413, { error: 'Request too large.' });
         }
@@ -3120,6 +3143,52 @@ export async function handleRequest(req, res, punchBatch) {
       return send(409, { error: 'تغيّرت بيانات الشركة. أعد المحاولة.' });
     }
     if (!body || typeof body !== 'object' || Array.isArray(body)) return send(400, { error: 'Invalid request.' });
+    if(path==='/api/team-boards'){
+      if(!boardActor)return send(401,{error:'سجّل الدخول للوصول إلى اللوحات.'});
+      const boards=structuredClone(workspace.teamBoards??[]);
+      const index=boards.findIndex(board=>board.id===body.id);
+      const board=boards[index];
+      if(body.operation==='create'){
+        if(typeof body.id!=='string'||!/^[a-f0-9-]{36}$/.test(body.id))
+          return send(400,{error:'معرّف اللوحة غير صالح.'});
+        if(board){
+          if(board.ownerId!==boardActor.id)return send(404,{error:'اللوحة غير متاحة.'});
+          return send(200,boardPayload(boards));
+        }
+        const name=typeof body.name==='string'?body.name.trim():'';
+        if(!name||name.length>80||boards.filter(item=>item.ownerId===boardActor.id).length>=100)
+          return send(400,{error:'أدخل اسمًا صالحًا للوحة. الحد الأقصى 100 لوحة لكل عضو.'});
+        boards.push({id:body.id,name,ownerId:boardActor.id,members:{},items:[],version:0});
+      }else{
+        if(!board||(board.ownerId!==boardActor.id&&!Object.hasOwn(board.members,boardActor.id)))
+          return send(404,{error:'اللوحة غير متاحة.'});
+        if(body.operation==='invite'){
+          if(board.ownerId!==boardActor.id)return send(403,{error:'الدعوة متاحة لمالك اللوحة.'});
+          if(!boardPeople.some(person=>person.id===body.memberId)||body.memberId===board.ownerId)
+            return send(400,{error:'اختر عضوًا نشطًا من الفريق.'});
+          if(Object.hasOwn(board.members,body.memberId))return send(200,boardPayload(boards));
+          Object.defineProperty(board.members,body.memberId,{value:{by:boardActor.id,at:new Date().toISOString()},enumerable:true});
+        }else if(body.operation==='save'){
+          if(body.version!==board.version)return send(409,{error:'حدّث زميلك اللوحة. احتفظنا بمسودتك.'});
+          const items=body.items;
+          const validText=(value,max)=>typeof value==='string'&&value.length<=max;
+          const validColor=value=>/^#[a-f0-9]{6}$/i.test(value);
+          if(!Array.isArray(items)||items.length>200||new Set(items.map(item=>item?.id)).size!==items.length||
+            !items.every(item=>item&&Number.isSafeInteger(item.id)&&item.id>0&&
+              ['note','section','table','comment'].includes(item.type)&&['x','y'].every(key=>Number.isFinite(item[key])&&item[key]>=0&&item[key]<=10000)&&
+              validText(item.text??'',4000)&&[item.ink,item.paper].every(color=>color===undefined||validColor(color))&&
+              (item.font===undefined||['Segoe UI','Tahoma','Arial'].includes(item.font))&&
+              ['width','height'].every(key=>item[key]===undefined||(Number.isFinite(item[key])&&item[key]>=0&&item[key]<=3000))&&
+              (item.cells===undefined||(item.type==='table'&&Array.isArray(item.cells)&&item.cells.length<=20&&
+                item.cells.every(row=>Array.isArray(row)&&row.length<=10&&row.every(cell=>validText(cell,500)))))))
+            return send(400,{error:'بعض عناصر اللوحة غير صالحة أو تجاوزت الحد المسموح.'});
+          board.items=items.map(({id,type,x,y,text,ink,paper,font,width,height,cells})=>({id,type,x,y,text,ink,paper,font,width,height,cells}));
+          board.version++;
+        }else return send(400,{error:'الإجراء غير صالح.'});
+      }
+      await saveWorkspace({...workspace,teamBoards:boards});
+      return send(200,boardPayload(boards));
+    }
     if (path === '/api/recruitment') {
       if (!demo && (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view || !recruitmentAccess.edit))
         return send(403,{error:'لا تملك صلاحية تعديل التوظيف.'});
