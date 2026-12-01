@@ -3029,6 +3029,17 @@ export async function handleRequest(req, res, punchBatch) {
         followUpCommentAlerts:followUpCommentAlerts(workspace,today,employee),
         teamBoardInvites:(workspace.teamBoards??[]).filter(board=>Object.hasOwn(board.members,employee.id))
           .map(board=>({id:board.id,name:board.name,at:board.members[employee.id].at})),
+        offlinePunchPolicy: req.headers['x-dawamkom-offline-attendance'] === '1' && queuedPunchEnabled(employee) ? {
+          staffId:employee.id, today, serverNow:now, expiresAt:midnight + dayMilliseconds,
+          windows:punchWindows,
+          punches: workspace.punches.filter(punch => punch.staffId === employee.id &&
+            Date.parse(punch.time) >= midnight - dayMilliseconds)
+            .map(({kind,time,shiftStart,shiftEnd,flexible,punchId}) => ({kind,time,shiftStart,shiftEnd,flexible,punchId})),
+          locations: Object.fromEntries([today,shiftDayBy(today,-1)].map(day => [day,{
+            anywhere:allowsScheduledPunchAnywhere(workspace,employee,day),
+            sites:punchLocations(workspace,employee.id,day).map(({latitude,longitude,radius}) => ({latitude,longitude,radius})),
+          }])),
+        } : undefined,
         queuedPunchEnabled:queuedPunchEnabled(employee),
         assignedTasks:hasAdministration(workspace,employee)?followUpItems(workspace,today,employee).filter(item=>(item.assignment?.assigneeId===employee.id||item.assignment?.delivery?.state==='pending'&&item.assignment.delivery.reviewerId===employee.id)&&item.status!=='completed'&&(!followUpReminderDeferred(item)||item.assignment?.delivery?.state==='pending')).map(({id,name,kind,expiresOn,dueOn,status,overdue,assignment})=>({id,name,kind,expiresOn,dueOn,status,overdue,deliveryPending:assignment?.delivery?.state==='pending',version:assignment?.version??0})):[],
         ticketNotices:hasRolePermission(workspace,employee,'tasks')?followUpItems(workspace,today,employee).filter(item=>item.kind==='ticket'&&item.status!=='completed').flatMap(({id,name,assignment})=>{

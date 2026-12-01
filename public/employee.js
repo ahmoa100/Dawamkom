@@ -1939,7 +1939,7 @@ async function registerNativePush(requestPermission = false) {
   } else if (requestPermission) employeeToast(tr(result.error ? 'تعذّر تفعيل الإشعارات.' : 'لم يتم السماح بالإشعارات.'), 'error');
 }
 window.addEventListener('dawamkom-native-ready', () => {
-  if (session?.ok) { $('#employee-reminder-optin').hidden = Boolean(nativePushToken); void registerNativePush(); }
+  if (session?.ok) { $('#employee-reminder-optin').hidden = Boolean(nativePushToken); void registerNativePush(); void refreshVisibleSession(); }
 });
 $('#employee-enable-reminders').onclick = () => run($('#employee-enable-reminders'), () => registerNativePush(true));
 const supportsPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -2131,7 +2131,7 @@ async function api(action, body, timeout) {
   const response = await (write ? saveInBackground : fetch)(location.pathname.replace(/\/employee\/?$/, '') + '/api/employee/' + action, body ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     ...(timeout ? {signal: AbortSignal.timeout(timeout)} : {}),
-  } : { cache: 'no-store', headers:{'X-Dawamkom-Request-Sites':'1'}, signal: AbortSignal.timeout(15000) });
+  } : { cache: 'no-store', headers:{'X-Dawamkom-Request-Sites':'1', ...(window.dawamkomOfflineAttendance ? {'X-Dawamkom-Offline-Attendance':'1'} : {})}, signal: AbortSignal.timeout(15000) });
   if (action === 'session' && response.status !== 401 && !response.ok) throw new Error('Session temporarily unavailable');
   return { ok: response.ok, ...await response.json(), httpStatus: response.status };
 }
@@ -2142,7 +2142,12 @@ async function refreshVisibleSession(afterPunch = false) {
   const refreshId = ++visibleSessionRefresh;
   try {
     const latest = await api('session');
-    if (!latest.ok || refreshId !== visibleSessionRefresh || current !== session || dashboard.hidden) return;
+    if (refreshId !== visibleSessionRefresh || current !== session || dashboard.hidden) return;
+    if (!latest.ok) {
+      if (latest.httpStatus === 401) publishOfflineAttendance(null);
+      return;
+    }
+    publishOfflineAttendance(latest);
     const changed = JSON.stringify([current.homeRequests, current.ownRequests]) !== JSON.stringify([latest.homeRequests, latest.ownRequests]);
     const tasksChanged=JSON.stringify([current.assignedTasks,current.followUpCommentAlerts,current.teamBoardInvites])!==JSON.stringify([latest.assignedTasks,latest.followUpCommentAlerts,latest.teamBoardInvites]);
     current.followUpCommentAlerts=latest.followUpCommentAlerts;
@@ -2234,9 +2239,14 @@ async function show(forceLogin = false) {
   const recoveryCompany=location.pathname.match(/^\/company\/([a-f0-9-]{36})\/employee/)?.[1];
   recoveryLink.hidden=activating;
   recoveryLink.href='/forgot-password'+(recoveryCompany?'?company='+recoveryCompany+'&kind=employee':'');
-  session = activating || forceLogin === true ? null : await api('session');
+  try { session = activating || forceLogin === true ? null : await api('session'); }
+  catch (error) {
+    if (window.dawamkomOfflineAttendance) window.ReactNativeWebView.postMessage(JSON.stringify({type:'offline-attendance-unreachable'}));
+    throw error;
+  }
   if(!session?.ok)documentNotices.update([],null);
   if (load !== invitationLoad) return;
+  publishOfflineAttendance(session);
   if (!activating && !session?.ok && !session?.pending) {
     try { localStorage.removeItem('dawamkom-remembered-workspace'); } catch {}
     location.replace('/?signed-out=1');
@@ -2344,6 +2354,7 @@ logout.onclick = () => run(logout, async () => {
   $('#employee-request-status').textContent = '';
   $('#employee-device-status').textContent = '';
   try { localStorage.removeItem('dawamkom-remembered-workspace'); } catch {}
+  publishOfflineAttendance(null);
   session = null;documentNotices.update([],null);
   location.replace('/?signed-out=1');
 });
@@ -2516,6 +2527,26 @@ function pendingWebPunches(employee) {
     }).sort((left,right) => left.punch.capturedAt - right.punch.capturedAt);
   } catch { return []; }
 }
+function publishOfflineAttendance(employee) {
+  if (!window.dawamkomOfflineAttendance) return;
+  window.ReactNativeWebView.postMessage(JSON.stringify({
+    type:'offline-attendance-policy', staffId:employee?.staffId,
+    policy:employee?.offlinePunchPolicy, language:employeeLanguage,
+    pending:pendingWebPunches(employee).map(({punch}) => punch),
+  }));
+}
+window.dawamkomRestoreOfflinePunches = entries => {
+  const employee = session;
+  if (!employee?.queuedPunchEnabled || !employee.staffId || !Array.isArray(entries)) return;
+  for (const punch of entries) {
+    if (punch?.queuedStaffId !== employee.staffId || !/^[0-9a-f-]{36}$/i.test(punch.punchId) ||
+        !Number.isSafeInteger(punch.capturedAt)) continue;
+    try {
+      localStorage.setItem(webPunchKey(employee) + punch.punchId, JSON.stringify(punch));
+    } catch { break; }
+  }
+  void syncWebPunches();
+};
 let syncingWebPunches = false;
 async function syncWebPunches() {
   const employee = session;
@@ -2532,6 +2563,11 @@ async function syncWebPunches() {
       if (!result.ok || receipt?.id !== punch.punchId || !['accepted','rejected'].includes(receipt.status)) break;
       if (session !== employee) break;
       localStorage.removeItem(key);
+      if (window.dawamkomOfflineAttendance && receipt.status === 'rejected') {
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type:'offline-attendance-ack',staffId:employee.staffId,ids:[punch.punchId],
+        }));
+      }
       if (receipt.status === 'accepted') {
         accepted = true;
       }
@@ -2586,6 +2622,7 @@ punch.onclick = async () => {
       send: values => api('punch', values, 20000), feedback: showPunchFeedback,
     });
     if (result?.queued) {
+      publishOfflineAttendance(employee);
       updateTime();
       void syncWebPunches();
     } else if (result?.saved) {

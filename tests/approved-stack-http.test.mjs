@@ -993,9 +993,19 @@ test('HTTP recruitment persists candidate history and campaign stages behind exp
  assert.equal((await call('/api/state','m')).data.recruitment,undefined);
 },workspace=>{workspace.rolePermissions.HR.values.recruitmentView=true;workspace.rolePermissions.HR.values.recruitmentEdit=true;}));
 
-test('HTTP buffered punch preserves the tap time and returns one durable receipt for concurrent retries',async()=>fixture(async({call,read})=>{
+test('HTTP buffered punch preserves the tap time and returns one durable receipt for concurrent retries',async()=>fixture(async({call,read,base,tokens,today})=>{
  const route='/api/employee/punch', capturedAt=Date.now()-20000;
  const punchId='ce9d6ae4-1e09-4e4b-a49c-a8475b974bd3';
+ const policyRequest=token=>fetch(base+'/api/employee/session',{
+   headers:{Cookie:'dawamkom_employee='+token+'; dawamkom_employee_session='+token,'X-Dawamkom-Offline-Attendance':'1'},
+ }).then(response=>response.json());
+ const session=await policyRequest(tokens.s);
+ assert.equal(session.offlinePunchPolicy.staffId,'s');
+ assert.equal(session.offlinePunchPolicy.today,today);
+ assert.equal(session.offlinePunchPolicy.locations[today].anywhere,true);
+ assert.equal(session.offlinePunchPolicy.punches.length,2);
+ assert.equal((await policyRequest(tokens.other)).offlinePunchPolicy,undefined);
+ assert.equal((await call('/api/employee/session','s')).data.offlinePunchPolicy,undefined);
  const payload={kind:'in',punchId,capturedAt};
  assert.equal((await call(route,'other',payload)).status,403);
  const [first,retry]=await Promise.all([call(route,'s',payload),call(route,'s',payload)]);
@@ -1006,6 +1016,7 @@ test('HTTP buffered punch preserves the tap time and returns one durable receipt
  assert.equal(matches.length,1);
  assert.equal(Date.parse(matches[0].time),capturedAt);
  assert.ok(Date.parse(matches[0].receivedAt)>capturedAt);
+ assert.ok((await policyRequest(tokens.s)).offlinePunchPolicy.punches.some(punch=>punch.punchId===punchId));
 },workspace=>{
  workspace.workPeriods=[];
  workspace.staff[0].periodIds=[];

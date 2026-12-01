@@ -1,11 +1,15 @@
-import React, { useRef, useState } from 'react';
-import { Image, Linking, Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { AppState, Image, Linking, Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { nativeAppearance, nativeThemeMessage } from './appearance';
+import { randomUUID } from 'expo-crypto';
+import { offlinePunchPlan, offlinePositionError } from './offline-attendance';
+import { punchMessages } from './offline-punch-feedback';
+import { attendanceStorage, readPolicy, writePolicy, readPunches, savePunch, removePunches } from './offline-storage';
 
 Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }) });
 
@@ -30,6 +34,7 @@ const locationBridge = `
       else callback.failure?.(result.error);
     };
     window.dawamkomNativePushAvailable = true;
+    window.dawamkomOfflineAttendance = true;
     const notificationRequests = new Map();
     window.dawamkomNativePushResult = (id, result) => {
       const callback = notificationRequests.get(id);
@@ -68,6 +73,92 @@ function Dawamkom() {
   const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
   const [theme, setTheme] = useState('dark');
+  const [snapshot, setSnapshot] = useState(null);
+  const [pending, setPending] = useState([]);
+  const [notice, setNotice] = useState(null);
+  const [now, setNow] = useState(Date.now);
+  const [busy, setBusy] = useState(false);
+  const captureLock = useRef(false);
+  const liveSnapshot = useRef(null);
+  const setPolicy = value => {
+    liveSnapshot.current = value;
+    setSnapshot(value);
+  };
+  useEffect(() => {
+    void attendanceStorage(async () => {
+      const saved = await readPolicy();
+      if (saved) {
+        setPolicy(saved);
+        setPending(await readPunches(saved.policy.staffId));
+      }
+    }).catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!failed) return;
+    setNow(Date.now());
+    const clock = setInterval(() => setNow(Date.now()), 1000);
+    const retry = setInterval(() => {
+      if (AppState.currentState === 'active' && !captureLock.current) web.current?.reload();
+    }, 8000);
+    return () => { clearInterval(clock); clearInterval(retry); };
+  }, [failed]);
+  const plan = offlinePunchPlan(snapshot?.policy,pending,now + (snapshot?.clockOffset ?? 0));
+  const english = snapshot?.language === 'en';
+  const label = (ar,en) => english ? en : ar;
+  const report = (messages, tone='error') => setNotice({text:messages[english ? 1 : 0],tone});
+
+  async function captureOfflinePunch() {
+    if (captureLock.current) return;
+    captureLock.current = true;
+    setBusy(true);
+    try {
+      const active = liveSnapshot.current;
+      if (!active) return;
+      const capturedAt = Date.now() + active.clockOffset;
+      const queued = await attendanceStorage(() => readPunches(active.policy.staffId));
+      const check = offlinePunchPlan(active.policy,queued,capturedAt);
+      if (!check) return;
+      if (check.error) { report(check.error); return; }
+      let coords = {};
+      if (!check.rules.anywhere) {
+        report(punchMessages.locating,'pending');
+        let timer;
+        let result;
+        try {
+          result = await Promise.race([
+            attendancePosition(),
+            new Promise(resolve => { timer = setTimeout(() => resolve({error:{code:3}}),15000); }),
+          ]);
+        } catch {
+          result = {error:{code:2}};
+        } finally {
+          clearTimeout(timer);
+        }
+        if (result.error) {
+          report(result.error.code === 1 ? punchMessages.locationDenied :
+            result.error.code === 3 ? punchMessages.locationTimeout : punchMessages.locationUnavailable);
+          return;
+        }
+        const issue = offlinePositionError(check.rules.sites,result.coords);
+        if (issue) { report(issue); return; }
+        coords = {latitude:result.coords.latitude,longitude:result.coords.longitude,accuracy:result.coords.accuracy};
+      }
+      const {kind,shiftStart,shiftEnd,flexible} = check.timing;
+      await attendanceStorage(async () => {
+        if (liveSnapshot.current !== active) throw new Error('Attendance policy changed');
+        await savePunch({...coords,kind,shiftStart,shiftEnd,flexible,capturedAt,
+          punchId:randomUUID(),queuedStaffId:active.policy.staffId});
+        setPending(await readPunches(active.policy.staffId));
+      });
+      report(punchMessages.savedOnDevice,'success');
+    } catch {
+      report(['تعذّر حفظ البصمة على هذا الجهاز. حاول مجددًا.','Could not save your punch on this device. Try again.']);
+    } finally {
+      captureLock.current = false;
+      setBusy(false);
+    }
+  }
+
   const appearance = nativeAppearance[theme];
   const frameStyle = {backgroundColor:appearance.background};
 
@@ -78,6 +169,47 @@ function Dawamkom() {
     const nextTheme = nativeThemeMessage(nativeEvent.url, message);
     if (nextTheme) { setTheme(nextTheme); return; }
     if (!isEmployeePage(nativeEvent.url)) return;
+    if (message.type === 'offline-attendance-unreachable') {
+      setFailed(true);
+      return;
+    }
+    if (message.type === 'offline-attendance-policy') {
+      void attendanceStorage(async () => {
+        const policy = message.policy ?? (liveSnapshot.current?.policy.staffId === message.staffId ?
+          liveSnapshot.current.policy : null);
+        if (!policy || policy.staffId !== message.staffId) {
+          setPolicy(null);
+          setPending([]);
+          await writePolicy(null);
+          return;
+        }
+        const clockOffset = message.policy ? policy.serverNow - Date.now() : liveSnapshot.current.clockOffset;
+        const value = {policy,clockOffset,language:message.language};
+        await writePolicy(value);
+        setPolicy(value);
+        setFailed(false);
+        setNotice(null);
+        for (const punch of (Array.isArray(message.pending) ? message.pending : [])) {
+          if (punch.queuedStaffId === policy.staffId) await savePunch(punch);
+        }
+        await removePunches(policy.staffId,policy.punches.map(punch => punch.punchId).filter(Boolean));
+        const queued = await readPunches(policy.staffId);
+        setPending(queued);
+        if (queued.length) web.current?.injectJavaScript(
+          'if(location.href.split(/[?#]/)[0] === ' + JSON.stringify(nativeEvent.url.split(/[?#]/)[0]) +
+          ')window.dawamkomRestoreOfflinePunches?.(' + JSON.stringify(queued) + '); true;'
+        );
+      }).catch(() => {});
+      return;
+    }
+    if (message.type === 'offline-attendance-ack') {
+      void attendanceStorage(async () => {
+        await removePunches(message.staffId,message.ids);
+        if (liveSnapshot.current?.policy.staffId === message.staffId) setPending(await readPunches(message.staffId));
+      }).catch(() => {});
+      return;
+    }
+
     if (typeof message?.id !== 'string' ||
         !/^[0-9a-f-]{36}$/.test(message.id)) return;
     if (message.type === 'attendance-notifications') {
@@ -122,18 +254,41 @@ function Dawamkom() {
       onMessage={handleMessage}
       startInLoadingState
       renderLoading={() => <View style={[styles.loading,frameStyle]} accessibilityRole="progressbar" accessibilityLabel="جارٍ تحميل دوامكم"><Image source={require('./assets/icon.png')} style={styles.loadingLogo} /><Text style={[styles.loadingName,{color:appearance.text}]}>دوامكم</Text></View>}
+      renderError={() => <View />}
       onError={() => setFailed(true)}
+      onLoad={({nativeEvent}) => {
+        if (nativeEvent.url.startsWith(origin + '/') && !isEmployeePage(nativeEvent.url)) {
+          setFailed(false);
+          setNotice(null);
+        }
+        if (nativeEvent.url.startsWith(origin + '/') && nativeEvent.url.includes('?signed-out=1')) {
+          void attendanceStorage(async () => {
+            setPolicy(null);
+            setPending([]);
+            await writePolicy(null);
+          }).catch(() => {});
+        }
+      }}
       onHttpError={({ nativeEvent }) => {
         if (nativeEvent.statusCode >= 500 && nativeEvent.url === entry.uri) setFailed(true);
       }}
       onContentProcessDidTerminate={() => web.current?.reload()}
     />
     {failed && <View style={[styles.recovery,frameStyle]}>
-      <Text style={[styles.message,{color:appearance.text}]}>تعذّر الاتصال بدوامكم.</Text>
-      <Pressable accessibilityRole="button" style={styles.retry} onPress={() => {
-        setFailed(false);
+      {plan ? <>
+        <Text style={[styles.loadingName,{color:appearance.text}]}>{label('الحضور والانصراف','Attendance')}</Text>
+        <Pressable accessibilityRole="button" disabled={busy} style={styles.retry} onPress={captureOfflinePunch}>
+          <Text style={styles.retryText}>{plan.timing.kind === 'out' ? label('تسجيل انصراف','Clock out') : label('تسجيل حضور','Clock in')}</Text>
+        </Pressable>
+        {notice && <Text accessibilityLiveRegion="polite" style={[styles.message,{
+          color:notice.tone === 'success' ? '#65bb97' : notice.tone === 'error' ? (theme === 'dark' ? '#ffada5' : '#9d2727') : appearance.text,
+        }]}>{notice.text}</Text>}
+      </> : <Text style={[styles.message,{color:appearance.text}]}>
+        {label('افتح دوامكم باتصال لتحديث إعدادات الحضور.','Open Dawamkom online to refresh attendance settings.')}
+      </Text>}
+      <Pressable accessibilityRole="button" disabled={busy} style={styles.retry} onPress={() => {
         setRevision(value => value + 1);
-      }}><Text style={styles.retryText}>إعادة المحاولة</Text></Pressable>
+      }}><Text style={styles.retryText}>{label('إعادة المحاولة','Retry')}</Text></Pressable>
     </View>}
   </SafeAreaView>;
 }
@@ -148,7 +303,7 @@ const styles = StyleSheet.create({
   loadingLogo: { width: 88, height: 88, borderRadius: 22 },
   loadingName: { fontSize: 28, fontWeight: '700' },
   recovery: { ...StyleSheet.absoluteFillObject, backgroundColor: '#111d22', justifyContent: 'center', alignItems: 'center', gap: 16 },
-  message: { color: '#eef8f8', fontSize: 17 },
+  message: { color: '#eef8f8', fontSize: 17, textAlign:'center', paddingHorizontal:24 },
   retry: { borderRadius: 10, backgroundColor: '#80caac', paddingVertical: 12, paddingHorizontal: 22 },
   retryText: { color: '#112823', fontSize: 16, fontWeight: '700' },
 });
