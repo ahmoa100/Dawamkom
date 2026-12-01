@@ -78,7 +78,7 @@ ${passwordRules('employee-password-rules', true)}
 <div class="employee-attendance-heading"><h2>الحضور</h2><div id="manager-attendance-tabs" class="employee-home-tabs" role="group" aria-label="عرض الحضور" hidden><button type="button" class="button" data-manager-attendance="own" aria-pressed="true">أنا</button><button type="button" class="button" data-manager-attendance="team" aria-pressed="false">فريقي</button></div></div>
 <div id="manager-preview-attendance-date"></div>
 <div id="manager-own-attendance">
-<div class="employee-calendar-header">
+<div class="employee-calendar-header month-navigation">
 <button type="button" class="button secondary employee-icon-button" data-attendance-month="-1" aria-label="الشهر السابق"><span dir="ltr" aria-hidden="true">‹</span></button>
 <strong id="employee-calendar-month"></strong>
 <button type="button" class="button secondary employee-icon-button" data-attendance-month="1" aria-label="الشهر التالي"><span dir="ltr" aria-hidden="true">›</span></button>

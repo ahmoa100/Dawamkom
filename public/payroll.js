@@ -50,7 +50,7 @@ export function payrollMarkup({state,language,esc}) {
  const eye = payrollEye(L('إظهار المبالغ','Show amounts'));
  const months=payrollMonths(state), monthIndex=months.indexOf(month);
  const monthArrow=(target,label,arrow)=>'<button type="button" class="button secondary compact" dir="ltr" aria-label="'+label+'" '+(target?'data-open-payroll="'+target+'"':'disabled')+'>'+arrow+'</button>';
- const monthNavigator='<nav class="payroll-month-nav" aria-label="'+L('التنقل بين أشهر المسير','Navigate payroll months')+'">'+
+ const monthNavigator='<nav class="payroll-month-nav month-navigation" aria-label="'+L('التنقل بين أشهر المسير','Navigate payroll months')+'">'+
   monthArrow(monthIndex>=0?months[monthIndex+1]:null,L('الشهر السابق','Previous month'),ar?'›':'‹')+
   '<span'+(month===state.today.slice(0,7)?' class="payroll-month-latest" aria-current="date"':'')+'>'+esc(monthLabel(month,language))+'</span>'+
   monthArrow(monthIndex>0?months[monthIndex-1]:null,L('الشهر التالي','Next month'),ar?'‹':'›')+'</nav>';

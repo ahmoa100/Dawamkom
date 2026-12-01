@@ -349,7 +349,16 @@ input.correction-time {
 #employee-toast[data-leaving] { animation: employee-toast-in 350ms ease-in reverse both; }
 @media (prefers-reduced-motion: reduce) { #employee-toast, #employee-toast[data-leaving] { animation: none; } }
 #employee-requests-history p { padding-block: 10px; border-bottom: 1px solid var(--line); }
-.employee-calendar-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block: 12px; }
+.month-navigation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.month-navigation > :first-child { justify-self: start; }
+.month-navigation > :last-child { justify-self: end; }
+.month-navigation > :nth-child(2) { text-align: center; }
+.employee-calendar-header { margin-block: 12px; }
 [dir="rtl"] .employee-calendar-header button span { transform: scaleX(-1); }
 .employee-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; text-align: center; }
 .employee-calendar-grid small { color: var(--muted); }
@@ -1707,8 +1716,8 @@ html[data-theme="light"] .employee-card-icon{background:#d8e1d6;color:#337768}ht
  padding:12px 20px 16px; border:1px solid var(--line); border-radius:8px;
  background:var(--panel); color:var(--text); box-shadow:0 8px 24px #0003; font-size:.9rem;
 }
-.date-calendar-header { display:flex; align-items:center; gap:4px; margin-block-end:10px; }
-.date-calendar-header .date-calendar-month { margin-inline-end:auto; font-size:1rem; font-weight:700; }
+.date-calendar-header { gap:4px; margin-block-end:10px; }
+.date-calendar-header .date-calendar-month { font-size:1rem; font-weight:700; }
 .date-calendar-month::after { content:'⌄'; margin-inline-start:8px; }
 .date-calendar-month-chooser:not([hidden]) { display:grid; grid-template-columns:1fr 5em auto; gap:6px; margin-block-end:8px; }
 .date-calendar-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; text-align:center; }
@@ -1720,8 +1729,6 @@ html[data-theme="light"] .employee-card-icon{background:#d8e1d6;color:#337768}ht
 .date-calendar button[aria-pressed=true] { background:var(--portal-accent,#72cfac); color:#122623; font-weight:700; }
 .date-calendar .date-calendar-adjacent { opacity:.55; }
 .date-calendar .date-calendar-today { display:block; margin-inline-start:auto; margin-block:0 10px; padding-inline:12px; background:var(--surface,var(--panel)); }
-[dir=rtl] .date-calendar-header :is([data-prev],[data-next]) { order:1; }
-.date-calendar[dir=rtl] .date-calendar-header [data-prev] { order:2; }
 .attendance-method-member { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; margin:0; cursor:pointer; }
 .attendance-method-member input[type="checkbox"] { width:20px; height:20px; margin:0; flex:none; }
 .follow-up-recurring-toggle { display:flex; align-items:center; gap:8px; }
@@ -2299,21 +2306,22 @@ html[data-theme=dark] .side-drawer:is(dialog,#period-dialog,#follow-up-workflow-
 }
 
 
-#payroll-notification-settings-form {
+:is(#payroll-notification-settings-form, #employment-mail-settings-form) {
   display: grid;
   gap: 12px;
 }
-#payroll-notification-settings-form fieldset {
+:is(#payroll-notification-settings-form, #employment-mail-settings-form) fieldset {
   min-inline-size: 0;
   margin: 0;
   padding: 4px 12px 8px;
   border: 1px solid var(--line);
   border-radius: 10px;
 }
-#payroll-notification-settings-form legend {
+:is(#payroll-notification-settings-form, #employment-mail-settings-form) legend {
   padding-inline: 6px;
 }
-#payroll-notification-settings-form .payroll-notice-choice {
+#payroll-notification-settings-form .payroll-notice-choice,
+#employment-mail-settings-form label {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -2321,7 +2329,8 @@ html[data-theme=dark] .side-drawer:is(dialog,#period-dialog,#follow-up-workflow-
   min-height: 36px;
   margin: 0;
 }
-#payroll-notification-settings-form .payroll-notice-choice input[type=checkbox] {
+#payroll-notification-settings-form .payroll-notice-choice input[type=checkbox],
+#employment-mail-settings-form input[type=checkbox] {
   flex: 0 0 auto;
   inline-size: 16px;
   block-size: 16px;
@@ -2687,7 +2696,7 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .payroll-summary-actions { justify-content: flex-end; align-items: center; margin: 0; }
 .payroll-summary-actions :is([data-payroll-eye],.report-export > summary) { min-block-size: 42px; block-size: 42px; }
 .payroll-summary-actions [data-payroll-eye] { display: inline-grid; place-items: center; padding-block: 0; }
-.payroll-month-nav { display: flex; align-items: center; gap: 9px; font-weight: 700; white-space: nowrap; }
+.payroll-month-nav { gap: 9px; font-weight: 700; white-space: nowrap; min-inline-size: max-content; }
 .payroll-month-nav .button { font-size: 20px; min-inline-size: 36px; }
 .payroll-month-latest { color: var(--muted); }
 @media (max-width: 760px) {
@@ -2805,12 +2814,16 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .recruitment-criteria-picker { min-inline-size: 0; border: 0; padding: 0; margin: 0; }
 .recruitment-criteria-picker legend { font-weight: 800; }
 .recruitment-criteria-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .65rem; }
-.recruitment-criterion-option { padding: .65rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--panel); }
+.recruitment-criterion-option { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.35rem; align-items:center; padding: .65rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--panel); }
+.recruitment-criterion-option > label:first-child { grid-column:1/-1; }
 .recruitment-criterion-option:has(input:checked) { border-color: var(--ui-accent, var(--forest)); }
 .recruitment-criterion-option > label { display: flex; flex-direction: row; align-items: center; gap: .4rem; margin: 0; }
 .recruitment-criterion-option input[type=checkbox] { width: 1rem; flex: none; accent-color: var(--ui-accent, var(--forest)); }
 .recruitment-criterion-option input[type=range] { flex: 1; min-width: 0; padding: 0; accent-color: var(--ui-accent, var(--forest)); }
-.recruitment-criterion-weight output { min-width: 2.25em; text-align: end; font-variant-numeric: tabular-nums; }
+.recruitment-weight-entry { display:flex; align-items:center; gap:.25rem; }
+.recruitment-weight-entry input { inline-size:3rem; min-inline-size:0; min-block-size:34px; padding:.2rem; text-align:center; font-variant-numeric:tabular-nums; }
+.recruitment-weight-entry button { min-inline-size:28px; min-block-size:34px; padding-inline:.2rem; }
+.weight-locked .recruitment-weight-entry input { border-color:var(--ui-positive,var(--forest)); }
 .workspace-login-main #workspace-search[hidden],
 .workspace-login-main #search-results[hidden],
 .workspace-login-main #workspace-password[hidden] { display: none; }
@@ -2870,11 +2883,10 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 }
 
 .report-month-controls {
-  display: flex;
-  align-items: stretch;
+  grid-template-columns: 40px minmax(0, 1fr) 40px;
   gap: 4px;
 }
-.report-month-controls select { flex: 1; min-inline-size: 9rem; }
+.report-month-controls select { min-inline-size: 0; }
 .report-month-controls button { min-inline-size: 40px; font-size: 1.1rem; }
 .report-toolbar-field:has(.report-month-controls) {
   grid-template-columns: max-content auto;

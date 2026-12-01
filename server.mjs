@@ -2178,8 +2178,10 @@ async function notifyEmployment(workspace,person,addedOn) {
   const branch=workspace.locations.find(branch=>branch.id===person.branchId)?.name;
   const account=person.iban??person.bankPayment?.account;
   const iban=addedOn&&validSaudiIban(account)?normalizeIban(account):'';
-  const message=addedOn?newEmploymentEmail({person,addedOn,iban,bank:ibanBank(iban),branch}):
-    endedEmploymentEmail({person,branch});
+  const company=workspace.company;
+  const message=addedOn?newEmploymentEmail({person,addedOn,iban,bank:ibanBank(iban),branch,company}):
+    endedEmploymentEmail({person,branch,company,leaveDays:person.termination.settlement?.leaveDays ??
+      settlementLeaveBalance(person,person.termination.date,workspace.requests,workspace.leavePreferences)?.accrued});
   for(const to of addresses){
     const result=await deliverMonthlyEmployeeMail({to,...message});
     if(!result.sent)console.error('Employment mail unavailable:',result.error);

@@ -1,4 +1,5 @@
 import { terminationReasons, settlementItems } from "./staff-options.js";
+import { reportEmailLayout, reportEmailTable } from "./attendance-report-email.js";
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function accountEmail({title,name,text,url,button='إعادة تعيين كلمة المرور',note='',language='ar'}) {
   if(url && new URL(url).protocol!=='https:' && !url.startsWith('http://127.0.0.1:')) throw Error('Invalid account mail link');
@@ -13,51 +14,54 @@ export function accountEmail({title,name,text,url,button='إعادة تعيين 
 const contractName=person=>person.contractType==='Tamheer'?'تمهير':person.contractType==='Annual'?'سنوي':person.contractType;
 const mailDate=value=>value?.split('-').reverse().join('/');
 
-function employmentEmail({title,subject,intro,rows}) {
-  rows=rows.map(([label,value,direction])=>[label,value||'غير مسجل',value?direction:undefined]);
-  const text=['السادة الكرام،',intro,...rows.map(([label,value])=>label+' — '+value),'مع التحية، فريق دوامكم'].join('\n');
-  const html='<div dir="rtl" lang="ar" style="background:#111e24;padding:24px 12px;font-family:Tahoma,Arial,sans-serif;color:#e7f1f2">'+
-    '<table role="presentation" dir="rtl" align="center" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#172b33;border:1px solid #38545d;border-radius:14px;overflow:hidden">'+
-    '<tr><td style="background:#17383e;padding:20px 24px;border-top:4px solid #77c6a8"><img src="https://www.dawamkom.net/app-icon-192.png" width="40" height="40" alt="دوامكم" style="vertical-align:middle;border-radius:9px"> <strong style="font-size:20px;vertical-align:middle">دوامكم</strong></td></tr>'+
-    '<tr><td style="padding:24px"><h1 style="font-size:21px;margin:0 0 14px;color:#8fdbc1">'+escape(title)+'</h1><p>السادة الكرام،</p><p style="line-height:1.8">'+escape(intro)+'</p>'+
-    '<table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #38545d;border-radius:8px">'+rows.map(([label,value,direction])=>
-      '<tr><th scope="row" align="right" style="padding:10px;color:#abccd2;background:#1c343d;border-bottom:1px solid #38545d;font-size:13px">'+escape(label)+
-      '</th><td style="padding:10px;border-bottom:1px solid #38545d;font-size:14px;color:#e7f1f2"><bdi dir="'+(direction==='ltr'?'ltr':'auto')+'">'+escape(value)+'</bdi></td></tr>').join('')+
-    '</table><p style="line-height:1.8">مع التحية،<br><strong>فريق دوامكم</strong></p></td></tr></table></div>';
+function employmentEmail({title,subtitle,company,subject,intro,rows,footer}) {
+  rows=rows.map(([label,value,direction])=>[label,value || 'غير مسجل',value ? direction : undefined]);
+  const text=['السادة الكرام،',company,intro,...rows.map(([label,value])=>label+' — '+value),footer,'فريق دوامكم'].filter(Boolean).join('\n');
+  const html=reportEmailLayout({title,subtitle,content:'<h3>السادة الكرام،</h3>'+
+    (company?'<p>'+escape(company)+'</p>':'')+'<p>'+escape(intro)+'</p>'+reportEmailTable(rows)+
+    '<p style="font-size:12px;line-height:1.8">'+escape(footer)+'</p>'});
   return {subject,text,html};
 }
 
-export function newEmploymentEmail({person,branch,bank,iban,addedOn}) {
+export function newEmploymentEmail({person,branch,bank,iban,addedOn,company}) {
   const type=contractName(person),name=person.nameAr||person.name||person.nameEn;
   const employee=person.gender==='Female'?'الموظفة':'الموظف';
   const date=mailDate(addedOn);
   return employmentEmail({
-    title:'إضافة عقد جديد',subject:'دوامكم | إضافة عقد '+type+' — '+name,
+    title:'إضافة عقد '+name,subtitle:date,company,subject:'دوامكم | إضافة عقد '+type+' — '+name,
     intro:'تمت إضافة عقد '+type+' ل'+employee.slice(1)+' '+name+' في دوامكم بتاريخ '+date+'.',
-    rows:[['نوع العقد',type],['تاريخ إضافة العقد',date,'ltr'],['اسم '+employee+' الكامل',name],
+    footer:'يرجى مراجعة بيانات العقد واستكمال إجراءات التوظيف.',
+    rows:[['نوع العقد',type],['تاريخ إضافة العقد',date,'ltr'],['بداية العقد',mailDate(person.joinDate),'ltr'],['اسم '+employee+' الكامل',name],
       ['الفرع',branch],['المسمى الوظيفي',person.jobTitle],['رقم الجوال',person.phone,'ltr'],
       ['البريد الإلكتروني',person.email,'ltr'],['اسم البنك',bank],['رقم الآيبان',iban,'ltr']],
   });
 }
 
-export function endedEmploymentEmail({person,branch}) {
+export function endedEmploymentEmail({person,branch,company,leaveDays}) {
   const type=contractName(person),name=person.nameAr||person.name||person.nameEn;
   const {party,reason,date,details,award,settlement}=person.termination;
-  const money=new Intl.NumberFormat('ar-SA',{style:'currency',currency:'SAR',currencyDisplay:'name'});
-  const amount=Number.isFinite(award?.amount) ? new Intl.NumberFormat('ar-SA',{style:'currency',currency:'SAR',currencyDisplay:'name'}).format(award.amount) : '';
+  const money=new Intl.NumberFormat('en-SA',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const asMoney=value=>Number.isFinite(value)?money.format(value).replace('-','−')+' ريال سعودي':'';
+  const days=settlement?.leaveDays ?? leaveDays;
+  const awardIncluded=settlement?.items.some(item=>item.id==='award');
   const employee=person.gender==='Female'?'الموظفة':'الموظف';
+  const intro=reason==='mutual'?'تم إنهاء عقد عمل '+employee+' '+name+' باتفاق الطرفين، وقد سُجّل الإنهاء في دوامكم. فيما يلي تفاصيل التسوية النهائية.':
+    'تم تسجيل إنهاء عقد عمل '+employee+' '+name+' في دوامكم.';
   return employmentEmail({
-    title:'إنهاء عقد',subject:'دوامكم | إنهاء عقد'+(type?' '+type:'')+' — '+name,
-    intro:'تم تسجيل إنهاء العقد ل'+employee.slice(1)+' '+name+' في دوامكم.',
+    title:'إنهاء عقد '+name,subtitle:[mailDate(person.joinDate),mailDate(date)].filter(Boolean).join(' — '),company,
+    subject:'دوامكم | إنهاء عقد'+(type?' '+type:'')+' — '+name,intro,
+    footer:'يرجى مراجعة التسوية واستكمال الإجراءات الإدارية والمحاسبية.',
     rows:[['الاسم الكامل',name],['الفرع',branch],['المسمى الوظيفي',person.jobTitle],['نوع العقد',type],
       ['طرف الإنهاء',party==='employee'?'الموظف':party==='management'?'الإدارة':''],
       ['بند الإنهاء',terminationReasons.find(([id])=>id===reason)?.[1]],
-      ['تاريخ بداية الخدمة',mailDate(person.joinDate),'ltr'],['تاريخ انتهاء الخدمة',mailDate(date),'ltr'],
+      ['بداية العقد',mailDate(person.joinDate),'ltr'],['نهاية العقد',mailDate(date),'ltr'],
+      ['رصيد الإجازة السنوية',Number.isFinite(days)?String(Number(days.toFixed(2))).replace('-','−')+' يوم':''],
+      ...(!awardIncluded?[['مكافأة نهاية الخدمة التقديرية',asMoney(award?.amount)]]:[]),
       ...(settlement ? [
-        ...settlement.items.map(item=>[settlementItems.find(([id])=>id===item.id)?.[1],money.format(item.amount)]),
-        ...(settlement.total<0?[['صافي التسوية',money.format(settlement.total)]]:[]),
-        ['إجمالي المبلغ المطلوب تحويله',money.format(settlement.transfer)],
-      ] : [['مكافأة نهاية الخدمة التقديرية',amount]]),['التعليقات',details]],
+        ...settlement.items.map(item=>[settlementItems.find(([id])=>id===item.id)?.[1],asMoney(item.amount)]),
+        ...(settlement.total<0?[['صافي التسوية',asMoney(settlement.total)]]:[]),
+        ['إجمالي المبلغ المطلوب تحويله',asMoney(settlement.transfer)],
+      ] : [['إجمالي المبلغ المطلوب تحويله','']]),...(details?[['التعليقات',details]]:[])],
   });
 }
 export function followUpAssignmentEmail({name, number, task, dueOn, url}) {

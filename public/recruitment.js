@@ -328,15 +328,21 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const form = html => '<form>'+html+'<p role="alert"></p>'+submit('حفظ')+'</form>';
   const criterionPicker = current => {
     const weights = new Map((current?.scorecard??[]).map(({id,weight})=>[id,weight]));
+    const locked = new Set((current?.scorecard??[]).filter(row=>row.locked).map(row=>row.id));
+    const remaining = () => 1000-[...locked].reduce((sum,id)=>sum+weights.get(id),0);
+    const unlocked = except => [...weights.keys()].filter(id=>id!==except&&!locked.has(id));
+    let weightError = '';
     const decimal = value => new Intl.NumberFormat('ar-SA',{maximumFractionDigits:2}).format(value/100);
     const html = '<fieldset class="recruitment-criteria-picker"><legend>معايير الترشيح</legend>'+
-      '<p class="hint">اختر المعايير وعدّل أوزانها. مجموع الأوزان للمعايير المختارة ١٠ نقاط.</p>'+
+      '<p class="hint">مجموع الأوزان ١٠ نقاط. كتابة الوزن تثبّته عند تعديل بقية المعايير.</p>'+
       '<div class="recruitment-criteria-grid">'+(data.criteriaLibrary??[]).map(({id,label,icon})=>
         '<div class="recruitment-criterion-option" data-criterion="'+esc(id)+'"><label>'+
         '<input type="checkbox">'+criterionBadge(icon)+'<span>'+esc(label)+'</span></label>'+
         '<label class="recruitment-criterion-weight"><span class="sr-only">وزن '+esc(label)+'</span>'+
-        '<input type="range" min="0" max="10" step=".01" value="0"><output>٠</output></label></div>').join('')+
-      '</div><p class="hint">مجموع الأوزان <output data-weight-total>٠</output> من ١٠</p></fieldset>';
+        '<input type="range" min="0" max="10" step=".01" value="0"></label>'+
+        '<div class="recruitment-weight-entry"><input type="text" inputmode="decimal" maxlength="5" aria-label="كتابة وزن '+esc(label)+'">'+
+        '<button type="button" hidden aria-label="فك تثبيت وزن '+esc(label)+'">×</button></div></div>').join('')+
+      '</div><p class="hint" data-weight-feedback aria-live="polite"></p><p class="hint">مجموع الأوزان <output data-weight-total>٠</output> من ١٠</p></fieldset>';
     const distribute = (ids,total) => {
       if (!ids.length) return;
       const sum = ids.reduce((value,id)=>value+weights.get(id),0);
@@ -355,37 +361,87 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           const weight = weights.get(id)??0;
           const slider = option.querySelector('input[type=range]');
           option.querySelector('input[type=checkbox]').checked = weights.has(id);
-          slider.disabled = !weights.has(id) || weights.size===1;
+          slider.disabled = !weights.has(id) || locked.has(id) || !remaining() || !unlocked(id).length;
+          slider.max = String((locked.has(id) ? weight : remaining())/100);
+          const entry = option.querySelector('input[type=text]');
+          entry.disabled = !weights.has(id);
+          entry.value = decimal(weight);
+          entry.setAttribute('aria-description',locked.has(id)?'الوزن مثبّت':'كتابة الرقم تثبّت الوزن');
+          option.querySelector('button').hidden = !locked.has(id);
+          option.classList.toggle('weight-locked',locked.has(id));
           slider.value = weight/100;
           slider.setAttribute('aria-valuetext',decimal(weight)+' من ١٠');
-          option.querySelector('output').textContent = decimal(weight);
         }
         dialog.querySelector('[data-weight-total]').textContent = decimal(weights.size ? 1000 : 0);
       };
+      const feedback = message => {
+        weightError = message;
+        dialog.querySelector('[data-weight-feedback]').textContent = message;
+      };
+      const unlockHint = 'فك تثبيت معيار آخر لتوزيع الوزن المتبقي.';
       for (const option of options) {
         const id = option.dataset.criterion;
+        const input = option.querySelector('input[type=text]');
         option.querySelector('input[type=checkbox]').addEventListener('change',event=>{
+          feedback('');
           if (event.target.checked) {
-            const others = [...weights.keys()];
-            const share = Math.round(1000/(others.length+1));
-            distribute(others,1000-share);
+            const others = unlocked();
+            const share = Math.round(remaining()/(others.length+1));
+            distribute(others,remaining()-share);
             weights.set(id,share);
+          } else if (weights.size>1 && weights.get(id)>0 && !unlocked(id).length) {
+            feedback(unlockHint);
           } else {
+            locked.delete(id);
             weights.delete(id);
-            distribute([...weights.keys()],1000);
+            distribute(unlocked(),remaining());
           }
           paint();
         });
         option.querySelector('input[type=range]').addEventListener('input',event=>{
-          const weight = Math.round(Number(event.target.value)*100);
-          distribute([...weights.keys()].filter(key=>key!==id),1000-weight);
+          feedback('');
+          const weight = Math.min(remaining(),Math.round(Number(event.target.value)*100));
+          distribute(unlocked(id),remaining()-weight);
           weights.set(id,weight);
           paint();
+        });
+        let typed = false;
+        input.addEventListener('input',()=>{ typed = true; });
+        input.addEventListener('blur',()=>{
+          if (!typed) return;
+          typed = false;
+          feedback('');
+          const value = input.value.trim().replace(/[٠-٩۰-۹]/g,digit=>String(digit.charCodeAt(0)%16)).replace(/[٫,]/,'.');
+          const weight = Math.round(Number(value)*100);
+          const available = remaining()+(locked.has(id)?weights.get(id):0);
+          const others = unlocked(id);
+          if(!/^\d{1,2}(?:\.\d{1,2})?$/.test(value) || weight>available) {
+            feedback('أدخل وزنًا بين ٠ و'+decimal(available)+'.');
+          } else if (!others.length && weight!==available) {
+            feedback(unlockHint);
+          } else {
+            locked.add(id);
+            weights.set(id,weight);
+            distribute(others,available-weight);
+          }
+          paint();
+        });
+        input.addEventListener('keydown',event=>{
+          if (event.key==='Enter') { event.preventDefault(); input.blur(); }
+        });
+        option.querySelector('button').addEventListener('click',()=>{
+          feedback('');
+          locked.delete(id);
+          paint();
+          input.focus();
         });
       }
       paint();
     };
-    return {html,bind,read:()=>[...weights].map(([id,weight])=>({id,weight}))};
+    return {html,bind,read:()=>{
+      if (weightError) throw new Error(weightError);
+      return [...weights].map(([id,weight])=>({id,weight,locked:locked.has(id)}));
+    }};
   };
   const editIntake = item => {
       drawer('حالة التواصل',form('<label>حالة التواصل<select name="intakeStatus">'+options(intakeStatuses,item.intakeStatus??'pool')+

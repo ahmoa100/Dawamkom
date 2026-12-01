@@ -3300,17 +3300,17 @@ function mountReportMonthNavigation(panel, periodId, start, end, refresh) {
   const wholeMonth = start.value === month + '-01' && end.value === allowedEnd(month);
   const format = dateFormatter(language, {month:'long', year:'numeric', calendar:'gregory', timeZone:'UTC'});
   const controls = document.createElement('div');
-  controls.className = 'report-month-controls';
+  controls.className = 'report-month-controls month-navigation';
   const previous = L('الشهر السابق','Previous month');
   const next = L('الشهر التالي','Next month');
   controls.innerHTML =
-    '<button type="button" class="button secondary compact" data-month-step="-1" aria-label="' + previous + '" title="' + previous + '">' + L('›','‹') + '</button>' +
+    '<button type="button" class="button secondary compact" dir="ltr" data-month-step="-1" aria-label="' + previous + '" title="' + previous + '">' + L('›','‹') + '</button>' +
     '<select data-select-month aria-label="' + L('اختر الشهر','Choose month') + '">' +
     (wholeMonth ? '' : '<option value="" selected disabled>' + L('فترة مخصصة','Custom range') + '</option>') +
     Array.from({length:25}, (_, index) => shift(12 - index)).filter(value => !latest || value <= latest).map(value =>
       '<option value="' + value + '"' + (wholeMonth && value === month ? ' selected' : '') + '>' +
       esc(format.format(Date.parse(value + '-01'))) + '</option>').join('') +
-    '</select><button type="button" class="button secondary compact" data-month-step="1" aria-label="' + next + '" title="' + next + '">' + L('‹','›') + '</button>';
+    '</select><button type="button" class="button secondary compact" dir="ltr" data-month-step="1" aria-label="' + next + '" title="' + next + '">' + L('‹','›') + '</button>';
   period.closest('.report-toolbar-field').classList.add('report-toolbar-period');
   period.before(controls);
   period.textContent = wholeMonth ? L('فترة مخصصة','Custom range') : [start.value,end.value].map(date => date.split('-').reverse().join('/')).join(' – ');

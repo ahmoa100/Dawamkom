@@ -51,10 +51,11 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     require(Array.isArray(rows) && rows.length <= library.length &&
       new Set(rows.map(row => row?.id)).size === rows.length &&
       rows.every(row => row && Number.isInteger(row.weight) && row.weight >= 0 &&
+        (row.locked === undefined || typeof row.locked === 'boolean') &&
         library.some(item => item.id === row.id)) &&
       (!rows.length || rows.reduce((total,row) => total + row.weight,0) === 1000),
       'وزّع ١٠ نقاط على المعايير المختارة.');
-    return rows.map(({id,weight}) => ({id,weight,addedAt:
+    return rows.map(({id,weight,locked}) => ({id,weight,...(locked === undefined ? {} : {locked}),addedAt:
       previous.find(item => item.id === id)?.addedAt ?? (campaign ? today : '')}));
   };
   if (body.operation === 'candidate' || body.operation === 'import') {

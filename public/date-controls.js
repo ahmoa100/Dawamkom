@@ -200,7 +200,9 @@ function attachCalendar(wrapper,picker,original,commit){
  function draw(){
   const locale=arabic() ? 'ar-SA' : document.documentElement.lang === 'zh-CN' ? 'zh-CN' : 'en-GB';
   const format=options=>new Intl.DateTimeFormat(locale,{timeZone:'UTC',calendar:'gregory',...options});
-  const prev=button('‹',words('الشهر السابق','Previous month')),next=button('›',words('الشهر التالي','Next month'));
+  const prev=button(arabic()?'›':'‹',words('الشهر السابق','Previous month'));
+  const next=button(arabic()?'‹':'›',words('الشهر التالي','Next month'));
+  prev.dir=next.dir='ltr';
   prev.dataset.prev='';next.dataset.next='';
   prev.onclick=()=>step(-1);next.onclick=()=>step(1);
   const title=document.createElement('button');
@@ -239,7 +241,7 @@ function attachCalendar(wrapper,picker,original,commit){
   };
   monthChooser.append(monthSelect,year,go);
   const header=document.createElement('div');
-  header.className='date-calendar-header';header.append(title,prev,next);
+  header.className='date-calendar-header month-navigation';header.append(prev,title,next);
   const grid=document.createElement('div');grid.className='date-calendar-grid';
   for(let i=0;i<7;i++){
    const weekday=document.createElement('span');
