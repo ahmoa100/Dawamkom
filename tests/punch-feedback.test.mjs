@@ -15,7 +15,7 @@ test('buffered punches save before a network request, with the same message onli
    assert.deepEqual(await submitPunch(x.options),{queued:true});
    assert.deepEqual(entries,[{latitude:28,longitude:36,accuracy:5,kind:'in'}]);
    assert.equal(x.sends(),0);
-   assert.deepEqual(x.messages.at(-1),{message:punchMessages.pendingConfirmation,tone:'pending'});
+   assert.deepEqual(x.messages.at(-1),{message:punchMessages.savedOnDevice,tone:'pending'});
  }
 });
 test('buffered punches preserve GPS errors and report a failed local write',async()=>{

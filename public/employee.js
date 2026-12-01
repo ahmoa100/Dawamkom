@@ -2558,7 +2558,7 @@ punch.onclick = async () => {
     const previous = pendingWebPunches(employee).at(-1)?.punch;
     if (queued && previous?.kind === timing.kind && previous.shiftStart === timing.shiftStart &&
         previous.capturedAt >= Date.parse(employee.today + 'T00:00:00+03:00')) {
-      showPunchFeedback(punchMessages.pendingConfirmation, 'pending');
+      showPunchFeedback(punchMessages.savedOnDevice, 'pending');
       return;
     }
     const result = await submitPunch({
