@@ -236,8 +236,11 @@ test('HTTP creates a scoped, numbered follow-up ticket with attachments and idem
  assert.equal((await change('hr','request-close',6)).status,200);
  assert.equal((await change('m','reject-close',7)).status,200);
  assert.notEqual(read().followUpAssignments.find(r=>r.itemId===saved.itemId).status,'completed');
- assert.equal((await change('hr','request-close',8)).status,200);
+ assert.equal((await change('hr','request-close',8,{closureNote:'x'.repeat(2001)})).status,400);
+ assert.equal((await change('hr','request-close',8,{closureNote:'  Delivered the report  '})).status,200);
+ assert.ok((await call(mobile,'m')).data.tickets.some(ticket=>ticket.id===saved.itemId&&ticket.canDecideClose&&ticket.closureNote==='Delivered the report'));
  assert.equal((await change('m','approve-close',9)).status,200);
+ assert.equal(read().followUpAssignments.find(record=>record.itemId===saved.itemId).completedClosure.note,'Delivered the report');
  const mobileNew=await call(mobile,'hr',{...body,requestId:'8dec1d86-7a01-4e31-b479-0664775233be',operation:'create'});
  assert.equal(mobileNew.status,200);
  assert.match(mobileNew.data.number,/^\d{3}[A-Z]{3}$/);

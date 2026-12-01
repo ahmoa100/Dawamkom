@@ -336,12 +336,10 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage 
     }
     const panel = document.createElement('section');
     panel.className = 'mobile-wallet-panel';
-    panel.innerHTML = '<div class="mobile-wallet-filters"></div><input type="search"><div class="mobile-wallet-results"><button type="button" class="button secondary compact"></button><span role="status"></span></div><div class="mobile-wallet-groups"></div>';
+    panel.innerHTML = '<div class="mobile-wallet-filters"></div><input type="search"><div class="mobile-wallet-results"><span role="status"></span></div><div class="mobile-wallet-groups"></div>';
     const search = panel.querySelector('input');
     search.placeholder = L('بحث باسم المستند','Search by document name');
     search.setAttribute('aria-label',search.placeholder);
-    const clear = panel.querySelector('.mobile-wallet-results button');
-    clear.textContent = L('مسح المرشحات','Clear filters');
     const pills = panel.querySelector('.mobile-wallet-filters');
     const results = panel.querySelector('.mobile-wallet-results span');
     let selected = 'all';
@@ -382,12 +380,10 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage 
         group.count.textContent = L(number.format(visible)+' مستندات',number.format(visible)+' documents');
         shown += visible;
       }
-      for (const button of pills.children) button.setAttribute('aria-pressed',String(button.dataset.walletFilter===selected));
+      for (const button of pills.querySelectorAll('[data-wallet-filter]')) button.setAttribute('aria-pressed',String(button.dataset.walletFilter===selected));
       results.textContent = L(number.format(shown)+' من '+number.format(documents.length),number.format(shown)+' of '+number.format(documents.length));
-      clear.disabled = selected === 'all' && !query;
     }
     search.oninput = update;
-    clear.onclick = () => { selected='all'; search.value=''; update(); };
     const intro = document.createElement('div');
     intro.className = 'mobile-wallet-intro';
     intro.innerHTML = '<h2>'+L('محفظة المستندات','Document wallet')+'</h2><p>'+esc(number.format(documents.length))+' '+L('مستندًا','documents')+' <span>·</span> <strong>'+esc(number.format(count('soon')))+' '+filters[1][1]+'</strong> <span>·</span> '+esc(number.format(count('undated')))+' '+filters[2][1]+'</p>';
@@ -410,7 +406,7 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage 
     }
     update();
     status.replaceWith(intro,panel);
-    mountWalletCards(panel, entries, L);
+    mountWalletCards(panel, entries, L, pills);
   } catch {
     status.textContent = L('تعذّر تحميل المستندات.','Could not load documents.');
   }

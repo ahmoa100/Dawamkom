@@ -2353,7 +2353,13 @@ html[data-theme=dark] .side-drawer:is(dialog,#period-dialog,#follow-up-workflow-
 .mobile-wallet-toolbar a { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; }
 .mobile-wallet-toolbar a .employee-card-icon { width: 20px; height: 20px; background: none; }
 .mobile-wallet-panel { border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
-.mobile-wallet-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-block-end: 12px; }
+.mobile-wallet-filters { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)) auto; align-items: stretch; gap: 4px; margin-block-end: 12px; }
+.mobile-wallet-filters .wallet-card-toolbar { display: contents; }
+.mobile-wallet-filters .wallet-bulk-share { grid-column: 4; grid-row: 1; min-inline-size: 36px; }
+.mobile-wallet-filters .wallet-card-toolbar output:not(:empty) { grid-column: 1 / -1; grid-row: 3; }
+.mobile-wallet-filters [data-wallet-filter="expired"] { grid-column: 1; grid-row: 2; }
+.mobile-wallet-filters [data-wallet-filter] { min-inline-size: 0; padding-inline: 3px; font-size: clamp(.7rem, 2.8vw, .85rem); line-height: 1.25; }
+.mobile-wallet-filters [data-wallet-filter] small { display: inline-block; padding-inline: 4px; }
 .mobile-wallet-filters .button { min-height: 38px; border-radius: 10px; }
 .mobile-wallet-filters [aria-pressed=true] { background: var(--button-bg, #2a6272); color: white; }
 .mobile-wallet-filters small, .employee-wallet summary small { border-radius: 999px; padding: 2px 7px; background: color-mix(in srgb,currentColor 12%,transparent); }
@@ -2533,12 +2539,12 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .wallet-card-controls input[type=checkbox] {inline-size:20px;block-size:20px;margin:0;}
 .wallet-document-card.wallet-selected {box-shadow:inset 0 0 0 2px var(--portal-accent,var(--accent,#70bd9d));}
 .wallet-document-card[hidden] {display:none!important;}
-.mobile-wallet-groups .wallet-document-card {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 8px;padding:6px 8px;margin-block:4px;border:1px solid var(--line);border-radius:12px;background:var(--portal-surface,var(--surface));font-size:.9rem;}
-.mobile-wallet-groups .wallet-document-card > :first-child {min-width:0;overflow-wrap:anywhere;}
-.mobile-wallet-groups .wallet-document-card .wallet-card-controls {grid-column:2;grid-row:1;justify-self:end;}
-.mobile-wallet-groups .wallet-document-card .employee-wallet-expiry {display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-start;gap:3px 5px;grid-column:1;grid-row:2;}
+.mobile-wallet-groups .wallet-document-card {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:2px 8px;padding:6px 8px;margin-block:4px;border:1px solid var(--line);border-radius:12px;background:var(--portal-surface,var(--surface));font-size:.9rem;}
+.mobile-wallet-groups .wallet-document-card > strong {min-width:0;overflow-wrap:anywhere;grid-column:2;grid-row:1;}
+.mobile-wallet-groups .wallet-document-card .wallet-card-controls {grid-column:1;grid-row:1 / 3;align-self:center;}
+.mobile-wallet-groups .wallet-document-card .employee-wallet-expiry {display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-start;gap:3px 5px;grid-column:2;grid-row:2;}
 .mobile-wallet-groups .wallet-document-card .employee-wallet-expiry-badge {padding:2px 5px;}
-.mobile-wallet-groups .wallet-document-card .actions {justify-content:flex-end;grid-column:2;grid-row:2;gap:4px;margin:0;}
+.mobile-wallet-groups .wallet-document-card .actions {justify-content:flex-end;grid-column:3;grid-row:1 / 3;align-self:center;gap:4px;margin:0;}
 .mobile-wallet-groups .wallet-document-card .actions .button {inline-size:34px;min-width:34px;min-height:34px;padding:4px;}
 .document-wallet-table .wallet-card-controls,.document-wallet .wallet-card-toolbar,.document-wallet-table .wallet-mobile-share {display:none;}
 @media (max-width:750px) {

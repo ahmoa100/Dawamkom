@@ -1,4 +1,4 @@
-import {beginSaveControl, saveInBackground} from './background-save.js';
+import {beginSaveControl, saveInBackground, ticketClosureDialog} from './background-save.js';
 import {approvalRequestTypes,canReviewBrowserRequest} from './browser-approval.js';
 import {documentReminderDays, documentExpiryStatus} from './notification-preferences.js';
 import {documentAlertPresenter} from './document-alert-popup.js';
@@ -4077,11 +4077,11 @@ function followUpConversation(id, item, record) {
  const history=(record.events??[]).slice().reverse().map(event=>{
   const values=event.type==='details'?[['الحالة','Status',event.from?.status,event.to?.status,followUpStatus],['المسؤول','Assignee',event.from?.assigneeId,event.to?.assigneeId,followUpPerson],['موعد الإنجاز','Deadline',event.from?.dueOn,event.to?.dueOn,dateText],['موعد التذكير','Reminder date',event.from?.reminderOn,event.to?.reminderOn,dateText]]:[];
   const changes=values.filter(([, ,before,after])=>before!==after).map(([ar,en,before,after,format])=>'<div class="follow-up-change"><strong>'+L(ar,en)+'</strong><span><bdi>'+esc(before?format(before):'—')+'</bdi> ← <bdi>'+esc(after?format(after):'—')+'</bdi></span></div>').join('');
-  const title=event.type==='comment'?L('أضيف تعليق أو مرفق','Comment or attachment added'):event.type==='details'?L('حُدّثت المهمة','Task updated'):event.type==='delivery-submitted'?L('سُلّمت المهمة','Task submitted'):event.type==='delivery-approved'?L('اعتُمد التسليم','Delivery approved'):L('نشاط المهمة','Task activity');
+  const title=event.type==='close-ticket'||event.type==='approve-close'?L('تم تسليم المهمة وإغلاق التذكرة','Task submitted and ticket closed'):event.type==='request-close'?L('طُلب إغلاق التذكرة','Closure requested'):event.type==='reject-close'?L('رُفض طلب الإغلاق','Closure request declined'):event.type==='comment'?L('أضيف تعليق أو مرفق','Comment or attachment added'):event.type==='details'?L('حُدّثت المهمة','Task updated'):event.type==='delivery-submitted'?L('سُلّمت المهمة','Task submitted'):event.type==='delivery-approved'?L('اعتُمد التسليم','Delivery approved'):L('نشاط المهمة','Task activity');
   const day=followUpLocalDay.format(new Date(event.at));
   const separator=day&&day!==previousDay?'<p class="follow-up-message-date"><bdi>'+esc(dateText(day))+'</bdi></p>':'';
   previousDay=day;
-  return separator+'<article class="follow-up-timeline-event"><strong>'+title+'</strong><small>'+esc(followUpPerson(event.by))+' · <bdi>'+esc(followUpTime(event.at))+'</bdi></small>'+changes+'</article>';
+  return separator+'<article class="follow-up-timeline-event"><strong>'+title+'</strong><small>'+esc(followUpPerson(event.by))+' · <bdi>'+esc(followUpTime(event.at))+'</bdi></small>'+changes+(event.note?'<p dir="auto">'+esc(event.note)+'</p>':'')+'</article>';
  }).join('');
  return '<section class="follow-up-conversation"><div class="follow-up-conversation-tabs" role="group"><button type="button" data-follow-tab="chat" aria-pressed="true">'+L('التعليقات والمرفقات','Comments and attachments')+'</button><button type="button" data-follow-tab="history" aria-pressed="false">'+L('سجل التغييرات','Activity history')+'</button></div><div data-follow-pane="chat"><div class="follow-up-messages">'+(chat||'<p class="hint">'+L('لا توجد تعليقات بعد.','No comments yet.')+'</p>')+'</div>'+(!item.autoCompleted?'<form data-comment class="follow-up-compose"><div class="follow-up-compose-row"><button type="button" class="button secondary compact" data-follow-attach aria-label="'+L('إرفاق ملف','Attach a file')+'">＋</button><input type="file" name="file" accept="application/pdf,image/png,image/jpeg" hidden><textarea name="text" maxlength="2000" rows="1" aria-label="'+L('اكتب تعليقًا','Write a comment')+'" placeholder="'+L('اكتب تعليقًا','Write a comment')+'"></textarea><button type="submit" class="button primary compact">'+L('إرسال','Send')+'</button></div><small data-follow-file-name hidden></small>'+(recipient&&recipient!==actor?'<small>'+L('سيصل إشعار إلى ','Notification goes to ')+esc(followUpPerson(recipient))+'</small>':'')+'</form>':'')+'</div><div data-follow-pane="history" class="follow-up-timeline" hidden>'+(history||'<p class="hint">'+L('لا توجد تغييرات بعد.','No changes yet.')+'</p>')+'</div></section>';
 }
@@ -4145,12 +4145,17 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
   const addAction=(operation,label)=>{
    const control=document.createElement('button');
    control.type='button';control.className='button secondary';control.textContent=label;
-   control.onclick=()=>{if(operation==='close-ticket'&&!confirm(L('إغلاق هذه التذكرة؟','Close this ticket?')))return;void run(control,()=>submit({operation}));};
+   control.onclick=()=>{if(['close-ticket','request-close'].includes(operation))ticketClosureDialog(L,operation==='request-close',closureNote=>submit({operation,closureNote}));else void run(control,()=>submit({operation}));};
    dialog.querySelector('.side-drawer-actions').append(control);
   };
-  const canCloseTicket=state.isCompanyOwner||r.createdBy===accountIdentity?.id;
+  if(r.closureRequest?.note){
+   const note=document.createElement('p');
+   note.textContent=L('ملاحظة الإغلاق: ','Closure note: ')+r.closureRequest.note;
+   dialog.querySelector('.side-drawer-actions').before(note);
+  }
+  const canCloseTicket=state.isCompanyOwner||Boolean(accountIdentity?.id&&r.createdBy===accountIdentity.id);
   if(canCloseTicket&&!r.closureRequest&&!deliveryPending)addAction('close-ticket',L('إغلاق التذكرة','Close ticket'));
-  if(!canCloseTicket&&r.assigneeId===accountIdentity?.id&&!r.closureRequest&&!deliveryPending)addAction('request-close',L('طلب إغلاق التذكرة','Request ticket closure'));
+  if(!canCloseTicket&&r.assigneeId===accountIdentity?.id&&!r.closureRequest&&!deliveryPending)addAction('request-close',L('تسليم المهمة وطلب الإغلاق','Submit task for closure'));
   if(r.closureRequest?.by===accountIdentity?.id&&r.closureRequest)addAction('cancel-close',L('إلغاء طلب الإقفال','Cancel closure request'));
   if(r.closureRequest&&(state.isCompanyOwner||r.createdBy===accountIdentity?.id)){
    addAction('approve-close',L('الموافقة على الإقفال','Approve closure'));

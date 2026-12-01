@@ -235,6 +235,10 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
  }else if(['close-ticket','request-close','cancel-close','approve-close','reject-close'].includes(body.operation)){
   if(item.kind!=='ticket'||item.status==='completed'||body.expectedVersion===undefined)throw Error('Choose an open ticket.');
   const pending=old.closureRequest;
+  const submitting=['close-ticket','request-close'].includes(body.operation);
+  if(submitting&&body.closureNote!==undefined&&(typeof body.closureNote!=='string'||body.closureNote.length>2000))
+   throw Error('Enter a closure note up to 2000 characters.');
+  const note=submitting?body.closureNote?.trim():pending?.note;
   if(body.operation==='close-ticket'){
    if(viewer&&old.createdBy!==actor)throw Error('Only the ticket creator or account administrator can close the ticket.');
    if(pending||old.delivery?.state==='pending')throw Error('Resolve the pending request before closing this ticket.');
@@ -242,7 +246,7 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
    record.completedAt=now;
   }else if(body.operation==='request-close'){
    if(!viewer||viewer.id!==old.assigneeId||pending)throw Error('Only the assigned administrator can request closure.');
-   record.closureRequest={by:actor,at:now};
+   record.closureRequest={by:actor,at:now,...(note?{note}:{})};
   }else{
    if(!pending)throw Error('There is no pending closure request.');
    if(body.operation==='cancel-close'){
@@ -251,7 +255,8 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
    delete record.closureRequest;
    if(body.operation==='approve-close'){record.status='completed';record.completedAt=now;}
   }
-  record.events.push({...event,type:body.operation,from:{status:old.status},to:{status:record.status,assigneeId:record.assigneeId,dueOn:record.dueOn}});
+  if(record.status==='completed')record.completedClosure={...event,note:note||''};
+  record.events.push({...event,type:body.operation,...(note?{note}:{}),from:{status:old.status},to:{status:record.status,assigneeId:record.assigneeId,dueOn:record.dueOn}});
  }else if(body.operation==='delete-comment'){
   if(body.expectedVersion===undefined)throw Error('Follow-up changed. Refresh and try again.');
   const message=record.comments.find(comment=>comment.id===body.commentId&&comment.by===actor);

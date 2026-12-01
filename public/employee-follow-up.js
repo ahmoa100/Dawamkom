@@ -1,4 +1,4 @@
-import {beginSaveControl} from './background-save.js';
+import {beginSaveControl,ticketClosureDialog} from './background-save.js';
 import {employeeText} from './employee-chinese.js';
 import {employeeActionDialog,escapeHtml as esc} from './employee-experience.js';
 import {dateText} from './date-format.js';
@@ -114,7 +114,14 @@ export async function showEmployeeFollowUp(api, language, itemId) {
         const button=document.createElement('button');
         button.type='button';button.className='button secondary';button.textContent=label;
         button.onclick=async()=>{
-          if(operation==='close-ticket'&&!confirm(L('إغلاق هذه التذكرة؟','Close this ticket?')))return;
+          if(['close-ticket','request-close'].includes(operation)){
+            ticketClosureDialog(L,operation==='request-close',async closureNote=>{
+              const result=await api(route,{operation,itemId:ticket.id,expectedVersion:ticket.version,closureNote});
+              if(!result.ok)throw Error(result.error);
+              editor.close();await load();
+            });
+            return;
+          }
           const finish=beginSaveControl(button);
           if(!finish)return;
           try{
@@ -127,10 +134,15 @@ export async function showEmployeeFollowUp(api, language, itemId) {
         actions.append(button);
       };
       addAction(ticket.canCloseTicket,'close-ticket',L('إغلاق التذكرة','Close ticket'));
-      addAction(ticket.canRequestClose&&!ticket.canCloseTicket,'request-close',L('طلب إغلاق التذكرة','Request ticket closure'));
+      addAction(ticket.canRequestClose&&!ticket.canCloseTicket,'request-close',L('تسليم المهمة وطلب الإغلاق','Submit task for closure'));
       addAction(ticket.canCancelClose,'cancel-close',L('إلغاء طلب الإقفال','Cancel closure request'));
       addAction(ticket.canDecideClose,'approve-close',L('الموافقة على الإقفال','Approve closure'));
       addAction(ticket.canDecideClose,'reject-close',L('رفض الإقفال','Reject closure'));
+      if(ticket.closureNote){
+        const note=document.createElement('p');
+        note.textContent=L('ملاحظة الإغلاق: ','Closure note: ')+ticket.closureNote;
+        editor.append(note);
+      }
       if(actions.childElementCount)editor.append(actions,feedback);
     }
     editor.showModal();
