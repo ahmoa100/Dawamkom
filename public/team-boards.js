@@ -80,7 +80,7 @@ function renderBoards(){
  const list=get('boards');list.replaceChildren();
  for(const [label,shared] of [['لوحاتي',false],['لوحات مشاركة معي',true]]){
   const title=document.createElement('h3');title.textContent=label;list.append(title);
-  boards.forEach((item,index)=>{if((item.ownerId!==actor.id)!==shared)return;const b=button(item.name,()=>{current=item.id;selected=null;get('status').textContent='';render()});if(index===current){b.className='active';b.setAttribute('aria-current','true')}list.append(b)});
+  boards.forEach(item=>{if((item.ownerId!==actor.id)!==shared)return;const b=button(item.name,()=>{current=item.id;selected=null;get('status').textContent='';render()});if(item.id===current){b.className='active';b.setAttribute('aria-current','true')}list.append(b)});
  }
 }
 function render(){
@@ -101,7 +101,7 @@ function render(){
 }
 function pick(item,element){
  selected=item;document.querySelectorAll('.item.selected').forEach(el=>el.classList.remove('selected'));element.classList.add('selected');
- get('font').value=item.font||'Segoe UI';get('ink').value=item.ink||'#173a32';get('paper').value=item.paper||'#ffedaa';get('paper').disabled=item.type!=='note';
+ get('font').value=item.font||'Segoe UI';get('ink').value=item.ink||'#173a32';
 }
 function makeItem(item){
  const ownerBoard=board();
@@ -123,7 +123,7 @@ function makeItem(item){
  el.onpointermove=e=>{if(!start)return;const surface=get('surface');item.x=Math.max(0,Math.min(surface.clientWidth-el.offsetWidth,start.left+e.clientX-start.x));item.y=Math.max(0,Math.min(surface.clientHeight-el.offsetHeight,start.top+e.clientY-start.y));el.style.left=item.x+'px';el.style.top=item.y+'px'};
  el.onpointerup=el.onpointercancel=()=>{if(start&&(start.left!==item.x||start.top!==item.y))changed(ownerBoard);start=null};return el;
 }
-function add(type){const offset=(board().items.length%5)*27;const item={id:next++,type,x:360+offset,y:110+offset,text:''};if(type==='section'){item.x=220;item.y=150}board().items.push(item);changed(board());render();const el=get('surface').querySelector('[data-id="'+item.id+'"]');pick(item,el);el.querySelector('input,textarea,[contenteditable]')?.focus()}
+function add(type,paper){const offset=(board().items.length%5)*27;const item={id:next++,type,x:360+offset,y:110+offset,text:''};if(paper)item.paper=paper;if(type==='section'){item.x=220;item.y=150}board().items.push(item);changed(board());render();const el=get('surface').querySelector('[data-id="'+item.id+'"]');pick(item,el);el.querySelector('input,textarea,[contenteditable]')?.focus()}
 function open(title,label,fields,fn){get('dialogTitle').textContent=title;get('submit').textContent=label;get('fields').replaceChildren(...fields);save=fn;get('editor').showModal();fields[0]?.focus()}
 function openInvite(){
  const currentBoard=board();
@@ -146,12 +146,62 @@ get('form').onsubmit=async e=>{
 };
 get('cancel').onclick=()=>get('editor').close();
 get('newBoard').onclick=()=>{const input=document.createElement('input');input.required=true;input.maxLength=80;input.placeholder='اسم اللوحة';open('لوحة جديدة','إنشاء',[input],async()=>{const id=crypto.randomUUID();receive(await request({operation:'create',id,name:input.value.trim()}));current=id;selected=null})};
-for(const [id,type] of [['newNote','note'],['newComment','comment'],['newTable','table'],['newSection','section']])get(id).onclick=()=>add(type);
+for(const [id,type] of [['newComment','comment'],['newTable','table'],['newSection','section']])get(id).onclick=()=>add(type);
 get('hand').onclick=()=>{hand=!hand;get('hand').setAttribute('aria-pressed',String(hand));get('surface').classList.toggle('moving',hand)};
-for(const [control,prop,css] of [['font','font','fontFamily'],['ink','ink','color'],['paper','paper','backgroundColor']])get(control).oninput=e=>{
- if(!selected||(prop==='paper'&&selected.type!=='note'))return;selected[prop]=e.target.value;
+for(const [control,prop,css] of [['font','font','fontFamily'],['ink','ink','color']])get(control).oninput=e=>{
+ if(!selected)return;selected[prop]=e.target.value;
  get('surface').querySelector('[data-id="'+selected.id+'"]').style[css]=e.target.value;changed(board());
 };
+const toolPanels = [['newNote','notePanel'],['pen','inkPanel']];
+function closeToolPanels(restoreFocus = false) {
+ for(const [id,panel] of toolPanels){
+  if(restoreFocus&&!get(panel).hidden)get(id).focus();
+  get(panel).hidden=true;
+  get(id).setAttribute('aria-expanded','false');
+ }
+}
+for(const [id,panel] of toolPanels)get(id).onclick=()=>{
+ const open=get(panel).hidden;
+ closeToolPanels();
+ if(!open)return;
+ if(id==='newNote'){
+  get('recolorNote').hidden=selected?.type!=='note';
+  get('recolorNote').setAttribute('aria-pressed','false');
+ }
+ get(panel).hidden=false;
+ get(id).setAttribute('aria-expanded','true');
+ get(panel).querySelector('button,input')?.focus();
+};
+get('recolorNote').onclick=event=>{
+ const control=event.currentTarget;
+ control.setAttribute('aria-pressed',String(control.getAttribute('aria-pressed')!=='true'));
+ get('swatches').firstElementChild.focus();
+};
+for(const [name,paper] of [
+ ['أصفر','#ffedaa'],['مشمشي','#ffd7aa'],['وردي','#ffcce2'],['بنفسجي','#e3d5ff'],
+ ['أزرق','#cce8ff'],['فيروزي','#bdeee9'],['أخضر','#d2efbb'],['رمادي فاتح','#e6eaef'],
+]){
+ const swatch=button('',()=>{
+  const recolor=get('recolorNote').getAttribute('aria-pressed')==='true'&&selected?.type==='note';
+  closeToolPanels();
+  if(!recolor){add('note',paper);return;}
+  selected.paper=paper;
+  get('surface').querySelector('[data-id="'+selected.id+'"]').style.backgroundColor=paper;
+  changed(board());
+  get('newNote').focus();
+ });
+ swatch.style.setProperty('--swatch',paper);
+ swatch.title=name;
+ swatch.setAttribute('aria-label',name);
+ get('swatches').append(swatch);
+}
+document.addEventListener('pointerdown',event=>{if(!event.target.closest('.tool'))closeToolPanels();});
+document.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&toolPanels.some(([,panel])=>!get(panel).hidden)){
+  event.preventDefault();
+  closeToolPanels(true);
+ }
+});
 if(window.top===window&&prefix){get('back').hidden=false;get('back').href=prefix+'/employee#view/more';}
 try{
  receive(await request());
