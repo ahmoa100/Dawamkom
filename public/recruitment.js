@@ -270,13 +270,13 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
 
     return '<section class="recruitment-board-column" data-board-stage="'+esc(stage.id)+'"><div class="recruitment-stage-heading"><h3 title="'+esc(stageName(stage))+'">'+
       esc(stageName(stage))+'</h3><span class="recruitment-status">'+members.length+(members.length!==total?' من '+total:'')+'</span>'+
-      (data.access.edit&&!current.members.length?'<span class="recruitment-stage-grip" data-stage-grip title="اسحب لتغيير ترتيب المرحلة" aria-hidden="true">⠿</span>':'')+actions+'</div>'+
+      (data.access.edit&&!current.members.length?'<span class="recruitment-stage-grip" data-stage-grip title="اسحب لتغيير ترتيب المرحلة" aria-hidden="true">⠿</span>':'')+actions+'</div><div class="recruitment-stage-body">'+
       members.map(({member,item})=>{
         const movable=data.access.edit && canMove({member,item});
         return '<button type="button" class="recruitment-person'+(item.id===boardId?' is-selected':'')+
           '" data-recruit="board-card" data-id="'+esc(item.id)+'" aria-pressed="'+(item.id===boardId)+'"'+
           (movable?' data-candidate-drag':'')+'><strong>'+esc(item.name)+'</strong><small>'+esc(sources()[item.source]??'أخرى')+'</small></button>';
-      }).join('')+(members.length?'':'<p class="hint">'+(total?'لا يوجد مرشحون مطابقون.':'لا يوجد مرشحون.')+'</p>')+'</section>';
+      }).join('')+(members.length?'':'<p class="hint">'+(total?'لا يوجد مرشحون مطابقون.':'لا يوجد مرشحون.')+'</p>')+'</div></section>';
     }).join('');
   };
   const boardPanel = current => {

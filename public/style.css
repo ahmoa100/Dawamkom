@@ -3028,7 +3028,8 @@ button[data-save-pending]::after {
 .recruitment-status { display: inline-block; width: fit-content; padding: 2px 8px; border-radius: 8px; background: color-mix(in srgb, var(--mint) 23%, var(--dark-surface)); color: var(--text); }
 .recruitment-pagination { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-block: 8px; }
 
-.recruitment-board-column { min-block-size: 300px; padding: 8px; }
+.recruitment-board-column { display:flex; flex-direction:column; min-block-size:300px; padding:8px; }
+.recruitment-stage-body { flex:1; padding:4px 6px; border-radius:4px; background:color-mix(in srgb, var(--card, var(--dark-surface)) 84%, white); }
 .recruitment-board-column h3 { margin:0; min-width:0; font-size:1.125rem; line-height:1.2; white-space:normal; overflow-wrap:anywhere; }
 .recruitment-board .recruitment-person,
 .recruitment-person.recruitment-stage-preview { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:36px; padding:6px 8px; border-inline-start-width:1px; margin-block:4px; }
