@@ -525,7 +525,26 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
       branchId:person.branchId ?? null,administrator:isAdministrator(person,workspace)};
     const ranges = effectiveRanges(workspace,person,today);
     const windows = employeePunchWindows(workspace,person,today).filter(window => ranges.some(range => range.start === window.start));
-    teamPeriods.set(person.id,{metadata,ranges,windows,entries:new Map()});
+    teamPeriods.set(person.id,{metadata,ranges,windows,entries:new Map(),excusedStarts:new Set()});
+  }
+  for (const request of workspace.requests) {
+    if (request.date !== today || request.status !== 'Approved' || request.type !== 'Attendance excuse' || request.excuseType !== 'Early departure') continue;
+    const team = teamPeriods.get(request.staffId);
+    if (!team) continue;
+    const {ranges,excusedStarts} = team;
+    if (ranges.length <= 1) {
+      excusedStarts.add(ranges[0]?.start ?? null);
+      continue;
+    }
+    // Older approvals without a time cover the last shift, as in the daily attendance view.
+    if (!request.excuseTime) {
+      excusedStarts.add(ranges.reduce((last,range) => range.end > last.end ? range : last).start);
+      continue;
+    }
+    const time = Date.parse(today + 'T' + request.excuseTime + ':00+03:00');
+    const range = ranges.find(({start,end}) => [time,time + dayMilliseconds].some(t => t > start && t <= end))
+      ?? ranges.find(({start}) => time === start);
+    if (range) excusedStarts.add(range.start);
   }
   for (const punch of workspace.punches) {
     const person = metricPeople.get(punch.staffId);
@@ -552,7 +571,7 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
     workspace.leaveTypes.includes(request.type) && request.date <= today && (request.end ?? request.date) >= today).map(request => request.staffId));
   const workedMinutesByStaff = Object.create(null);
   const workedMinutesByShift = Object.create(null);
-  for (const {metadata,ranges,windows,entries} of teamPeriods.values()) {
+  for (const {metadata,ranges,windows,entries,excusedStarts} of teamPeriods.values()) {
     let workedMilliseconds = 0;
     for (const [start,rows] of entries) {
       rows.sort((a,b) => Date.parse(a.time) - Date.parse(b.time));
@@ -568,11 +587,12 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
         ? Math.max(0, period.duration - Math.floor(elapsed / 60000)) : 0;
       const sufficient = paired && shortfallMinutes === 0;
       const arrival = rows.find(row => row.kind === 'in');
+      const excused = arrival && excusedStarts.has(ranges.length <= 1 ? (ranges[0]?.start ?? null) : start);
       if (arrival && window && !window.flexible && Date.parse(arrival.time) > window.start + (period?.arrival?.grace ?? 0) * 60000) arrival.lateArrival = true;
       for (const row of rows) {
-        row.shiftStatus = sufficient ? 'complete' : 'incomplete';
+        row.shiftStatus = excused ? 'excused' : sufficient ? 'complete' : 'incomplete';
         row.shiftClosed = shiftClosed;
-        if (shiftClosed && shortfallMinutes > 0) row.shortfallMinutes = shortfallMinutes;
+        if (!excused && shiftClosed && shortfallMinutes > 0) row.shortfallMinutes = shortfallMinutes;
       }
     }
     if (workedMilliseconds > 0) workedMinutesByStaff[metadata.staffId] = Math.floor(workedMilliseconds / 60000);

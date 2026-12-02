@@ -366,6 +366,45 @@ test('HTTP team punches identify both managed branches and scope previous days',
  for (const staffId of ['s','other','outside']) workspace.punches.push({staffId,kind:'in',date:today,time:today+'T09:00:00+03:00'});
  for (const staffId of ['other','outside']) workspace.punches.push({staffId,kind:'in',date:yesterday,time:yesterday+'T08:00:00+03:00'});
 }));
+test('HTTP team attendance applies an approved early departure to the attended shift without creating a punch', async () => fixture(async ({call,read,yesterday}) => {
+ const before=read().punches;
+ const {status,data}=await call('/api/employee/team-attendance?date='+yesterday,'m');
+ assert.equal(status,200);
+ const rows=id=>data.punches.filter(row=>row.staffId===id);
+ assert.deepEqual(rows('s').map(row=>[row.kind,row.shiftStatus]),[['in','excused'],['in','incomplete']]);
+ assert.deepEqual(rows('m').map(row=>row.shiftStatus),['incomplete']);
+ assert.ok(data.absentShifts.some(row=>row.staffId==='hr' && row.shiftStatus==='absent'));
+ assert.equal(data.workedMinutesByStaff.s,undefined);
+ assert.deepEqual(read().punches,before);
+},(workspace,{yesterday,today})=>{
+ workspace.workPeriods.push({id:'evening',name:'Evening',kind:'fixed',start:'18:00',end:'22:00'});
+ workspace.staff.find(p=>p.id==='s').periodIds=['day','evening'];
+ workspace.punches=[['s','09:00'],['s','18:00'],['m','09:00']].map(([staffId,time])=>({staffId,kind:'in',date:yesterday,time:yesterday+'T'+time+':00+03:00'}));
+ const approval={type:'Attendance excuse',excuseType:'Early departure',status:'Approved',date:yesterday};
+ workspace.requests=[
+  {...approval,id:'evening-excuse',staffId:'s',excuseTime:'20:00'},
+  {...approval,id:'no-arrival',staffId:'hr',excuseTime:'16:00'},
+  {...approval,id:'pending',staffId:'m',status:'Pending'},
+  {...approval,id:'declined',staffId:'m',status:'Declined'},
+  {...approval,id:'other-day',staffId:'m',date:today},
+  {...approval,id:'other-kind',staffId:'m',excuseType:'During work'},
+ ];
+}));
+test('HTTP team attendance recognizes both automatic and manager-approved early departures',async()=>fixture(async({call,yesterday})=>{
+ const {status,data}=await call('/api/employee/team-attendance?date='+yesterday,'m');
+ assert.equal(status,200);
+ for(const staffId of ['s','hr']){
+  const rows=data.punches.filter(row=>row.staffId===staffId);
+  assert.deepEqual(rows.map(row=>[row.kind,row.shiftStatus,row.shiftClosed]),[['in','excused',true]]);
+  assert.equal(data.workedMinutesByStaff[staffId],undefined);
+ }
+},(workspace,{yesterday})=>{
+ workspace.workPeriods=[{id:'day',name:'Afternoon',kind:'fixed',start:'14:00',end:'22:00'}];
+ workspace.punches=[['s','13:52'],['hr','13:55']].map(([staffId,time])=>({staffId,kind:'in',date:yesterday,time:yesterday+'T'+time+':00+03:00'}));
+ workspace.requests=[['s','20:00',false],['hr','18:51',true]].map(([staffId,excuseTime,autoApproved])=>({
+  id:'excuse-'+staffId,staffId,excuseTime,autoApproved,date:yesterday,type:'Attendance excuse',excuseType:'Early departure',status:'Approved'
+ }));
+}));
 test('HTTP closed flexible shift exposes the exact shortfall across multiple punch pairs', async () => fixture(async ({call,yesterday}) => {
  const {status,data}=await call('/api/employee/team-attendance?date='+yesterday,'m');
  assert.equal(status,200);

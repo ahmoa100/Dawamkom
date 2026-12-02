@@ -1669,7 +1669,7 @@ html[data-theme="light"] .employee-card-icon{background:#d8e1d6;color:#337768}ht
 .employee-present-staff .employee-team-punch-table { border-collapse:separate; border-spacing:0; }
 .employee-present-staff .employee-punch-person-gap > td { height:8px; padding:0; border:0; }
 .employee-present-staff .employee-punch-person > td { background:var(--dark-surface-2, var(--portal-surface)); }
-.employee-present-staff [data-shift-status="complete"] > td { background:color-mix(in srgb, #4bc687 19%, var(--portal-surface)); }
+.employee-present-staff :is([data-shift-status="complete"], [data-shift-status="excused"]) > td { background:color-mix(in srgb, #4bc687 19%, var(--portal-surface)); }
 .employee-present-staff [data-shift-status="absent"] > td { background:color-mix(in srgb, #f26470 20%, var(--portal-surface)); }
 .employee-present-staff [data-shift-status="incomplete"] > td { background:color-mix(in srgb, #efbc4e 19%, var(--portal-surface)); }
 .employee-punch-person > td:first-child { border-inline-start:2px solid var(--line); }

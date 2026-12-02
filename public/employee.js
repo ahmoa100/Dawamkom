@@ -728,6 +728,7 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
     const punches = person.rows.filter(row => row.kind === 'in' || row.kind === 'out');
     if (!punches.length) return 'absent';
     if (person.rows.some(row => row.shiftClosed && (row.shiftStatus === 'absent' || row.shiftStatus === 'incomplete'))) return 'incomplete';
+    if (punches.some(row => row.shiftStatus === 'excused')) return 'present';
     if (punches.some(row => row.lateArrival)) return 'late';
     return punches.some(row => row.kind === 'in') ? 'present' : 'incomplete';
   };
@@ -768,8 +769,13 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
     const card=document.createElement('article');
     card.className='manager-preview-person';
     card.dataset.attendanceTone = state;
+    let badge = titles[state];
+    if (state === 'present') {
+      if (person.rows.some(row => row.shiftStatus === 'excused')) badge = L('حاضر باستئذان','Present with permission');
+      else if (person.rows.every(row => row.shiftStatus === 'complete') && grouped.every(([,period]) => period.rows.length)) badge = L('مكتمل','Complete');
+    }
     card.innerHTML='<header><span aria-hidden="true">'+esc(Array.from(person.name||'')[0]??'•')+'</span><div><strong>'+esc(person.name)+'</strong>'+
-      (multiple?'':'<small>'+esc(shiftTime(grouped[0][1].shift))+'</small>')+'</div><span data-status="'+state+'">'+esc(state === 'present' && person.rows.every(row => row.shiftStatus === 'complete') && grouped.every(([, period])=>period.rows.length) ? L('مكتمل','Complete') : titles[state])+
+      (multiple?'':'<small>'+esc(shiftTime(grouped[0][1].shift))+'</small>')+'</div><span data-status="'+state+'">'+esc(badge)+
       (shortfall ? '<small class="manager-attendance-shortfall">'+esc(shortfall)+'</small>' : '')+'</span></header>';
     const formatWorked = worked => {
       if (!Number.isFinite(worked)) return '—';
@@ -781,8 +787,9 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
       const total = formatWorked(multiple ? summary.workedMinutesByShift?.[staffId]?.[key] : dayWorked);
       const ordered = rows.filter(row=>row.time).sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));
       const label = key===null ? L('بصمات غير مرتبطة بفترة','Punches without a shift') : (employeeLanguage !== 'ar' && shift.periodNameEn) || shift.periodName || L('فترة الدوام','Shift');
+      const periodStatus = rows.some(row => row.shiftStatus === 'excused') ? L('حاضر باستئذان','Present with permission') : shortfallLabel(rows);
       card.insertAdjacentHTML('beforeend','<section class="manager-preview-person-shift">'+
-        (multiple?'<small>'+esc([label,shiftTime(shift),shortfallLabel(rows)].filter(Boolean).join(' · '))+'</small>':'')+
+        (multiple?'<small>'+esc([label,shiftTime(shift),periodStatus].filter(Boolean).join(' · '))+'</small>':'')+
         '<dl class="manager-attendance-total"><div><dt>'+L('حضور','Clock-in')+'</dt><dd>'+
         esc(format(ordered.find(row=>row.kind==='in')?.time))+'</dd></div><div><dt>'+L('انصراف','Clock-out')+'</dt><dd>'+
         esc(format(ordered.findLast(row=>row.kind==='out')?.time))+'</dd></div>'+
@@ -827,6 +834,7 @@ function renderPresentStaff(content,{punches, branches = [], absentShifts = []},
   const collator = new Intl.Collator(employeeLanguage);
   const statusLabels = {
     complete:L('مكتمل','Complete'),
+    excused:L('حاضر باستئذان','Present with permission'),
     absent:L('غياب','Absent'),
     incomplete:L('غير مكتمل','Incomplete'),
   };
