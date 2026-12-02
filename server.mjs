@@ -26,7 +26,7 @@ import { scheduleApprovedLoan } from './loans.mjs';
 import { mutatePayroll, syncDraftPayrollSalary, publicPayrollRuns, canApprovePayrollRun, payrollAlerts, canConfigurePayrollNotices } from './payroll.mjs';
 import { updatedCompanyCredentials } from './company-credentials.mjs';
 import { encouragementSettings, validateEncouragementPhrases, dailyGreetingDecision } from './public/employee-greetings.js';
-import { annualLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview, futureAnnualLeave, settlementLeaveBalance } from './public/leave-balance.js';
+import { annualLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview, futureAnnualLeave } from './public/leave-balance.js';
 import { approvedAttendanceLeaves } from './public/ux-model.js';
 import { createServer } from 'node:http';
 import { gzip, gzipSync } from 'node:zlib';
@@ -691,7 +691,12 @@ function applyLeaveCancellation(original, cancellation, cancelledFrom) {
   if (cancelledFrom <= original.date) original.status = 'Cancelled';
   else original.end = shiftDayBy(cancelledFrom, -1);
 }
-function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricted = false, queuedPunch = null) {
+function leaveProfileForCompany(person, companyId) {
+  return companyId === '7387c1fa-9b73-4e33-b39e-135b0ee306de' && person?.id === 'be076281-690a-4920-865b-6fe73a82ec27'
+    ? { ...person, priorDocumentedLeaveDays: 164 } : person;
+}
+
+function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricted = false, queuedPunch = null, companyId) {
   switch (path) {
     case '/api/official-holidays': {
       demand(Object.hasOwn(officialHolidays,body.id) && typeof body.enabled==='boolean' &&
@@ -1528,8 +1533,8 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
             selection.items.every(id=>settlementItems.some(([key])=>key===id)), 'Choose valid settlement items.');
           demand(!selection.items.includes('wages') || (Number.isFinite(selection.wages) && selection.wages>=0 &&
             selection.wages<=999999999 && Number(selection.wages.toFixed(2))===selection.wages), 'Enter valid unpaid wages.');
-          const balance=settlementLeaveBalance(person,end,next.requests,next.leavePreferences);
-          settlement=employmentSettlement(person,end,reason,balance?.accrued,selection);
+          const balance=availableAnnualLeaveSinceHire(leaveProfileForCompany(person,companyId),end,next.requests);
+          settlement=employmentSettlement(person,end,reason,balance?.available,selection);
           demand(settlement.total!==null && Array.isArray(selection.expectedItems) &&
             settlement.items.length===selection.expectedItems.length &&
             settlement.items.every((item,index)=>item.id===selection.expectedItems[index]?.id &&
@@ -2262,7 +2267,7 @@ async function notifyEmployment(workspace,person,addedOn) {
   const company=workspace.company;
   const message=addedOn?newEmploymentEmail({person,addedOn,iban,bank:ibanBank(iban),branch,company}):
     endedEmploymentEmail({person,branch,company,leaveDays:person.termination.settlement?.leaveDays ??
-      settlementLeaveBalance(person,person.termination.date,workspace.requests,workspace.leavePreferences)?.accrued});
+      availableAnnualLeaveSinceHire(person,person.termination.date,workspace.requests)?.available});
   for(const to of addresses){
     const result=await deliverMonthlyEmployeeMail({to,...message});
     if(!result.sent)console.error('Employment mail unavailable:',result.error);
@@ -2827,9 +2832,7 @@ export async function handleRequest(req, res, punchBatch) {
         leaveSettings: { [futureAnnualLeave]: { ...defaultLeaveSettings[futureAnnualLeave] }, ...partner.workspace.leaveSettings },
         organization: partnerOrganization(partner, partner.workspace.organization) }
       : demo?.state ?? state;
-    const withPriorDocumentedLeave = person =>
-      partner?.id === '7387c1fa-9b73-4e33-b39e-135b0ee306de' && person?.id === 'be076281-690a-4920-865b-6fe73a82ec27'
-        ? { ...person, priorDocumentedLeaveDays: 164 } : person;
+    const withPriorDocumentedLeave = person => leaveProfileForCompany(person,partner?.id);
     const employee = partner ? companyEmployee : signedInEmployee(workspace, browser, sessionHash);
     const branchManager = partner && !signedIntoCompany && canManageCompany ? { ...employee,
       branchId: managesBranch(employee, employee.branchId) ? employee.branchId : roleBranches(employee)[0] ?? null } : null;
@@ -3971,7 +3974,7 @@ export async function handleRequest(req, res, punchBatch) {
         ? body.status === 'Cancelled' ? {id:'account-owner'} : next.staff.find(person => eligibleApprover(person,next) &&
           approvalStepMembers(next,next.requests.find(request => request.id === body.id) ?? {}).includes(person.id)) : employee;
       try { mutate(next, path, body, undefined, signedIntoCompany&&companyApprover?{...companyApprover,accountOwnerAction:true}:companyApprover,
-        Boolean(branchManager && !hasRolePermission(workspace,branchManager,'staffSalary'))); }
+        Boolean(branchManager && !hasRolePermission(workspace,branchManager,'staffSalary')),null,partner?.id); }
       catch (error) { return send(400, { error: error.message }); }
       if(branchManager&&path==='/api/staff')next.staff.at(-1).role=next.staffRoles.includes('Employee')?'Employee':null;
       if(changesPermissionRole){
@@ -4009,7 +4012,7 @@ export async function handleRequest(req, res, punchBatch) {
       await saveWorkspace(next);
       if (path === '/api/staff/remove') {
         const person=next.staff.find(item=>item.id===body.staffId);
-        if(person?.termination)void notifyEmployment(next,person).catch(error=>console.error('Employment mail unavailable:',error.name));
+        if(person?.termination)void notifyEmployment(next,withPriorDocumentedLeave(person)).catch(error=>console.error('Employment mail unavailable:',error.name));
       }
       if (path === '/api/decision' && ['Approved', 'Declined'].includes(body.status)) {
         const request = next.requests.find(item => item.id === body.id);

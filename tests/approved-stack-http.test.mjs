@@ -115,8 +115,29 @@ test('HTTP termination settlement validates recalculated leave debit and stores 
  assert.deepEqual(settlement,{items:body.settlement.expectedItems,total:-50,transfer:0,leaveDays:-1,dailyWage:200});
 },workspace=>Object.assign(workspace.staff[0],{
  contractType:'Annual',contractTerm:'One year',salary:{monthlyBase:6000},
- currentLeaveBalance:-1,currentLeaveBalanceDate:'2025-01-01',
+ joinDate:'2024-01-02',priorDocumentedLeaveDays:22,
 })));
+test('HTTP termination uses the profile balance on the chosen date, including imported deductions and manual credits',async()=>fixture(async({call,read})=>{
+ const route='/api/staff/remove';
+ const body={staffId:'s',terminationParty:'management',terminationReason:'expiry',terminationEndDate:'2025-12-02',
+   settlement:{items:['leave'],expectedItems:[{id:'leave',amount:5600}]}};
+ assert.equal((await call(route,'owner',body)).status,400);
+ assert.equal(read().staff[0].status,'Active');
+ // Two full years earn 42 days. The import deducts 5, the approved request 1, and the manual credit adds 0.5.
+ body.settlement.expectedItems=[{id:'leave',amount:4866.67}];
+ const saved=await call(route,'owner',body);
+ assert.equal(saved.status,200,JSON.stringify(saved.data.error));
+ const settlement=read().staff[0].termination.settlement;
+ assert.equal(settlement.leaveDays,36.5);
+ assert.equal(settlement.transfer,4866.67);
+},workspace=>{
+ Object.assign(workspace.staff[0],{joinDate:'2023-12-03',salary:{monthlyBase:4000},historicalLeave:[
+   {source:'jisr',type:'اعتيادية',date:'2025-02-01',end:'2025-02-06',days:6,deductedDays:5}],
+   leaveBalanceAdjustments:[{days:0.5,at:'2025-03-01'},{days:3,at:'2025-12-03'}]});
+ workspace.requests=[
+   {id:'taken',staffId:'s',type:'Annual leave',status:'Approved',date:'2025-12-02'},
+   {id:'future',staffId:'s',type:'Annual leave',status:'Approved',date:'2025-12-03'}];
+}));
 test('HTTP first ticket mention sends one private email after the comment is saved',async()=>{
  const received=[];
  const webhook=createServer(async(req,res)=>{

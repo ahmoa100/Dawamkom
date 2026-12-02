@@ -23,7 +23,7 @@ import { displayProfileAvatar } from './profile-avatar.js';
 import { normalizeIban, validSaudiIban, ibanBank } from './saudi-iban.js';
 import { employeeGreetings } from './employee-greetings.js';
 import { canResumeSetupGuide, mountSetupGuide, restartSetupGuide, setupGuideSaved } from './setup-guide.js';
-import { leaveDeductedDays, leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, futureAnnualLeave, settlementLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview } from './leave-balance.js';
+import { leaveDeductedDays, leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, futureAnnualLeave, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview } from './leave-balance.js';
 import ar from './ar.js';
 import { downloadReport } from './report-files.js';
 import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
@@ -1235,8 +1235,8 @@ function openStaffProfileAction(person, action) {
       const items=rows.filter(row=>!row.hidden).map(row=>row.dataset.settlementRow);
       const selection={items,wages:Number.isFinite(wages.valueAsNumber)?wages.valueAsNumber:null};
       const end=form.elements.terminationEndDate.value;
-      const balance=settlementLeaveBalance(person,end,state.requests,state.leavePreferences);
-      return {selection,preview:employmentSettlement(person,end,form.elements.terminationReason.value,balance?.accrued,selection)};
+      const balance=availableAnnualLeaveSinceHire(person,end,state.requests);
+      return {selection,preview:employmentSettlement(person,end,form.elements.terminationReason.value,balance?.available,selection)};
     };
     const drawAward=()=>{
       if (!wagesEdited) {
@@ -1251,9 +1251,9 @@ function openStaffProfileAction(person, action) {
         if (output) output.textContent=item.amount===null?'—':money.format(item.amount);
       }
       const leave=form.querySelector('[data-settlement-leave]');
-      leave.textContent=preview.leaveDays===null||preview.dailyWage===null?'':new Intl.NumberFormat(language,{maximumFractionDigits:2}).format(preview.leaveDays)+
-        L(' يوم × أجر يومي ',' days × daily wage ')+money.format(preview.dailyWage)+
-        L(' · الاستحقاق السنوي ',' · Annual entitlement ')+person.annualLeaveDays+L(' يومًا',' days');
+      leave.textContent=preview.leaveDays===null||preview.dailyWage===null?'':L('المتاح للاستخدام في تاريخ الإنهاء ','Available on the end date ')+
+        new Intl.NumberFormat(language,{maximumFractionDigits:2}).format(preview.leaveDays)+
+        L(' يوم × أجر يومي ',' days × daily wage ')+money.format(preview.dailyWage);
       form.querySelector('[data-settlement-total]').textContent=preview.transfer===null?'—':money.format(preview.transfer);
       const negative=form.querySelector('[data-settlement-negative]');
       negative.hidden=!(preview.total<0);

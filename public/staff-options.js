@@ -71,15 +71,15 @@ export const settlementItems = [
   ['leave', 'قيمة رصيد الإجازة السنوية', 'Annual leave balance value'],
 ];
 
-export function employmentSettlement(person, end, reason, accruedDays, selection) {
+export function employmentSettlement(person, end, reason, availableDays, selection) {
   const wage = employmentMonthlyWage(person);
   const award = endOfServiceAward(person, end, reason)?.amount ?? null;
-  const leave = wage !== null && Number.isFinite(accruedDays) ? halalas(accruedDays * wage / 30) / 100 : null;
+  const leave = wage !== null && Number.isFinite(availableDays) ? halalas(availableDays * wage / 30) / 100 : null;
   const amounts = {award, wages:selection.wages, leave};
   const items = settlementItems.filter(([id]) => selection.items.includes(id)).map(([id]) => ({id, amount:amounts[id]}));
   const total = items.every(item => Number.isFinite(item.amount)) ?
     items.reduce((sum, item) => sum + halalas(item.amount), 0) / 100 : null;
-  return {items, total, transfer:total === null ? null : Math.max(0,total), leaveDays:accruedDays ?? null, dailyWage:wage === null ? null : wage / 30};
+  return {items, total, transfer:total === null ? null : Math.max(0,total), leaveDays:availableDays ?? null, dailyWage:wage === null ? null : wage / 30};
 }
 
 export const contractTypes = ['Annual', 'Tamheer'];

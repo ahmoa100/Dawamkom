@@ -125,10 +125,6 @@ export function annualLeaveBalance(person, today, requests = [], preferences = {
     remaining: current === null ? null : opening + current };
 }
 
-export function settlementLeaveBalance(person, end, requests, preferences) {
-  return annualLeaveBalance({...person, termination:{date:end}},end,requests,preferences);
-}
-
 export function leaveBalanceBreakdown(person, balance, approvedAnnualLeaves, reservedDays = 0) {
   if (!Number.isFinite(balance?.available)) return null;
   const start = Date.parse(balance.endDate ? person.joinDate : balance.start);
