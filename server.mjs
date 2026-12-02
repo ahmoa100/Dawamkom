@@ -519,7 +519,7 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
       const period = shift.period;
       const times = {shiftStart:shift.start,periodName:period?.name ?? null,periodNameEn:period?.nameEn,
         scheduledStart:period?.start && period?.end ? shift.start : null,scheduledEnd:period?.start && period?.end ? shift.end : null};
-      if (period) scheduledShifts.push({staffId:person.id,...times});
+      if (period) scheduledShifts.push({...metadata,...times});
       if (!shift.records.length) {
         if (!day.leave && !day.holidays.length && now > shift.arrivalEnd) absentShifts.push({...metadata,...times,shiftStatus:'absent',shiftClosed:shift.closed});
         continue;

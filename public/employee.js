@@ -1,7 +1,7 @@
 import {beginSaveControl, saveInBackground} from './background-save.js';
 import {correctionApprovals} from './correction-approval.js';
 import {employeeText} from './employee-chinese.js';
-import {escapeHtml as esc,requestCounts,filterRequests,availableLeave,cardIcons,requestIcon,iconBox,requestCardMarkup,recordedDuration,employeeActionDialog,enableCommentDismiss} from './employee-experience.js';
+import {escapeHtml as esc,attendanceStaffName,requestCounts,filterRequests,availableLeave,cardIcons,requestIcon,iconBox,requestCardMarkup,recordedDuration,employeeActionDialog,enableCommentDismiss} from './employee-experience.js';
 import {renderDocumentWallet} from './document-wallet.js';
 import {showEmployeeFollowUp} from './employee-follow-up.js';
 import {futureAnnualLeave} from './leave-balance.js';
@@ -707,8 +707,10 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
   const people = new Map();
   for (const row of [...(summary.punches ?? []), ...(summary.absentShifts ?? [])]) {
     if (branchId && row.branchId !== branchId) continue;
-    if (!people.has(row.staffId)) people.set(row.staffId,{name:employeeLanguage==='ar'?(row.nameAr||row.name):(row.nameEn||row.name),rows:[]});
-    people.get(row.staffId).rows.push(row);
+    if (!people.has(row.staffId)) people.set(row.staffId,{name:'',rows:[]});
+    const person = people.get(row.staffId);
+    person.name ||= attendanceStaffName(row,employeeLanguage);
+    person.rows.push(row);
   }
   const status = person => {
     const punches = person.rows.filter(row => row.kind === 'in' || row.kind === 'out');
@@ -729,6 +731,9 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
   const format=time=>time ? employeeClock().format(Date.parse(time)) : '—';
   const schedules = new Map();
   for (const shift of summary.scheduledShifts ?? []) {
+    const person = people.get(shift.staffId);
+    if (!person) continue;
+    person.name ||= attendanceStaffName(shift,employeeLanguage);
     if (!schedules.has(shift.staffId)) schedules.set(shift.staffId, []);
     schedules.get(shift.staffId).push(shift);
   }
@@ -757,13 +762,14 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
       ? employeeClock().format(shift.scheduledStart)+' – '+employeeClock().format(shift.scheduledEnd) : '';
     const card=document.createElement('article');
     card.className='manager-preview-person';
+    card.dataset.staffId=staffId;
     card.dataset.attendanceTone = state;
     let badge = titles[state];
     if (state === 'present') {
       if (person.rows.some(row => row.shiftStatus === 'excused')) badge = L('حاضر باستئذان','Present with permission');
       else if (person.rows.every(row => row.shiftStatus === 'complete') && grouped.every(([,period]) => period.rows.length)) badge = L('مكتمل','Complete');
     }
-    card.innerHTML='<header><span aria-hidden="true">'+esc(Array.from(person.name||'')[0]??'•')+'</span><div><strong>'+esc(person.name)+'</strong>'+
+    card.innerHTML='<header><span aria-hidden="true">'+esc(person.name.match(/\p{L}/u)?.[0] ?? '—')+'</span><div><strong dir="auto">'+esc(person.name || L('اسم الموظف غير متوفر','Employee name unavailable'))+'</strong>'+
       (multiple?'':'<small>'+esc(shiftTime(grouped[0][1].shift))+'</small>')+'</div><span data-status="'+state+'">'+esc(badge)+
       (shortfall ? '<small class="manager-attendance-shortfall">'+esc(shortfall)+'</small>' : '')+'</span></header>';
     const formatWorked = worked => {
@@ -819,7 +825,7 @@ function renderPresentStaff(content,{punches, branches = [], absentShifts = []},
     if (!groups.has(id)) groups.set(id,{name:L('بدون فرع','No branch'),rows:[]});
     groups.get(id).rows.push(row);
   }
-  const name = person => employeeLanguage === 'ar' ? person.nameAr || person.name || person.nameEn : person.nameEn || person.name || person.nameAr;
+  const name = person => attendanceStaffName(person,employeeLanguage) || L('اسم الموظف غير متوفر','Employee name unavailable');
   const collator = new Intl.Collator(employeeLanguage);
   const statusLabels = {
     complete:L('مكتمل','Complete'),

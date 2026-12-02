@@ -1,4 +1,11 @@
 export const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export function attendanceStaffName(person, language) {
+ const names = language === 'ar' ? [person.nameAr,person.name,person.nameEn] : [person.nameEn,person.name,person.nameAr];
+ for (const value of names) {
+  if (typeof value === 'string' && /\p{L}/u.test(value)) return value.trim();
+ }
+ return '';
+}
 export const requestCounts = requests => ({all:requests.length,pending:requests.filter(r=>r.status==='Pending').length,completed:requests.filter(r=>r.status!=='Pending').length});
 export const filterRequests = (requests,filter) => requests.filter(r=>filter==='pending'?r.status==='Pending':filter==='completed'?r.status!=='Pending':true);
 export function availableLeave(balance) {

@@ -1,9 +1,18 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {requestCounts,filterRequests,availableLeave,requestCardMarkup,recordedDuration} from '../public/employee-experience.js';
+import {attendanceStaffName,requestCounts,filterRequests,availableLeave,requestCardMarkup,recordedDuration} from '../public/employee-experience.js';
 import {approvalRequestTypes,browserApprovalMembers,beginBrowserApproval,decideBrowserApproval} from '../public/browser-approval.js';
 import {employeeRequestTypes} from '../public/request-settings.js';
 import {permissionsFor,rolePermissionGroups} from '../public/role-permissions.js';
 import {followUpItems,assignFollowUp,receiveFollowUp,updateFollowUp} from '../public/follow-up.js';
+test('team attendance selects a readable employee name in either interface language',()=>{
+ const person={nameAr:' اسم تجريبي ',name:'Default Name',nameEn:'English Name'};
+ assert.equal(attendanceStaffName(person,'ar'),'اسم تجريبي');
+ assert.equal(attendanceStaffName(person,'en'),'English Name');
+ assert.equal(attendanceStaffName({...person,nameAr:'\u200f',name:'…'},'ar'),'English Name');
+ assert.equal(attendanceStaffName({nameAr:'اسم تجريبي',nameEn:' '},'en'),'اسم تجريبي');
+ assert.equal(attendanceStaffName({name:'Default Name'},'ar'),'Default Name');
+ assert.equal(attendanceStaffName({nameAr:'\u200f',name:' ',nameEn:null},'ar'),'');
+});
 test('request filters count each real status once and cards escape untrusted labels',()=>{
  const rows=[{status:'Pending'},{status:'Approved'},{status:'Declined'},{status:'Cancelled'}];assert.deepEqual(requestCounts(rows),{all:4,pending:1,completed:3});assert.equal(filterRequests(rows,'completed').length,3);assert.equal(filterRequests(rows,'pending').length,1);assert.equal(rows.length,4);
  const html=requestCardMarkup({type:'Missed punch',status:'Pending'},{label:'<img onerror=bad>',statusLabel:'Pending',dateLabel:'21/11/2026',progress:'<script>bad</script>'});assert.doesNotMatch(html,/<img|<script/);assert.match(html,/&lt;img/);

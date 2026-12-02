@@ -397,10 +397,14 @@ test('HTTP team attendance applies an approved early departure to the attended s
  assert.deepEqual(rows('s').map(row=>[row.kind,row.shiftStatus]),[['in','excused'],['in','incomplete']]);
  assert.deepEqual(rows('m').map(row=>row.shiftStatus),['incomplete']);
  assert.ok(data.absentShifts.some(row=>row.staffId==='hr' && row.shiftStatus==='absent'));
+ const schedule=data.scheduledShifts.find(row=>row.staffId==='hr');
+ assert.deepEqual([schedule.name,schedule.nameAr,schedule.nameEn],['hr','اسم تجريبي','Example Staff']);
+ assert.ok(data.scheduledShifts.every(row=>row.staffId!=='other'));
  assert.equal(data.workedMinutesByStaff.s,undefined);
  assert.deepEqual(read().punches,before);
 },(workspace,{yesterday,today})=>{
  workspace.workPeriods.push({id:'evening',name:'Evening',kind:'fixed',start:'18:00',end:'22:00'});
+ Object.assign(workspace.staff.find(p=>p.id==='hr'),{nameAr:'اسم تجريبي',nameEn:'Example Staff'});
  workspace.staff.find(p=>p.id==='s').periodIds=['day','evening'];
  workspace.punches=[['s','09:00'],['s','18:00'],['m','09:00']].map(([staffId,time])=>({staffId,kind:'in',date:yesterday,time:yesterday+'T'+time+':00+03:00'}));
  const approval={type:'Attendance excuse',excuseType:'Early departure',status:'Approved',date:yesterday};
