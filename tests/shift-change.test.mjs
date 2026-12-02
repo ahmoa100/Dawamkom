@@ -45,6 +45,7 @@ test('shift change validates configured shifts and applies only after final appr
   const tomorrow = new Date(Date.parse(today)+86400000).toISOString().slice(0,10);
   const lastDay = new Date(Date.parse(today)+2*86400000).toISOString().slice(0,10);
   const yesterday = new Date(Date.parse(today)-86400000).toISOString().slice(0,10);
+  const correctionDate = new Date(Date.parse(today)-2*86400000).toISOString().slice(0,10);
   const staff = tokens.map((token,i) => ({id:'s'+i, name:'QA '+i, email:'qa'+i+'@example.com',
     role:i ? 'Manager':'Employee', branchId:'branch', managerId:'s1', status:'Active', periodIds:['old'],
     account:{browser:createHash('sha256').update(token).digest('hex'), managerSessions:[createHash('sha256').update(token).digest('hex')]}}));
@@ -116,13 +117,14 @@ test('shift change validates configured shifts and applies only after final appr
     assert.ok(saved().workAssignments.some(item=>item.date===yesterday && item.periodId==='new'));
     assert.deepEqual(saved().punches.map(p=>p.time),workspace.rejectedPunchAttempts.slice(0,2).map(p=>p.time));
     assert.deepEqual(saved().rejectedPunchAttempts.map(p=>p.shiftChangeRequestId),[retro.id,retro.id,undefined]);
-    assert.equal((await call('requests',0,{type:'Missed punch',date:today,correctionReason:'Forgot to punch',proposedIn:'09:00',proposedOut:'12:00'})).status,200);
+    assert.equal((await call('requests',0,{type:'Missed punch',date:correctionDate,correctionReason:'Forgot to punch',proposedIn:'09:00',proposedOut:'12:00'})).status,200);
     const correction=(await call('session')).data.ownRequests.find(item=>item.type==='Missed punch');
     assert.equal((await call('team-decision',1,{id:correction.id,status:'Approved'})).status,200);
     assert.equal(saved().punches.length,2);
-    assert.equal((await call('team-decision',2,{id:correction.id,status:'Approved'})).status,200);
+    const finalCorrection=await call('team-decision',2,{id:correction.id,status:'Approved'});
+    assert.equal(finalCorrection.status,200,JSON.stringify(finalCorrection.data.error));
     assert.equal(saved().punches.length,4);
-    assert.ok(saved().punches.filter(p=>p.date===today).every(p=>p.correctionRequestId===correction.id));
+    assert.ok(saved().punches.filter(p=>p.date===correctionDate&&p.correctionRequestId===correction.id).length===2);
     assert.equal((await call('requests',0,{...request,periodId:'old',secondPeriodId:'old'})).status,400);
     assert.equal((await call('requests',0,{...request,periodId:'old',secondPeriodId:'unknown'})).status,400);
     assert.equal((await call('requests',0,{...request,periodId:'old',secondPeriodId:'new'})).status,200);

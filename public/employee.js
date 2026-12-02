@@ -2,6 +2,7 @@ import {beginSaveControl, saveInBackground} from './background-save.js';
 import {correctionApprovals} from './correction-approval.js';
 import {employeeText} from './employee-chinese.js';
 import {escapeHtml as esc,attendanceStaffName,requestCounts,filterRequests,availableLeave,cardIcons,requestIcon,iconBox,requestCardMarkup,recordedDuration,employeeActionDialog,enableCommentDismiss} from './employee-experience.js';
+import {enableCardSharing,attendanceCardImage,downloadSeparateFiles} from './card-sharing.js';
 import {renderDocumentWallet} from './document-wallet.js';
 import {showEmployeeFollowUp} from './employee-follow-up.js';
 import {futureAnnualLeave} from './leave-balance.js';
@@ -646,7 +647,13 @@ function showPresentStaff(L, panel) {
   let attendance;
   const render = () => {
     content.replaceChildren();
-    if (attendance && panel) renderManagerTeamCards(content,attendance,L,filter,filters,branch.value);
+    if (attendance && panel) {
+      renderManagerTeamCards(content,attendance,L,filter,filters,branch.value);
+      const entries=[...content.querySelectorAll('.manager-preview-person')].map(row=>({
+        row,name:row.querySelector('header strong').textContent,date:selected
+      }));
+      enableCardSharing(content,entries,{L,prepare:attendanceCardImage,fallback:downloadSeparateFiles});
+    }
     else if (attendance) renderPresentStaff(content,attendance,L,filter);
   };
   branch.onchange = render;

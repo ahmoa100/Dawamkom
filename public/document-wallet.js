@@ -1,10 +1,11 @@
+import {enableCardSharing,downloadSeparateFiles} from './card-sharing.js';
 import {employeeText} from './employee-chinese.js';
 import {escapeHtml as esc, cardIcons, iconBox, employeeActionDialog} from './employee-experience.js';
 import {dateText} from './date-format.js';
 
 const walletExtensions = {'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'};
-async function fetchWalletFile(file, url) {
-  const response = await fetch(url,{redirect:'error'});
+async function fetchWalletFile(file, url, signal) {
+  const response = await fetch(url,{redirect:'error',signal});
   const extension = walletExtensions[file.mime];
   if (!response.ok || !extension || response.headers.get('content-type')?.split(';')[0] !== file.mime) throw Error('Invalid document');
   const blob = await response.blob();
@@ -62,75 +63,20 @@ async function walletArchive(files) {
   return new File([...local,...central,end],'documents.zip',{type:'application/zip'});
 }
 
-export function mountWalletCards(root, entries, L, toolbar = root) {
-  if (!entries.length) return;
-  const selection = new Map();
-  const actionBar = document.createElement('div');
-  actionBar.className='wallet-card-toolbar';
-  const share=document.createElement('button'), output=document.createElement('output');
-  share.type='button';share.className='button secondary compact wallet-bulk-share';
-  share.innerHTML=iconBox(cardIcons.share);
-  share.setAttribute('aria-label',L('مشاركة المستندات المحددة','Share selected documents'));
-  output.setAttribute('aria-live','polite');
-  actionBar.append(share,output);
-  toolbar.prepend(actionBar);
-  const refresh=()=>{
-    share.disabled=!selection.size;
-    output.textContent=selection.size ? L('المحدد: ','Selected: ')+selection.size : '';
-  };
-  share.onclick=async()=>{
-    share.disabled=true;
-    const selected=[...selection.values()];
-    output.textContent=L('جارٍ تجهيز المستندات…','Preparing documents…');
-    try{
-      const files=[];
-      for(const {file,url} of selected)files.push(await fetchWalletFile(file,url));
-      if(!root.isConnected)return;
-      const payload={files};
-      const canShare=()=>Boolean(navigator.canShare?.(payload));
-      const prepared=document.createElement('button');
-      prepared.type='button';prepared.className='button secondary compact';
-      prepared.textContent=canShare()?L('اختر تطبيق المشاركة','Choose app to share'):L('تنزيل المستندات المحددة','Download selected documents');
-      const archive=!canShare()?await walletArchive(files):null;
-      prepared.onclick=async()=>{
-        try{
-          if(archive)downloadWalletFile(root,archive);
-          else await navigator.share(payload);
-          refresh();
-        }catch(error){
-          if(error.name==='AbortError')refresh();
-          else output.textContent=L('تعذرت مشاركة المستندات.','Could not share documents.');
-        }
-      };
-      output.replaceChildren(prepared);
-      if(canShare()&&navigator.userActivation?.isActive)await prepared.onclick();
-    }catch{output.textContent=L('تعذّر تجهيز المستندات.','Could not prepare documents.');}
-    finally{share.disabled=!selection.size;}
-  };
-  refresh();
-  for(const entry of entries){
-    const {row,file}=entry;
-    row.classList.add('wallet-document-card');
-    row.dataset.walletId=file.id;
-    const controls=document.createElement(row.tagName==='TR'?'td':'div');
-    controls.className='wallet-card-controls';
-    const check=document.createElement('input');
-    check.type='checkbox';
-    check.setAttribute('aria-label',L('تحديد ','Select ')+file.name);
-    check.onchange=()=>{
-      if(check.checked)selection.set(file.id,entry);else selection.delete(file.id);
-      row.classList.toggle('wallet-selected',check.checked);
-      refresh();
-    };
-    controls.append(check);
-    row.append(controls);
-    row.addEventListener('click', event => {
-      if (event.defaultPrevented || !(event.target instanceof Element) ||
-          event.target.closest('a, button, input, select, textarea, label, summary, [role="button"], [contenteditable]') ||
-          !check.getClientRects().length || window.getSelection()?.type === 'Range') return;
-      check.click();
-    });
-  }
+export function mountWalletCards(root, entries, L) {
+  if(!entries.length)return;
+  for(const {row,file} of entries){row.classList.add('wallet-document-card');row.dataset.walletId=file.id;}
+  if(root.closest('.document-wallet')&&matchMedia('(min-width:751px) and (pointer:fine)').matches)return;
+  return enableCardSharing(root,entries.map(entry=>({...entry,name:entry.file.name})),{
+    L,prepare:({file,url},signal)=>fetchWalletFile(file,url,signal),
+    fallback:async(files,host,translate)=>{
+      const dialog=await downloadSeparateFiles(files,host,translate);
+      if(files.length<2)return;
+      const download=document.createElement('button');download.type='button';download.textContent=L('تنزيل الكل بصيغة ZIP','Download all as ZIP');
+      download.onclick=async()=>{download.disabled=true;try{downloadWalletFile(dialog,await walletArchive(files));}finally{download.disabled=false;}};
+      dialog.append(download);
+    }
+  });
 }
 
 export function walletFileButton(action, documentUrl, file, L) {
@@ -338,7 +284,6 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage:
       row.dataset.walletId = file.id;
       if (canView) {
         row.querySelector('button').onclick = () => void showWalletPreview(file,url,L);
-        row.querySelector('.actions').append(walletFileButton('share',url,file,L));
       } else row.querySelector('.actions').remove();
       groups.get(branchId).files.append(row);
       entries.push({row,file,url});
@@ -374,7 +319,9 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage:
       group.count = summary.querySelector('small');
     }
     const byId = new Map(documents.map(file=>[file.id,file]));
+    let clearSelection;
     function update() {
+      clearSelection?.();
       const query = search.value.normalize('NFKC').trim().toLocaleLowerCase();
       let shown = 0;
       for (const group of groups.values()) {
@@ -420,7 +367,7 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage:
     }
     update();
     status.replaceWith(intro,panel);
-    if (canView) mountWalletCards(panel, entries, L, pills);
+    if (canView) clearSelection=mountWalletCards(panel, entries, L);
   } catch {
     status.textContent = L('تعذّر تحميل المستندات.','Could not load documents.');
   }

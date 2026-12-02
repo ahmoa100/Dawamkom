@@ -73,6 +73,40 @@ test('HTTP contract creation and termination email only the selected active admi
    },{DAWAMAK_MAIL_WEBHOOK:'http://127.0.0.1:'+webhook.address().port,DAWAMAK_PUBLIC_ORIGIN:'https://www.dawamkom.net'});
  }finally{await new Promise(resolve=>webhook.close(resolve));}
 });
+test('termination email preview and per-event selection honor company settings, branch grants and opt-out',async()=>{
+ const received=[];
+ const webhook=createServer(async(req,res)=>{
+   let text='';for await(const chunk of req)text+=chunk;
+   received.push(JSON.parse(text));res.writeHead(204).end();
+ });
+ await new Promise(resolve=>webhook.listen(0,'127.0.0.1',resolve));
+ try{
+   await fixture(async({call,read,today})=>{
+     const preview='/api/staff/termination-mail-recipients?staffId=';
+     const configured={enabled:true,recipientIds:['s','hr','other','m','other']};
+     assert.equal((await call(preview+'s','s')).status,401);
+     assert.equal((await call(preview+'other','m')).status,403);
+     const response=await call(preview+'s','m');
+     assert.equal(response.status,200);
+     assert.deepEqual(response.data.recipients.map(p=>p.id).sort(),['hr','m','other']);
+     const own=await call(preview+'m','owner');
+     assert.ok(own.data.recipients.every(p=>p.id!=='m'&&!Object.hasOwn(p,'account')));
+     const end=(staffId,ids)=>call('/api/staff/remove','owner',{staffId,terminationParty:'management',terminationReason:'expiry',terminationEndDate:today,details:'',terminationMailRecipientIds:ids});
+     assert.equal((await end('s','other')).status,400);
+     assert.equal((await end('s',['other','not-configured'])).status,200);
+     assert.equal((await end('hr',[])).status,200);
+     assert.deepEqual(read().employmentMailSettings,configured);
+     assert.equal((await call('/api/employment-mail-settings','owner',{enabled:false})).status,200);
+     assert.deepEqual((await call(preview+'m','owner')).data,{enabled:false,recipients:[]});
+     const deadline=Date.now()+2000;
+     while(!received.length&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,20));
+     assert.deepEqual(received.filter(msg=>msg.subject?.includes('إنهاء عقد')).map(msg=>msg.to),['other@example.com']);
+   },workspace=>{
+     workspace.rolePermissions.Manager={administrator:true,values:{staffRemove:true}};
+     workspace.employmentMailSettings={enabled:true,recipientIds:['s','hr','other','m','other']};
+   },{DAWAMAK_MAIL_WEBHOOK:'http://127.0.0.1:'+webhook.address().port});
+ }finally{await new Promise(resolve=>webhook.close(resolve));}
+});
 test('HTTP employment message settings accept eligible administrators across branches',async()=>fixture(async({call,read})=>{
  const route='/api/employment-mail-settings';
  assert.equal((await call(route,'hr',{enabled:false})).status,403);
@@ -1306,6 +1340,22 @@ test('team board arrows retain edge bindings, survive legacy edits and cannot po
   assert.equal((await save(1,[{...a,links:[link]},b])).status,400);
  assert.deepEqual((await save(1,[a,b])).data.boards[0].items[0].links,links);
  assert.equal((await save(2,[a])).data.boards[0].items[0].links,undefined);
+}));
+
+test('board editor keeps shape, connector and group properties through saves and clears them on undo',async()=>fixture(async({call})=>{
+ const route='/api/team-boards',id='184cede0-294c-4a5a-8afc-aafcca3adc23';
+ await call(route,'owner',{operation:'create',id,name:'مخطط'});
+ const item={id:1,type:'shape',shape:'database',x:17,y:17};
+ const second={id:2,type:'note',x:170,y:17};
+ const editable={...item,layer:1,groupId:id,flipX:true,locked:true,links:[{from:'e',to:'w',target:2,kind:'curve'}]};
+ const save=(version,items,opts={editingVersion:1})=>call(route,'owner',{operation:'save',id,version,items,...opts});
+ assert.equal((await save(0,[editable,second])).status,200);
+ const legacy=await save(1,[item,second],{});
+ assert.deepEqual(legacy.data.boards[0].items[0],editable);
+ for(const invalid of [{shape:'unknown'},{locked:7},{layer:200},{groupId:12},{links:[{from:'e',to:'w',target:2,kind:'unexpected'}]}])
+  assert.equal((await save(2,[{...editable,...invalid},second])).status,400);
+ const undo=await save(2,[item,second]);
+ assert.deepEqual(undo.data.boards[0].items[0],item);
 }));
 
 test('team board mentions reach each recipient and open the board with current permissions',async()=>fixture(async({call,base,tokens})=>{

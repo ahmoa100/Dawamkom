@@ -41,6 +41,7 @@ import { allowsScheduledPunchAnywhere, allowsCompanyLocation, assignedToPunchLoc
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './public/staff-options.js';
 import { staffRoles, terminationReasons, endOfServiceAward, settlementItems, employmentSettlement } from './public/staff-options.js';
 
+import {shapes,connectorKinds} from './public/board-shapes.js';
 import { boardStickers, boardTemplates, captureTemplate, libraryLayout, boardGrid } from './public/board-library.js';
 
 const releaseDigest = createHash('sha256');
@@ -68,6 +69,7 @@ const files = new Map([
   ['/browser-approval.js', ['browser-approval.js', 'text/javascript']],
   ['/employee-chinese.js', ['employee-chinese.js', 'text/javascript']],
   ['/employee-experience.js', ['employee-experience.js', 'text/javascript']],
+  ['/card-sharing.js', ['card-sharing.js', 'text/javascript']],
   ['/document-wallet.js', ['document-wallet.js', 'text/javascript']],
   ['/profile-avatar.js', ['profile-avatar.js', 'text/javascript']],
   ['/update-notice.js', ['update-notice.js', 'text/javascript']],
@@ -86,6 +88,9 @@ const files = new Map([
   ['/bank-payroll.js', ['bank-payroll.js', 'text/javascript']],
   ['/payroll.js', ['payroll.js', 'text/javascript']],
   ['/team-boards', ['team-boards.html', 'text/html']],
+  ['/board-shapes.js', ['board-shapes.js', 'text/javascript']],
+  ['/board-clipboard.js', ['board-clipboard.js', 'text/javascript']],
+  ['/board-editing.js', ['board-editing.js', 'text/javascript']],
   ['/board-library.js', ['board-library.js', 'text/javascript']],
   ['/task-flow.js', ['task-flow.js', 'text/javascript']],
   ['/task-flow.css', ['task-flow.css', 'text/css']],
@@ -1444,6 +1449,8 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       const person = next.staff.find(item => item.id === body.staffId && item.status !== 'Removed');
       demand(person, 'Employee not found.');
       const { id, name, nameAr, nameEn, role } = person;
+      if(body.terminationMailRecipientIds!==undefined)
+        demand(Array.isArray(body.terminationMailRecipientIds)&&body.terminationMailRecipientIds.every(id=>typeof id==='string'&&id.length>0&&id.length<=128),'Invalid employment mail recipients.');
       const structured=Object.hasOwn(body,'terminationParty') || Object.hasOwn(body,'terminationReason');
       if (Object.hasOwn(body, 'details') || structured) {
         const details = string(body.details).trim();
@@ -2184,15 +2191,26 @@ async function deliverRecoveryMail(job, changed=false) {
 }
 const recoveryThrottle=new RecoveryThrottle();
 
-async function notifyEmployment(workspace,person,addedOn) {
+function employmentMailRecipients(workspace, endingStaffId) {
   const settings=workspace.employmentMailSettings;
-  if(!runtime.delivery||!settings?.enabled||(addedOn&&!['Annual','Tamheer'].includes(person.contractType))||
+  if(!settings?.enabled)return [];
+  const configured=new Set(settings.recipientIds), addresses=new Map();
+  for(const person of workspace.staff){
+    if(person.id===endingStaffId||!configured.has(person.id)||person.status!=='Active'||!hasAdministration(workspace,person))continue;
+    const email=person.email?.trim().toLowerCase();
+    if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||addresses.has(email))continue;
+    addresses.set(email,{id:person.id,name:person.name,nameAr:person.nameAr,nameEn:person.nameEn,email});
+  }
+  return [...addresses.values()];
+}
+
+async function notifyEmployment(workspace,person,addedOn,recipientIds) {
+  if(!runtime.delivery||(addedOn&&!['Annual','Tamheer'].includes(person.contractType))||
     !(process.env.DAWAMAK_SES_FROM||process.env.DAWAMAK_MAIL_WEBHOOK))return;
-  const selected=new Set(settings.recipientIds);
-  const addresses=new Set(workspace.staff.filter(recipient=>selected.has(recipient.id)&&
-    recipient.status==='Active'&&hasAdministration(workspace,recipient)).map(recipient=>recipient.email?.trim().toLowerCase())
-    .filter(email=>email&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)));
-  if(!addresses.size)return;
+  const permitted=recipientIds===undefined?null:new Set(recipientIds);
+  const recipients=employmentMailRecipients(workspace,addedOn?undefined:person.id)
+    .filter(recipient=>!permitted||permitted.has(recipient.id));
+  if(!recipients.length)return;
   const branch=workspace.locations.find(branch=>branch.id===person.branchId)?.name;
   const account=person.iban??person.bankPayment?.account;
   const iban=addedOn&&validSaudiIban(account)?normalizeIban(account):'';
@@ -2200,7 +2218,7 @@ async function notifyEmployment(workspace,person,addedOn) {
   const message=addedOn?newEmploymentEmail({person,addedOn,iban,bank:ibanBank(iban),branch,company}):
     endedEmploymentEmail({person,branch,company,leaveDays:person.termination.settlement?.leaveDays ??
       availableAnnualLeaveSinceHire(person,person.termination.date,workspace.requests)?.available});
-  for(const to of addresses){
+  for(const {email:to} of recipients){
     const result=await deliverMonthlyEmployeeMail({to,...message});
     if(!result.sent)console.error('Employment mail unavailable:',result.error);
   }
@@ -2880,6 +2898,16 @@ export async function handleRequest(req, res, punchBatch) {
         (!branchManager || managesBranch(branchManager, attempt.branchId)));
       return send(200, {attempts});
     }
+    if (req.method === 'GET' && path === '/api/staff/termination-mail-recipients') {
+      if(partner ? !signedIntoCompany&&!branchManager : !admin&&!demo)return send(403,{error:'Employment termination access required.'});
+      const staffId=url.searchParams.get('staffId');
+      if(branchManager){
+        try{authorizeBranchAction(workspace,branchManager,'/api/staff/remove',{staffId});}
+        catch{return send(403,{error:'Employment termination access required.'});}
+      }
+      if(!workspace.staff.some(person=>person.id===staffId&&person.status!=='Removed'))return send(404,{error:'Employee not found.'});
+      return send(200,{enabled:workspace.employmentMailSettings?.enabled===true,recipients:employmentMailRecipients(workspace,staffId)});
+    }
     if (req.method === 'GET' && path === '/api/documents/list') {
       if (!partner || (!signedIntoCompany && !hasDocumentWalletAccess(workspace, employee))) {
         return send(403, {error: 'ليست لديك صلاحية عرض ملفات محفظة المستندات.'});
@@ -3301,7 +3329,8 @@ export async function handleRequest(req, res, punchBatch) {
           const validColor=value=>/^#[a-f0-9]{6}$/i.test(value);
           if(!Array.isArray(items)||items.length>200||new Set(items.map(item=>item?.id)).size!==items.length||
             !items.every(item=>item&&Number.isSafeInteger(item.id)&&item.id>0&&
-              ['note','section','table','comment','stamp','sticker'].includes(item.type)&&
+              ['note','section','table','comment','stamp','sticker','shape'].includes(item.type)&&
+              (item.type==='shape'?typeof item.shape==='string'&&Object.hasOwn(shapes,item.shape):item.shape===undefined)&&
               (item.type==='sticker'?typeof item.sticker==='string'&&Object.hasOwn(boardStickers,item.sticker):item.sticker===undefined)&&(item.type==='stamp'?['good','heart','bad','star','question'].includes(item.stamp):item.stamp===undefined)&&['x','y'].every(key=>Number.isFinite(item[key])&&item[key]>=0&&item[key]<=10000)&&
               validText(item.text??'',4000)&&[item.ink,item.paper].every(color=>color===undefined||validColor(color))&&
               (item.font===undefined||['Segoe UI','Tahoma','Arial'].includes(item.font))&&
@@ -3320,19 +3349,30 @@ export async function handleRequest(req, res, punchBatch) {
             }
           }
           const itemIds=new Set(items.map(item=>item.id));
-          const previousLinks=new Map(board.items.map(item=>[item.id,item.links]));
+          const previousItems=new Map(board.items.map(item=>[item.id,item]));
           const sides=new Set(['n','e','s','w']);
           const savedItems=[];
-          for(const {id,type,x,y,text,ink,paper,font,width,height,cells,sectionId,links,stamp,sticker} of items){
+          for(const item of items){
+            const {id,type,x,y,text,ink,paper,font,width,height,cells,sectionId,links,stamp,sticker}=item;
+            const prior=previousItems.get(id);
             // Older clients omit links when saving a board or deleting an item.
-            const outgoing=links===undefined?(previousLinks.get(id)??[]).filter(link=>itemIds.has(link.target)):links;
+            const outgoing=links??(body.editingVersion===1?[]:(prior?.links??[]).filter(link=>itemIds.has(link.target)));
             if(!Array.isArray(outgoing)||outgoing.length>100||outgoing.some(link=>!link||
-              !sides.has(link.from)||!sides.has(link.to)||!itemIds.has(link.target)||link.target===id))
+              (link.kind!==undefined&&!connectorKinds.includes(link.kind))||!sides.has(link.from)||!sides.has(link.to)||!itemIds.has(link.target)||link.target===id))
               return send(400,{error:'ارتباط السهم بعناصر اللوحة غير صالح.'});
             const saved={id,type,x,y,text,ink,paper,font,width,height,cells,sectionId};
+            for(const key of ['groupId','layer','locked','flipX','flipY']){
+              const value=item[key]??(body.editingVersion===1?undefined:prior?.[key]);
+              if(value===undefined)continue;
+              const valid=key==='groupId'?typeof value==='string'&&/^[a-f0-9-]{36}$/i.test(value):
+                key==='layer'?Number.isInteger(value)&&value>=0&&value<200:typeof value==='boolean';
+              if(!valid)return send(400,{error:'خصائص العنصر غير صالحة.'});
+              saved[key]=value;
+            }
             if(type==='stamp')saved.stamp=stamp;
             if(type==='sticker')saved.sticker=sticker;
-            if(outgoing.length)saved.links=outgoing.map(({from,target,to})=>({from,target,to}));
+            if(type==='shape')saved.shape=item.shape;
+            if(outgoing.length)saved.links=outgoing.map(({from,target,to,kind})=>kind?{from,target,to,kind}:{from,target,to});
             savedItems.push(saved);
           }
           board.items=savedItems;
@@ -4012,7 +4052,7 @@ export async function handleRequest(req, res, punchBatch) {
       await saveWorkspace(next);
       if (path === '/api/staff/remove') {
         const person=next.staff.find(item=>item.id===body.staffId);
-        if(person?.termination)void notifyEmployment(next,withPriorDocumentedLeave(person)).catch(error=>console.error('Employment mail unavailable:',error.name));
+        if(person?.termination)void notifyEmployment(next,withPriorDocumentedLeave(person),undefined,body.terminationMailRecipientIds).catch(error=>console.error('Employment mail unavailable:',error.name));
       }
       if (path === '/api/decision' && ['Approved', 'Declined'].includes(body.status)) {
         const request = next.requests.find(item => item.id === body.id);

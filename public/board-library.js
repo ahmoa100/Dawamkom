@@ -56,7 +56,7 @@ export function templateLayout(template, grid, rtl) {
 
 const defaultSize = {
   note: [170, 119], table: [255, 136], comment: [187, 102],
-  section: [272, 170], stamp: [51, 51], sticker: [68, 68],
+  section: [272, 170], stamp: [51, 51], sticker: [68, 68], shape: [102, 102],
 };
 
 export function withSectionContents(items, ids) {
@@ -120,7 +120,12 @@ export function libraryLayout(template, grid, rtl) {
 
 export function instantiateTemplate(items, position, nextId) {
   const ids = new Map(items.map(item => [item.id, nextId()]));
+  const groups = new Map();
   return structuredClone(items).map(item => {
+    if (item.groupId) {
+      if (!groups.has(item.groupId)) groups.set(item.groupId, crypto.randomUUID());
+      item.groupId = groups.get(item.groupId);
+    }
     item.id = ids.get(item.id);
     item.x += position.x;
     item.y += position.y;

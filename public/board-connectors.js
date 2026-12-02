@@ -5,8 +5,14 @@ function anchor(rect,side){
  const [dx,dy]=directions[side];
  return {x:rect.x+rect.width*(1+dx)/2,y:rect.y+rect.height*(1+dy)/2};
 }
-function route(source,from,target,to){
+function route(source,from,target,to,kind){
  const start=anchor(source,from),end=anchor(target,to);
+ if(kind==='line'||kind==='arrow')return 'M'+start.x+' '+start.y+' L'+end.x+' '+end.y;
+ if(kind==='curve'){
+  const bend=Math.max(30,Math.hypot(end.x-start.x,end.y-start.y)/2);
+  const control=(p,side)=>(p.x+bend*directions[side][0])+' '+(p.y+bend*directions[side][1]);
+  return 'M'+start.x+' '+start.y+' C'+control(start,from)+' '+control(end,to)+' '+end.x+' '+end.y;
+ }
  const extend=(p,side)=>({x:p.x+directions[side][0]*18,y:p.y+directions[side][1]*18});
  const a=extend(start,from),b=extend(end,to);
  const xs=[(a.x+b.x)/2,Math.min(a.x,b.x,source.x,target.x)-18,Math.max(a.x,b.x,source.x+source.width,target.x+target.width)+18];
@@ -97,10 +103,11 @@ export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,
   function line(start,from,end,to,owner,link,preview=false){
    if(!start||!end)return;
    const active=preview||chosen?.link===link;
-   const d=route(start,from,end,to);
-   const path=svg('path',{class:'board-wire'+(active?' active':''),d,'marker-end':'url(#board-tip'+(active?'-active':'')+')'});
+   const kind=link?.kind??(preview?gesture?.kind:undefined);
+   const d=route(start,from,end,to,kind);
+   const path=svg('path',{class:'board-wire'+(active?' active':''),d,'marker-end':kind==='line'?'none':'url(#board-tip'+(active?'-active':'')+')'});
    paths.append(path);
-   if(preview||!canEdit())return;
+   if(preview||!canEdit()||owner?.locked||items.find(i=>i.id===link?.target)?.locked)return;
    const hit=svg('path',{d,class:'wire-hit',tabindex:0,role:'button','aria-label':label('تحديد السهم','Select connector')});
    const select=()=>{chosen={owner,link};canvas.focus({preventScroll:true});paint();};
    hit.onclick=select;
@@ -157,6 +164,7 @@ export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,
   clearHighlight();ghost.remove();g.preview=null;
   if(!canvas.contains(hit)||id===g.id){invalidate();return;}
   if(target){
+   if(board().items.find(i=>i.id===id)?.locked){invalidate();return;}
    const rect=rectangle(id);
    const distance=side=>{const p=anchor(rect,side);return Math.hypot(p.x-cursor.x,p.y-cursor.y);};
    const side=port??Object.keys(directions).reduce((a,b)=>distance(a)<distance(b)?a:b);
@@ -173,12 +181,12 @@ export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,
   }
   invalidate();
  }
- function begin(e,id,side,edit){
+ function begin(e,id,side,edit,kind){
   if(!canEdit()||!e.isPrimary||e.button!==0)return;
   e.stopPropagation();e.preventDefault();cancel();
   const source=board().items.find(item=>item.id===id);
-  if(!edit&&!room(source))return;
-  gesture={pointer:e.pointerId,id,side,edit,x:e.clientX,y:e.clientY,color:source.paper||'#ffedaa',size:noteSize()};
+  if(!source||source.locked||(!edit&&!room(source)))return;
+  gesture={pointer:e.pointerId,id,side,edit,kind:kind??edit?.link.kind,x:e.clientX,y:e.clientY,color:source.paper||'#ffedaa',size:noteSize()};
   canvas.setPointerCapture(e.pointerId);surface.classList.add('linking');
  }
  function commit(g,p){
@@ -197,7 +205,7 @@ export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,
     }
     link.from=p.side;chosen={owner:target,link};
    }
-  }else (source.links??=[]).push({from:g.side,target:target.id,to:p.side});
+  }else (source.links??=[]).push({from:g.side,target:target.id,to:p.side,...(g.kind?{kind:g.kind}:{})});
   changed(active);invalidate();
  }
  function adjacent(id,side){
@@ -235,5 +243,11 @@ export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,
   }
  }
  canvas.tabIndex=-1;
- return {attach,paint,cancel,reset,deselect,invalidate};
+ function startFromItem(event,el,kind){
+  const id=Number(el.dataset.id),r=el.getBoundingClientRect();
+  const distances={w:event.clientX-r.left,e:r.right-event.clientX,n:event.clientY-r.top,s:r.bottom-event.clientY};
+  const side=el.querySelector(':hover[data-port]')?.dataset.port??Object.keys(distances).sort((a,b)=>distances[a]-distances[b])[0];
+  begin(event,id,side,null,kind);
+ }
+ return {attach,paint,cancel,reset,deselect,invalidate,startFromItem};
 }

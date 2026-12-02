@@ -1038,15 +1038,25 @@ let staffActivationObserver;
 let accountIdentity;
 function accountPage() {
   if (!accountIdentity) return '<p>' + t('Loading…') + '</p>';
-  return title(t('Personal profile'), esc(accountDisplayName())) + card(t('Personal profile'),
-    '<dl class="staff-profile-fields"><div><dt>' + t('Name') + '</dt><dd>' + esc(accountDisplayName()) +
-    '</dd></div><div><dt>' + t('Email') + '</dt><dd><bdi>' + esc(accountIdentity.email) + '</bdi></dd></div></dl>') +
+  const name = accountDisplayName();
+  const parts = name.trim().split(/\s+/);
+  const initials = (parts[0]?.[0] || '') + (parts.length > 1 ? parts.at(-1)[0] : '');
+  const photoLabel = L('تغيير الصورة الشخصية','Change profile photo');
+  const portrait = accountIdentity.photo ? '<img alt="" src="' + esc(accountIdentity.photo) + '">' : esc(initials);
+  const mobileIdentity = card(t('Personal profile'),'<dl class="staff-profile-fields"><div><dt>'+t('Name')+
+    '</dt><dd>'+esc(name)+'</dd></div><div><dt>'+t('Email')+'</dt><dd><bdi>'+esc(accountIdentity.email)+'</bdi></dd></div></dl>');
+  return '<div class="intro"><h1>'+t('Personal profile')+'</h1><p class="personal-mobile">'+esc(name)+'</p></div>'+
+    '<div class="personal-account-layout"><div class="personal-mobile">'+mobileIdentity+'</div>'+
+    '<section class="card personal-identity"><div class="personal-portrait"><button type="button" data-profile-avatar aria-label="'+photoLabel+'" title="'+photoLabel+'">'+portrait+'</button>'+
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.5"/></svg></div>'+
+    '<div><h2>'+esc(name)+'</h2><span class="hint">'+t('Email')+'</span><p><bdi>'+esc(accountIdentity.email)+'</bdi></p></div></section>'+
     card(t('Change password'), '<form id="account-password-form"><label>' + t('New password') +
       '<input type="password" name="password" autocomplete="new-password" minlength="10" maxlength="128" required></label><p class="hint">' +
       t('Use 10–128 characters with uppercase, lowercase, a number and a symbol.') + '</p><label>' + t('Confirm password') +
       '<input type="password" name="confirmation" autocomplete="new-password" minlength="10" maxlength="128" required></label>' +
-      button(t('Change password')) + '<p id="account-password-feedback" role="status"></p></form>');
+      button(t('Change password')) + '<p id="account-password-feedback" role="status"></p></form>')+'</div>';
 }
+document.addEventListener('profile-avatar-updated', event => { if (accountIdentity) accountIdentity.photo = event.detail; });
 async function loadAccountIdentity() {
   if (superAdmin || !companyPrefix) return;
   try {
@@ -1211,21 +1221,69 @@ function openStaffProfileAction(person, action) {
       : '<label>'+t('New password')+'<input type="password" name="password" minlength="10" maxlength="128" autocomplete="new-password" required></label>'+
         '<p class="hint">'+t('Use 10–128 characters with uppercase, lowercase, a number and a symbol.')+'</p>'+
         '<label>'+t('Confirm password')+'<input type="password" name="confirmation" minlength="10" maxlength="128" autocomplete="new-password" required></label>')+
+    (termination?'<fieldset id="ending-mail-panel" class="ending-mail-panel" hidden><legend>'+L('مستلمو بريد إنهاء الخدمة','Employment termination email recipients')+'</legend><div data-mail-choices></div></fieldset>':'')+
     '<p role="status"></p><div class="actions"><button class="button primary" type="submit">'+(termination?L('إرسال','Submit'):L('موافق','Confirm'))+'</button>'+
-    '<button class="button secondary" type="button" data-cancel>'+L('إلغاء','Cancel')+'</button></div></form>';
+    '<button class="button secondary" type="button" data-cancel>'+L('إلغاء','Cancel')+'</button>'+
+    (termination?'<button class="button secondary ending-mail-bell" type="button" aria-controls="ending-mail-panel" aria-expanded="false" aria-label="'+L('مستلمو الإشعار','Notification recipients')+'" title="'+L('مستلمو الإشعار','Notification recipients')+'"><span class="employee-bell" aria-hidden="true"></span></button>':'')+'</div></form>';
   const form = dialog.querySelector('form'), feedback = form.querySelector('[role=status]');
   const confirm = form.querySelector('[type=submit]');
   const maySettle = !companyPrefix || state.isCompanyOwner || state.canViewStaffSalary;
-  let readSettlement;
+  let readSettlement, mailRecipientIds;
   const setEndingFields = busy => {
     form.elements.terminationParty.disabled=busy;
     form.elements.terminationReason.disabled=busy||!form.elements.terminationParty.value;
     form.elements.terminationEndDate.readOnly=busy;
     form.elements.details.readOnly=busy;
     form.elements.settlementWages.readOnly=busy;
-    for (const control of form.querySelectorAll('[data-remove-settlement],[data-restore-settlement]')) control.disabled=busy;
+    for (const control of form.querySelectorAll('[data-remove-settlement],[data-restore-settlement],.ending-mail-bell,.ending-mail-panel input,.ending-mail-panel button')) control.disabled=busy;
   };
   if (termination) {
+    const panel=form.querySelector('.ending-mail-panel'), choices=panel.querySelector('[data-mail-choices]');
+    const bell=form.querySelector('.ending-mail-bell');
+    let loaded=false;
+    async function loadMailRecipients(){
+      confirm.disabled=true;
+      choices.textContent=L('جارٍ تحميل المستلمين…','Loading recipients…');
+      try{
+        const response=await fetch(companyPrefix+'/api/staff/termination-mail-recipients?staffId='+encodeURIComponent(person.id),{cache:'no-store'});
+        if(!response.ok)throw Error();
+        const {enabled,recipients}=await response.json();
+        if(!dialog.open)return;
+        mailRecipientIds=new Set(recipients.map(recipient=>recipient.id));
+        if(!recipients.length){
+          choices.textContent=enabled?L('لا يوجد مستلمون في إعدادات الشركة.','No recipients are configured.'):
+            L('رسائل التوظيف وإنهاء الخدمة معطّلة في إعدادات الشركة.','Employment emails are turned off in company settings.');
+        }else{
+          choices.replaceChildren();
+          const everyone=document.createElement('label'), all=document.createElement('input');
+          all.type='checkbox';all.checked=true;everyone.append(all,L('تحديد الكل','Select all'));choices.append(everyone);
+          const boxes=[];
+          for(const recipient of recipients){
+            const label=document.createElement('label'), check=document.createElement('input'), identity=document.createElement('span'), address=document.createElement('bdi');
+            check.type='checkbox';check.checked=true;check.value=recipient.id;
+            identity.textContent=staffName(recipient);address.textContent=recipient.email;
+            identity.append(address);label.append(check,identity);choices.append(label);boxes.push(check);
+            check.onchange=()=>{
+              if(check.checked)mailRecipientIds.add(check.value);else mailRecipientIds.delete(check.value);
+              all.checked=mailRecipientIds.size===boxes.length;all.indeterminate=mailRecipientIds.size>0&&!all.checked;
+            };
+          }
+          all.onchange=()=>{
+            for(const box of boxes)box.checked=all.checked;
+            mailRecipientIds=new Set(all.checked?recipients.map(recipient=>recipient.id):[]);
+          };
+        }
+        loaded=true;confirm.disabled=false;
+      }catch{
+        choices.textContent=L('تعذّر تحميل المستلمين. ','Could not load recipients. ');
+        const retry=document.createElement('button');retry.type='button';retry.className='button secondary compact';
+        retry.textContent=L('إعادة المحاولة','Retry');retry.onclick=loadMailRecipients;choices.append(retry);
+      }
+    }
+    bell.onclick=()=>{
+      panel.hidden=!panel.hidden;bell.setAttribute('aria-expanded',String(!panel.hidden));
+      if(!panel.hidden&&!loaded&&!confirm.disabled)void loadMailRecipients();
+    };
     const money=new Intl.NumberFormat(language,{style:'currency',currency:'SAR'});
     const rows=[...form.querySelectorAll('[data-settlement-row]')];
     const restore=form.querySelector('[data-restore-settlement]');
@@ -1320,6 +1378,7 @@ function openStaffProfileAction(person, action) {
     const values=Object.fromEntries(new FormData(form));
     if(!termination){void commit(values);return;}
     values.details=values.details.trim();
+    if(mailRecipientIds)values.terminationMailRecipientIds=[...mailRecipientIds];
     if(!values.terminationParty||!values.terminationReason||!values.terminationEndDate)return;
     if(maySettle){
       const {selection,preview}=readSettlement();

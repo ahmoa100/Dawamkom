@@ -182,6 +182,50 @@
  .template-diagram i[data-kind=section]{border:1px dashed var(--dots);background:transparent}
  .template-diagram i[data-kind=table]{border:1px solid var(--dots);background:repeating-linear-gradient(0deg,var(--control) 0 28%,var(--dots) 29% 33%)}
  .template-diagram i[data-kind=sticker],.template-diagram i[data-kind=stamp]{border-radius:50%;background:var(--focus)}
+/* Board actions stay anchored while the canvas moves. */
+.board-actions{display:flex;align-items:center;gap:5px;justify-self:end}
+.board-actions button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;border:1px solid var(--line);border-radius:8px;background:var(--control);padding:0 10px;white-space:nowrap;font-weight:600;font-size:13px}
+.board-actions button:disabled{opacity:.42;cursor:default}
+.board-actions button:enabled:hover{border-color:var(--focus);background:var(--active)}
+.board-actions svg,#templateMenu svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;flex:none}
+.board-actions #undoBoard,.board-actions #deleteSelection{width:37px;padding:0}
+#deleteSelection:enabled{background:var(--fg);border-color:var(--fg);color:var(--panel)}
+#templateMenu{width:min(280px,calc(100vw - 12px));max-height:calc(100dvh - 12px);overflow:auto;padding:5px;background:var(--panel);border-radius:12px;box-shadow:0 8px 30px #0003}
+#templateMenu button{width:100%;display:flex;align-items:center;gap:9px;text-align:start;background:transparent;border-radius:6px;padding:5px 8px;min-height:29px;font-size:13px}
+#templateMenu button:disabled{opacity:.45;cursor:default}
+#templateMenu button:enabled:is(:hover,:focus-visible){background:var(--active)}
+#templateMenu button[data-command]{display:grid;grid-template-columns:18px 1fr auto;font-size:14px;min-height:31px}
+#templateMenu kbd{justify-self:end;direction:ltr;font:11px "Segoe UI",sans-serif;color:var(--muted);white-space:nowrap}
+#templateMenu hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
+#boardOverview{position:absolute;left:12px;bottom:55px;z-index:8;width:clamp(130px,18vw,208px);border:1px solid var(--line);border-radius:10px;padding:7px 9px 5px;background:var(--panel);box-shadow:0 3px 14px #0002;pointer-events:none}
+#boardOverview span{display:block;font-size:11px;font-weight:600;color:var(--muted)}
+#boardOverview svg{display:block;width:100%;aspect-ratio:5/3}
+.overview-viewport{fill:color-mix(in srgb,var(--focus) 12%,transparent);stroke:var(--focus);stroke-width:2}
+.item[data-locked]::after{content:'🔒';position:absolute;inset-block-start:4px;inset-inline-start:5px;font-size:11px;pointer-events:none}
+.item[data-locked] :is(input,textarea,[contenteditable]){cursor:default}
+.item[data-flip] > :is(svg,textarea,input,table){transform:scale(var(--mirror-x,1),var(--mirror-y,1))}
+.surface .board-links:has(.wire-end),.surface .selection-box,.surface .placement-ghost,.surface .link-ghost{z-index:300}
+html:not(.desktop-board-tools) #undoBoard,html:not(.desktop-board-tools) #boardOverview,html:not(.desktop-board-tools) #templateMenu :is([data-command],hr),html:not(.desktop-board-tools) .board-actions:has(#deleteSelection:disabled){display:none}
+html:not(.desktop-board-tools) #templateMenu{width:auto}
+@media(max-width:720px){.board-actions{grid-column:1/-1;justify-self:center}}
+.surface .board-links{z-index:204}
+
+html:not(.desktop-board-tools) .shape-tool{display:none}
+#shapePanel{width:max-content;max-width:calc(100vw - 32px)}
+#quickShapes{display:flex;align-items:center;gap:3px}
+#shapePanel button{display:grid;place-items:center;width:30px;height:32px;padding:4px;border:1px solid transparent;background:transparent}
+#shapePanel button:is(:hover,:focus-visible){background:var(--active);border-color:var(--line)}
+#shapePanel #moreShapes{width:auto;font-size:13px;padding-inline:8px;border:1px solid var(--line);margin-inline-start:5px}
+#moreShapeGroups{position:absolute;inset-inline-end:0;bottom:calc(100% + 5px);width:234px;padding:5px;overflow:auto;overscroll-behavior:contain;max-height:min(58vh,470px);background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 5px 18px #0002}
+#moreShapeGroups details{padding:5px}
+#moreShapeGroups summary{padding:5px;cursor:pointer;font-size:13px;font-weight:600}
+#moreShapeGroups .shape-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+#moreShapeGroups button{width:100%;height:35px}
+.shape-glyph{width:100%;height:100%;display:block;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.shape.item,.shape.placement-ghost{width:102px;height:102px;min-width:34px;min-height:34px;padding:2px;border:0;background:transparent}
+.shape.item>.shape-glyph{stroke-width:2;overflow:visible}
+.canvas.connecting,.canvas.connecting .item *{cursor:crosshair}
+.canvas.connecting .item:is(:hover,.selected) .link-port{visibility:visible}
 </style>
 <link rel="stylesheet" href="/task-flow.css">
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none"><defs>
@@ -196,7 +240,7 @@
 <main><div class="sidehead"><h1>لوحات</h1><a id="back" hidden>العودة إلى حسابي</a></div><div class="layout" id="boardLayout"><aside id="boardSidebar"><div class="sidehead"><strong>اللوحات</strong><button id="newBoard">+ لوحة</button></div><div class="boards" id="boards"></div></aside>
 <section class="workspace"><div class="boardhead"><div class="board-title"><button id="toggleBoards" type="button" aria-expanded="true" aria-controls="boardSidebar" aria-label="اللوحات" title="اللوحات">☰</button><div><h2 id="title"></h2><p class="muted" id="meta"></p></div></div><div class="people" id="people"></div></div>
 <section id="taskFlow" hidden></section>
-<div class="canvas" id="canvas" tabindex="-1"><div class="surface" id="surface"></div><p id="status" role="status" class="muted"></p><div class="zoom-controls" role="group" aria-label="تكبير اللوحة"><button id="zoomOut" type="button" aria-label="تصغير">−</button><button id="zoomLevel" type="button" title="عرض كل المحتوى" aria-label="عرض كل المحتوى">100%</button><button id="zoomIn" type="button" aria-label="تكبير">+</button></div></div>
+<div class="canvas" id="canvas" tabindex="-1"><div class="surface" id="surface"></div><div id="boardOverview" hidden><span>نظرة عامة على اللوحة</span><svg viewBox="0 0 200 120" aria-hidden="true"></svg></div><p id="status" role="status" class="muted"></p><div class="zoom-controls" role="group" aria-label="تكبير اللوحة"><button id="zoomOut" type="button" aria-label="تصغير">−</button><button id="zoomLevel" type="button" title="عرض كل المحتوى" aria-label="عرض كل المحتوى">100%</button><button id="zoomIn" type="button" aria-label="تكبير">+</button></div></div>
 <div class="toolbar" aria-label="أدوات اللوحة">
  <div class="board-library-tools">
   <span class="tool"><button id="newTemplates" type="button" aria-label="قوالب" aria-expanded="false" aria-controls="templatePanel" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M10 10v10"/></svg></button><span class="tooltip" aria-hidden="true">قوالب</span></span>
@@ -207,11 +251,12 @@
   <span class="tool"><button id="pen" type="button" aria-label="لون الخط" aria-expanded="false" aria-controls="inkPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.5-6L16 3.5l4.5 4.5L10 18.5 4 20zm1.5-6 4.5 4.5m-4.9-1.1 2.3 2.3M14.5 5l4.5 4.5"/></svg></button><span class="tooltip" aria-hidden="true">لون الخط</span><div id="inkPanel" class="tool-panel" hidden><label>لون الخط <input id="ink" type="color" value="#173a32"></label><label>الخط <select id="font"><option value="Segoe UI">الأساسي</option><option value="Tahoma">Tahoma</option><option value="Arial">Arial</option></select></label></div></span>
   <span class="tool"><button id="newNote" type="button" aria-label="ملاحظة لاصقة" aria-expanded="false" aria-controls="notePanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v8l-8 8H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM13 21v-6a2 2 0 0 1 2-2h6"/></svg></button><span class="tooltip" aria-hidden="true">ملاحظة لاصقة</span><div id="notePanel" class="tool-panel" hidden><div class="swatches" id="swatches" aria-label="ألوان الملاحظة"></div><button id="recolorNote" type="button" aria-pressed="false" hidden>تغيير لون الملاحظة المحددة</button></div></span>
   <span class="tool"><button id="newSection" type="button" aria-label="إضافة قسم" ><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2" stroke-dasharray="3 2"/><path d="M8 8h6"/></svg></button><span class="tooltip" aria-hidden="true">إضافة قسم</span></span>
-  <span class="tool"><button id="newTable" type="button" aria-label="إضافة جدول" ><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17m-17 5h17M9 9.5v10m6-10v10"/></svg></button><span class="tooltip" aria-hidden="true">إضافة جدول</span></span>
+  <span class="tool shape-tool"><button id="newShape" type="button" aria-label="أشكال" aria-expanded="false" aria-controls="shapePanel"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="12" height="12" rx="1"/><circle cx="16" cy="16" r="6"/></svg></button><span class="tooltip">أشكال</span><div id="shapePanel" class="tool-panel" hidden><div id="quickShapes"></div><div id="moreShapeGroups" hidden></div></div></span>
+ <span class="tool"><button id="newTable" type="button" aria-label="إضافة جدول" ><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17m-17 5h17M9 9.5v10m6-10v10"/></svg></button><span class="tooltip" aria-hidden="true">إضافة جدول</span></span>
   <span class="tool"><button id="newComment" type="button" aria-label="إضافة تعليق" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13.5a3 3 0 0 1-3 3H11l-5 4v-4H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h13.5a2 2 0 0 1 2 2v7zM7 9h9m-9 4h6"/></svg></button><span class="tooltip" aria-hidden="true">إضافة تعليق</span></span>
   <span class="tool"><button id="newStamp" type="button" aria-label="ختم" aria-expanded="false" aria-controls="stampPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18h14v3H5zM4 17v-2c0-2 3-2 5-3 1-1 1-3 0-4a4 4 0 1 1 6 0c-1 1-1 3 0 4 2 1 5 1 5 3v2z"/></svg></button><span class="tooltip" aria-hidden="true">ختم</span><div id="stampPanel" class="tool-panel" hidden><div class="stamp-wheel" id="stampOptions" role="group" aria-label="الأختام"></div></div></span>
  </div>
-<button type="button" id="deleteSelection" hidden>حذف المحدد</button></div>
+<div class="board-actions"><button type="button" id="undoBoard" aria-label="تراجع" title="تراجع (Ctrl+Z)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-6 6 6 6M4 11h10a6 6 0 0 1 6 6"/></svg></button><button type="button" id="deleteSelection" disabled aria-label="حذف المحدد" title="حذف المحدد (Delete)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button></div></div>
 </section></div></main>
 <dialog id="templatePanel" aria-labelledby="templateHeading">
  <div class="library-head"><h2 id="templateHeading">قوالب</h2><button type="button" id="closeTemplates" aria-label="إغلاق">×</button></div>
@@ -220,6 +265,6 @@
  <button type="button" class="retry-templates" id="retryTemplates" hidden>إعادة المحاولة</button>
  <h3 id="readyTemplates">قوالب جاهزة</h3><div id="templateOptions" class="library-options" role="group" aria-labelledby="readyTemplates"></div>
 </dialog>
-<div id="templateMenu" role="menu" hidden><button id="saveContextTemplate" type="button" role="menuitem">حفظ كقالب</button></div>
+<div id="templateMenu" role="menu" aria-label="إجراءات العناصر" hidden><button id="saveContextTemplate" type="button" role="menuitem">حفظ كقالب</button></div>
 <script type="module" src="/team-boards.js"></script></html>
 <dialog id="editor"><form id="form"><h3 id="dialogTitle"></h3><div id="fields"></div><div class="actions"><button class="primary" id="submit"></button><button type="button" id="cancel">إلغاء</button></div></form></dialog>
