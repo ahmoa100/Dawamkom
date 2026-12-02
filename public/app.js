@@ -1221,10 +1221,11 @@ function openStaffProfileAction(person, action) {
       : '<label>'+t('New password')+'<input type="password" name="password" minlength="10" maxlength="128" autocomplete="new-password" required></label>'+
         '<p class="hint">'+t('Use 10–128 characters with uppercase, lowercase, a number and a symbol.')+'</p>'+
         '<label>'+t('Confirm password')+'<input type="password" name="confirmation" minlength="10" maxlength="128" autocomplete="new-password" required></label>')+
-    (termination?'<fieldset id="ending-mail-panel" class="ending-mail-panel" hidden><legend>'+L('مستلمو بريد إنهاء الخدمة','Employment termination email recipients')+'</legend><div data-mail-choices></div></fieldset>':'')+
     '<p role="status"></p><div class="actions"><button class="button primary" type="submit">'+(termination?L('إرسال','Submit'):L('موافق','Confirm'))+'</button>'+
     '<button class="button secondary" type="button" data-cancel>'+L('إلغاء','Cancel')+'</button>'+
-    (termination?'<button class="button secondary ending-mail-bell" type="button" aria-controls="ending-mail-panel" aria-expanded="false" aria-label="'+L('مستلمو الإشعار','Notification recipients')+'" title="'+L('مستلمو الإشعار','Notification recipients')+'"><span class="employee-bell" aria-hidden="true"></span></button>':'')+'</div></form>';
+    (termination?'<div class="ending-mail-picker"><button class="button secondary ending-mail-trigger" type="button" aria-controls="ending-mail-panel" aria-expanded="false" aria-label="'+L('مستلمو الإشعار','Notification recipients')+'" title="'+L('مستلمو الإشعار','Notification recipients')+'">'+
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.5 11 2.8v4.3c5.8.3 9.4 3.9 10.5 10.8-2.7-3.4-6.1-5.2-10.5-5.2v4.1z" fill="currentColor"/></svg></button>'+
+      '<section id="ending-mail-panel" class="ending-mail-panel" aria-labelledby="ending-mail-title" hidden><strong id="ending-mail-title">'+L('مستلمو البريد','Email recipients')+'</strong><div data-mail-choices></div></section></div>':'')+'</div></form>';
   const form = dialog.querySelector('form'), feedback = form.querySelector('[role=status]');
   const confirm = form.querySelector('[type=submit]');
   const maySettle = !companyPrefix || state.isCompanyOwner || state.canViewStaffSalary;
@@ -1235,11 +1236,11 @@ function openStaffProfileAction(person, action) {
     form.elements.terminationEndDate.readOnly=busy;
     form.elements.details.readOnly=busy;
     form.elements.settlementWages.readOnly=busy;
-    for (const control of form.querySelectorAll('[data-remove-settlement],[data-restore-settlement],.ending-mail-bell,.ending-mail-panel input,.ending-mail-panel button')) control.disabled=busy;
+    for (const control of form.querySelectorAll('[data-remove-settlement],[data-restore-settlement],.ending-mail-trigger,.ending-mail-panel input,.ending-mail-panel button')) control.disabled=busy;
   };
   if (termination) {
     const panel=form.querySelector('.ending-mail-panel'), choices=panel.querySelector('[data-mail-choices]');
-    const bell=form.querySelector('.ending-mail-bell');
+    const trigger=form.querySelector('.ending-mail-trigger'), picker=trigger.parentElement;
     let loaded=false;
     async function loadMailRecipients(){
       confirm.disabled=true;
@@ -1280,10 +1281,25 @@ function openStaffProfileAction(person, action) {
         retry.textContent=L('إعادة المحاولة','Retry');retry.onclick=loadMailRecipients;choices.append(retry);
       }
     }
-    bell.onclick=()=>{
-      panel.hidden=!panel.hidden;bell.setAttribute('aria-expanded',String(!panel.hidden));
-      if(!panel.hidden&&!loaded&&!confirm.disabled)void loadMailRecipients();
+    function showRecipients(open){
+      panel.hidden=!open;trigger.setAttribute('aria-expanded',String(open));
+      if(open&&!loaded&&!confirm.disabled)void loadMailRecipients();
+    }
+    trigger.onclick=()=>showRecipients(panel.hidden);
+    dialog.addEventListener('pointerdown',event=>{
+      if(!panel.hidden&&!picker.contains(event.target))showRecipients(false);
+    });
+    picker.addEventListener('focusout',event=>{
+      if(event.relatedTarget&&!picker.contains(event.relatedTarget))showRecipients(false);
+    });
+    // The open picker consumes Escape before the setup tour or unsaved-form dialog.
+    const onPickerEscape=event=>{
+      if(event.key==='Escape'&&!panel.hidden&&event.target.closest?.('dialog')===dialog){
+        event.preventDefault();event.stopPropagation();showRecipients(false);trigger.focus();
+      }
     };
+    window.addEventListener('keydown',onPickerEscape,true);
+    dialog.addEventListener('close',()=>window.removeEventListener('keydown',onPickerEscape,true),{once:true});
     const money=new Intl.NumberFormat(language,{style:'currency',currency:'SAR'});
     const rows=[...form.querySelectorAll('[data-settlement-row]')];
     const restore=form.querySelector('[data-restore-settlement]');
