@@ -21,12 +21,23 @@ export function approvedLeaveTypesOn(workspace, staffId, day) {
     request.date<=day && (request.end??request.date)>=day).map(request=>displayLeaveType(request.type)))];
 }
 
-function hasApprovedEarlyDeparture(workspace, staffId, day) {
-  return (workspace.requests ?? []).some(request => request.staffId === staffId && request.date === day &&
-    request.type === 'Attendance excuse' && request.excuseType === 'Early departure' && request.status === 'Approved');
+export function approvedEarlyDepartureStarts(requests, staffId, day, ranges) {
+  const starts = new Set();
+  for (const request of requests ?? []) {
+    if (request.staffId !== staffId || request.date !== day || request.status !== 'Approved' ||
+        request.type !== 'Attendance excuse' || request.excuseType !== 'Early departure') continue;
+    if (!ranges.length) { starts.add(null); continue; }
+    // Older permissions without a time cover the last shift of the workday.
+    const at = Date.parse(day + 'T' + request.excuseTime + ':00+03:00');
+    const range = !request.excuseTime ? ranges.reduce((last, item) => item.end > last.end ? item : last) :
+      ranges.find(({start,end}) => [at, at + 86400000].some(time => time > start && time <= end)) ??
+      ranges.find(({start}) => at === start);
+    if (range) starts.add(range.start);
+  }
+  return starts;
 }
 
-const attendanceStatusOrder = new Map(['Present', 'Working', 'Incomplete record', 'Absent',
+const attendanceStatusOrder = new Map(['Present', 'Present with permission', 'Working', 'Incomplete record', 'Absent',
   'Awaiting clock-in', 'Not started', 'Approved leave', 'Not required'].map((status, index) => [status, index]));
 
 export function compareAttendanceRows(a, b, sort) {
@@ -58,13 +69,24 @@ export function attendanceState(workspace, person, day, now = Date.now()) {
   const begins = Math.min(...windows.map(window => window.start));
   const ends = Math.max(...windows.map(window => window.end + (window.period.departure?.after ?? 0) * 60000));
   if (records.length) {
+    const excusedStarts = approvedEarlyDepartureStarts(workspace.requests, person.id, day, windows);
+    if (excusedStarts.size && windows.length) {
+      const shiftEntries = windows.map(({start,end,period}) => {
+        const arrivals = all.filter(p => p.kind === 'in' && (p.shiftStart != null ? p.shiftStart === start :
+          Date.parse(p.time) >= start - (period.arrival?.before ?? 60)*60000 &&
+          Date.parse(p.time) <= (isFlexiblePeriod(period) ? end : start + (period.arrival?.after ?? 60)*60000)));
+        const departure = all.some(p => p.kind === 'out' && (p.shiftStart != null ? p.shiftStart === start :
+          Date.parse(p.time) >= (isFlexiblePeriod(period) ? start : end - (period.departure?.before ?? 60)*60000) &&
+          Date.parse(p.time) <= end + (period.departure?.after ?? 60)*60000));
+        return {excused:arrivals.length > 0 && excusedStarts.has(start), paired:arrivals.length > 0 && departure};
+      });
+      if (shiftEntries.some(shift => shift.excused)) {
+        if (shiftEntries.every(shift => shift.paired || shift.excused)) return 'Present with permission';
+        if (now > ends) return 'Incomplete record';
+      }
+    }
     if (lastIn && !laterOut) {
       if (now <= ends || !windows.length) return 'Working';
-      const finalShift = windows.reduce((latest, window) => window.end >= latest.end ? window : latest);
-      const arrived = Date.parse(lastIn.time);
-      if ((lastIn.shiftStart != null ? lastIn.shiftStart === finalShift.start :
-        arrived >= finalShift.start - (finalShift.period.arrival?.before ?? 60) * 60000 && arrived <= finalShift.end) &&
-        hasApprovedEarlyDeparture(workspace, person.id, day)) return 'Present';
       return 'Incomplete record';
     }
     if (!lastIn) return 'Incomplete record';
@@ -130,7 +152,7 @@ export function homeReviewGroups(workspace,{viewer=null,owner=false,requestConte
    if(officialHolidaysOn(workspace,person,day).length||(workspace.requests??[]).some(r=>r.staffId===person.id&&r.status==='Approved'&&(workspace.leaveTypes??[]).includes(r.type)&&r.date<=day&&(r.end??r.date)>=day))continue;
    const periods=effectivePeriodIds(workspace,person,day).map(id=>periodOnDay((workspace.workPeriods??[]).find(p=>p.id===id),day)).filter(Boolean);
    const ranges=periods.map(period=>({...periodBounds(period,day),period,records:[]}));
-   const excusedEnd=hasApprovedEarlyDeparture(workspace,person.id,day)?Math.max(...ranges.map(range=>range.end)):null;
+   const excusedStarts=approvedEarlyDepartureStarts(workspace.requests,person.id,day,ranges);
    for(const punch of staffPunches){
     if(punch.shiftStart!=null&&punchDay(punch)!==day)continue;
     const assigned=ranges.find(range=>range.start===punch.shiftStart);
@@ -151,11 +173,11 @@ export function homeReviewGroups(workspace,{viewer=null,owner=false,requestConte
      if(arrival)records.push(arrival);
     }
    }
-   if(ranges.some(({end,period,records})=>{
+   if(ranges.some(({start,end,period,records})=>{
     const expiry=isFlexiblePeriod(period)?end:end+(period.departure?.after??60)*60000;
     if(now<=expiry)return false;
     const entered=records.some(p=>p.kind==='in'),departed=records.some(p=>p.kind==='out');
-    return entered!==departed&&!(entered&&end===excusedEnd);
+    return entered!==departed&&!(entered&&excusedStarts.has(start));
    }))add('punches',{...base,id:person.id+':'+day,date:day,href:'#attendance'});
   }
  }

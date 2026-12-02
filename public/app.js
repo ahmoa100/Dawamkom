@@ -12,7 +12,7 @@ import {followUpItems,followUpReminderDeferred,pendingFollowUpCount,eligibleFoll
 import {documentDisplayName,uploadDocuments} from './document-reader.js';
 import {officialHolidays,holidaySettings,holidayOccurrences,officialHolidaysOn,holidayDefaultDays} from './official-holidays.js';
 import { mountManagerUX, mountRequestFilters, mountAttendanceFilters, columnChooser, resetPageFilters, fieldError, actionError, icon } from './ux.js';
-import { approvedAttendanceLeaves, approvedLeaveTypesOn, attendanceState, compareAttendanceRows, normalizeSearch, homeReviewGroups } from './ux-model.js';
+import { approvedAttendanceLeaves, approvedLeaveTypesOn, approvedEarlyDepartureStarts, attendanceState, compareAttendanceRows, normalizeSearch, homeReviewGroups } from './ux-model.js';
 import { notificationDisplay, newNotificationIds } from './notification-display.js';
 import { isAdministrator, roleBranches, roleIsAdministrator, eligibleDirectManager, needsDirectManager } from './branch-roles.js';
 import { recruitmentMarkup, mountRecruitment, resetRecruitmentNavigation } from './recruitment.js';
@@ -1559,7 +1559,7 @@ function attendanceTable(day, staffId) {
     const branchName = !staffId && !attendanceListBranch && branchNames.size > 1 && branchNames.get(person.branchId);
     return { status, scheduled, cells: [
       '<button type="button" class="attendance-person" data-attendance-person="' + esc(person.id) + '" data-day="' + esc(day) + '">' + esc(staffName(person)) + '</button>' + (branchName ? '<small class="attendance-person-branch">' + esc(branchName) + '</small>' : '') + (person.jobTitle ? '<small>' + esc(t(person.jobTitle)) + '</small>' : ''),
-      '<span data-attendance-status="' + esc(status) + '" class="badge ' + (['Present','Working'].includes(status) ? 'green' : ['Absent','Incomplete record'].includes(status) ? 'red' : 'amber') + '">' + esc(statusLabel) + '</span>',
+      '<span data-attendance-status="' + esc(status) + '" class="badge ' + (['Present','Present with permission','Working'].includes(status) ? 'green' : ['Absent','Incomplete record'].includes(status) ? 'red' : 'amber') + '">' + esc(statusLabel) + '</span>',
       scheduled.length ? scheduled.map(period => '<div class="attendance-shift"' + periodColor(period) + '><strong>' + esc(period.name) + '</strong><small><bdi>' +
         esc(periodHours(period)) + '</bdi>' + (isFlexiblePeriod(period) ? '' : ' · ' + esc(formatDuration(period.duration))) + '</small></div>').join('') : t('Not scheduled'),
       time(first?.time), time(lastOut?.time ?? daily.findLast(entry => entry.kind === 'out')?.time),
@@ -3676,7 +3676,8 @@ function attendanceReportSummary(staffIds, first, last, followUp = false, onAbse
         if (followUp) dailyStatuses.push('On leave');
         continue;
       }
-      let missedArrivals = 0, missedPunches = 0, completeShifts = 0, shortFlexible = false;
+      const excusedStarts = approvedEarlyDepartureStarts(requests,person.id,day,scheduled);
+      let missedArrivals = 0, missedPunches = 0, completeShifts = 0, shortFlexible = false, excusedOpen = 0;
       for (const { period, flexible, start, end } of scheduled) {
         const records = daily.filter(entry => entry.shiftStart === start || (entry.shiftStart == null &&
           (scheduled.length === 1 || (entry.kind === 'in' ?
@@ -3684,25 +3685,27 @@ function attendanceReportSummary(staffIds, first, last, followUp = false, onAbse
             entry.timestamp >= end - (period.departure?.before ?? 60) * minuteMs && entry.timestamp <= end + (period.departure?.after ?? 60) * minuteMs))));
         const clockIn = records.find(entry => entry.kind === 'in');
         const clockOut = records.findLast(entry => entry.kind === 'out');
+        const excused = Boolean(clockIn && excusedStarts.has(start));
+        if (excused && records.at(-1)?.kind === 'in') excusedOpen++;
         if (!clockIn && now > (flexible ? end - 1 : start + (period.arrival?.after ?? 60) * minuteMs)) { missedPunches++; missedArrivals++; }
-        if ((!clockOut || records.at(-1)?.kind === 'in') && now > (flexible ? end - 1 : end + (period.departure?.after ?? 60) * minuteMs)) missedPunches++;
+        if (!excused && (!clockOut || records.at(-1)?.kind === 'in') && now > (flexible ? end - 1 : end + (period.departure?.after ?? 60) * minuteMs)) missedPunches++;
         const closed = clockIn && clockOut && clockOut.timestamp >= clockIn.timestamp && records.at(-1)?.kind === 'out';
         const workedMilliseconds = dayPairs.filter(([entry]) => records.includes(entry)).reduce((total, [entry, exit]) =>
           total + Math.max(0, Math.min(exit.timestamp, end, entry.shiftEnd ?? Infinity) - Math.max(entry.timestamp, start)), 0);
         const enough = !flexible || !period.duration || workedMilliseconds >= period.duration * minuteMs;
-        if (closed && enough) completeShifts++;
-        if (flexible && closed && !enough && now > end) shortFlexible = true;
+        if (excused || (closed && enough)) completeShifts++;
+        if (!excused && flexible && closed && !enough && now > end) shortFlexible = true;
         if (flexible) continue;
         const lateBy = clockIn ? Math.max(0, clockIn.timestamp - start) : 0;
         const earlyBy = clockOut ? Math.max(0, end - clockOut.timestamp) : 0;
         const excuse = type => requests.some(item => item.type === 'Attendance excuse' && item.date === day && item.excuseType === type);
         if (excuse('Late arrival')) excusedLate += lateBy; else late += lateBy;
-        if (excuse('Early departure')) excusedEarly += earlyBy; else early += earlyBy;
+        if (excusedStarts.has(start)) excusedEarly += earlyBy; else early += earlyBy;
       }
-      const unmatched = daily.length > dayPairs.length * 2;
+      const unmatched = daily.length > dayPairs.length * 2 + excusedOpen;
       if (missedPunches || (day < state.today && unmatched && !scheduled.length)) missing++;
       const worked = dayPairs.some(([entry, exit]) => exit.timestamp > entry.timestamp);
-      if (worked && !unmatched && completeShifts === scheduled.length) workedDays++;
+      if ((worked || excusedOpen) && !unmatched && completeShifts === scheduled.length) workedDays++;
       const isAbsent = scheduled.length > 0 && missedArrivals === scheduled.length && !daily.length;
       if (isAbsent) {
         absent++;
@@ -3712,7 +3715,7 @@ function attendanceReportSummary(staffIds, first, last, followUp = false, onAbse
         const workday = !isScheduleRestDay(state, person, day);
         const started = scheduled.some(shift => now >= shift.start) || daily.length > 0;
         dailyStatuses.push(isAbsent ? 'Absence' : missedPunches ? 'Incomplete record' : shortFlexible ? 'Hours shortfall' :
-          scheduled.length ? (completeShifts === scheduled.length && !unmatched ? 'Present' :
+          scheduled.length ? (completeShifts === scheduled.length && !unmatched ? (excusedStarts.size ? 'Present with permission' : 'Present') :
             day === state.today && started ? 'In progress' : 'Scheduled') :
           unmatched ? (day === state.today ? 'In progress' : 'Incomplete record') :
             worked ? 'Present' : workday ? 'Not scheduled' : 'Rest day');

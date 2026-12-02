@@ -7,14 +7,14 @@ import {futureAnnualLeave} from './leave-balance.js';
 import {documentAlertPresenter} from './document-alert-popup.js';
 import {dateText,dateFormatter,notificationDateText} from './date-format.js';
 import {createPickerWheel} from './date-controls.js';
-import {submitPunch,punchMessages,punchLocationRulesFor,punchPositionError,queuedPunchRejection} from './punch-feedback.js';
+import {submitPunch,punchMessages,punchLocationRulesFor,punchPositionError,queuedPunchRejection,attendanceClock,punchFeedbackText} from './punch-feedback.js';
 import './ux.js';
 import { displayProfileAvatar } from './profile-avatar.js';
 document.addEventListener('profile-avatar-updated',event=>{if(session)session.photo=event.detail;});
 import { isMobileDevice } from './device-interface.js';
 import ar from './ar.js';
 import { pickEmployeeGreeting } from './employee-greetings.js';
-import { punchSession, punchTiming, periodDurationMinutes, periodsOverlap } from './work-schedule.js';
+import { punchSession, punchTiming, attendanceDayTimes, periodDurationMinutes, periodsOverlap } from './work-schedule.js';
 
 const $ = selector => document.querySelector(selector);
 // Explicit presentation-only preview; server authorization remains unchanged.
@@ -37,11 +37,9 @@ const messagesDialog = $('#employee-messages-dialog');
 const requestTitle = $('#employee-requests-title');
 const employeeClocks = new Map();
 function employeeClock() {
-  const hourCycle = session?.timeFormat === '24' ? 'h23' : 'h12';
-  const key = employeeLanguage + ':' + hourCycle;
-  if (!employeeClocks.has(key)) employeeClocks.set(key, new Intl.DateTimeFormat(employeeLanguage, {
-    timeZone: 'Asia/Riyadh', hour: '2-digit', minute: '2-digit', hourCycle,
-  }));
+  const timeFormat = session?.timeFormat;
+  const key = employeeLanguage + ':' + timeFormat;
+  if (!employeeClocks.has(key)) employeeClocks.set(key, attendanceClock(employeeLanguage, timeFormat));
   return employeeClocks.get(key);
 }
 const formatHour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Riyadh', hour: '2-digit', hourCycle: 'h23' });
@@ -416,24 +414,11 @@ function showEmployeeView(page, attendanceScope = selectedAttendanceScope) {
 }
 const attendanceLabels = { complete: 'حضور مكتمل', issue: 'بصمة ناقصة أو غياب', missing: 'بصمة ناقصة', off: 'لا يلزم الحضور', pending: 'الفترة لم تكتمل بعد' };
 const attendanceDayLabel = day => day.officialHoliday?.length ? day.officialHoliday.map(name=>employeeLanguage==='ar'?(ar[name]??name):name).join(' / ') : day.correctionApproved && day.status === 'complete' ? (L('تصحيح معتمد', 'Correction approved')) : tr(day.date > session?.today ? 'مستقبلية' : day.leave ? 'إجازة معتمدة' :
-  day.missingPunchKinds?.length ? (L('بصمة ناقصة', 'Missing punch')) : day.status === 'issue' && !day.punches.length ? 'غائب' : attendanceLabels[day.status]);
+  day.missingPunchKinds?.length ? (L('بصمة ناقصة', 'Missing punch')) : day.attendedWithPermission ? L('حاضر باستئذان','Present with permission') : day.status === 'issue' && !day.punches.length ? 'غائب' : attendanceLabels[day.status]);
 let attendanceMonth, attendanceDay, attendanceCalendar;
 let calendarLoad = 0;
 const managerPreview = () => Boolean(session?.ok && session.canReviewTeam && (isMobileDevice() || mobilePreviewMode));
 const mobileAttendanceCard = () => Boolean(session?.ok && (isMobileDevice() || mobilePreviewMode));
-let managerPunches;
-let managerPunchRequest = 0;
-async function refreshManagerPunches() {
-  if (!mobileAttendanceCard()) return;
-  const day = session.today, request = ++managerPunchRequest;
-  try {
-    const result = await api('punches?date='+encodeURIComponent(day));
-    if (request === managerPunchRequest && session?.today === day && result.ok) {
-      managerPunches = {day,...result};
-      updateTime();
-    }
-  } catch { /* The punch control remains available. */ }
-}
 $('#manager-preview-all').onclick = () => {
   requestScope = 'team';
   showEmployeeView('requests');
@@ -1537,7 +1522,8 @@ function renderScheduledPeriods() {
 function updateTime() {
   if (!session?.ok) return;
   const now = new Date(Date.now() + (session.clockOffset ?? 0));
-  const timing = currentPunchTiming();
+  const pending = pendingWebPunches(session);
+  const timing = currentPunchTiming(pending);
   const label = $('#employee-punch-label');
   const labels = session.punchWindows?.length || session.lastFlexiblePunch
     ? { in: 'تسجيل حضور', out: 'تسجيل خروج' }
@@ -1568,18 +1554,21 @@ function updateTime() {
   const mainClock=mobileAttendanceCard()?new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Riyadh',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(now):clock;
   if ($('#employee-timer').textContent !== mainClock) $('#employee-timer').textContent = mainClock;
   if (mobileAttendanceCard()) {
-    const logs=managerPunches?.day===session.today ? managerPunches : null;
-    const display=value=>value?.time ? employeeClock().format(Date.parse(value.time)) : '—';
-    $('#manager-preview-in').textContent=display(logs?.arrival);
-    $('#manager-preview-out').textContent=display(logs?.departure);
+    const times = attendanceDayTimes(session.today, pending.map(entry => entry.punch), session.todayPunchTimes);
+    const display = at => at == null ? '—' : employeeClock().format(at);
+    $('#manager-preview-in').textContent=display(times.arrival);
+    $('#manager-preview-out').textContent=display(times.departure);
     $('#manager-preview-work').textContent=clock;
-    $('#manager-preview-punch-state').textContent=working ? tr('في العمل') : logs?.departure ? tr('خارج وقت العمل') : logs ? (L('لم تسجل بعد', 'Not clocked in')) : '—';
+    const last = pending.at(-1)?.punch;
+    const hasPending = last && last.capturedAt >= dayStart && last.capturedAt < dayStart + 86400000;
+    const onDuty = hasPending ? last.kind === 'in' : working;
+    $('#manager-preview-punch-state').textContent=onDuty ? tr('في العمل') : times.departure != null ? tr('خارج وقت العمل') : L('لم تسجل بعد', 'Not clocked in');
   }
 }
-function currentPunchTiming() {
+function currentPunchTiming(entries = pendingWebPunches(session)) {
   const windows = session.punchWindows ?? [];
   const now = Date.now() + (session.clockOffset ?? 0);
-  const pending = pendingWebPunches(session).at(-1)?.punch;
+  const pending = entries.at(-1)?.punch;
   if (pending && pending.capturedAt >= Date.parse(session.today + 'T00:00:00+03:00')) {
     const recent = {kind:pending.kind,time:new Date(pending.capturedAt).toISOString(),
       shiftStart:pending.shiftStart,shiftEnd:pending.shiftEnd,flexible:pending.flexible};
@@ -2190,7 +2179,7 @@ async function refreshVisibleSession(afterPunch = false) {
       canReviewTeam: latest.canReviewTeam, canViewDocuments: latest.canViewDocuments, canManageDocuments: latest.canManageDocuments, teamRequests: latest.teamRequests, deviceRequests: latest.deviceRequests, teamRequestHistory:latest.teamRequestHistory,
       clockOffset: Number.isFinite(latest.serverNow) ? latest.serverNow - Date.now() : 0,
       shiftStartsAt: latest.shiftStartsAt, shiftEndsAt: latest.shiftEndsAt,
-      punchedInAt: latest.punchedInAt, punchedOutToday: latest.punchedOutToday });
+      todayPunchTimes: latest.todayPunchTimes, punchedInAt: latest.punchedInAt, punchedOutToday: latest.punchedOutToday });
     current.attendanceReminders = latest.attendanceReminders;
     current.teamSummary=latest.teamSummary;current.ownRequestsTruncated=latest.ownRequestsTruncated;current.canManageFollowUp=latest.canManageFollowUp;current.assignedTasks=latest.assignedTasks;current.teamBoardInvites=latest.teamBoardInvites;current.canManageCompany=latest.canManageCompany;renderAssignedTasks(current);
     showAttendanceReminders(current);
@@ -2222,7 +2211,6 @@ async function refreshVisibleSession(afterPunch = false) {
     }
     updateEmployeeBell(current);
     updateTime();
-    if (afterPunch || managerPunches?.day !== current.today) void refreshManagerPunches();
     if (afterPunch && employeeView === 'attendance') void loadAttendanceCalendar();
   } catch {
     // Keep the current display during a transient connection failure.
@@ -2300,7 +2288,6 @@ async function show(forceLogin = false) {
     showHomeTab(homeTab);
     renderTeamHome();
     showEmployeeView(employeeView);
-    void refreshManagerPunches();
     return;
   }
   status.textContent = session?.pending ? 'طلب تغيير الجوال بانتظار موافقة المدير المباشر.' : '';
@@ -2474,9 +2461,9 @@ requestForm.onsubmit = event => {
     } else message.textContent = tr(ar[result.error] ?? result.error);
   }, message);
 };
-function showPunchFeedback(messages, tone) {
+function showPunchFeedback(messages, tone, punchedAt) {
   const message = L(messages[0], messages[1]);
-  employeeToast(message, tone);
+  employeeToast(punchFeedbackText(message, punchedAt, employeeClock()), tone);
 }
 let punchAreaSequence = 0;
 let punchAreaWatch = null;
@@ -2637,7 +2624,7 @@ function publishOfflineAttendance(employee) {
   snapshotOfflineHome(employee);
   window.ReactNativeWebView.postMessage(JSON.stringify({
     type:'offline-attendance-policy', staffId:employee?.staffId,
-    policy:employee?.offlinePunchPolicy, language:employeeLanguage,
+    policy:employee?.offlinePunchPolicy, language:employeeLanguage, timeFormat:employee?.timeFormat,
     pending:pendingWebPunches(employee).map(({punch}) => punch),
   }));
 }
@@ -2675,9 +2662,11 @@ async function syncWebPunches() {
         }));
       }
       if (receipt.status === 'accepted') {
+        employee.todayPunchTimes = attendanceDayTimes(employee.today, [punch], employee.todayPunchTimes);
         accepted = true;
       }
       else showPunchFeedback(queuedPunchRejection(receipt.error),'error');
+      updateTime();
     }
   } catch {
     // Retry the same identifier after reconnecting or when the page is active again.
@@ -2709,7 +2698,7 @@ punch.onclick = async () => {
     const alreadyQueued = previous?.kind === timing.kind && previous.shiftStart === timing.shiftStart &&
       previous.capturedAt >= Date.parse(employee.today + 'T00:00:00+03:00');
     const result = await submitPunch({
-      timing, nextPunch: session.nextPunch,
+      timing, nextPunch: session.nextPunch, capturedAt,
       hasLocations: rules.sites.length > 0, anywhere: rules.anywhere, sites: rules.sites, alreadyQueued,
       online: navigator.onLine !== false,
       locate: () => new Promise((resolve, reject) => {
@@ -2724,7 +2713,7 @@ punch.onclick = async () => {
         if (session !== employee) throw new Error('Employee session changed');
         const punchId = crypto.randomUUID();
         localStorage.setItem(webPunchKey(employee) + punchId, JSON.stringify({
-          ...values, punchId, capturedAt, queuedStaffId:employee.staffId,
+          ...values, punchId, queuedStaffId:employee.staffId,
           shiftStart:timing.shiftStart,shiftEnd:timing.shiftEnd,flexible:timing.flexible,
         }));
       } : undefined,
@@ -2735,6 +2724,10 @@ punch.onclick = async () => {
       updateTime();
       void syncWebPunches();
     } else if (result?.saved) {
+      if (!result.outsideTimeWindow && session === employee) {
+        employee.todayPunchTimes = attendanceDayTimes(employee.today, [{kind:timing.kind,time:result.punchTime}], employee.todayPunchTimes);
+        updateTime();
+      }
       // A failed dashboard refresh must never replace a confirmed saved result.
       await refreshVisibleSession(true);
       if (result.showEncouragement === true) showPunchGreeting(timing.kind);

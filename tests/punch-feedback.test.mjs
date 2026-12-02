@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {submitPunch,punchMessages,punchLocationRulesFor} from '../public/punch-feedback.js';
+import {submitPunch,punchMessages,punchLocationRulesFor,attendanceClock,punchFeedbackText} from '../public/punch-feedback.js';
 const site={latitude:28,longitude:36,radius:100};
 const fixture=(extra={})=>{
  const messages=[];let sends=0;
@@ -12,12 +12,30 @@ const fixture=(extra={})=>{
 test('buffered punches save before a network request, with the same message online and offline',async()=>{
  for(const online of [true,false]){
    const entries=[];
-   const x=fixture({online,enqueue:entry=>entries.push(entry)});
+   const capturedAt=Date.parse('2026-12-02T23:59:59+03:00');
+   const x=fixture({online,capturedAt,enqueue:entry=>entries.push(entry),
+     feedback:(message,tone,at)=>x.messages.push({message,tone,at})});
    assert.deepEqual(await submitPunch(x.options),{queued:true});
-   assert.deepEqual(entries,[{latitude:28,longitude:36,accuracy:5,kind:'in'}]);
+   assert.deepEqual(entries,[{latitude:28,longitude:36,accuracy:5,kind:'in',capturedAt}]);
    assert.equal(x.sends(),0);
-   assert.deepEqual(x.messages.at(-1),{message:punchMessages.savedOnDevice,tone:'success'});
+   assert.deepEqual(x.messages.at(-1),{message:punchMessages.savedOnDevice,tone:'success',at:entries[0].capturedAt});
  }
+});
+test('saved feedback uses the recorded time, including when confirmation arrives in a later minute',async()=>{
+ const punchTime='2026-12-02T21:04:58.000Z', capturedAt=Date.parse(punchTime)-62000;
+ for(const kind of ['in','out']){
+   const notices=[];
+   await submitPunch(fixture({timing:{kind},nextPunch:kind,capturedAt,
+     send:async()=>({ok:true,saved:true,punchTime}),
+     feedback:(messages,tone,at)=>notices.push(punchFeedbackText(messages[1],at,attendanceClock('en','24'))),
+   }).options);
+   assert.equal(notices.at(-1),'Punch saved · 00:04');
+   assert.deepEqual(notices.slice(0,-1),[punchMessages.locating[1],punchMessages.sending[1]]);
+ }
+ const clock=attendanceClock('ar','12');
+ const time=Date.parse(punchTime);
+ assert.equal(punchFeedbackText(punchMessages.savedOnDevice[0],time,clock),'تم حفظ البصمة · '+clock.format(time));
+ assert.equal(punchFeedbackText('Punch saved',NaN,clock),'Punch saved');
 });
 test('buffered punches preserve GPS errors and report a failed local write',async()=>{
  const unavailable=fixture({online:false,locate:async()=>{throw {code:3};},enqueue:()=>assert.fail('GPS failed')});

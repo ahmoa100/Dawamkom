@@ -183,6 +183,20 @@ export function canRecordUnpairedCheckout(punches, windows, now, shiftStart) {
     : Date.parse(punch.time) >= shift.start && Date.parse(punch.time) <= shift.departureEnd));
 }
 
+// The home card shows the first arrival and the last departure of the Riyadh day.
+export function attendanceDayTimes(day, punches, recorded) {
+  const start = Date.parse(day + 'T00:00:00+03:00');
+  let arrival = recorded?.arrival ?? null, departure = recorded?.departure ?? null;
+  for (const punch of punches) {
+    if (punch.date && punch.date !== day) continue;
+    const at = punch.capturedAt ?? Date.parse(punch.time);
+    if (!Number.isFinite(at) || (!punch.date && !(at >= start && at < start + 86400000))) continue;
+    if (punch.kind === 'in' && (arrival === null || at < arrival)) arrival = at;
+    if (punch.kind === 'out' && (departure === null || at > departure)) departure = at;
+  }
+  return {arrival, departure};
+}
+
 export function flexibleDayTotals(punches, day, now, bounds) {
   const start = bounds?.start ?? Date.parse(day + 'T00:00:00+03:00');
   const windowEnd = bounds?.end ?? start + 86400000;

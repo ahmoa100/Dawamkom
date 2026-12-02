@@ -27,7 +27,7 @@ import { mutatePayroll, syncDraftPayrollSalary, publicPayrollRuns, canApprovePay
 import { updatedCompanyCredentials } from './company-credentials.mjs';
 import { encouragementSettings, validateEncouragementPhrases, dailyGreetingDecision } from './public/employee-greetings.js';
 import { annualLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview, futureAnnualLeave } from './public/leave-balance.js';
-import { approvedAttendanceLeaves } from './public/ux-model.js';
+import { approvedAttendanceLeaves, approvedEarlyDepartureStarts } from './public/ux-model.js';
 import { createServer } from 'node:http';
 import { gzip, gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync, writeFileSync, renameSync } from 'node:fs';
@@ -37,7 +37,7 @@ import { handleAdmin, isAdmin, companyViewAccess, beginCompanyView, endCompanyVi
 import { openStorage, storageConflict } from './storage.mjs';
 import { notifyAttendance, validExpoPushToken, notifyRequestDecision, pushPublicKey, pushSubscription } from './push.mjs';
 import { allowsScheduledPunchAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, defaultPeriodIds, effectivePeriodIds, flexibleDayTotals, isDefaultRestDay, isFlexiblePeriod, isScheduleRestDay, nextPeriodColor, periodColors, periodDisplayColor,
-  periodBounds, periodOnDay, periodSchedule, punchTiming, punchSession, canRecordUnpairedCheckout, scheduleWeekday, periodActiveOn, validPeriodColor, reassignShiftPunches, periodDurationMinutes, periodsOverlap, periodAvailableFor, assignedStaffForPeriod } from './public/work-schedule.js';
+  periodBounds, periodOnDay, periodSchedule, punchTiming, punchSession, attendanceDayTimes, canRecordUnpairedCheckout, scheduleWeekday, periodActiveOn, validPeriodColor, reassignShiftPunches, periodDurationMinutes, periodsOverlap, periodAvailableFor, assignedStaffForPeriod } from './public/work-schedule.js';
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './public/staff-options.js';
 import { staffRoles, terminationReasons, endOfServiceAward, settlementItems, employmentSettlement } from './public/staff-options.js';
 
@@ -461,6 +461,7 @@ function openPunchShift(windows, lastPunch) {
 function employeeCalendar(workspace, employee, firstDay, today, now) {
   const punches = workspace.punches.filter(entry => entry.staffId === employee.id);
   const leaves = approvedAttendanceLeaves(workspace,employee);
+  const permissions = workspace.requests.filter(request => request.staffId === employee.id && request.type === 'Attendance excuse');
   const correctedDates = new Set(workspace.requests
     .filter(request => request.staffId === employee.id && request.type === 'Missed punch' && request.status === 'Approved')
     .map(request => request.date));
@@ -473,6 +474,8 @@ function employeeCalendar(workspace, employee, firstDay, today, now) {
     const records = punches.filter(entry => holiday.length ? (entry.shiftStart==null?entry.date===day:new Date(entry.shiftStart+10800000).toISOString().slice(0,10)===day) : entry.shiftStart == null ? entry.date === day : starts.has(entry.shiftStart));
     const windows = employeePunchWindows(workspace, employee, day).filter(window => starts.has(window.start));
     const missingPunchKinds = new Set();
+    const excusedStarts = approvedEarlyDepartureStarts(permissions,employee.id,day,ranges);
+    let attendedWithPermission = false;
     const punchPeriods = new Map();
     const checks = windows.map(window => {
       const entries = records.filter(entry => entry.shiftStart === window.start || (entry.shiftStart == null &&
@@ -485,6 +488,10 @@ function employeeCalendar(workspace, employee, firstDay, today, now) {
       }
       const arrival = entries.find(entry => entry.kind === 'in');
       const departure = entries.findLast(entry => entry.kind === 'out');
+      if (arrival && excusedStarts.has(window.start)) {
+        attendedWithPermission = true;
+        return 'complete';
+      }
       if (!isLeave && !holiday.length && now > window.departureEnd && Boolean(arrival) !== Boolean(departure)) missingPunchKinds.add(arrival ? 'out' : 'in');
       if (arrival && departure && entries.at(-1)?.kind === 'out' && Date.parse(departure.time) >= Date.parse(arrival.time)) {
         // Evaluate the effective schedule, not historical punch classification flags.
@@ -496,7 +503,7 @@ function employeeCalendar(workspace, employee, firstDay, today, now) {
     });
     const status = isLeave || employee.attendanceExempt || !ranges.length ? 'off' : day > today ? 'pending' :
       checks.includes('issue') ? 'issue' : checks.every(check => check === 'complete') ? 'complete' : 'pending';
-    days.push({ date: day, status, correctionApproved: correctedDates.has(day), missingPunchKinds:[...missingPunchKinds], leave: isLeave, officialHoliday:officialHolidaysOn(workspace,employee,day).map(h=>h.name),
+    days.push({ date: day, status, ...(attendedWithPermission && status === 'complete' ? {attendedWithPermission:true} : {}), correctionApproved: correctedDates.has(day), missingPunchKinds:[...missingPunchKinds], leave: isLeave, officialHoliday:officialHolidaysOn(workspace,employee,day).map(h=>h.name),
       periods: ranges.map(({ period }) => ({ name: period.name, nameEn: period.nameEn, duration: period.duration, start: period.start, end: period.end, flexible: isFlexiblePeriod(period) })),
       workedMinutes: monthlyEmployeeSummary(workspace,employee,firstDay.slice(0,7),now,{first:day,last:day}).workedMinutes,
       punches: records.map(entry => {
@@ -517,6 +524,7 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
   const arrivals = new Set();
   const teamPunches = [];
   const teamPeriods = new Map();
+  const permissions = workspace.requests.filter(request => request.date === today && request.type === 'Attendance excuse');
   const scheduledShift = range => ({
     periodName: range?.period.name ?? null, periodNameEn: range?.period.nameEn,
     scheduledStart: range?.period.start && range?.period.end ? range.start : null,
@@ -527,26 +535,7 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
       branchId:person.branchId ?? null,administrator:isAdministrator(person,workspace)};
     const ranges = effectiveRanges(workspace,person,today);
     const windows = employeePunchWindows(workspace,person,today).filter(window => ranges.some(range => range.start === window.start));
-    teamPeriods.set(person.id,{metadata,ranges,windows,entries:new Map(),excusedStarts:new Set()});
-  }
-  for (const request of workspace.requests) {
-    if (request.date !== today || request.status !== 'Approved' || request.type !== 'Attendance excuse' || request.excuseType !== 'Early departure') continue;
-    const team = teamPeriods.get(request.staffId);
-    if (!team) continue;
-    const {ranges,excusedStarts} = team;
-    if (ranges.length <= 1) {
-      excusedStarts.add(ranges[0]?.start ?? null);
-      continue;
-    }
-    // Older approvals without a time cover the last shift, as in the daily attendance view.
-    if (!request.excuseTime) {
-      excusedStarts.add(ranges.reduce((last,range) => range.end > last.end ? range : last).start);
-      continue;
-    }
-    const time = Date.parse(today + 'T' + request.excuseTime + ':00+03:00');
-    const range = ranges.find(({start,end}) => [time,time + dayMilliseconds].some(t => t > start && t <= end))
-      ?? ranges.find(({start}) => time === start);
-    if (range) excusedStarts.add(range.start);
+    teamPeriods.set(person.id,{metadata,ranges,windows,entries:new Map(),excusedStarts:approvedEarlyDepartureStarts(permissions,person.id,today,ranges)});
   }
   for (const punch of workspace.punches) {
     const person = metricPeople.get(punch.staffId);
@@ -3036,7 +3025,8 @@ export async function handleRequest(req, res, punchBatch) {
       const today = date();
       const now = Date.now();
       const punchWindows = employeePunchWindows(workspace, employee, today);
-      const {lastPunch, openPunch, nextPunch} = punchSession(workspace.punches.filter(entry => entry.staffId === employee.id), punchWindows, now, today);
+      const ownPunches = workspace.punches.filter(entry => entry.staffId === employee.id);
+      const {lastPunch, openPunch, nextPunch} = punchSession(ownPunches, punchWindows, now, today);
       const nextTiming = punchTiming(punchWindows, now, nextPunch, openPunchShift(punchWindows, openPunch), openPunch);
       const punchDay = punchScheduleDay(today, nextTiming.shiftStart);
       const punchFromAnywhere = allowsScheduledPunchAnywhere(workspace, employee, punchDay);
@@ -3049,7 +3039,7 @@ export async function handleRequest(req, res, punchBatch) {
       const shifts = (employee.attendanceExempt ? [] : [shiftDayBy(today, -1), today]).flatMap(day => effectiveRanges(workspace, employee, day))
         .filter(shift => shift.end > midnight).sort((a, b) => a.start - b.start);
       const shift = shifts.find(item => item.end > now) ?? shifts.at(-1);
-      const flexibleTotals = flexibleDayTotals(workspace.punches.filter(entry => entry.staffId === employee.id), today, now,
+      const flexibleTotals = flexibleDayTotals(ownPunches, today, now,
         shift && isFlexiblePeriod(shift.period) ? shift : undefined);
       const scheduledPeriods = shifts.filter(item => item.assignment.date === today || item.end > now)
         .map(({ period, start, end }) => ({ name: period.name, nameEn: period.nameEn, start, end, duration: period.duration, flexible: isFlexiblePeriod(period) }));
@@ -3130,6 +3120,7 @@ export async function handleRequest(req, res, punchBatch) {
         flexibleActiveUntil: flexibleTotals.activeUntil,
         flexibleRequiredMinutes: scheduledPeriods.filter(period => period.flexible).reduce((total, period) => total + (period.duration ?? 0), 0),
         lastFlexiblePunch: openPunch?.flexible ? { kind: openPunch.kind, time: openPunch.time, shiftEnd: openPunch.shiftEnd, flexible: true } : null,
+        todayPunchTimes: attendanceDayTimes(today, ownPunches),
         punchedInAt: pendingPunch ? lastPunch.time : null,
         punchedOutToday: lastPunch?.kind === 'out' && lastPunch.date === today && (!shift || Date.parse(lastPunch.time) >= shift.start),
         documentAlerts:documentAlerts(workspace,today,employee),
@@ -3138,9 +3129,8 @@ export async function handleRequest(req, res, punchBatch) {
         offlinePunchPolicy: req.headers['x-dawamkom-offline-attendance'] === '1' && queuedPunchEnabled(employee) ? {
           staffId:employee.id, today, serverNow:now, expiresAt:midnight + dayMilliseconds,
           windows:punchWindows,
-          punches: workspace.punches.filter(punch => punch.staffId === employee.id &&
-            Date.parse(punch.time) >= midnight - dayMilliseconds)
-            .map(({kind,time,shiftStart,shiftEnd,flexible,punchId}) => ({kind,time,shiftStart,shiftEnd,flexible,punchId})),
+          punches: ownPunches.filter(punch => Date.parse(punch.time) >= midnight - dayMilliseconds)
+            .map(({kind,time,date,shiftStart,shiftEnd,flexible,punchId}) => ({kind,time,date,shiftStart,shiftEnd,flexible,punchId})),
           locations:punchLocationRules,
         } : undefined,
         queuedPunchEnabled:queuedPunchEnabled(employee),
@@ -3786,7 +3776,7 @@ export async function handleRequest(req, res, punchBatch) {
         if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))
           return send(400,{error:'Invalid punch identifier.'});
         const existing=next.punches.find(p=>p.staffId===employee.id&&p.punchId===id);
-        if(existing)return send(200,{saved:true,receipt:{id,status:'accepted',receivedAt:existing.receivedAt}});
+        if(existing)return send(200,{saved:true,punchTime:existing.time,receipt:{id,status:'accepted',receivedAt:existing.receivedAt}});
         const rejected=next.rejectedPunchAttempts?.find(p=>p.staffId===employee.id&&p.punchId===id);
         if(rejected)return send(200,{receipt:{id,status:'rejected',receivedAt:rejected.receivedAt,error:rejected.reason}});
         if(!Number.isSafeInteger(capturedAt)||capturedAt<0||capturedAt>Date.now()+5000||Date.now()-capturedAt>86400000||
@@ -3801,11 +3791,10 @@ export async function handleRequest(req, res, punchBatch) {
         (next.rejectedPunchAttempts ??= []).push(error.attempt);
         await saveWorkspace(next);
         if(queuedPunch)return send(200,{receipt:{id:queuedPunch.id,status:'rejected',receivedAt:queuedPunch.receivedAt,error:error.message}});
-        if (error.attempt.awaitingShiftReview) return send(200, {saved:true, outsideTimeWindow:true});
+        if (error.attempt.awaitingShiftReview) return send(200, {saved:true, punchTime:error.attempt.time, outsideTimeWindow:true});
         return send(400, { error: error.message, attemptRecorded: true });
       }
-      let showEncouragement;
-      if (action === '/api/punch') showEncouragement = false;
+      let showEncouragement = false;
       if (action === '/api/punch' && encouragementSettings(next, employee.branchId).enabled) {
         if (punchBatch) next.staff = next.staff.map(item => item.id === employee.id ? structuredClone(item) : item);
         const person = next.staff.find(item => item.id === employee.id);
@@ -3820,8 +3809,10 @@ export async function handleRequest(req, res, punchBatch) {
       if (action === '/api/requests') {
         const submitted = next.requests.at(-1);
         if (submitted?.autoApproved) void notifyRequestDecision(applicant.account, companyPrefix, submitted.id, submitted.status);
+        return send(200, { saved:true });
       }
-      return send(200, { saved: true, ...(queuedPunch?{receipt:{id:queuedPunch.id,status:'accepted',receivedAt:queuedPunch.receivedAt}}:{}), ...(showEncouragement === undefined ? {} : { showEncouragement }) });
+      return send(200, { saved:true, punchTime:next.punches.at(-1).time, showEncouragement,
+        ...(queuedPunch ? {receipt:{id:queuedPunch.id,status:'accepted',receivedAt:queuedPunch.receivedAt}} : {}) });
     }
     const source = demo?.state ?? workspace;
     const compactPreference = path === '/api/request-preferences' && body.compact === true;

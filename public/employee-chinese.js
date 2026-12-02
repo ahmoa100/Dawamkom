@@ -495,6 +495,7 @@ there is no prior clock-in. Submit a punch correction if you attended.|没有对
 Punch not recorded: wait before recording another punch.|请稍候再打卡。
 Could not confirm your punch because of a connection or server problem. Check your attendance record before retrying; it may have arrived.|因网络或服务器问题，暂时无法确认打卡结果。请先查看考勤记录，再决定是否重试。
 Your clock-in was saved successfully.|签到已保存。
+Punch saved|打卡已保存。
 Punch saved outside the allowed time window. You can request a shift change.|已保存超出允许时段的打卡。你可以提交调班申请。
 Your clock-out was saved successfully.|签退已保存。
 Your clock-out was saved, but your clock-in is missing.|签退已保存，但缺少签到记录。

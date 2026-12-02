@@ -1,5 +1,7 @@
 import {canReviewBrowserRequest} from '../public/browser-approval.js';
 import {rolePermissionKeys} from '../public/role-permissions.js';
+import {attendanceState} from '../public/ux-model.js';
+import {monthlyEmployeeSummary} from '../monthly-employee-mail.mjs';
 import {createServer} from 'node:http';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {spawn} from 'node:child_process';import {createHash,scryptSync} from 'node:crypto';
 async function fixture(run,configure,extraEnv={}){
@@ -410,6 +412,35 @@ test('HTTP team attendance applies an approved early departure to the attended s
   {...approval,id:'other-day',staffId:'m',date:today},
   {...approval,id:'other-kind',staffId:'m',excuseType:'During work'},
  ];
+}));
+test('17:00 early departure completes the attended 20:00 shift only after final approval, including a later-day decision',async()=>fixture(async({call,read,today,yesterday})=>{
+ const punches=read().punches;
+ for(const day of [yesterday,today]){
+  const calendar=async()=>(await call('/api/employee/calendar?month='+day.slice(0,7),'s')).data.days.find(row=>row.date===day);
+  const sent=await call('/api/employee/requests','s',{type:'Attendance excuse',date:day,excuseType:'Early departure',excuseTime:'17:00',reason:'Personal',note:'Fixture'});
+  assert.equal(sent.status,200,JSON.stringify(sent.data));
+  const id=read().requests.at(-1).id;
+  for(const reviewer of ['m','hr']){
+   const pending=await calendar();
+   assert.notEqual(pending.status,'complete');
+   if(day===yesterday)assert.deepEqual(pending.missingPunchKinds,['out']);
+   assert.equal((await call('/api/employee/team-decision',reviewer,{id,status:'Approved'})).status,200);
+  }
+  const completed=await calendar();
+  assert.equal(completed.status,'complete');assert.equal(completed.attendedWithPermission,true);
+  assert.deepEqual(completed.missingPunchKinds,[]);assert.equal(completed.workedMinutes,0);
+  const team=(await call('/api/employee/team-attendance?date='+day,'m')).data;
+  assert.equal(team.punches.find(row=>row.staffId==='s').shiftStatus,'excused');
+  const state=read(), employee=state.staff.find(p=>p.id==='s');
+  assert.equal(attendanceState(state,employee,day,Date.parse(day+'T17:00:00+03:00')),'Present with permission');
+  const report=monthlyEmployeeSummary(state,employee,day.slice(0,7),Date.now(),{first:day,last:day});
+  assert.equal(report.workedDays,1);assert.deepEqual(report.incompleteDates,[]);assert.equal(report.workedMinutes,0);
+ }
+ assert.deepEqual(read().punches,punches);
+},(w,{today,yesterday})=>{
+ Object.assign(w.workPeriods[0],{start:'12:00',end:'20:00'});
+ w.approvalChains['Attendance excuse']=['m','hr'];
+ w.punches=[yesterday,today].map(date=>({date,staffId:'s',kind:'in',time:date+'T12:00:00+03:00'}));
 }));
 test('HTTP team attendance recognizes both automatic and manager-approved early departures',async()=>fixture(async({call,yesterday})=>{
  const {status,data}=await call('/api/employee/team-attendance?date='+yesterday,'m');
@@ -1087,13 +1118,15 @@ test('HTTP burst punches persist once per employee before acknowledgment and res
  const responses=await Promise.all([...tokens.map(token=>send(token,{kind:'in'})),
   send(tokens[0],{kind:'in'}),send('f'.repeat(64),{kind:'in'})]);
  assert.deepEqual([responses[0].status,responses[50].status].sort((a,b)=>a-b),[200,400]);
- for(const result of responses.filter(response=>response.status===200)){
-  assert.deepEqual(await result.json(),{saved:true,showEncouragement:true});
+ const stored=read().punches.filter(punch=>ids.includes(punch.staffId));
+ for(const [i,result] of responses.entries()){
+  if(result.status!==200)continue;
+  const staffId=ids[i===tokens.length?0:i];
+  assert.deepEqual(await result.json(),{saved:true,showEncouragement:true,punchTime:stored.find(p=>p.staffId===staffId).time});
   assert.match(result.headers.get('server-timing'),/persist;dur=/);
  }
  assert.equal(responses.filter(response=>response.status===200).length,50);
  assert.equal(responses[51].status,401);
- const stored=read().punches.filter(punch=>ids.includes(punch.staffId));
  assert.equal(stored.length,50);
  assert.deepEqual(new Set(stored.map(punch=>punch.staffId)),new Set(ids));
 },workspace=>{
@@ -1165,6 +1198,8 @@ test('HTTP buffered punch preserves the tap time and returns one durable receipt
  const matches=read().punches.filter(p=>p.punchId===punchId);
  assert.equal(matches.length,1);
  assert.equal(Date.parse(matches[0].time),capturedAt);
+ assert.equal(first.data.punchTime,matches[0].time);
+ assert.equal(retry.data.punchTime,matches[0].time);
  assert.ok(Date.parse(matches[0].receivedAt)>capturedAt);
  assert.ok((await policyRequest(tokens.s)).offlinePunchPolicy.punches.some(punch=>punch.punchId===punchId));
 },workspace=>{

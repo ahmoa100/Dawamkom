@@ -1,8 +1,8 @@
 import {dateText} from './public/date-format.js';
 import {attendanceReportEmail} from './public/attendance-report-email.js';
-import {effectivePeriodIds, isFlexiblePeriod, periodBounds} from './public/work-schedule.js';
+import {effectivePeriodIds, isFlexiblePeriod, periodBounds, periodOnDay} from './public/work-schedule.js';
 import {annualLeaveBalance, annualLeaveRequired} from './public/leave-balance.js';
-import {approvedAttendanceLeaves} from './public/ux-model.js';
+import {approvedAttendanceLeaves,approvedEarlyDepartureStarts} from './public/ux-model.js';
 import ar from './public/ar.js';
 
 const dayMs = 86400000, minuteMs = 60000;
@@ -45,7 +45,7 @@ export function monthlyEmployeeSummary(workspace, person, month, now=Date.now(),
   for(let time=Date.parse(first);time<=Date.parse(last);time+=dayMs) {
     const day=new Date(time).toISOString().slice(0,10);
     if(person.joinDate && day<person.joinDate) continue;
-    const scheduled=effectivePeriodIds(workspace,person,day).map(id=>periods.get(id)).filter(Boolean)
+    const scheduled=effectivePeriodIds(workspace,person,day).map(id=>periodOnDay(periods.get(id),day)).filter(Boolean)
       .map(period=>({period,...periodBounds(period,day),flexible:isFlexiblePeriod(period)}));
     if(day===last) for(const shift of scheduled) readyAt=Math.max(readyAt,shift.end+(shift.period.departure?.after??60)*minuteMs);
     const starts=new Set(scheduled.map(s=>s.start));
@@ -54,7 +54,8 @@ export function monthlyEmployeeSummary(workspace, person, month, now=Date.now(),
     result.workedMinutes+=dayPairs.reduce((total,[entry,exit])=>total+Math.max(0,Math.min(exit.timestamp,entry.shiftEnd??Infinity)-entry.timestamp)/minuteMs,0);
     const leave=approvedLeaves.some(r=>r.date<=day && (r.end??r.date)>=day);
     if(leave) {result.leaveDates.push(day);continue;}
-    let missing=false,complete=0;
+    const excusedStarts=approvedEarlyDepartureStarts(approved,person.id,day,scheduled);
+    let missing=false,complete=0,excusedOpen=0;
     for(const shift of scheduled) {
       const {period,start,end,flexible}=shift;
       result.requiredMinutes+=flexible ? (period.duration??(end-start)/minuteMs) : (end-start)/minuteMs;
@@ -62,20 +63,22 @@ export function monthlyEmployeeSummary(workspace, person, month, now=Date.now(),
         (scheduled.length===1 || (p.kind==='in' ? p.timestamp>=start-(period.arrival?.before??60)*minuteMs && p.timestamp<=start+(period.arrival?.after??60)*minuteMs :
           p.timestamp>=end-(period.departure?.before??60)*minuteMs && p.timestamp<=end+(period.departure?.after??60)*minuteMs))));
       const clockIn=records.find(p=>p.kind==='in'),clockOut=records.findLast(p=>p.kind==='out');
-      if(!clockIn || !clockOut || records.at(-1)?.kind==='in') missing=true;
+      const excused=Boolean(clockIn && excusedStarts.has(start));
+      if(excused && records.at(-1)?.kind==='in') excusedOpen++;
+      if(!excused && (!clockIn || !clockOut || records.at(-1)?.kind==='in')) missing=true;
       const worked=dayPairs.filter(([p])=>records.includes(p)).reduce((sum,[entry,exit])=>sum+
         Math.max(0,Math.min(exit.timestamp,end,entry.shiftEnd??Infinity)-Math.max(entry.timestamp,start)),0);
-      if(clockIn && clockOut && clockOut.timestamp>=clockIn.timestamp && records.at(-1)?.kind==='out' &&
-        (!flexible || !period.duration || worked>=period.duration*minuteMs)) complete++;
+      if(excused || (clockIn && clockOut && clockOut.timestamp>=clockIn.timestamp && records.at(-1)?.kind==='out' &&
+        (!flexible || !period.duration || worked>=period.duration*minuteMs))) complete++;
       if(flexible) continue;
       const excuse=kind=>approved.some(r=>r.type==='Attendance excuse' && r.date===day && r.excuseType===kind);
       result[excuse('Late arrival')?'excusedLateMinutes':'lateMinutes']+=clockIn?Math.max(0,clockIn.timestamp-start)/minuteMs:0;
-      result[excuse('Early departure')?'excusedEarlyMinutes':'earlyMinutes']+=clockOut?Math.max(0,end-clockOut.timestamp)/minuteMs:0;
+      result[excusedStarts.has(start)?'excusedEarlyMinutes':'earlyMinutes']+=clockOut?Math.max(0,end-clockOut.timestamp)/minuteMs:0;
     }
-    const unmatched=daily.length>dayPairs.length*2;
+    const unmatched=daily.length>dayPairs.length*2+excusedOpen;
     if(scheduled.length && !daily.length) result.absentDates.push(day);
     else if(missing || unmatched) result.incompleteDates.push(day);
-    if(dayPairs.some(([entry,exit])=>exit.timestamp>entry.timestamp) && !unmatched && complete===scheduled.length) result.workedDays++;
+    if((excusedOpen || dayPairs.some(([entry,exit])=>exit.timestamp>entry.timestamp)) && !unmatched && complete===scheduled.length) result.workedDays++;
   }
   for(const key of ['requiredMinutes','workedMinutes','lateMinutes','excusedLateMinutes','earlyMinutes','excusedEarlyMinutes'])
     result[key]=Math.floor(result[key]);

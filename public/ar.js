@@ -696,6 +696,7 @@ export default {
   "Staff": "الموظفون",
   "Attendance": "الحضور والانصراف",
   "Present": "حاضر",
+  "Present with permission": "حاضر باستئذان",
   "Absent": "غائب",
   "Not required": "غير مطلوب",
   "Not scheduled": "غير مجدول",

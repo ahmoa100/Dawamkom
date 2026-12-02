@@ -9,7 +9,8 @@ import { Platform } from 'react-native';
 import { nativeAppearance, nativeThemeMessage } from './appearance';
 import { randomUUID } from 'expo-crypto';
 import { offlinePunchPlan, offlinePositionError } from './offline-attendance';
-import { punchMessages } from './offline-punch-feedback';
+import { attendanceDayTimes } from './offline-schedule';
+import { attendanceClock, punchFeedbackText, punchMessages } from './offline-punch-feedback';
 import { attendanceStorage, readPolicy, writePolicy, readPunches, savePunch, removePunches } from './offline-storage';
 
 Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }) });
@@ -116,7 +117,11 @@ function Dawamkom() {
   const plan = offlinePunchPlan(snapshot?.policy,pending,now + (snapshot?.clockOffset ?? 0));
   const english = snapshot?.language === 'en';
   const label = (ar,en) => english ? en : ar;
-  const report = (messages, tone='error') => setNotice({text:messages[english ? 1 : 0],tone});
+  const report = (messages, tone='error', punchedAt) => {
+    const message = messages[english ? 1 : 0];
+    const text = punchFeedbackText(message, punchedAt, attendanceClock(english ? 'en' : 'ar', snapshot?.timeFormat));
+    setNotice({text,tone});
+  };
 
   async function captureOfflinePunch() {
     if (captureLock.current) return;
@@ -161,7 +166,7 @@ function Dawamkom() {
           punchId:randomUUID(),queuedStaffId:active.policy.staffId});
         setPending(await readPunches(active.policy.staffId));
       });
-      report(punchMessages.savedOnDevice,'success');
+      report(punchMessages.savedOnDevice,'success',capturedAt);
     } catch {
       report(['تعذّر حفظ البصمة على هذا الجهاز. حاول مجددًا.','Could not save your punch on this device. Try again.']);
     } finally {
@@ -208,7 +213,7 @@ function Dawamkom() {
         }
         const clockOffset = message.policy ? policy.serverNow - Date.now() : liveSnapshot.current.clockOffset;
         const previous=liveSnapshot.current;
-        const value = {policy,clockOffset,language:message.language,
+        const value = {policy,clockOffset,language:message.language,timeFormat:message.timeFormat,
           home:previous?.policy.staffId===policy.staffId?previous.home:undefined};
         await writePolicy(value);
         setPolicy(value);
@@ -266,6 +271,15 @@ function Dawamkom() {
     if (url?.startsWith('https://')) void Linking.openURL(url).catch(() => {});
   }
 
+  let offlineArrival = '—', offlineDeparture = '—';
+  if (showOfflineHome) {
+    const localDay = new Date(now + (snapshot.clockOffset ?? 0) + 10800000).toISOString().slice(0,10);
+    const ownPending = pending.filter(punch => punch.queuedStaffId === snapshot.policy.staffId);
+    const times = attendanceDayTimes(localDay, [...snapshot.policy.punches, ...ownPending]);
+    const clock = attendanceClock(english ? 'en' : 'ar', snapshot.timeFormat);
+    if (times.arrival !== null) offlineArrival = clock.format(times.arrival);
+    if (times.departure !== null) offlineDeparture = clock.format(times.departure);
+  }
   return <SafeAreaView style={[styles.screen,frameStyle]}>
     <StatusBar barStyle={appearance.barStyle} backgroundColor={appearance.background} />
     <WebView key={revision} ref={web} source={entry} style={[styles.screen,frameStyle]}
@@ -305,8 +319,7 @@ function Dawamkom() {
       kind:plan?.timing.kind,busy,notice,
       inLabel:label('تسجيل حضور','Clock in'),outLabel:label('تسجيل انصراف','Clock out'),
       time:timeAt(now+(snapshot.clockOffset??0)),
-      arrival:pending.findLast(punch=>punch.kind==='in') ? timeAt(pending.findLast(punch=>punch.kind==='in').capturedAt) : null,
-      departure:pending.findLast(punch=>punch.kind==='out') ? timeAt(pending.findLast(punch=>punch.kind==='out').capturedAt) : null,
+      arrival:offlineArrival, departure:offlineDeparture,
     }}/>}
     {failed && !showOfflineHome && <View style={[styles.recovery,frameStyle]}>
       {plan ? <>

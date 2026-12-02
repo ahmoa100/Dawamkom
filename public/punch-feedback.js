@@ -34,6 +34,14 @@ export function queuedPunchRejection(error) {
     'The punch was not accepted. Check Attendance and request a correction if needed.',
   ];
 }
+export function attendanceClock(language, timeFormat) {
+  return new Intl.DateTimeFormat(language, {
+    timeZone: 'Asia/Riyadh', hour: '2-digit', minute: '2-digit', hourCycle: timeFormat === '24' ? 'h23' : 'h12',
+  });
+}
+export function punchFeedbackText(message, punchedAt, clock) {
+  return Number.isFinite(punchedAt) ? message + ' · ' + clock.format(punchedAt) : message;
+}
 export function punchLocationRulesFor(employee, timing, now) {
   const dayAt = time => new Date(time + 10800000).toISOString().slice(0, 10);
   if (dayAt(now) !== employee.today) return;
@@ -60,8 +68,8 @@ export function punchPositionError(sites, coords) {
     punchMessages.outsideLocation;
 }
 
-export async function submitPunch({timing, nextPunch, hasLocations, anywhere, sites, alreadyQueued, online, locate, send, enqueue, feedback}) {
-  const report = (key, tone='error') => feedback(punchMessages[key] ?? key, key === 'cooldown' ? 'notice' : tone);
+export async function submitPunch({timing, nextPunch, hasLocations, anywhere, sites, alreadyQueued, online, locate, send, enqueue, capturedAt, feedback}) {
+  const report = (key, tone='error', punchedAt) => feedback(punchMessages[key] ?? key, key === 'cooldown' ? 'notice' : tone, punchedAt);
   if (!online && !enqueue) { report('offline'); return; }
   if (enqueue && timing.allowed === false) { report('outside'); return; }
   if (enqueue && timing.cooldown) { report('cooldown'); return; }
@@ -80,12 +88,12 @@ export async function submitPunch({timing, nextPunch, hasLocations, anywhere, si
   if (enqueue) {
     if (locationIssue) { report(locationIssue); return; }
     if (alreadyQueued) { report('alreadyQueued','notice'); return; }
-    try { enqueue(values); }
+    try { enqueue({...values, capturedAt}); }
     catch {
       report(['تعذّر حفظ البصمة على هذا الجهاز. حاول مجددًا.', 'Could not save the punch on this device. Try again.']);
       return;
     }
-    report('savedOnDevice', 'success');
+    report('savedOnDevice', 'success', capturedAt);
     return {queued:true};
   }
   report('sending','pending');
@@ -110,10 +118,11 @@ export async function submitPunch({timing, nextPunch, hasLocations, anywhere, si
     return;
   }
   if (result.saved !== true) { report('uncertain'); return; }
+  const punchedAt = Date.parse(result.punchTime);
   if (result.outsideTimeWindow) {
-    report('savedOutside', 'notice');
+    report('savedOutside', 'notice', punchedAt);
     return result;
   }
-  report(timing.kind === 'out' && nextPunch !== 'out' ? 'savedOutMissingIn' : 'savedOnDevice','success');
+  report(timing.kind === 'out' && nextPunch !== 'out' ? 'savedOutMissingIn' : 'savedOnDevice','success', punchedAt);
   return result;
 }
