@@ -1,9 +1,10 @@
+import {boardStickers,boardTemplates,libraryLayout,instantiateTemplate,withSectionContents} from './board-library.js';
 import {boardConnectors} from '/board-connectors.js';
 const get=id=>document.getElementById(id);
 const prefix=location.pathname.replace(/\/team-boards\/?$/,'');
 const requestedBoard=new URLSearchParams(location.search).get('board');
 const endpoint=prefix+'/api/team-boards'+(new URLSearchParams(location.search).get('audience')==='employee'?'?audience=employee':'');
-let boards=[],people=[],actor,current=null,next=1,selected,hand=false,save;
+let boards=[],people=[],actor,current=null,next=1,selected,hand=false,save,renderAfterSave;
 const pending=new Map();
 const button=(text,fn)=>Object.assign(document.createElement('button'),{type:'button',textContent:text,onclick:fn});
 const board=()=>boards.find(item=>item.id===current);
@@ -116,7 +117,8 @@ function renderBoards(){
  }
 }
 function render(){
- stopPlacement();closeToolPanels();
+ stopPlacement();closeToolPanels();closeTemplateMenu();
+ if(!canEdit()&&library.open)library.close();
  renderBoards();
  const currentBoard=board();
  get('title').textContent=currentBoard?.name??(requestedBoard?'هذه اللوحة غير متاحة لحسابك':'ما عندك لوحة بعد');
@@ -125,6 +127,7 @@ function render(){
  document.querySelectorAll('.toolbar button,.toolbar select,.toolbar input').forEach(control=>control.disabled=control.id!=='hand'&&!canEdit());
  arrows.reset();
  get('surface').replaceChildren(...(currentBoard?.items??[]).map(makeItem));
+ for(const item of currentBoard?.items??[])fitWriting(item,elementFor(item.id),currentBoard.items);
  arrows.paint();
 }
 function pick(item,element){
@@ -146,24 +149,62 @@ const boardEnglish=()=>{
  catch{return false;}
 };
 const label=(ar,en)=>boardEnglish()?en:ar;
-function sectionAtNote(note,element,items){
- const cx=note.x+element.offsetWidth/2,cy=note.y+element.offsetHeight/2;
- return [...items].reverse().find(candidate=>{
-  if(candidate.type!=='section')return false;
+function sectionAt(item,element,items,excluded){
+ const cx=item.x+element.offsetWidth/2,cy=item.y+element.offsetHeight/2;
+ let best=null,smallest=Infinity;
+ for(const candidate of items){
+  if(candidate.type!=='section'||candidate.id===item.id||excluded?.has(candidate.id))continue;
   const frame=elementFor(candidate.id);
-  return frame&&cx>=candidate.x&&cx<=candidate.x+frame.offsetWidth&&cy>=candidate.y&&cy<=candidate.y+frame.offsetHeight;
- });
+  if(!frame||cx<candidate.x||cx>candidate.x+frame.offsetWidth||cy<candidate.y||cy>candidate.y+frame.offsetHeight)continue;
+  // A section can nest only when its frame fits inside the prospective parent.
+  if(item.type==='section'&&(item.x<candidate.x||item.y<candidate.y+grid*2||
+    item.x+element.offsetWidth>candidate.x+frame.offsetWidth||item.y+element.offsetHeight>candidate.y+frame.offsetHeight))continue;
+  const area=frame.offsetWidth*frame.offsetHeight;
+  if(area<=smallest){best=candidate;smallest=area;}
+ }
+ return best;
 }
-function placeNoteInSection(note,element,items){
- const section=sectionAtNote(note,element,items);
- note.sectionId=section?.id;
- if(!section)return;
+const ceilGrid=value=>Math.ceil(value/grid)*grid;
+function growParents(item,items){
+ while(item.sectionId!==undefined){
+  const parent=items.find(candidate=>candidate.id===item.sectionId);
+  const frame=parent&&elementFor(parent.id),child=elementFor(item.id);
+  if(!frame||!child)return;
+  const width=Math.max(frame.offsetWidth,ceilGrid(item.x-parent.x+child.offsetWidth+grid));
+  const height=Math.max(frame.offsetHeight,ceilGrid(item.y-parent.y+child.offsetHeight+grid));
+  if(width===frame.offsetWidth&&height===frame.offsetHeight)return;
+  Object.assign(parent,{width,height});place(frame,parent);item=parent;
+ }
+}
+function attachToSection(item,element,items,excluded){
+ const section=sectionAt(item,element,items,excluded);
+ if(!section){delete item.sectionId;return;}
+ item.sectionId=section.id;
  const frame=elementFor(section.id);
- section.width=Math.max(frame.offsetWidth,Math.ceil((element.offsetWidth+2*grid)/grid)*grid);
- section.height=Math.max(frame.offsetHeight,Math.ceil((element.offsetHeight+4*grid)/grid)*grid);
- note.x=boundedSnap(note.x,section.x+8,section.x+section.width-element.offsetWidth-8);
- note.y=boundedSnap(note.y,section.y+38,section.y+section.height-element.offsetHeight-8);
- place(frame,section);place(element,note);
+ section.width=Math.max(frame.offsetWidth,ceilGrid(element.offsetWidth+2*grid));
+ section.height=Math.max(frame.offsetHeight,ceilGrid(element.offsetHeight+4*grid));
+ const x=boundedSnap(item.x,section.x+8,section.x+section.width-element.offsetWidth-8);
+ const y=boundedSnap(item.y,section.y+38,section.y+section.height-element.offsetHeight-8);
+ if(item.type==='section'&&(x!==item.x||y!==item.y)){
+  const contents=withSectionContents(items,[item.id]);
+  for(const child of items)if(child!==item&&contents.has(child.id)){
+   child.x+=x-item.x;child.y+=y-item.y;place(elementFor(child.id),child);
+  }
+ }
+ Object.assign(item,{x,y});place(frame,section);place(element,item);
+ growParents(section,items);
+}
+function fitWriting(item,element,items){
+ const field=element.querySelector('textarea,table');
+ if(!field)return;
+ const style=getComputedStyle(element);
+ const inset=element.offsetHeight-element.clientHeight+parseFloat(style.paddingTop)+parseFloat(style.paddingBottom);
+ const needed=field.tagName==='TABLE'?field.offsetHeight:field.scrollHeight;
+ if(needed+inset>element.offsetHeight+1){
+  item.height=ceilGrid(needed+inset);place(element,item);
+  if(field.tagName==='TEXTAREA')field.scrollTop=0;
+  growParents(item,items);
+ }
 }
 function attachBoardGesture(el,item,ownerBoard){
  let start, dropTarget;
@@ -171,15 +212,15 @@ function attachBoardGesture(el,item,ownerBoard){
   if(target===dropTarget)return;
   dropTarget?.removeAttribute('data-drop-label');
   dropTarget=target;
-  if(dropTarget)dropTarget.dataset.dropLabel=label('أفلت الملاحظة هنا','Drop note here');
+  if(dropTarget)dropTarget.dataset.dropLabel=label('أفلت العنصر هنا','Drop here');
  };
  const resize=(dx,dy,initial,edge)=>{
   const parent=item.sectionId&&elementFor(item.sectionId);
   const children=ownerBoard.items.filter(note=>note.sectionId===item.id).map(note=>elementFor(note.id)).filter(Boolean);
   const right=initial.left+initial.width,bottom=initial.top+initial.height;
   const css=getComputedStyle(el);
-  const minWidth=Math.max(item.type==='section'?150:item.type==='stamp'?grid*2:115,parseFloat(css.minWidth)||0);
-  const minHeight=Math.max(item.type==='section'?100:item.type==='stamp'?grid*2:60,parseFloat(css.minHeight)||0);
+  const minWidth=Math.max(item.type==='section'?150:['stamp','sticker'].includes(item.type)?grid*2:115,parseFloat(css.minWidth)||0);
+  const minHeight=Math.max(item.type==='section'?100:['stamp','sticker'].includes(item.type)?grid*2:60,parseFloat(css.minHeight)||0);
   const boundLeft=parent?parent.offsetLeft+8:0,boundTop=parent?parent.offsetTop+38:0;
   const boundRight=parent?parent.offsetLeft+parent.offsetWidth-8:surface.clientWidth;
   const boundBottom=parent?parent.offsetTop+parent.offsetHeight-8:surface.clientHeight;
@@ -194,8 +235,9 @@ function attachBoardGesture(el,item,ownerBoard){
  el.onpointerdown=event=>{
   if(hand||event.button!==0||!event.isPrimary)return;
   const resizing=event.target.closest('.resize-item')?.dataset.edge;
-  start={...dimensions(),original:{x:item.x,y:item.y,width:item.width??el.offsetWidth,height:item.height??el.offsetHeight},pointer:event.pointerId,x:event.clientX,y:event.clientY,resizing,
-   children:ownerBoard.items.filter(note=>note.sectionId===item.id).map(note=>({note,x:note.x,y:note.y}))};
+  const contents=withSectionContents(ownerBoard.items,[item.id]);
+  start={contents,...dimensions(),original:{x:item.x,y:item.y,width:item.width??el.offsetWidth,height:item.height??el.offsetHeight},pointer:event.pointerId,x:event.clientX,y:event.clientY,resizing,
+   children:ownerBoard.items.filter(child=>child!==item&&contents.has(child.id)).map(note=>({note,x:note.x,y:note.y}))};
   if(event.shiftKey&&!resizing){
    event.preventDefault();
    document.activeElement?.blur();
@@ -205,8 +247,7 @@ function attachBoardGesture(el,item,ownerBoard){
    showSelection();start=null;return;
   }
   if(!resizing&&selection.has(item.id)){
-   const group=new Set(selection);
-   for(const child of ownerBoard.items)if(group.has(child.sectionId))group.add(child.id);
+   const group=withSectionContents(ownerBoard.items,selection);
    start.group=ownerBoard.items.filter(child=>child!==item&&group.has(child.id))
     .map(note=>({note,x:note.x,y:note.y}));
   }
@@ -244,8 +285,8 @@ function attachBoardGesture(el,item,ownerBoard){
    if(child)place(child,note);
   }
   place(el,item);
-  if(item.type==='note'){
-   const section=sectionAtNote(item,el,ownerBoard.items);
+  {
+   const section=sectionAt(item,el,ownerBoard.items,start.contents);
    showDropTarget(section ? elementFor(section.id) : null);
   }
  };
@@ -259,8 +300,14 @@ function attachBoardGesture(el,item,ownerBoard){
     for(const {note,x,y} of start.group??start.children){Object.assign(note,{x,y});place(elementFor(note.id),note);}
    }else{
     const moved=[item,...(start.group??[]).map(entry=>entry.note)];
-    for(const note of moved)if(!start.resizing&&note.type==='note'&&!moved.some(parent=>parent.id===note.sectionId))
-     placeNoteInSection(note,elementFor(note.id),ownerBoard.items);
+    if(start.resizing)fitWriting(item,el,ownerBoard.items);
+    else{
+     const movingIds=withSectionContents(ownerBoard.items,moved.map(entry=>entry.id));
+     for(const member of moved){
+      if(movingIds.has(member.sectionId))continue;
+      attachToSection(member,elementFor(member.id),ownerBoard.items,movingIds);
+     }
+    }
     changed(ownerBoard);
    }
   }
@@ -277,7 +324,7 @@ function attachBoardGesture(el,item,ownerBoard){
   handle.onkeydown=event=>{
    const delta={ArrowLeft:[-grid,0],ArrowRight:[grid,0],ArrowUp:[0,-grid],ArrowDown:[0,grid]}[event.key];
    if(!delta)return;
-   event.preventDefault();resize(...delta,dimensions(),edge);changed(ownerBoard);
+   event.preventDefault();resize(...delta,dimensions(),edge);fitWriting(item,el,ownerBoard.items);changed(ownerBoard);
   };
   el.append(handle);
  }
@@ -290,24 +337,45 @@ function makeItem(item){
  el.addEventListener('focusin',()=>pick(item,el));el.addEventListener('click',()=>pick(item,el));
  if(item.type==='stamp'){
   el.append(stampIcon(item.stamp));el.tabIndex=0;el.setAttribute('aria-label',stampNames[item.stamp]);
+ }else if(item.type==='sticker'){
+  const [,ar,en]=boardStickers[item.sticker];
+  el.append(stickerIcon(item.sticker));el.tabIndex=0;el.setAttribute('aria-label',label(ar,en));
  }else if(item.type==='table'){
-  const table=document.createElement('table');(item.cells??=[['البند','المسؤول'],['',''],['','']]).forEach((row,i)=>{const tr=table.insertRow();row.forEach((value,j)=>{const td=tr.insertCell();td.contentEditable=String(canEdit());td.textContent=value;td.setAttribute('aria-label','خلية '+(i+1)+'، '+(j+1));td.oninput=()=>{item.cells[i][j]=td.textContent.slice(0,500);changed(ownerBoard)}})});el.append(table);
+  const table=document.createElement('table');
+  (item.cells??=[['البند','المسؤول'],['',''],['','']]).forEach((row,i)=>{
+   const tr=table.insertRow();
+   row.forEach((value,j)=>{
+    const td=tr.insertCell();td.contentEditable=canEdit()?'plaintext-only':'false';td.textContent=value;
+    td.setAttribute('aria-label','خلية '+(i+1)+'، '+(j+1));
+    td.oninput=()=>{
+     const text=td.innerText;
+     item.cells[i][j]=text.slice(0,500);
+     if(text.length>500){
+      td.textContent=item.cells[i][j];getSelection()?.collapse(td,td.childNodes.length);
+     }
+     fitWriting(item,el,ownerBoard.items);changed(ownerBoard);
+    };
+   });
+  });
+  el.append(table);
  }else{
   const field=document.createElement(item.type==='section'?'input':'textarea');
   field.value=item.text||'';
   field.readOnly=!canEdit();
   field.placeholder=item.type==='section'?label('عنوان القسم','Section title'):item.type==='comment'?'اكتب تعليقًا':'اكتب ملاحظة';
   field.setAttribute('aria-label',field.placeholder);field.maxLength=item.type==='section'?120:4000;
-  field.oninput=()=>{item.text=field.value;changed(ownerBoard)};el.append(field);
+  field.oninput=()=>{item.text=field.value;fitWriting(item,el,ownerBoard.items);changed(ownerBoard)};el.append(field);
  }
  if(canEdit()){attachBoardGesture(el,item,ownerBoard);arrows.attach(el,item);}
  return el;
 }
 
 
-function add(type,paper,position,stamp){
+function add(type,paper,position,variant){
  const active=board();if(!active||!canEdit())return;
- const item={id:next++,type,x:0,y:0,text:''};if(paper)item.paper=paper;if(stamp)item.stamp=stamp;
+ if(active.items.length>=200){status(label('وصلت اللوحة إلى حدّ 200 عنصر.','The board has reached its 200-item limit.'));return;}
+ const item={id:next++,type,x:0,y:0,text:''};if(paper)item.paper=paper;if(type==='stamp')item.stamp=variant;
+ if(type==='sticker')item.sticker=variant;
  const el=makeItem(item);surface.append(el);
  item.width=Math.ceil(el.offsetWidth/grid)*grid;
  item.height=Math.ceil(el.offsetHeight/grid)*grid;
@@ -315,14 +383,14 @@ function add(type,paper,position,stamp){
  item.x=boundedSnap(position?.x??((canvas.clientWidth/2-x)/scale-item.width/2),0,surface.clientWidth-item.width);
  item.y=boundedSnap(position?.y??((canvas.clientHeight/2-y)/scale-item.height/2),0,surface.clientHeight-item.height);
  active.items.push(item);place(el,item);
- if(type==='note')placeNoteInSection(item,el,active.items);
- if(type==='stamp')el.focus({preventScroll:true});
+ attachToSection(item,el,active.items);
+ if(type==='stamp'||type==='sticker')el.focus({preventScroll:true});
  changed(active);pick(item,el);
  el.querySelector('input,textarea,[contenteditable]')?.focus({preventScroll:true});
  return item;
 }
 
-function open(title,label,fields,fn){get('dialogTitle').textContent=title;get('submit').textContent=label;get('fields').replaceChildren(...fields);save=fn;get('editor').showModal();fields[0]?.focus()}
+function open(title,label,fields,fn,redraw=true){renderAfterSave=redraw;get('dialogTitle').textContent=title;get('submit').textContent=label;get('fields').replaceChildren(...fields);save=fn;get('editor').showModal();fields[0]?.focus()}
 const isOwner=()=>board()?.access==='owner';
 const canEdit=()=>['owner','edit'].includes(board()?.access);
 const pendingMembers=[];
@@ -467,7 +535,7 @@ function showMentions(field){
  popup.style.top=(rect.bottom+height+8<=innerHeight?rect.bottom+4:Math.max(8,rect.top-height-4))+'px';
 }
 document.addEventListener('input',event=>{
- if(event.target.matches('#surface input,#surface textarea,#surface [contenteditable=true]'))showMentions(event.target);
+ if(event.target.matches('#surface input,#surface textarea,#surface [contenteditable]:not([contenteditable=false])'))showMentions(event.target);
 });
 document.addEventListener('pointerdown',event=>{
  if(mentionPopup&&!mentionPopup.contains(event.target)&&event.target!==mentionField)closeMentions();
@@ -488,7 +556,7 @@ get('form').onsubmit=async e=>{
  e.preventDefault();const submit=get('submit');if(submit.disabled)return;
  submit.disabled=true;const form=get('form');
  form.querySelector('[role=alert]')?.remove();
- try{await save();get('editor').close();render();}
+ try{await save();get('editor').close();if(renderAfterSave)render();}
  catch(error){const message=document.createElement('p');message.setAttribute('role','alert');message.textContent=error.message;form.append(message);}
  finally{submit.disabled=false}
 };
@@ -498,7 +566,7 @@ for(const [id,type] of [['newComment','comment'],['newTable','table'],['newSecti
 get('hand').onclick=()=>{hand=!hand;get('hand').setAttribute('aria-pressed',String(hand));get('surface').classList.toggle('moving',hand)};
 for(const [control,prop,css] of [['font','font','fontFamily'],['ink','ink','color']])get(control).oninput=e=>{
  if(!selected)return;selected[prop]=e.target.value;
- get('surface').querySelector('[data-id="'+selected.id+'"]').style[css]=e.target.value;changed(board());
+ const el=elementFor(selected.id);el.style[css]=e.target.value;fitWriting(selected,el,board().items);changed(board());
 };
 const sectionLabel=label('إضافة قسم','Add section');
 get('newSection').setAttribute('aria-label',sectionLabel);
@@ -655,7 +723,7 @@ function deleteSelection(){
 }
 removeSelection.onclick=deleteSelection;
 document.addEventListener('keydown',event=>{
- if(event.target.closest?.('input,textarea,[contenteditable],dialog'))return;
+ if(event.defaultPrevented||event.target.closest?.('input,textarea,[contenteditable],dialog'))return;
  if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='a'&&canEdit()){
   event.preventDefault();
   selected=null;surface.querySelector('.selected')?.classList.remove('selected');
@@ -677,20 +745,22 @@ function stampIcon(stamp){
  use.setAttribute('href','#stamp-'+stamp);icon.append(use);return icon;
 }
 const paperKey=()=> 'dawamkom-board-paper:'+prefix+':'+actor.id;
+const placementTools={note:'newNote',stamp:'newStamp',sticker:'newStickers',template:'newTemplates'};
+let chosenTemplate,chosenSticker;
 let chosenPaper='#ffedaa',chosenStamp='good',placing=null,placementPointer=null,lastPoint=null;
 const placementGhost=document.createElement('div');
 placementGhost.setAttribute('aria-hidden','true');
 function stopPlacement(){
  placing=null;placementPointer=null;lastPoint=null;
  placementGhost.remove();canvas.classList.remove('placing');
- for(const id of ['newNote','newStamp'])get(id).setAttribute('aria-pressed','false');
+ for(const id of Object.values(placementTools))get(id).setAttribute('aria-pressed','false');
 }
 function startPlacement(type){
  if(!canEdit())return;
  stopPlacement();placing=type;
  if(hand)get('hand').click();
  canvas.classList.add('placing');
- get(type==='note'?'newNote':'newStamp').setAttribute('aria-pressed','true');
+ get(placementTools[type]).setAttribute('aria-pressed','true');
  if(type==='note'){
   try{const saved=localStorage.getItem(paperKey());if([...get('swatches').children].some(b=>b.dataset.paper===saved))chosenPaper=saved;}catch{}
  }
@@ -700,6 +770,12 @@ function startPlacement(type){
  placementGhost.replaceChildren(...(type==='stamp'?[stampIcon(chosenStamp)]:[]));
  placementGhost.style.backgroundColor=type==='note'?chosenPaper:'transparent';
  placementGhost.style.width='';placementGhost.style.height='';
+ if(type==='sticker')placementGhost.replaceChildren(stickerIcon(chosenSticker));
+ if(type==='template'){
+  const layout=libraryLayout(chosenTemplate,grid,!boardEnglish());
+  placementGhost.replaceChildren(templateDiagram(layout));
+  placementGhost.style.width=layout.width+'px';placementGhost.style.height=layout.height+'px';
+ }
 }
 function previewPlacement(x,y){
  surface.append(placementGhost);
@@ -714,7 +790,10 @@ function previewPlacement(x,y){
 function placeHere(position){
  const type=placing;
  stopPlacement();closeToolPanels();
- if(canEdit())add(type,type==='note'?chosenPaper:undefined,position,type==='stamp'?chosenStamp:undefined);
+ if(!canEdit())return;
+ if(type==='template'){insertTemplate(chosenTemplate,position);return;}
+ const variant=type==='sticker'?chosenSticker:chosenStamp;
+ add(type,type==='note'?chosenPaper:undefined,position,variant);
 }
 canvas.addEventListener('pointermove',e=>{
  if(!placing||fingers.size>1||pan||e.target.closest('.zoom-controls'))return;
@@ -738,7 +817,9 @@ canvas.addEventListener('pointerup',e=>{
 canvas.addEventListener('pointercancel',()=>{placementPointer=null;placementGhost.remove();});
 canvas.addEventListener('keydown',e=>{
  if(placing&&e.target===canvas&&e.key==='Enter'){
-  e.preventDefault();placeHere(lastPoint?previewPlacement(lastPoint.x,lastPoint.y):undefined);
+  e.preventDefault();
+   const bounds=canvas.getBoundingClientRect();
+   placeHere(previewPlacement(lastPoint?.x??bounds.left+bounds.width/2,lastPoint?.y??bounds.top+bounds.height/2));
  }
 });
 for(const [stamp,name] of Object.entries(stampNames)){
@@ -748,7 +829,64 @@ for(const [stamp,name] of Object.entries(stampNames)){
  choice.dataset.stamp=stamp;choice.title=name;choice.setAttribute('aria-label',name);
  choice.append(stampIcon(stamp));get('stampOptions').append(choice);
 }
-const toolPanels = [['newNote','notePanel'],['newStamp','stampPanel'],['pen','inkPanel']];
+function stickerIcon(key){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('viewBox','0 0 100 100');svg.setAttribute('aria-hidden','true');svg.setAttribute('class','sticker-icon');
+ const glyph=document.createElementNS(svg.namespaceURI,'text');
+ glyph.setAttribute('x','50');glyph.setAttribute('y','77');glyph.setAttribute('text-anchor','middle');
+ glyph.setAttribute('font-size','76');glyph.setAttribute('font-family','Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji, sans-serif');
+ glyph.textContent=boardStickers[key][0];svg.append(glyph);return svg;
+}
+function templateDiagram(layout){
+ const diagram=document.createElement('span');
+ diagram.className='template-diagram';diagram.setAttribute('aria-hidden','true');
+ for(const note of layout.items){
+  const tile=document.createElement('i');
+  tile.dataset.kind=note.type;
+  Object.assign(tile.style,{left:100*note.x/layout.width+'%',top:100*note.y/layout.height+'%',
+    width:100*(note.width??68)/layout.width+'%',height:100*(note.height??68)/layout.height+'%',backgroundColor:note.paper??''});
+  diagram.append(tile);
+ }
+ return diagram;
+}
+function insertTemplate(template,position){
+ const active=board(),layout=libraryLayout(template,grid,!boardEnglish());
+ if(active.items.length+layout.items.length>200){
+  status(label('هذا القالب يتجاوز حدّ عناصر اللوحة.','This template exceeds the board’s item limit.'));return;
+ }
+ const items=instantiateTemplate(layout.items,position,()=>next++);
+ active.items.push(...items);
+ const elements=items.map(makeItem);surface.append(...elements);
+ const inserted=new Set(items.map(item=>item.id));
+ for(const [index,item] of items.entries()){
+  if(item.sectionId===undefined)attachToSection(item,elements[index],active.items,inserted);
+  fitWriting(item,elements[index],active.items);
+ }
+ const first=elements[0];
+ (first.querySelector('input,textarea,[contenteditable]')??first).focus({preventScroll:true});
+ pick(items[0],first);changed(active);
+}
+function chooseLibraryItem(type,value){
+ if(type==='template'){chosenTemplate=value;get('templatePanel').close();}else chosenSticker=value;
+ closeToolPanels();startPlacement(type);canvas.focus({preventScroll:true});
+}
+function templateChoice(template){
+ const name=Array.isArray(template.name)?label(...template.name):template.name;
+ const choice=button(name,()=>chooseLibraryItem('template',template));
+ choice.prepend(templateDiagram(libraryLayout(template,grid,!boardEnglish())));return choice;
+}
+get('templateOptions').append(...boardTemplates.map(templateChoice));
+for(const [key,[,ar,en]] of Object.entries(boardStickers)){
+ const choice=button('',()=>chooseLibraryItem('sticker',key));
+ choice.title=label(ar,en);choice.setAttribute('aria-label',choice.title);
+ choice.append(stickerIcon(key));get('stickerOptions').append(choice);
+}
+for(const [id,options,ar,en] of [['newTemplates','templateOptions','قوالب','Templates'],['newStickers','stickerOptions','ستكرات','Stickers']]){
+ const name=label(ar,en),tool=get(id);
+ tool.setAttribute('aria-label',name);tool.nextElementSibling.textContent=name;get(options).setAttribute('aria-label',name);
+}
+const toolPanels = [['newNote','notePanel'],['newStamp','stampPanel'],['pen','inkPanel'],
+ ['newStickers','stickerPanel']];
 function closeToolPanels(restoreFocus = false) {
  for(const [id,panel] of toolPanels){
   if(restoreFocus&&!get(panel).hidden)get(id).focus();
@@ -769,9 +907,99 @@ for(const [id,panel] of toolPanels)get(id).onclick=()=>{
  get(id).setAttribute('aria-expanded','true');
  const box=get(panel);box.style.marginLeft='0px';
  const bounds=box.getBoundingClientRect();
- box.style.marginLeft=(Math.min(0,innerWidth-6-bounds.right)+Math.max(0,6-bounds.left))+'px';
+ const toolbarBounds=get(id).closest('.toolbar').getBoundingClientRect();
+ box.style.marginLeft=(Math.min(0,toolbarBounds.right-4-bounds.right)+Math.max(0,toolbarBounds.left+4-bounds.left))+'px';
  (box.querySelector('[aria-pressed=true]')??box.querySelector('button,input'))?.focus({preventScroll:true});
 };
+const library=get('templatePanel'),contextMenu=get('templateMenu');
+let libraryRequest=0,contextSelection=null;
+const selectedIds=()=>selection.size?[...selection]:selected?[selected.id]:[];
+function closeTemplateMenu(){
+ contextMenu.hidden=true;contextSelection=null;
+}
+async function loadMyTemplates(){
+ const sequence=++libraryRequest,info=get('savedTemplateState');
+ const list=get('savedTemplateOptions');list.replaceChildren();
+ info.textContent=label('جارٍ تحميل القوالب…','Loading templates…');get('retryTemplates').hidden=true;
+ try{
+  const url=new URL(endpoint,location.origin);url.searchParams.set('library','templates');
+  const response=await fetch(url,{cache:'no-store'});
+  if(!response.ok)throw Error();
+  const {templates}=await response.json();
+  if(sequence!==libraryRequest||!library.open)return;
+  list.replaceChildren(...templates.map(templateChoice));
+  info.textContent=templates.length?'':label('لم تحفظ أي قوالب بعد.','No saved templates yet.');
+ }catch{
+  if(sequence!==libraryRequest||!library.open)return;
+  info.textContent=label('تعذّر تحميل قوالبك.','Could not load your templates.');get('retryTemplates').hidden=false;
+ }
+}
+get('newTemplates').onclick=()=>{
+ if(!canEdit())return;
+ stopPlacement();closeToolPanels();closeTemplateMenu();
+ get('newTemplates').setAttribute('aria-expanded','true');library.showModal();void loadMyTemplates();
+};
+get('closeTemplates').onclick=()=>library.close();
+get('retryTemplates').onclick=loadMyTemplates;
+library.addEventListener('close',()=>{libraryRequest++;get('newTemplates').setAttribute('aria-expanded','false');});
+const sourceSelection=(ids)=>({boardId:current,ids:[...ids]});
+function nameTemplate(source){
+ closeTemplateMenu();
+ if(!canEdit()||!source||source.boardId!==current)return;
+ if(!source.ids.length){
+  if(library.open)library.close();
+  status(label('ظلّل العناصر التي تريد حفظها، ثم اختر «حفظ كقالب» بزر الماوس الأيمن أو افتح «قوالب».',
+   'Select the items, then right-click and choose Save as template, or open Templates.'));
+  canvas.focus({preventScroll:true});return;
+ }
+ const templateId=crypto.randomUUID();
+ const input=document.createElement('input');input.required=true;input.maxLength=80;
+ input.placeholder=label('اسم القالب','Template name');input.setAttribute('aria-label',input.placeholder);
+ open(label('حفظ كقالب','Save as template'),label('حفظ','Save'),[input],async()=>{
+  const name=input.value.trim();
+  if(!name)throw Error(label('اكتب اسم القالب.','Enter a template name.'));
+  // Capture the selected revision, including edits queued just before opening the dialog.
+  while(pending.has(source.boardId)){
+   await flush(source.boardId);await writeQueue;
+   if(pending.get(source.boardId)?.conflict)throw Error(label('تعذّر حفظ تغييرات اللوحة. تحقّق منها ثم أعد المحاولة.','Save your board changes, then retry.'));
+  }
+  const original=boards.find(b=>b.id===source.boardId);
+  if(!original)throw Error(label('اللوحة غير متاحة.','Board unavailable.'));
+  const {template}=await request({operation:'save-template',id:source.boardId,version:original.version,
+   templateId,name,itemIds:source.ids});
+  if(library.open)void loadMyTemplates();
+  status(label('تم حفظ القالب «','Saved template “')+template.name+label('».','”.'));
+ },false);
+}
+get('saveSelectionTemplate').onclick=()=>nameTemplate(sourceSelection(selectedIds()));
+get('saveContextTemplate').onclick=()=>nameTemplate(contextSelection);
+canvas.addEventListener('pointerdown',e=>{
+ if(e.button!==2||!canEdit()||e.target.closest('.zoom-controls'))return;
+ // Keep the marquee selection when the secondary click lands on an editable note.
+ e.preventDefault();
+},true);
+canvas.addEventListener('contextmenu',e=>{
+ if(!canEdit()||e.target.closest('.zoom-controls'))return;
+ const el=e.target.closest('.item'),id=el&&Number(el.dataset.id);
+ const ids=id&&!selection.has(id)?[id]:selectedIds();
+ if(!ids.length)return;
+ e.preventDefault();stopPlacement();closeToolPanels();
+ contextSelection=sourceSelection(ids);contextMenu.hidden=false;
+ const x=e.clientX||canvas.getBoundingClientRect().left,y=e.clientY||canvas.getBoundingClientRect().top;
+ Object.assign(contextMenu.style,{left:clamp(x,4,innerWidth-contextMenu.offsetWidth-4)+'px',top:clamp(y,4,innerHeight-contextMenu.offsetHeight-4)+'px'});
+ get('saveContextTemplate').focus({preventScroll:true});
+});
+document.addEventListener('pointerdown',e=>{if(!contextMenu.contains(e.target))closeTemplateMenu();},true);
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!contextMenu.hidden){
+  e.preventDefault();closeTemplateMenu();canvas.focus({preventScroll:true});
+ }
+},true);
+if(boardEnglish()){
+ for(const [id,text] of Object.entries({templateHeading:'Templates',savedTemplateHeading:'My templates',readyTemplates:'Ready-made templates',
+  saveContextTemplate:'Save as template',saveSelectionTemplate:'Add template from selection',retryTemplates:'Retry'}))get(id).textContent=text;
+ get('closeTemplates').setAttribute('aria-label','Close');
+}
 get('recolorNote').onclick=event=>{
  const control=event.currentTarget;
  const recoloring=control.getAttribute('aria-pressed')!=='true';
@@ -800,12 +1028,15 @@ for(const [name,paper] of [
  get('swatches').append(swatch);
 }
 document.addEventListener('pointerdown',event=>{
- if(event.target.closest('#newNote,#newStamp,#notePanel,#stampPanel')||canvas.contains(event.target))return;
+ if(canvas.contains(event.target)){
+  if(!placing)closeToolPanels();return;
+ }
+ if(event.target.closest('.tool-panel,.tool>button[aria-controls]'))return;
  stopPlacement();
  if(!event.target.closest('.tool'))closeToolPanels();
 },true);
 document.addEventListener('keydown',event=>{
- if(event.key==='Escape'&&placing){stopPlacement();closeToolPanels(true);event.preventDefault();return;}
+ if(event.key==='Escape'&&placing){const trigger=get(placementTools[placing]);stopPlacement();closeToolPanels();trigger.focus();event.preventDefault();return;}
  if(event.key==='Escape'&&toolPanels.some(([,panel])=>!get(panel).hidden)){
   event.preventDefault();
   closeToolPanels(true);

@@ -91,10 +91,10 @@
 .item .resize-item:is([data-edge=nw],[data-edge=se]){cursor:nwse-resize!important}
 .item .resize-item:is([data-edge=n],[data-edge=s]){cursor:ns-resize!important}
 .item .resize-item:is([data-edge=w],[data-edge=e]){cursor:ew-resize!important}
-.item textarea{min-height:0}
+.item textarea{min-height:0;overflow:hidden;overflow-wrap:anywhere}
 .tableitem{width:240px;height:126px;overflow:visible}
 .tableitem table{width:100%;height:100%;table-layout:fixed}
-.tableitem td{min-width:0;overflow-wrap:anywhere}
+.tableitem td{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
 .board-links{position:absolute;top:0;left:0;overflow:visible;pointer-events:none;z-index:1}
 .board-links:has(.wire-end){z-index:5}
 .surface.linking :is(.wire-hit,.wire-end){pointer-events:none}
@@ -143,6 +143,45 @@
 .stamp-wheel button:nth-child(3){--angle:144deg}.stamp-wheel button:nth-child(4){--angle:216deg}.stamp-wheel button:nth-child(5){--angle:288deg}
 #stampPanel::after{content:"";position:absolute;top:37%;left:37%;width:26%;height:26%;border:1px solid var(--line);background:var(--panel);border-radius:50%;pointer-events:none}
 .stamp-wheel button:focus-visible .stamp-glyph{filter:drop-shadow(0 0 3px var(--fg))}
+ .library-options{display:grid;gap:6px}
+ .library-options button{display:flex;align-items:center;gap:8px;text-align:start;line-height:1.25}
+ .library-options button:is(:hover,:focus-visible){background:var(--active)}
+ #stickerOptions{grid-template-columns:repeat(3,54px)}
+ #stickerOptions button{justify-content:center;height:48px;padding:4px}
+ .sticker-icon{display:block;width:100%;height:100%;pointer-events:none;filter:drop-shadow(1px 1px 0 white) drop-shadow(-1px -1px 0 white) drop-shadow(0 2px 2px #0004)}
+ .tool .sticker-icon{width:35px;height:35px;stroke:none;fill:currentColor}
+ .sticker.item,.sticker.placement-ghost{width:68px;height:68px;min-width:34px;min-height:34px;padding:3px;border:0;background:transparent}
+ .template-diagram{display:block;position:relative;border:1px dashed var(--dots);border-radius:5px;background:var(--page);overflow:hidden;pointer-events:none}
+ .template-diagram i{position:absolute;border-radius:2px}
+ #templateOptions button{min-height:46px;min-width:175px}
+ #templateOptions .template-diagram{width:50px;height:32px}
+ .placement-ghost.template .template-diagram{width:100%;height:100%;background:transparent}
+ .toolbar{display:grid;direction:rtl;grid-template-columns:minmax(max-content,1fr) auto minmax(0,1fr);align-items:center}
+ .board-library-tools,.board-edit-tools{display:flex;align-items:center;gap:8px}
+ .board-library-tools{justify-self:start}
+ #deleteSelection{justify-self:end}
+ @media(max-width:720px){
+   .toolbar{grid-template-columns:repeat(9,minmax(0,1fr));gap:2px;padding-inline:3px}
+   .board-library-tools,.board-edit-tools{display:contents}
+   .toolbar .tool{justify-self:center;width:100%;max-width:44px;min-width:0}
+   .tool>button{width:100%;min-width:0}
+   #deleteSelection:not([hidden]){grid-column:1/-1;justify-self:center}
+ }
+ #templatePanel{width:min(460px,94vw);max-height:80dvh;overflow:auto;padding:16px}
+ .library-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+ .library-head h2{font-size:1.25rem;margin:0}
+ .library-head button{width:36px;height:36px;padding:0}
+ #templatePanel h3{font-size:1rem;margin:14px 0 8px}
+ #templatePanel .library-options{grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))}
+ #templatePanel .library-options button{min-width:0;overflow-wrap:anywhere}
+ #templatePanel .template-diagram{width:48px;height:30px;flex:none}
+ #templatePanel p{margin:8px 0;color:var(--muted);font-size:.9rem}
+ #templatePanel .retry-templates{margin-block:4px}
+ #templateMenu{position:fixed;margin:0;z-index:30;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--panel);box-shadow:0 5px 18px #0003}
+ #templateMenu button{border:none;background:var(--control);color:var(--fg)}
+ .template-diagram i[data-kind=section]{border:1px dashed var(--dots);background:transparent}
+ .template-diagram i[data-kind=table]{border:1px solid var(--dots);background:repeating-linear-gradient(0deg,var(--control) 0 28%,var(--dots) 29% 33%)}
+ .template-diagram i[data-kind=sticker],.template-diagram i[data-kind=stamp]{border-radius:50%;background:var(--focus)}
 </style>
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none"><defs>
  <path id="thumb-art" d="M4 14h5v14H4zm6 1 6-9c1-3 5-2 5 1l-1 6h6c2 0 3 2 2.5 4l-2 8.5c-.4 1.7-1.7 2.5-3.5 2.5H14l-4-2z"/>
@@ -155,8 +194,13 @@
 
 <main><div class="sidehead"><h1>لوحات</h1><a id="back" hidden>العودة إلى حسابي</a></div><div class="layout" id="boardLayout"><aside id="boardSidebar"><div class="sidehead"><strong>اللوحات</strong><button id="newBoard">+ لوحة</button></div><div class="boards" id="boards"></div></aside>
 <section class="workspace"><div class="boardhead"><div class="board-title"><button id="toggleBoards" type="button" aria-expanded="true" aria-controls="boardSidebar" aria-label="اللوحات" title="اللوحات">☰</button><div><h2 id="title"></h2><p class="muted" id="meta"></p></div></div><div class="people" id="people"></div></div>
-<div class="canvas" id="canvas"><div class="surface" id="surface"></div><p id="status" role="status" class="muted"></p><div class="zoom-controls" role="group" aria-label="تكبير اللوحة"><button id="zoomOut" type="button" aria-label="تصغير">−</button><button id="zoomLevel" type="button" title="عرض كل المحتوى" aria-label="عرض كل المحتوى">100%</button><button id="zoomIn" type="button" aria-label="تكبير">+</button></div></div>
+<div class="canvas" id="canvas" tabindex="-1"><div class="surface" id="surface"></div><p id="status" role="status" class="muted"></p><div class="zoom-controls" role="group" aria-label="تكبير اللوحة"><button id="zoomOut" type="button" aria-label="تصغير">−</button><button id="zoomLevel" type="button" title="عرض كل المحتوى" aria-label="عرض كل المحتوى">100%</button><button id="zoomIn" type="button" aria-label="تكبير">+</button></div></div>
 <div class="toolbar" aria-label="أدوات اللوحة">
+ <div class="board-library-tools">
+  <span class="tool"><button id="newTemplates" type="button" aria-label="قوالب" aria-expanded="false" aria-controls="templatePanel" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M10 10v10"/></svg></button><span class="tooltip" aria-hidden="true">قوالب</span></span>
+  <span class="tool"><button id="newStickers" type="button" aria-label="ستكرات" aria-expanded="false" aria-controls="stickerPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13.5V7a4 4 0 0 0-4-4h-9a4.5 4.5 0 0 0-4.5 4.5v9A4 4 0 0 0 7 20.5h6.5c3 0 7-4 7-7Z"/><path d="M13.5 20.5V17a3.5 3.5 0 0 1 3.5-3.5h3.5M7.5 10c1.2 2 4.3 2 5.5 0"/><path d="M8 7h.1M12.5 7h.1"/></svg></button><span class="tooltip" aria-hidden="true">ستكرات</span><div id="stickerPanel" class="tool-panel" hidden><div id="stickerOptions" class="library-options" role="group" aria-label="ستكرات"></div></div></span>
+ </div>
+ <div class="board-edit-tools">
   <span class="tool"><button id="hand" type="button" aria-label="تحريك العناصر" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 13V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6a7 7 0 0 1-7 7h-1a6 6 0 0 1-4.7-2.3l-3.7-4.6A1.8 1.8 0 0 1 7 11.6l2 1.4z"/></svg></button><span class="tooltip" aria-hidden="true">تحريك العناصر</span></span>
   <span class="tool"><button id="pen" type="button" aria-label="لون الخط" aria-expanded="false" aria-controls="inkPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.5-6L16 3.5l4.5 4.5L10 18.5 4 20zm1.5-6 4.5 4.5m-4.9-1.1 2.3 2.3M14.5 5l4.5 4.5"/></svg></button><span class="tooltip" aria-hidden="true">لون الخط</span><div id="inkPanel" class="tool-panel" hidden><label>لون الخط <input id="ink" type="color" value="#173a32"></label><label>الخط <select id="font"><option value="Segoe UI">الأساسي</option><option value="Tahoma">Tahoma</option><option value="Arial">Arial</option></select></label></div></span>
   <span class="tool"><button id="newNote" type="button" aria-label="ملاحظة لاصقة" aria-expanded="false" aria-controls="notePanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v8l-8 8H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM13 21v-6a2 2 0 0 1 2-2h6"/></svg></button><span class="tooltip" aria-hidden="true">ملاحظة لاصقة</span><div id="notePanel" class="tool-panel" hidden><div class="swatches" id="swatches" aria-label="ألوان الملاحظة"></div><button id="recolorNote" type="button" aria-pressed="false" hidden>تغيير لون الملاحظة المحددة</button></div></span>
@@ -164,6 +208,16 @@
   <span class="tool"><button id="newTable" type="button" aria-label="إضافة جدول" ><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17m-17 5h17M9 9.5v10m6-10v10"/></svg></button><span class="tooltip" aria-hidden="true">إضافة جدول</span></span>
   <span class="tool"><button id="newComment" type="button" aria-label="إضافة تعليق" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13.5a3 3 0 0 1-3 3H11l-5 4v-4H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h13.5a2 2 0 0 1 2 2v7zM7 9h9m-9 4h6"/></svg></button><span class="tooltip" aria-hidden="true">إضافة تعليق</span></span>
   <span class="tool"><button id="newStamp" type="button" aria-label="ختم" aria-expanded="false" aria-controls="stampPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18h14v3H5zM4 17v-2c0-2 3-2 5-3 1-1 1-3 0-4a4 4 0 1 1 6 0c-1 1-1 3 0 4 2 1 5 1 5 3v2z"/></svg></button><span class="tooltip" aria-hidden="true">ختم</span><div id="stampPanel" class="tool-panel" hidden><div class="stamp-wheel" id="stampOptions" role="group" aria-label="الأختام"></div></div></span>
+ </div>
 <button type="button" id="deleteSelection" hidden>حذف المحدد</button></div>
-</section></div></main><script type="module" src="/team-boards.js"></script></html>
+</section></div></main>
+<dialog id="templatePanel" aria-labelledby="templateHeading">
+ <div class="library-head"><h2 id="templateHeading">قوالب</h2><button type="button" id="closeTemplates" aria-label="إغلاق">×</button></div>
+ <button type="button" id="saveSelectionTemplate">إضافة قالب من التحديد</button>
+ <h3 id="savedTemplateHeading">قوالبي</h3><div class="library-options" id="savedTemplateOptions" role="group" aria-labelledby="savedTemplateHeading"></div><p id="savedTemplateState" role="status"></p>
+ <button type="button" class="retry-templates" id="retryTemplates" hidden>إعادة المحاولة</button>
+ <h3 id="readyTemplates">قوالب جاهزة</h3><div id="templateOptions" class="library-options" role="group" aria-labelledby="readyTemplates"></div>
+</dialog>
+<div id="templateMenu" role="menu" hidden><button id="saveContextTemplate" type="button" role="menuitem">حفظ كقالب</button></div>
+<script type="module" src="/team-boards.js"></script></html>
 <dialog id="editor"><form id="form"><h3 id="dialogTitle"></h3><div id="fields"></div><div class="actions"><button class="primary" id="submit"></button><button type="button" id="cancel">إلغاء</button></div></form></dialog>

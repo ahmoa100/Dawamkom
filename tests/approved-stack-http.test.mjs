@@ -1101,6 +1101,89 @@ test('team board mentions reach each recipient and open the board with current p
  assert.deepEqual(await notices(),[]);assert.deepEqual((await call(route,'s')).data.boards,[]);
 }));
 
+test('team board stores sticker choices and editable template sections with their notes',async()=>fixture(async({call})=>{
+ const route='/api/team-boards',id='98240acc-294c-4a5a-8afc-aafcca3adc23';
+ await call(route,'owner',{operation:'create',id,name:'لوحة التخطيط'});
+ const section={id:1,type:'section',x:34,y:51,width:340,height:289,text:'عصف ذهني'};
+ const note={id:2,type:'note',x:51,y:102,width:153,height:102,paper:'#ffedaa',text:'فكرة الفريق',sectionId:1};
+ const sticker={id:3,type:'sticker',sticker:'rocket',x:85,y:119,width:68,height:68};
+ const save=(version,items)=>call(route,'owner',{operation:'save',id,version,items});
+ assert.equal((await save(0,[section,note,sticker])).status,200);
+ const items=(await call(route,'owner')).data.boards[0].items;
+ assert.equal(items[1].sectionId,section.id);assert.equal(items[2].sticker,'rocket');
+ for(const invalid of ['unknown','constructor',null]){
+  assert.equal((await save(1,[{...sticker,sticker:invalid}])).status,400);
+ }
+ assert.equal((await save(1,[{...note,sectionId:undefined,sticker:'rocket'}])).status,400);
+ assert.equal((await save(1,[section,{...note,text:'اقتراح جديد'},sticker])).status,200);
+}));
+
+test('board sections keep every component, nested templates and tall written content',async()=>fixture(async({call})=>{
+ const {boardTemplates,libraryLayout,captureTemplate,instantiateTemplate}=await import('../public/board-library.js');
+ const route='/api/team-boards',id='b2bd8588-631b-4baa-8702-5196fe22bccb';
+ await call(route,'owner',{operation:'create',id,name:'Sections'});
+ const scrum=boardTemplates.find(entry=>entry.id==='scrum');
+ for(const rtl of [false,true]){
+  const {items}=libraryLayout(scrum,17,rtl);
+  const stages=items.filter(i=>i.type==='section');
+  assert.equal(stages.length,4);
+  assert.equal(stages[0].x>stages[3].x,rtl);
+  for(const stage of stages)assert.equal(items.filter(i=>i.sectionId===stage.id).length,4);
+ }
+ const items=[
+  {type:'note',id:3,sectionId:2,x:34,y:102,height:4000,text:'a'},
+  {type:'section',id:2,sectionId:1,x:17,y:51,height:4165},
+  {type:'section',id:1,x:0,y:0,height:4250},
+  {type:'table',id:4,sectionId:1,x:85,y:119,cells:[['one\ntwo']]},
+  {type:'comment',id:5,sectionId:2,x:51,y:102,text:'comment'},
+  {type:'stamp',id:6,sectionId:2,x:170,y:153,stamp:'heart'},
+  {type:'sticker',id:7,sectionId:2,x:204,y:153,sticker:'target'},
+ ];
+ const save=(version,items)=>call(route,'owner',{operation:'save',id,version,items});
+ assert.equal((await save(0,items)).status,200);
+ const restored=(await call(route,'owner')).data.boards[0].items;
+ let sequence=100;
+ const copies=instantiateTemplate(captureTemplate(restored,[1]),{x:17,y:17},()=>++sequence);
+ assert.equal(copies.length,7);
+ assert.equal(copies[0].sectionId,copies[1].id);
+ assert.equal(copies[1].sectionId,copies[2].id);
+ assert.equal(copies[3].sectionId,copies[2].id);
+ assert.equal(copies[0].height,4000);
+ assert.equal((await save(1,items.map(i=>i.id===1?{...i,sectionId:2}:i))).status,400);
+ assert.equal((await save(1,items.map(i=>i.id===4?{...i,sectionId:6}:i))).status,400);
+}));
+
+test('named board templates privately capture the exact saved selection and survive changes to its board',async()=>fixture(async({call})=>{
+ const route='/api/team-boards',id='56f88510-b0d2-477f-bcb1-c335bf38bd11';
+ const templateId='69aa868d-eed1-4d4c-b263-15218e5c8ede';
+ await call(route,'owner',{operation:'create',id,name:'Source'});
+ const items=[
+  {id:1,type:'section',x:17,y:34,text:'قسم'},
+  {id:2,type:'note',x:34,y:85,sectionId:1,text:'ملاحظة',links:[{target:3,from:'e',to:'w'},{target:4,from:'s',to:'n'}]},
+  {id:3,type:'table',x:204,y:85,cells:[['A','B']]},
+  {id:4,type:'comment',x:408,y:153,text:'خارج القالب'},
+ ];
+ await call(route,'owner',{operation:'save',id,version:0,items});
+ const create={operation:'save-template',id,templateId,name:'اجتماع أسبوعي',version:1,itemIds:[1,3]};
+ const library=who=>call(route+'?library=templates',who);
+ await call(route,'owner',{operation:'invite',id,memberId:'s'});
+ assert.equal((await call(route,'s',create)).status,403);
+ assert.equal((await call(route,'owner',{...create,itemIds:[99]})).status,400);
+ assert.equal((await call(route,'owner',{...create,version:0})).status,409);
+ assert.equal((await call(route,'owner',create)).status,200);
+ assert.equal((await call(route,'owner',create)).status,200);
+ assert.deepEqual((await library('s')).data.templates,[]);
+ assert.equal((await call('/api/state','owner')).data.teamBoardTemplates,undefined);
+ await call(route,'owner',{operation:'delete',id});
+ const templates=(await library('owner')).data.templates;
+ assert.equal(templates.length,1);assert.equal(templates[0].name,create.name);
+ const captured=templates[0].items;
+ assert.deepEqual(captured.map(i=>i.id),[1,2,3]);
+ assert.equal(captured[0].x,0);assert.equal(captured[0].y,0);assert.equal(captured[1].sectionId,1);
+ assert.deepEqual(captured[1].links,[items[1].links[0]]);
+ assert.deepEqual(captured[2].cells,[['A','B']]);
+}));
+
 test('HTTP team boards persist edits, share with a mentioned employee, and isolate other accounts',async()=>fixture(async({call,read,base,tokens})=>{
  const route='/api/team-boards',id='79d47bc0-a139-4c2e-8095-a7fae53b5c50';
  assert.equal((await call(route)).status,401);

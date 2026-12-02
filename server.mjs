@@ -41,6 +41,8 @@ import { allowsScheduledPunchAnywhere, allowsCompanyLocation, assignedToPunchLoc
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './public/staff-options.js';
 import { staffRoles, terminationReasons, endOfServiceAward, settlementItems, employmentSettlement } from './public/staff-options.js';
 
+import { boardStickers, captureTemplate } from './public/board-library.js';
+
 const releaseDigest = createHash('sha256');
 for (const file of ['attendance-summary-mail.mjs', 'document-suggestions.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'company-credentials.mjs', ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
   releaseDigest.update(file).update(readFileSync(new URL(file, import.meta.url)));
@@ -84,6 +86,7 @@ const files = new Map([
   ['/bank-payroll.js', ['bank-payroll.js', 'text/javascript']],
   ['/payroll.js', ['payroll.js', 'text/javascript']],
   ['/team-boards', ['team-boards.html', 'text/html']],
+  ['/board-library.js', ['board-library.js', 'text/javascript']],
   ['/board-connectors.js', ['board-connectors.js', 'text/javascript']],
   ['/team-boards.js', ['team-boards.js', 'text/javascript']],
   ['/recruitment.js', ['recruitment.js', 'text/javascript']],
@@ -2073,6 +2076,7 @@ const publicState = workspace => ({
   ...workspace,
   recruitment: undefined,
   teamBoards: undefined,
+  teamBoardTemplates: undefined,
   pendingApprovals: undefined,
   approvalQueueFailures: undefined,
   rejectedPunchAttempts: undefined,
@@ -2801,6 +2805,9 @@ export async function handleRequest(req, res, punchBatch) {
     });
     if(req.method==='GET'&&path==='/api/team-boards'){
       if(!boardActor)return send(401,{error:'سجّل الدخول للوصول إلى اللوحات.'});
+      if(url.searchParams.get('library')==='templates'){
+        return send(200,{templates:(workspace.teamBoardTemplates??[]).filter(t=>t.ownerId===boardActor.id)});
+      }
       return send(200,boardPayload(workspace.teamBoards??[]));
     }
     const recruitmentAccess = {view: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentView')),
@@ -3180,6 +3187,25 @@ export async function handleRequest(req, res, punchBatch) {
       let mentionRecipient;
       const index=boards.findIndex(board=>board.id===body.id);
       const board=boards[index];
+      if(body.operation==='save-template'){
+        if(!board||!['edit','owner'].includes(boardAccess(board,boardActor.id)))
+          return send(403,{error:'تحتاج إلى صلاحية التعديل لحفظ قالب من اللوحة.'});
+        const templates=workspace.teamBoardTemplates??[];
+        const name=typeof body.name==='string'?body.name.trim():'';
+        if(!name||name.length>80||typeof body.templateId!=='string'||!/^[a-f0-9-]{36}$/.test(body.templateId))
+          return send(400,{error:'أدخل اسمًا صالحًا للقالب.'});
+        const existing=templates.find(t=>t.id===body.templateId&&t.ownerId===boardActor.id);
+        if(existing)return send(200,{template:existing});
+        if(body.version!==board.version)return send(409,{error:'تغيّرت اللوحة. حدّثها ثم حدّد العناصر من جديد.'});
+        if(!Array.isArray(body.itemIds)||!body.itemIds.length||body.itemIds.length>200||
+           !body.itemIds.every(id=>board.items.some(item=>item.id===id)))
+          return send(400,{error:'حدّد عناصر من هذه اللوحة لحفظ القالب.'});
+        if(templates.filter(t=>t.ownerId===boardActor.id).length>=100)
+          return send(400,{error:'وصلت إلى الحد الأقصى للقوالب المحفوظة.'});
+        const template={id:body.templateId,name,ownerId:boardActor.id,items:captureTemplate(board.items,body.itemIds)};
+        await saveWorkspace({...workspace,teamBoardTemplates:[...templates,template]});
+        return send(200,{template});
+      }
       if(body.operation==='delete'){
         if(!board||board.ownerId!==boardActor.id)return send(404,{error:'اللوحة غير متاحة.'});
         boards.splice(index,1);
@@ -3239,21 +3265,29 @@ export async function handleRequest(req, res, punchBatch) {
           const validColor=value=>/^#[a-f0-9]{6}$/i.test(value);
           if(!Array.isArray(items)||items.length>200||new Set(items.map(item=>item?.id)).size!==items.length||
             !items.every(item=>item&&Number.isSafeInteger(item.id)&&item.id>0&&
-              ['note','section','table','comment','stamp'].includes(item.type)&&(item.type==='stamp'?['good','heart','bad','star','question'].includes(item.stamp):item.stamp===undefined)&&['x','y'].every(key=>Number.isFinite(item[key])&&item[key]>=0&&item[key]<=10000)&&
+              ['note','section','table','comment','stamp','sticker'].includes(item.type)&&
+              (item.type==='sticker'?typeof item.sticker==='string'&&Object.hasOwn(boardStickers,item.sticker):item.sticker===undefined)&&(item.type==='stamp'?['good','heart','bad','star','question'].includes(item.stamp):item.stamp===undefined)&&['x','y'].every(key=>Number.isFinite(item[key])&&item[key]>=0&&item[key]<=10000)&&
               validText(item.text??'',4000)&&[item.ink,item.paper].every(color=>color===undefined||validColor(color))&&
               (item.font===undefined||['Segoe UI','Tahoma','Arial'].includes(item.font))&&
-              ['width','height'].every(key=>item[key]===undefined||(Number.isFinite(item[key])&&item[key]>=0&&item[key]<=3000))&&
+              ['width','height'].every(key=>item[key]===undefined||(Number.isFinite(item[key])&&item[key]>=0&&item[key]<=(key==='height'&&['note','table','section','comment'].includes(item.type)?200000:3000)))&&
               (item.cells===undefined||(item.type==='table'&&Array.isArray(item.cells)&&item.cells.length<=20&&
                 item.cells.every(row=>Array.isArray(row)&&row.length<=10&&row.every(cell=>validText(cell,500)))))))
             return send(400,{error:'بعض عناصر اللوحة غير صالحة أو تجاوزت الحد المسموح.'});
-          const sections=new Set(items.filter(item=>item.type==='section').map(item=>item.id));
-          if(items.some(item=>item.sectionId!==undefined&&(item.type!=='note'||!sections.has(item.sectionId))))
-            return send(400,{error:'ارتباط الملاحظة بالقسم غير صالح.'});
+          const sections=new Map(items.filter(item=>item.type==='section').map(item=>[item.id,item]));
+          for(const item of items){
+            let parentId=item.sectionId;
+            const visited=new Set([item.id]);
+            while(parentId!==undefined){
+              if(!sections.has(parentId)||visited.has(parentId))return send(400,{error:'ارتباط العنصر بالقسم غير صالح.'});
+              visited.add(parentId);
+              parentId=sections.get(parentId).sectionId;
+            }
+          }
           const itemIds=new Set(items.map(item=>item.id));
           const previousLinks=new Map(board.items.map(item=>[item.id,item.links]));
           const sides=new Set(['n','e','s','w']);
           const savedItems=[];
-          for(const {id,type,x,y,text,ink,paper,font,width,height,cells,sectionId,links,stamp} of items){
+          for(const {id,type,x,y,text,ink,paper,font,width,height,cells,sectionId,links,stamp,sticker} of items){
             // Older clients omit links when saving a board or deleting an item.
             const outgoing=links===undefined?(previousLinks.get(id)??[]).filter(link=>itemIds.has(link.target)):links;
             if(!Array.isArray(outgoing)||outgoing.length>100||outgoing.some(link=>!link||
@@ -3261,6 +3295,7 @@ export async function handleRequest(req, res, punchBatch) {
               return send(400,{error:'ارتباط السهم بعناصر اللوحة غير صالح.'});
             const saved={id,type,x,y,text,ink,paper,font,width,height,cells,sectionId};
             if(type==='stamp')saved.stamp=stamp;
+            if(type==='sticker')saved.sticker=sticker;
             if(outgoing.length)saved.links=outgoing.map(({from,target,to})=>({from,target,to}));
             savedItems.push(saved);
           }
