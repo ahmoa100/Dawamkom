@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
+import {permissionsFor} from '../public/role-permissions.js';
 
 test('create/edit accept custom branch administrators; scoped directory reveals no other-branch HR data',async()=>{
  const root=path.resolve(import.meta.dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'dawamkom-direct-manager-'));
@@ -39,13 +40,17 @@ test('create/edit accept custom branch administrators; scoped directory reveals 
   assert.notEqual((await call('staff/update','owner',{staffId:'e',branchId:'b'})).status,200);
   assert.equal((await call('staff/update','owner',{staffId:'e',branchId:'',managerId:''})).status,200);
   const body={nameAr:'موظف تجريبي',nameEn:'Fictional employee',email:'new@example.com',phone:'0530000000',birthDate:'1990-01-01',gender:'Male',jobTitle:'Assistant',nationality:'SA',identityNumber:'1234567890',branchId:'a',managerId:'hr',joinDate:'2026-11-21',contractType:'Annual',contractTerm:'One year',probation:90,annualLeave:21,salary:'4000',allowances:'0',periodIds:[]};
+  assert.equal((await call('staff','manager',body)).status,403);
+  const grant=await call('role-permissions','owner',{role:'Manager',expectedVersion:0,
+    values:{...permissionsFor(w,'Manager'),staffSalary:true}});
+  assert.equal(grant.status,200,JSON.stringify(grant.data.error));
   const added=await call('staff','manager',body);assert.equal(added.status,200,JSON.stringify(added.data));
   assert.equal(added.data.staff.find(p=>p.email===body.email).managerId,'hr');
   const annual=added.data.staff.find(p=>p.email===body.email);
   assert.equal((await call('staff/update','manager',{staffId:annual.id,contractType:'Tamheer'})).status,200);
   const converted=JSON.parse(fs.readFileSync(file)).partners[0].workspace.staff.find(p=>p.id===annual.id);
   assert.equal(converted.salary.monthlyBase,4000,'switching contract must not erase historical financial values');
-  const trainee={...body,email:'trainee@example.com',phone:'0530000001',contractType:'Tamheer'};
+  const trainee={...body,email:'trainee@example.com',phone:'0530000001',identityNumber:'1234567891',contractType:'Tamheer'};
   for(const key of ['salary','allowances'])delete trainee[key];
   const created=await call('staff','manager',trainee);assert.equal(created.status,200,JSON.stringify(created.data));
   const traineeRecord=created.data.staff.find(p=>p.email===trainee.email);

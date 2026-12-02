@@ -7,7 +7,11 @@ test('email-first sign-in keeps one pasted email and discards surrounding page t
  const elements=new Map(),handlers=new Map();
  const input={maxLength:254,value:'',validity:{valid:false},addEventListener:(type,fn)=>handlers.set(type,fn)};
  elements.set('search-input',input);
- const document={documentElement:{classList:{remove(){}}},getElementById(id){
+ const intro={querySelector:()=>({}),querySelectorAll:()=>[{}, {}, {}]};
+ const appearance={setAttribute(){},querySelectorAll:()=>[{}, {}, {}]};
+ const document={documentElement:{classList:{remove(){}}},querySelector(selector){
+  return {'.workspace-login-intro':intro,'.workspace-login-appearance':appearance}[selector];
+ },getElementById(id){
   if(!elements.has(id))elements.set(id,{replaceChildren(){}});
   return elements.get(id);
  }};
@@ -37,13 +41,18 @@ const employeeSource=readFileSync(new URL('../public/employee.js',import.meta.ur
 const show=employeeSource.slice(employeeSource.indexOf('async function show(forceLogin'),employeeSource.indexOf('async function authenticate('));
 for(const unavailable of [false,true])test(`legacy employee entry ${unavailable?'retains context during outage':'returns expired session to email discovery'}`,async()=>{
  let redirect;
+ const published=[],nativeMessages=[];
  const fields=new Map();
- const context={invitationLoad:0,token:null,employeeLanguage:'ar',form:{},status:{},dashboard:{},session:null,documentNotices:{update(){}},
+ const context={invitationLoad:0,token:null,employeeLanguage:'ar',form:{},status:{},dashboard:{},session:null,documentNotices:{update(){}},publishOfflineAttendance:value=>published.push(value),
+  window:{dawamkomOfflineAttendance:true,ReactNativeWebView:{postMessage:data=>nativeMessages.push(JSON.parse(data))}},
   $:id=>{if(!fields.has(id))fields.set(id,{});return fields.get(id);},tr:v=>v,
   document:{documentElement:{classList:{add(){},remove(){}}}},
   location:{pathname:'/company/11111111-1111-4111-8111-111111111111/employee',replace:v=>redirect=v},
   api:async()=>{if(unavailable)throw Error('Unavailable');return {ok:false,httpStatus:401};}};
  vm.runInNewContext(show+';globalThis.done=show();',context);
- if(unavailable)await assert.rejects(context.done);else await context.done;
+ if(unavailable)await assert.rejects(context.done,/Unavailable/);else await context.done;
+ assert.deepEqual(nativeMessages,unavailable?[{type:'offline-attendance-unreachable'}]:[]);
+ assert.equal(published.length,unavailable?0:1);
+ if(!unavailable)assert.equal(published[0].httpStatus,401);
  assert.equal(redirect,unavailable?undefined:'/?signed-out=1');
 });

@@ -458,7 +458,16 @@ test('HTTP scoped team totals, truthful daily hours and mobile follow-up reassig
  values.tasks=true;assert.equal((await call('/api/role-permissions','owner',{role:'HR',expectedVersion:1,values,administrator:true})).status,200);
  assert.equal((await call('/api/employee/follow-up/receive','hr',{itemId,expectedVersion:2})).status,200);assert.equal(read().followUpAssignments[0].status,'in-progress');
  const version=read().followUpAssignments[0].version;
- const closed=await call('/api/employee/follow-up/update','hr',{itemId,expectedVersion:version,assigneeId:'hr',status:'completed'});assert.equal(closed.status,200,JSON.stringify(closed.data));assert.equal(read().followUpAssignments[0].status,'completed');
+ const premature=await call('/api/employee/follow-up/update','hr',{itemId,expectedVersion:version,assigneeId:'hr',status:'completed'});
+ assert.equal(premature.status,400);assert.equal(read().followUpAssignments[0].version,version);
+ const route='/api/employee/follow-up/tickets';
+ const submitted=await call(route,'hr',{itemId,expectedVersion:version,operation:'submit-delivery'});
+ assert.equal(submitted.status,200,JSON.stringify(submitted.data));
+ const delivery=read().followUpAssignments[0];assert.equal(delivery.status,'in-progress');assert.equal(delivery.delivery.reviewerId,'m');
+ const approval={itemId,expectedVersion:delivery.version,operation:'approve-delivery'};
+ assert.equal((await call(route,'hr',approval)).status,400);
+ const closed=await call(route,'m',approval);
+ assert.equal(closed.status,200,JSON.stringify(closed.data));assert.equal(read().followUpAssignments[0].status,'completed');
  assert.equal((await call('/api/employee/follow-up/options?itemId='+encodeURIComponent(itemId),'hr')).status,404);
 }));
 

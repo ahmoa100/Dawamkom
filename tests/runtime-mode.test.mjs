@@ -25,10 +25,11 @@ test('standby blocks mutations and maintenance blocks app reads too, while healt
 });
 test('preview native and web push do not contact a delivery provider',()=>{
   const script=`let calls=0; globalThis.fetch=async()=>{calls++;throw Error('Unexpected delivery');};
-    const {notifyAttendance,notifyApproval}=await import('./push.mjs');
+    const {notifyAttendance,notifyRequestDecision}=await import('./push.mjs');
     const account={nativePushTokens:[{token:'ExpoPushToken[abcdefghijklmno]'}],pushSubscriptions:[{endpoint:'https://fcm.googleapis.com/test'}]};
     await notifyAttendance(account,'/company/test',{id:'test',bodyAr:'QA',bodyEn:'QA'});
-    await notifyApproval(account,'/company/test','request'); console.log(calls);`;
+    for (const status of ['Approved','Declined']) await notifyRequestDecision(account,'/company/test','request',status);
+    console.log(calls);`;
   const env={...process.env,DAWAMAK_RUNTIME_MODE:'preview'};
   delete env.DAWAMAK_STORAGE_BUCKET;
   assert.equal(execFileSync(process.execPath,['--input-type=module','-e',script],{cwd:new URL('..',import.meta.url),env,encoding:'utf8'}).trim(),'0');

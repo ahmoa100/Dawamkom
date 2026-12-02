@@ -12,6 +12,12 @@ export function leaveDeductedDays(item, duration) {
   return item.source === 'jisr' && Number.isFinite(item.days) ? item.days : duration;
 }
 
+function effectiveLeaveEndDate(person, today) {
+  const settlement = person.leaveSettlement;
+  return [person.termination?.date, Number.isFinite(settlement?.balance) ? settlement.date : null]
+    .filter(date => valid(date) && date >= person.joinDate && date <= today).sort()[0];
+}
+
 export function annualLeaveBalance(person, today, requests = [], preferences = {}) {
   if (!valid(person.joinDate) || !valid(today)) return null;
   const joined = new Date(person.joinDate);
@@ -21,10 +27,8 @@ export function annualLeaveBalance(person, today, requests = [], preferences = {
     return Date.UTC(year, index, Math.min(joined.getUTCDate(), new Date(Date.UTC(year, index + 1, 0)).getUTCDate()));
   };
   const settlement = person.leaveSettlement;
-  const settled = valid(settlement?.date) && settlement.date >= person.joinDate &&
-    settlement.date <= today && Number.isFinite(settlement.balance);
-  const endDate = [person.termination?.date, settled ? settlement.date : null]
-    .filter(value => valid(value) && value >= person.joinDate && value <= today).sort()[0];
+  const endDate = effectiveLeaveEndDate(person, today);
+  const settled = endDate !== undefined && endDate === settlement?.date && Number.isFinite(settlement.balance);
   const until = Date.parse(endDate ?? today);
   let currentYear = 0, currentUsed = 0, earned = 0, opening = 0;
   const entitlement = Number.isFinite(person.annualLeaveDays) ? person.annualLeaveDays : null;
@@ -105,11 +109,11 @@ export function annualLeaveBalance(person, today, requests = [], preferences = {
   }
   earned = earnedAt(until);
   const started = until >= anniversary(0);
-  if (settled && settlement.date === endDate && entitlement !== null) {
+  if (settled && entitlement !== null) {
     opening = Math.min(opening, Math.max(0, settlement.balance));
     currentUsed = earned + opening - settlement.balance;
   }
-  const current = entitlement === null ? null : settled && settlement.date === endDate
+  const current = entitlement === null ? null : settled
     ? settlement.balance - opening : started ? earned - currentUsed : 0;
   return { start: iso(anniversary(currentYear * 12)), end: iso(anniversary(currentYear * 12 + 12) - day),
     entitlement, earned, used: currentUsed, opening,
@@ -174,7 +178,7 @@ export function leaveBalancePreview(person,today,preferences={}) {
 export function cumulativeAnnualLeave(person, today, requests = []) {
   if (!valid(person.joinDate) || !valid(today) || !Number.isFinite(person.annualLeaveDays)) return null;
   const start = Date.parse(person.joinDate);
-  const end = [today, person.termination?.date].filter(valid).sort()[0];
+  const end = effectiveLeaveEndDate(person, today) ?? today;
   const through = Date.parse(end);
   if (through < start) return null;
   const joined = new Date(start);
@@ -219,9 +223,12 @@ export function manualAnnualLeaveAdjustment(person, through) {
 export function availableAnnualLeaveSinceHire(person, today, requests) {
   const cumulative = cumulativeAnnualLeave(person, today, requests);
   if (!cumulative) return null;
-  const through = [today, person.termination?.date].filter(valid).sort()[0];
+  const through = effectiveLeaveEndDate(person, today) ?? today;
   const manual = manualAnnualLeaveAdjustment(person, through);
-  return { ...cumulative, manual, available: cumulative.earned - cumulative.used + manual };
+  const settlement = person.leaveSettlement;
+  const available = settlement?.date === through && Number.isFinite(settlement.balance)
+    ? settlement.balance : cumulative.earned - cumulative.used + manual;
+  return { ...cumulative, manual, available };
 }
 
 export function annualLeaveApprovalPreview(person, today, requests, request) {
