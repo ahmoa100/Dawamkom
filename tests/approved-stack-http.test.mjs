@@ -1481,3 +1481,45 @@ test('each attendance surface keeps original shift ownership after changes and a
     row('m',yesterday,'in','14:00','14:00'),row('m',today,'in','10:02','10:00'),row('m',today,'out','13:01','10:00'),
     row('hr',yesterday,'in','11:51',null),row('hr',yesterday,'out','20:00','12:00')];
 }));
+
+test('mobile correction approvals finish without a connected client and replay exactly one decision',async()=>{
+ await fixture(async({call,read})=>{
+   const endpoint='/api/employee/correction-approval';
+   const intent=(id,actor='m',stage=0)=>({id,actor,stage,key:crypto.randomUUID(),operation:'enqueue'});
+   const correction=intent('mobile-correction'), canceled=intent('cancel-correction');
+   const submit=(data,actor=data.actor)=>call(endpoint,actor,data);
+   assert.equal((await submit(correction,'s')).status,403);
+   assert.equal((await submit({...correction,actor:'other'},'other')).status,403);
+   assert.equal((await submit({...correction,stage:1})).status,409);
+   assert.equal((await submit(canceled)).data.state,'queued');
+   assert.equal((await submit({...canceled,operation:'undo'})).data.state,'undone');
+   assert.equal((await submit(canceled)).data.state,'undone');
+   const [first,retry]=await Promise.all([submit(correction),submit(correction)]);
+   assert.equal(first.data.state,'queued');
+   assert.equal(retry.data.runAt,first.data.runAt);
+   assert.equal(read().pendingApprovals.length,1);
+   // Simulate leaving the app: only inspect the committed fixture file, without contacting the server.
+   const until=Date.now()+15000;
+   while(read().pendingApprovals.length && Date.now()<until) await new Promise(resolve=>setTimeout(resolve,200));
+   const state=read();
+   assert.equal(state.requests.find(q=>q.id===correction.id).status,'Approved');
+   assert.equal(state.requests.find(q=>q.id===canceled.id).status,'Pending');
+   assert.equal(state.punches.filter(p=>p.correctionRequestId===correction.id).length,1);
+   assert.equal((await submit(correction)).data.state,'approved');
+   assert.equal((await submit({...correction,operation:'undo'})).data.state,'approved');
+   assert.equal(read().punches.filter(p=>p.correctionRequestId===correction.id).length,1);
+   const multi=intent('multi-stage');
+   assert.equal((await submit(multi)).data.state,'queued');
+   const end=Date.now()+15000;
+   while(read().pendingApprovals.length && Date.now()<end) await new Promise(resolve=>setTimeout(resolve,200));
+   assert.equal((await submit(multi)).data.state,'forwarded');
+   assert.equal((await submit({...multi,key:crypto.randomUUID()})).status,409);
+   assert.equal(read().requests.find(q=>q.id===multi.id).approvalIndex,1);
+ },(workspace,{today,yesterday})=>{
+   workspace.punches=[];
+   for (const id of ['mobile-correction','cancel-correction','multi-stage'])
+     workspace.requests.push({id,staffId:'s',type:'Missed punch',date:yesterday,proposedIn:'09:00',
+       submittedOn:today,submittedAt:new Date().toISOString(),status:'Pending',
+       ...(id==='multi-stage'?{approvalIndex:0,approvalSteps:['m','hr']}: {})});
+ });
+});

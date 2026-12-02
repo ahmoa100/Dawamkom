@@ -43,7 +43,7 @@ for(const unavailable of [false,true])test(`legacy employee entry ${unavailable?
  let redirect;
  const published=[],nativeMessages=[];
  const fields=new Map();
- const context={invitationLoad:0,token:null,employeeLanguage:'ar',form:{},status:{},dashboard:{},session:null,documentNotices:{update(){}},publishOfflineAttendance:value=>published.push(value),
+ const context={invitationLoad:0,token:null,employeeLanguage:'ar',form:{},status:{},dashboard:{},session:null,correctionOutbox:{bind(actor){assert.equal(actor,null);}},documentNotices:{update(){}},publishOfflineAttendance:value=>published.push(value),
   window:{dawamkomOfflineAttendance:true,ReactNativeWebView:{postMessage:data=>nativeMessages.push(JSON.parse(data))}},
   $:id=>{if(!fields.has(id))fields.set(id,{});return fields.get(id);},tr:v=>v,
   document:{documentElement:{classList:{add(){},remove(){}}}},

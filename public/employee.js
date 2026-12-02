@@ -1,4 +1,5 @@
 import {beginSaveControl, saveInBackground} from './background-save.js';
+import {correctionApprovals} from './correction-approval.js';
 import {employeeText} from './employee-chinese.js';
 import {escapeHtml as esc,requestCounts,filterRequests,availableLeave,cardIcons,requestIcon,iconBox,requestCardMarkup,recordedDuration,employeeActionDialog,enableCommentDismiss} from './employee-experience.js';
 import {renderDocumentWallet} from './document-wallet.js';
@@ -1009,6 +1010,73 @@ function managerApprovalCard(request,L,preview=true,tag='li',own=false) {
   return item;
 }
 
+const correctionNotices = new Map();
+function correctionNotice(id,state,remaining) {
+  let notice = correctionNotices.get(id);
+  if (state === 'hidden') {
+    if (notice) { clearTimeout(notice.expiry); notice.row.remove(); correctionNotices.delete(id); }
+    hiddenTeamDecisions.delete(id);
+    return;
+  }
+  hiddenTeamDecisions.add(id);
+  if (!notice) {
+    const row = document.createElement('div');
+    row.className = 'employee-decision-countdown';
+    const status = document.createElement('span');
+    status.setAttribute('role','status');
+    const undo = document.createElement('button');
+    undo.type = 'button';
+    undo.className = 'button secondary compact';
+    undo.textContent = L('تراجع','Undo');
+    undo.onclick = () => correctionOutbox.undo(id);
+    row.append(status,undo);
+    let queue = document.querySelector('.employee-decision-queue');
+    if (!queue) {
+      queue = document.createElement('div');
+      queue.className = 'employee-decision-queue';
+      document.body.append(queue);
+    }
+    queue.append(row);
+    notice = {row,status,undo};
+    correctionNotices.set(id,notice);
+  }
+  const labels = {
+    sending:L('جارٍ إرسال الاعتماد…','Sending approval…'),
+    queued:L('وصل الاعتماد للخادم.','Approval received by the server.'),
+    checking:L('جارٍ التحقق من نتيجة الاعتماد…','Checking approval…'),
+    waiting:L('الاعتماد محفوظ على الجهاز بانتظار الاتصال.','Approval saved on this device, waiting for connection.'),
+    login:L('سجّل الدخول بحسابك لإكمال الاعتماد.','Sign in to finish this approval.')
+  };
+  notice.status.textContent = labels[state];
+  clearTimeout(notice.expiry);
+  notice.undo.hidden = state !== 'queued' || remaining === 0;
+  if (!notice.undo.hidden && remaining != null)
+    notice.expiry = setTimeout(() => {notice.undo.hidden = true;},remaining);
+}
+const correctionOutbox = correctionApprovals({
+  storage:() => window.localStorage, scope:location.pathname.replace(/\/$/,''),
+  async send(body) {
+    const base = location.pathname.replace(/\/employee\/?$/,'');
+    const response = await fetch(base+'/api/employee/correction-approval',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),keepalive:true,signal:AbortSignal.timeout(15000)
+    });
+    const result = await response.json();
+    return {...result,httpStatus:response.status,terminal:result.terminal || [400,403,404].includes(response.status)};
+  },
+  update:correctionNotice,
+  finish(id,state,error) {
+    correctionNotice(id,'hidden');
+    const messages = {approved:L('تم اعتماد تصحيح البصمة.','Punch correction approved.'),
+      forwarded:L('تم تحويل الطلب لمسؤول الموافقة التالي.','Sent to the next approver.'),
+      undone:L('تم التراجع عن الاعتماد.','Approval canceled.')};
+    employeeToast(messages[state] ?? tr(error || 'تعذّر اعتماد الطلب. راجع تفاصيله.'),state === 'failed' ? 'error' : 'success');
+    void refreshVisibleSession().finally(() => {renderTeamHome();renderTeamRequestPage();});
+  }
+});
+window.addEventListener('online',() => correctionOutbox.resume());
+document.addEventListener('visibilitychange',() => {if (!document.hidden) correctionOutbox.resume();});
+
+
 const queuedTeamDecisions = new Map();
 const hiddenTeamDecisions = new Set();
 const teamDecisionDelay = 5000;
@@ -1123,6 +1191,15 @@ function teamApprovalActions(request,dialog) {
  };
  const decide=status=>{
   const approved=status==='Approved';
+  if (approved && request.type === 'Missed punch' && !sampleRequestPreview && /^\/company\//.test(location.pathname)) {
+   try {
+    correctionOutbox.approve(request.id,request.approvalIndex ?? 0);
+    dialog?.close();
+    renderTeamHome();
+    renderTeamRequestPage();
+   } catch { employeeToast(L('تعذّر حفظ قرار الاعتماد على الجهاز. أعد المحاولة.','Could not save this approval on the device. Please try again.'),'error'); }
+   return;
+  }
   const comment=approved?{}:{rejectionNote:note.value.trim()};
   queueTeamDecision(request,async()=>{
    if(sampleRequestPreview){
@@ -2256,6 +2333,7 @@ async function show(forceLogin = false) {
   }
   if(!session?.ok)documentNotices.update([],null);
   if (load !== invitationLoad) return;
+  correctionOutbox.bind(session?.ok ? session.staffId : null);
   publishOfflineAttendance(session);
   if (!activating && !session?.ok && !session?.pending) {
     try { localStorage.removeItem('dawamkom-remembered-workspace'); } catch {}
