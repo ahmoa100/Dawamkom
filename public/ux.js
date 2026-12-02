@@ -114,11 +114,21 @@ function mountFilters(root, { key, items, target, groups = [], statuses = [] }) 
 
 export function mountAttendanceFilters(options=latest) {
   if(!options)return;latest=options;
-  const toolbar=q('.attendance-toolbar');const filters=toolbar&&q('.attendance-toolbar-filters',toolbar);if(!filters)return;
+  const filters=q('.daily-attendance-card .attendance-toolbar-filters');
+  if(!filters)return;
   const key=options.companyPrefix+':attendance-status';
-  let select=q('#ux-attendance-status'),count=q('#ux-attendance-count');
-  if(!select){select=el('select');select.id='ux-attendance-status';select.setAttribute('aria-label',words('Attendance status','حالة الحضور'));select.append(new Option(words('All attendance states','كل حالات الحضور'),''),...['Not started','Awaiting clock-in','Working','Present','Incomplete record','Absent','Approved leave','Not required'].map(status=>new Option(options.t(status),status)));const params=new URLSearchParams(location.hash.split('?')[1]??'');select.value=params.get('status')??readPageFilter(key,'');if(params.has('status'))history.replaceState(history.state,'',location.pathname+location.hash.split('?')[0]);count=el('output');count.id='ux-attendance-count';count.setAttribute('aria-live','polite');filters.append(select);toolbar.append(count);}
-  toolbar.insertBefore(select,q('.attendance-date-controls',toolbar));
+  const count=q('#ux-attendance-count');
+  let select=q('#ux-attendance-status',filters);
+  if(!select){
+    select=el('select');select.id='ux-attendance-status';
+    select.setAttribute('aria-label',words('Attendance status','حالة الحضور'));
+    select.append(new Option(words('All attendance states','كل حالات الحضور'),''),
+      ...['Not started','Awaiting clock-in','Working','Present','Incomplete record','Absent','Approved leave','Not required'].map(status=>new Option(options.t(status),status)));
+    const params=new URLSearchParams(location.hash.split('?')[1]??'');
+    select.value=params.get('status')??readPageFilter(key,'');
+    if(params.has('status'))history.replaceState(history.state,'',location.pathname+location.hash.split('?')[0]);
+    filters.insertBefore(select,q('#attendance-select',filters));
+  }
   const update=()=>{const rows=all('#attendance-results tbody tr').filter(row=>row.cells.length>1);let visible=0;for(const row of rows){row.hidden=Boolean(select.value&&q('[data-attendance-status]',row)?.dataset.attendanceStatus!==select.value);if(!row.hidden)visible++;}count.textContent=words(`${visible} employees`,`${visible} موظف`);writePageFilter(key,select.value);};select.onchange=()=>{history.replaceState(history.state,'',location.pathname+location.hash.split('?')[0]);update();};update();
 }
 

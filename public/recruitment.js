@@ -313,7 +313,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   };
   const list = () => '<section class="card"><div class="recruitment-toolbar recruitment-campaign-toolbar"><h2>الترشيحات</h2>'+
     (data.access.edit?button('ترشيح جديد','campaign',true):'')+'</div><div class="recruitment-campaign-grid">'+data.campaigns.map(item =>
-    '<button class="recruitment-campaign button secondary" type="button" data-recruit="open" data-id="'+esc(item.id)+'"><strong>'+esc(item.title)+'</strong><span>'+esc(item.job)+' · '+esc(dateText(item.deadline))+' · '+item.members.length+' متقدم</span></button>').join('')+'</div>'+
+    '<div class="recruitment-campaign-card"><button class="recruitment-campaign button secondary" type="button" data-recruit="open" data-id="'+esc(item.id)+'"><strong>'+esc(item.title)+'</strong><span>'+esc(item.job)+' · '+esc(dateText(item.deadline))+' · '+item.members.length+' متقدم</span></button>'+
+    (data.access.edit?'<button class="recruitment-campaign-delete" type="button" data-recruit="delete-campaign" data-id="'+esc(item.id)+'" aria-label="حذف ترشيح '+esc(item.title)+'" title="حذف الترشيح">×</button>':'')+'</div>').join('')+'</div>'+
     (data.campaigns.length?'':'<p class="empty">لا توجد ترشيحات.</p>')+'</section>';
   const numericAge = value => {
     const age=String(value??'').normalize('NFKC').trim()
@@ -936,6 +937,14 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     else if (action==='mode') {
       mode=id;query='';
       campaignId='';selected.clear();draw();
+    } else if (action==='delete-campaign') {
+      const item=data.campaigns.find(entry=>entry.id===id);
+      if(!data.access.edit || !item)return;
+      const detail=item.members.length?' سيُحذف سجل المراحل والتقييمات لهذا الترشيح، وتبقى جهات الاتصال محفوظة.':'';
+      if(!window.confirm('حذف ترشيح «'+item.title+'»؟'+detail))return;
+      control.disabled=true;
+      try { await update({operation:'delete-campaign',campaignId:id}); draw(); }
+      catch(error){host.querySelector('[data-recruit-error]').textContent=error.message;control.disabled=false;}
     } else if (action==='open' || action==='back') {
       campaignId=id??'';boardId='';boardQuery='';boardSource='all';boardFilters={};suggestionsOpen=false;selected.clear();draw();
     } else if (action==='person') {

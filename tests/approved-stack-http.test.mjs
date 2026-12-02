@@ -202,6 +202,30 @@ test('HTTP first ticket mention sends one private email after the comment is sav
      assert.ok(mentions[0].subject.includes(created.data.ticketNumber));
      assert.ok(mentions[0].text.includes('/company/11111111-1111-4111-8111-111111111111/#followup'));
      assert.doesNotMatch(JSON.stringify(mentions[0]),/Private ticket|Private comment/);
+     const initialId='290194de-0a4c-4813-a28d-3817c0618381';
+     const initial={requestId:initialId,name:'New ticket',branchId:'a',assigneeId:'hr',dueOn:today,text:'Hello @other',mentionIds:['other','other']};
+     const choices=await call('/api/follow-up/choices','m',{forNewTicket:true});
+     assert.equal(choices.status,200);
+     assert.deepEqual(choices.data.mentionChoices.find(person=>person.id==='other'),{id:'other',name:'other',nameEn:'other'});
+     assert.ok(!choices.data.mentionChoices.some(person=>person.id==='s'));
+     const mobileChoices=await call(route,'m');
+     assert.deepEqual(mobileChoices.data.mentionChoices,choices.data.mentionChoices);
+     assert.equal((await call('/api/follow-up/create','m',{...initial,mentionIds:['s']})).status,400);
+     assert.ok(!read().followUpAssignments.some(record=>record.itemId==='ticket:'+initialId));
+     const initialTicket=await call('/api/follow-up/create','m',initial);
+     assert.equal(initialTicket.status,200);
+     assert.equal((await call('/api/follow-up/create','m',initial)).status,200);
+     const saved=read().followUpAssignments.find(record=>record.itemId==='ticket:'+initialId);
+     assert.deepEqual(saved.mentionIds,['other']);
+     assert.deepEqual(saved.comments[0].mentionIds,['other']);
+     const session=await call('/api/employee/session','other');
+     assert.ok(session.data.ticketNotices.some(notice=>notice.id===saved.itemId&&notice.key===saved.comments[0].id));
+     const ticketDetails=await call(route+'?itemId='+encodeURIComponent(saved.itemId),'other');
+     assert.ok(ticketDetails.data.comments.some(comment=>comment.text===initial.text));
+     const initialMails=()=>received.filter(message=>message.to==='other@example.com'&&message.subject.includes(initialTicket.data.ticketNumber));
+     const waitForEmail=Date.now()+2000;
+     while(!initialMails().length&&Date.now()<waitForEmail)await new Promise(resolve=>setTimeout(resolve,20));
+     assert.equal(initialMails().length,1);
    },undefined,{
      DAWAMAK_MAIL_WEBHOOK:'http://127.0.0.1:'+webhook.address().port,
      DAWAMAK_PUBLIC_ORIGIN:'https://www.dawamkom.net',
@@ -1210,9 +1234,26 @@ test('HTTP recruitment persists candidate history and campaign stages behind exp
  assert.deepEqual(data.campaigns[0].members[0].reviews[0].scores,{english:4,teaching:5});
  assert.deepEqual(data.campaigns[0].requirements,[{category:'english',minimum:4,required:true}]);
  assert.equal((await call(path,'owner')).data.campaigns[0].members[0].reviews[0].note,'Fictional interview');
+ const keep={operation:'campaign',source:'other',job:'Teacher',title:'Other campaign',branch:'a',deadline:today,criteria:''};
+ assert.equal((await save(keep)).status,200);
+ const otherCampaign=data.campaigns[1];
+ const remove={operation:'delete-campaign',campaignId};
+ assert.equal((await save({...remove,version:data.version-1})).status,400);
+ assert.equal((await call(path,'other')).data.access.edit,false);
+ assert.equal((await save(remove,'other')).status,403);
+ assert.equal((await save(remove,'hr')).status,200);
+ const remaining=(await call(path,'owner')).data;
+ assert.deepEqual(remaining.campaigns,[otherCampaign]);
+ assert.equal(remaining.candidates[0].id,candidateId);
+ assert.equal((await save(remove)).status,400);
  assert.equal((await call('/api/state','owner')).data.recruitment,undefined);
  assert.equal((await call('/api/state','m')).data.recruitment,undefined);
-},workspace=>{workspace.rolePermissions.HR.values.recruitmentView=true;workspace.rolePermissions.HR.values.recruitmentEdit=true;}));
+},workspace=>{
+ workspace.rolePermissions.HR.values.recruitmentView=true;workspace.rolePermissions.HR.values.recruitmentEdit=true;
+ workspace.staffRoles.push('Recruitment viewer');
+ workspace.staff.find(person=>person.id==='other').role='Recruitment viewer';
+ workspace.rolePermissions['Recruitment viewer']={administrator:true,values:{recruitmentView:true}};
+}));
 
 test('HTTP buffered punch preserves the tap time and returns one durable receipt for concurrent retries',async()=>fixture(async({call,read,base,tokens,today})=>{
  const route='/api/employee/punch', capturedAt=Date.now()-20000;
@@ -1340,6 +1381,25 @@ test('team board arrows retain edge bindings, survive legacy edits and cannot po
   assert.equal((await save(1,[{...a,links:[link]},b])).status,400);
  assert.deepEqual((await save(1,[a,b])).data.boards[0].items[0].links,links);
  assert.equal((await save(2,[a])).data.boards[0].items[0].links,undefined);
+}));
+
+test('board departure saves can be retried after reload without overwriting a collaborator or bypassing access',async()=>fixture(async({call})=>{
+ const route='/api/team-boards',id='89deb0fe-8293-445a-96c8-ae54c91611e6';
+ await call(route,'owner',{operation:'create',id,name:'حفظ التغييرات'});
+ await call(route,'owner',{operation:'mention',id,memberId:'s',noticeId:id});
+ const note={id:1,type:'note',text:'before leaving',x:17,y:34};
+ const write={operation:'save',id,version:0,editingVersion:1,saveId:id,items:[note]};
+ const first=(await call(route,'owner',write)).data.boards[0];
+ assert.equal(first.version,1);assert.equal(first.lastSaveId,id);
+ assert.equal((await call(route,'owner',write)).data.boards[0].version,1);
+ assert.equal((await call(route,'s')).data.boards[0].lastSaveId,undefined);
+ assert.equal((await call(route,'s',write)).status,403);
+ await call(route,'owner',{operation:'access',id,memberId:'s',access:'edit'});
+ assert.equal((await call(route,'s',write)).status,409);
+ const changed=await call(route,'s',{...write,version:1,saveId:'4afede41-ed46-4e8f-bbec-ebcd836eb609',items:[{...note,text:'colleague edit'}]});
+ assert.equal(changed.status,200);
+ assert.equal((await call(route,'owner',write)).status,409);
+ assert.equal((await call(route,'owner')).data.boards[0].items[0].text,'colleague edit');
 }));
 
 test('board editor keeps shape, connector and group properties through saves and clears them on undo',async()=>fixture(async({call})=>{

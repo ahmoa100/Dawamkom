@@ -31,6 +31,13 @@ function currentItems(workspace,today,viewer=null){
  return items;
 }
 export const followUpMentionChoices=workspace=>(workspace.staff??[]).filter(person=>person.status==='Active'&&hasAdministration(workspace,person)&&hasRolePermission(workspace,person,'tasks'));
+function validMentionIds(workspace, ids = [], kind = 'ticket') {
+ if(!Array.isArray(ids)||ids.length>30||(ids.length&&kind!=='ticket'))throw Error('Choose valid mentions.');
+ if(!ids.length)return [];
+ const eligible=new Set(followUpMentionChoices(workspace).map(person=>person.id));
+ if(ids.some(id=>!eligible.has(id)))throw Error('Choose active administrators for mentions.');
+ return [...new Set(ids)];
+}
 const visibleItem=(workspace,item,viewer,record)=>!viewer||(hasAdministration(workspace,viewer)&&(item.kind==='ticket'?managesBranch(viewer,item.branchId)||(hasRolePermission(workspace,viewer,'tasks')&&record.mentionIds?.includes(viewer.id)):item.kind==='document'?record.assigneeId===viewer.id:workspace.staff.some(p=>p.id===item.staffId&&p.status!=='Removed'&&managesBranch(viewer,p.branchId))));
 export function followUpTicketNumber(id) {
  let hash=2166136261;
@@ -96,7 +103,9 @@ export function materializeRecurringFollowUps(workspace,today,now=new Date().toI
     !eligibleFollowUpAssignees(workspace,{kind:'ticket',branchId}).some(person=>person.id===assigneeId))continue;
   const occurrence=series.nextOn;
   const dueOn=isoDay(Date.parse(occurrence)+deadlineOffset*dayMs);
-  const record=createFollowUpTicket(workspace,{requestId:id,name,branchId,assigneeId,dueOn,text},null,occurrence,now,occurrence);
+  const eligible=new Set(followUpMentionChoices(workspace).map(person=>person.id));
+  const mentionIds=(series.mentionIds??[]).filter(id=>eligible.has(id));
+  const record=createFollowUpTicket(workspace,{requestId:id,name,branchId,assigneeId,dueOn,text,mentionIds},null,occurrence,now,occurrence);
   record.snapshot.recurring=true;
   series.nextOn=nextRecurringDay(occurrence,frequency,Number(firstOn.slice(8)));
   changed=true;
@@ -129,14 +138,17 @@ export function createFollowUpTicket(workspace,body,viewer,today,now=new Date().
  if(!(unassigned&&assigneeId===null)&&!eligibleFollowUpAssignees(workspace,snapshot,viewer).some(person=>person.id===assigneeId))throw Error('Choose an active administrator authorized for this branch.');
  if(!(unassigned&&dueOn===null)&&(!/^\d{4}-\d{2}-\d{2}$/.test(dueOn??'')||!Number.isFinite(Date.parse(dueOn))||new Date(dueOn).toISOString().slice(0,10)!==dueOn||dueOn<today))throw Error('Choose today or a future completion deadline.');
  if(!Array.isArray(attachments)||attachments.length>3)throw Error('Choose up to three attachments.');
+ const mentionIds=validMentionIds(workspace,body.mentionIds);
+ if(mentionIds.length&&!text)throw Error('Enter a valid subject and comment.');
+ const mentions=mentionIds.length?{mentionIds}:{};
  const files=attachments.map(followUpAttachment);
  const used=new Set([...followUpItems(workspace,today).map(item=>item.number),...records.map(record=>record.snapshot?.number).filter(Boolean)]);
  let index=0;
  do{snapshot.number=followUpTicketNumber(id+':'+index++);}while(used.has(snapshot.number));
  const event={at:now,by:actor};
- const comments=files.length?files.map((file,index)=>({...event,id:'initial-'+index,text:index===0?text:'',attachment:file})):
-  text?[{...event,id:'initial-0',text}]:[];
- const record={itemId:id,snapshot,version:1,status:'new',assigneeId,dueOn,createdBy:actor,assignedBy:actor,assignedAt:now,comments,
+ const comments=files.length?files.map((file,index)=>({...event,id:'initial-'+index,text:index===0?text:'',...(index===0?mentions:{}),attachment:file})):
+  text?[{...event,id:'initial-0',text,...mentions}]:[];
+ const record={itemId:id,snapshot,version:1,status:'new',assigneeId,dueOn,createdBy:actor,assignedBy:actor,assignedAt:now,comments,...mentions,
   events:[{...event,type:'details',from:{assigneeId:null,dueOn:null,status:'new'},to:{assigneeId,dueOn,status:'new'}}]};
  if(body.nextTicket!=null){
   const next=body.nextTicket;
@@ -151,7 +163,7 @@ export function createFollowUpTicket(workspace,body,viewer,today,now=new Date().
  }else workspace.followUpAssignments=[...records,record];
  if(recurrence){
   const {frequency,firstOn}=recurrence;
-  (workspace.recurringFollowUps??=[]).push({id:requestId,frequency,firstOn,branchId,assigneeId,name,text,
+  (workspace.recurringFollowUps??=[]).push({id:requestId,frequency,firstOn,branchId,assigneeId,name,text,...mentions,
    deadlineOffset:(Date.parse(dueOn)-Date.parse(firstOn))/dayMs,
    nextOn:nextRecurringDay(firstOn,frequency,Number(firstOn.slice(8)))});
  }
@@ -279,12 +291,9 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
   if(text.length>2000||(!text&&!comment.attachment))throw Error('Enter a comment up to 2000 characters or attach a file.');
   if(record.comments.length>=100)throw Error('The comment limit for this follow-up has been reached.');
   const file=comment.attachment?followUpAttachment(comment.attachment):null;
-  const mentionIds=comment.mentionIds??[];
-  if(!Array.isArray(mentionIds)||mentionIds.length>30||(mentionIds.length&&item.kind!=='ticket'))throw Error('Choose valid mentions.');
-  const choices=new Set(mentionIds.length?followUpMentionChoices(workspace).map(person=>person.id):[]);
-  if(mentionIds.some(id=>!choices.has(id)))throw Error('Choose active administrators for mentions.');
+  const mentionIds=validMentionIds(workspace,comment.mentionIds??[],item.kind);
   if(mentionIds.length)record.mentionIds=[...new Set([...(record.mentionIds??[]),...mentionIds])];
-  record.comments.push({...event,id:record.version+'-'+now,text,notifyTo:followUpCommentRecipient(record,actor),...(mentionIds.length?{mentionIds:[...new Set(mentionIds)]}:{}),...(file?{attachment:file}:{})});
+  record.comments.push({...event,id:record.version+'-'+now,text,notifyTo:followUpCommentRecipient(record,actor),...(mentionIds.length?{mentionIds}:{}),...(file?{attachment:file}:{})});
   record.events.push({...event,type:'comment'});
  }
  workspace.followUpAssignments=[...records.filter(r=>r.itemId!==item.id),record];

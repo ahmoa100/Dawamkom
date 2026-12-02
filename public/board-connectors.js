@@ -71,7 +71,7 @@ function svg(tag,attributes={}){
  return el;
 }
 
-export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,grid,boundedSnap,changed,add,label}){
+export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,grid,boundedSnap,changed,add,label,toolKind,finishTool}){
  const layer=svg('svg',{class:'board-links',width:1,height:1});
  const defs=svg('defs');
  for(const [id,color] of [['board-tip','var(--fg)'],['board-tip-active','var(--focus)']]){
@@ -136,7 +136,7 @@ export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,
   if(!gesture)return;
   const pointer=gesture.pointer;
   gesture=null;clearHighlight();ghost.remove();surface.classList.remove('linking');
-  if(canvas.hasPointerCapture(pointer))canvas.releasePointerCapture(pointer);
+  if(pointer!=null&&canvas.hasPointerCapture(pointer))canvas.releasePointerCapture(pointer);
   invalidate();
  }
  function reset(){cancel();chosen=null;}
@@ -154,7 +154,7 @@ export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,
  }
  function update(e){
   const g=gesture;
-  if(!g||g.pointer!==e.pointerId)return;
+  if(!g||(g.pointer!==null&&g.pointer!==e.pointerId))return;
   if(!g.moved&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<4)return;
   g.moved=true;
   const cursor=point(e);
@@ -170,6 +170,8 @@ export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,
    const side=port??Object.keys(directions).reduce((a,b)=>distance(a)<distance(b)?a:b);
    highlight=target;target.dataset.linkSide=side;
    g.preview={id,side,rect};
+  }else if(g.tool){
+   g.preview={rect:{...cursor,width:0,height:0},side:opposite[g.side]};
   }else if(!g.edit){
    const side=opposite[g.side],size=g.size;
    const corner=anchor({x:0,y:0,...size},side);
@@ -186,12 +188,12 @@ export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,
   e.stopPropagation();e.preventDefault();cancel();
   const source=board().items.find(item=>item.id===id);
   if(!source||source.locked||(!edit&&!room(source)))return;
-  gesture={pointer:e.pointerId,id,side,edit,kind:kind??edit?.link.kind,x:e.clientX,y:e.clientY,color:source.paper||'#ffedaa',size:noteSize()};
+  gesture={pointer:e.pointerId,id,side,edit,tool:Boolean(kind)&&!edit,kind:kind??edit?.link.kind,x:e.clientX,y:e.clientY,color:source.paper||'#ffedaa',size:kind||edit?null:noteSize()};
   canvas.setPointerCapture(e.pointerId);surface.classList.add('linking');
  }
  function commit(g,p){
   const active=board(),source=active.items.find(item=>item.id===g.id);
-  if(!source||!canEdit()||!p)return;
+  if(!source||!canEdit()||!p||(g.tool&&!p.id))return;
   if(!p.id&&active.items.length>=200)return;
   const target=p.id?active.items.find(item=>item.id===p.id):add('note',g.color,p.rect);
   if(!target)return;
@@ -216,8 +218,17 @@ export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,
  canvas.addEventListener('pointerup',e=>{
   if(gesture?.pointer!==e.pointerId)return;
   update(e);
-  const g=gesture,p=g.moved?g.preview:!g.edit&&adjacent(g.id,g.side);
-  cancel();commit(g,p);
+  const g=gesture;
+  if(g.tool&&!g.moved){
+   g.pointer=null;
+   if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);
+   return;
+  }
+  const p=g.moved?g.preview:!g.edit&&adjacent(g.id,g.side);
+  cancel();
+  if(g.tool&&!p?.id)return;
+  commit(g,p);
+  if(g.tool)finishTool();
  });
  for(const name of ['pointercancel','lostpointercapture'])canvas.addEventListener(name,e=>{
   if(e.target===canvas&&gesture?.pointer===e.pointerId)cancel();
@@ -229,6 +240,18 @@ export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,
   chosen.owner.links=chosen.owner.links.filter(link=>link!==chosen.link);
   chosen=null;changed(board());invalidate();
  },true);
+ function tapPort(id,side,kind){
+  const source=board()?.items.find(item=>item.id===id);
+  if(!source||source.locked||!canEdit())return;
+  if(gesture?.tool&&gesture.pointer===null){
+   if(id===gesture.id)return;
+   const g=gesture;
+   cancel();commit(g,{id,side});finishTool();
+  }else if(room(source)){
+   cancel();gesture={id,side,kind,tool:true,pointer:null,moved:true};
+   surface.classList.add('linking');
+  }
+ }
  function attach(el,item){
   for(const [side,[ar,en]] of Object.entries(captions)){
    const port=document.createElement('button');
@@ -237,7 +260,10 @@ export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,
    port.onpointerdown=e=>begin(e,item.id,side,null);
    port.onclick=e=>{
     e.stopPropagation();
-    if(e.detail===0&&canEdit()&&room(item))commit({id:item.id,side,color:item.paper||'#ffedaa'},adjacent(item.id,side));
+    if(e.detail!==0)return;
+    const kind=toolKind();
+    if(kind)tapPort(item.id,side,kind);
+    else if(canEdit()&&room(item))commit({id:item.id,side,color:item.paper||'#ffedaa'},adjacent(item.id,side));
    };
    el.append(port);
   }
@@ -246,8 +272,9 @@ export function boardConnectors({surface,canvas,board,canEdit,elementFor,camera,
  function startFromItem(event,el,kind){
   const id=Number(el.dataset.id),r=el.getBoundingClientRect();
   const distances={w:event.clientX-r.left,e:r.right-event.clientX,n:event.clientY-r.top,s:r.bottom-event.clientY};
-  const side=el.querySelector(':hover[data-port]')?.dataset.port??Object.keys(distances).sort((a,b)=>distances[a]-distances[b])[0];
-  begin(event,id,side,null,kind);
+  const side=event.target.closest('[data-port]')?.dataset.port??Object.keys(distances).sort((a,b)=>distances[a]-distances[b])[0];
+  if(gesture?.tool&&gesture.pointer===null)tapPort(id,side,kind);
+  else begin(event,id,side,null,kind);
  }
  return {attach,paint,cancel,reset,deselect,invalidate,startFromItem};
 }

@@ -1,3 +1,4 @@
+import {attachTicketMentions} from './ticket-mentions.js';
 import {enableCommentDismiss} from './employee-experience.js';
 import {beginSaveControl, saveInBackground, ticketClosureDialog} from './background-save.js';
 import {approvalRequestTypes,canReviewBrowserRequest} from './browser-approval.js';
@@ -1714,21 +1715,26 @@ function attendance() {
   if (attendanceTab === 'schedule') return heading + weeklySchedule();
   const day = attendanceDate || state.today;
   if (!state.locations.some(branch => branch.id === attendanceListBranch)) attendanceListBranch = '';
-  const dayLabel = dateFormatter(language === 'ar' ? 'ar-SA-u-ca-gregory' : 'en', {
-    dateStyle: 'full', timeZone: 'UTC',
+  const weekday = new Intl.DateTimeFormat(language === 'ar' ? 'ar' : 'en', {
+    weekday: 'long', timeZone: 'UTC',
   }).format(new Date(day + 'T00:00:00Z'));
-  return heading +
-    card(esc(dayLabel), '<div class="attendance-toolbar"><div class="attendance-toolbar-filters"><input id="attendance-search" type="search" aria-label="' +
-      t('Search by employee name') + '" placeholder="' + t('Search by employee name') + '" value="' + esc(attendanceSearch) + '">' +
-      '<button type="button" class="button secondary" id="attendance-select" aria-haspopup="dialog">' + L('تحديد', 'Select') + '</button></div>' +
+  const hasSelection=Boolean(attendanceListBranch || attendanceJobTitle || attendanceSelectedEmployees);
+  return heading + '<section class="card daily-attendance-card"><header class="daily-attendance-header"><div class="daily-attendance-day">' +
+      '<h2><time datetime="'+esc(day)+'">'+esc(weekday)+'</time></h2>' +
       '<div class="attendance-date-controls" role="group" aria-label="' + t('Date') + '">' +
       '<button type="button" data-attendance-step="-1" aria-label="' + t('Previous day') + '">' + (language === 'ar' ? '→' : '←') + '</button>' +
       '<span class="attendance-calendar"><input id="attendance-date" type="date" aria-label="' +
       t('Date') + '" value="' + esc(day) + '"></span>' +
-      '<button type="button" data-attendance-step="1" aria-label="' + t('Next day') + '">' + (language === 'ar' ? '←' : '→') + '</button></div>' +
+      '<button type="button" data-attendance-step="1" aria-label="' + t('Next day') + '">' + (language === 'ar' ? '←' : '→') + '</button></div></div>' +
       (companyPrefix ? '<button type="button" class="button secondary compact" data-rejected-punches>' +
-        L('محاولات البصمة غير المعتمدة', 'Rejected punch attempts') + '</button>' : '') + '</div>' +
-      '<div id="attendance-results">' + attendanceTable(day) + '</div>');
+        L('محاولات البصمة غير المعتمدة', 'Rejected punch attempts') + '</button>' : '') + '</header>' +
+      '<div class="attendance-toolbar"><div class="attendance-toolbar-filters"><label class="daily-attendance-search">'+
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>'+
+      '<input id="attendance-search" type="search" aria-label="'+t('Search by employee name')+'" placeholder="'+
+      t('Search by employee name')+'" value="'+esc(attendanceSearch)+'"></label>'+
+      '<button type="button" class="button secondary" id="attendance-select" aria-haspopup="dialog"'+(hasSelection?' data-filtered':'')+'>'+
+      L('تحديد الموظفين','Select employees')+'</button></div><output id="ux-attendance-count" aria-live="polite"></output></div>'+
+      '<div id="attendance-results">' + attendanceTable(day) + '</div></section>';
 }
 function openAttendanceSelection() {
   const day = attendanceDate || state.today;
@@ -1739,9 +1745,10 @@ function openAttendanceSelection() {
   const dialog = document.createElement('dialog');
   dialog.className = 'catalog-dialog attendance-selection';
   dialog.setAttribute('aria-labelledby', 'attendance-selection-title');
+  const branches=branchFilter('attendance-selection-branch', attendanceListBranch);
   dialog.innerHTML = '<header><h2 id="attendance-selection-title">' + L('تحديد الموظفين', 'Select employees') +
     '</h2><button type="button" class="button secondary compact" data-close aria-label="' + t('Close') + '">×</button></header>' +
-    '<form><label>' + t('Branch') + branchFilter('attendance-selection-branch', attendanceListBranch) + '</label>' +
+    '<form>'+(branches?'<label>'+t('Branch')+branches+'</label>':'') +
     '<label>' + t('Job title') + '<select name="title"><option value="">' + L('كل المسميات الوظيفية', 'All job titles') + '</option>' +
     titles.map(title => '<option value="' + esc(title) + '">' + esc(t(title)) + '</option>').join('') + '</select></label>' +
     '<label class="attendance-method-member attendance-select-all"><span>' + L('اختيار الكل', 'Select all') +
@@ -1755,7 +1762,7 @@ function openAttendanceSelection() {
   const list = dialog.querySelector('.attendance-method-members');
   const selected = new Set(attendanceSelectedEmployees ?? people.map(person => person.id));
   title.value = titles.includes(attendanceJobTitle) ? attendanceJobTitle : '';
-  const eligible = () => people.filter(person => (!branch.value || person.branchId === branch.value) &&
+  const eligible = () => people.filter(person => (!branch?.value || person.branchId === branch.value) &&
     (!title.value || person.jobTitle === title.value));
   const updateAll = () => {
     const visible = eligible();
@@ -1792,7 +1799,7 @@ function openAttendanceSelection() {
     event.preventDefault();
     const visible = eligible();
     const chosen = visible.filter(person => selected.has(person.id));
-    attendanceListBranch = branch.value;
+    attendanceListBranch = branch?.value || '';
     attendanceJobTitle = title.value;
     attendanceSelectedEmployees = chosen.length === visible.length ? null : new Set(chosen.map(person => person.id));
     await close();
@@ -4070,6 +4077,13 @@ function openFollowUpTicket(firstTicket,previousDialog) {
     <button class="button secondary" type="button" data-cancel>${firstTicket?L('السابق','Back'):L('إلغاء','Cancel')}</button></div></form>`;
   const form=dialog.querySelector('form'), cancel=dialog.querySelector('[data-cancel]');
   const {branchId,assigneeId,dueOn,recurring,linked,firstOn}=form.elements;
+  const selectedMentions=attachTicketMentions(form.elements.text,async()=>{
+    const response=await fetch(companyPrefix+'/api/follow-up/choices',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({forNewTicket:true}),
+    });
+    if(!response.ok)throw Error('Could not load mention choices.');
+    return (await response.json()).mentionChoices;
+  },staffName);
   const submit=form.querySelector('[type=submit]');
   const recurrenceFields=form.querySelector('[data-recurrence]');
   const updateOptions=()=>{
@@ -4100,7 +4114,7 @@ function openFollowUpTicket(firstTicket,previousDialog) {
       if(files.length>3)throw Error(L('اختر ثلاثة مرفقات كحد أقصى.','Choose up to three attachments.'));
       const attachments=await Promise.all(files.map(readFollowUpFile));
       const ticket={requestId,name:fields.get('name'),branchId:fields.get('branchId'),
-        assigneeId:fields.get('assigneeId'),dueOn:fields.get('dueOn'),text:fields.get('text'),attachments,
+        assigneeId:fields.get('assigneeId'),dueOn:fields.get('dueOn'),text:fields.get('text'),mentionIds:selectedMentions(),attachments,
         ...(fields.has('recurring')?{recurrence:{frequency:fields.get('frequency'),firstOn:fields.get('firstOn')}}:{})};
       if(fields.has('linked')){openFollowUpTicket(ticket,dialog);return;}
       const result=await save('follow-up/create',firstTicket?{...firstTicket,nextTicket:ticket}:ticket);
@@ -4239,35 +4253,8 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
   }
  }
  const comment=dialog.querySelector('[data-comment]');
- const mentions=new Map();
- if(comment&&options?.mentionChoices?.length){
-  const field=comment.elements.text,menu=document.createElement('div');
-  const anchor=document.createElement('div');
-  anchor.className='ticket-mention-anchor';
-  menu.className='ticket-mention-list';menu.hidden=true;
-  field.before(anchor);anchor.append(field,menu);
-  field.addEventListener('keydown',event=>{
-   if(event.key==='Escape'&&!menu.hidden){event.preventDefault();event.stopPropagation();menu.hidden=true;}
-  });
-  field.addEventListener('input',event=>{
-   if(!event.isTrusted)return;
-   const caret=field.selectionStart;
-   const match=field.value.slice(0,caret).match(/(?:^|\s)@([^@\n]*)$/);
-   menu.replaceChildren();menu.hidden=true;
-   if(!match)return;
-   for(const person of options.mentionChoices.filter(p=>staffName(p).toLowerCase().includes(match[1].toLowerCase()))){
-    const choice=document.createElement('button'),token='@'+staffName(person);
-    choice.type='button';choice.className='button secondary compact';choice.textContent=staffName(person);
-    choice.onclick=()=>{
-     mentions.set(person.id,token);
-     field.setRangeText(token+' ',caret-match[1].length-1,caret,'end');
-     menu.hidden=true;field.focus();
-    };
-    menu.append(choice);
-   }
-   menu.hidden=!menu.childElementCount;
-  });
- }
+ const selectedMentions=comment&&options?.mentionChoices?.length
+  ?attachTicketMentions(comment.elements.text,()=>options.mentionChoices,staffName):()=>[];
  if(comment){
   const picker=comment.elements.file, selection=comment.querySelector('[data-follow-file-name]');
   comment.querySelector('[data-follow-attach]').onclick=()=>picker.click();
@@ -4278,7 +4265,7 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
   const data=new FormData(comment),file=data.get('file'),text=data.get('text').trim();
   if(!text&&!file?.size)return;
   const attachment=file?.size?await readFollowUpFile(file):null;
-  return {text,mentionIds:[...mentions].filter(([,token])=>text.includes(token)).map(([id])=>id),...(attachment?{attachment}:{})};
+  return {text,mentionIds:selectedMentions(),...(attachment?{attachment}:{})};
  };
  if(comment)comment.onsubmit=e=>{e.preventDefault();e.stopPropagation();run(e.submitter,async()=>{
   const draft=await commentDraft();
@@ -4390,7 +4377,22 @@ function applyLanguage() {
     $('#local-appearance select').value = window.dawamkomTheme.get();
   }
 }
+let departingBoardFrame;
 function render() {
+  const frame=$('iframe.team-board-frame');
+  if(frame&&!frame.dataset.finishedEdits){
+    if(departingBoardFrame===frame)return;
+    const saved=frame.contentWindow?.dawamkomFinishBoardEdits?.();
+    if(saved){
+      departingBoardFrame=frame;
+      frame.inert=true;
+      void saved.finally(()=>{
+        departingBoardFrame=null;
+        if(frame.isConnected){frame.dataset.finishedEdits='true';render();}
+      });
+      return;
+    }
+  }
   clearTimeout(activationExpiryTimer);
   staffActivationObserver?.disconnect();
   locationMap?.remove();

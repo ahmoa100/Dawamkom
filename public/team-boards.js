@@ -31,7 +31,9 @@ function request(values){
  return write;
 }
 async function sendRequest(values){
-  const response=await fetch(endpoint,values?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)}:{cache:'no-store'});
+  const body=values&&JSON.stringify(values);
+  const keepalive=values?.operation==='save' && new Blob([body]).size<=60*1024;
+  const response=await fetch(endpoint,values?{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive}:{cache:'no-store'});
   const result=await response.json();
   if(!response.ok)throw Object.assign(Error(result.error||'تعذّر الاتصال. حاول مجددًا.'),{httpStatus:response.status});
   return result;
@@ -40,6 +42,7 @@ function receive(result,savedId){
   const previous=new Map(boards.map(item=>[item.id,item]));
   const confirmedMembers=new Map(boards.map(item=>[item.id,item.members]));
   actor=result.actor;
+  if(!workflowSpace)clearInaccessibleDrafts(result.boards);
   if(window.top===window&&prefix)get('back').href=actor.id==='account-owner'?prefix+'/#tasks':prefix+'/employee#view/more';
   people=result.people;
   boards=result.boards.map(item=>{
@@ -55,16 +58,59 @@ function receive(result,savedId){
   if(!boards.some(item=>item.id===current)){
     let preferred=requestedBoard;
     if(!preferred&&workflowSpace)try{preferred=sessionStorage.getItem('dawamkom-flow:'+prefix+':'+actor.id);}catch{}
+    if(!preferred&&!workflowSpace)try{preferred=localStorage.getItem('dawamkom-last-board:'+prefix+':'+actor.id);}catch{}
     current=boards.find(item=>item.id===preferred)?.id??(requestedBoard?null:boards[0]?.id??null);
   }
   next=Math.max(next,1,...boards.flatMap(item=>item.items.map(element=>element.id+1)));
 }
 const draftKey=id=>'dawamkom-board-draft:'+prefix+':'+actor.id+':'+id;
+const recoveryPrefix=id=>draftKey(id)+':recovery:';
 function storeDraft(id,draft){
+  const text=JSON.stringify({items:draft.items,version:draft.version,journal:draft.journal,saveId:draft.saveId,
+    attempted:draft.attempted,updatedAt:draft.updatedAt});
+  try{sessionStorage.setItem(draftKey(id),text);}catch{}
+  if(draft.recoverable)try{localStorage.setItem(recoveryPrefix(id)+draft.journal,text);}catch{}
+}
+function discardDraft(id,draft){
+  if(!draft)return;
+  clearTimeout(draft.timer);pending.delete(id);
   try{
-    if(draft)sessionStorage.setItem(draftKey(id),JSON.stringify({items:draft.items,version:draft.version}));
-    else sessionStorage.removeItem(draftKey(id));
-  }catch {/* Storage may be unavailable. */}
+    const stored=JSON.parse(sessionStorage.getItem(draftKey(id))||'null');
+    if(stored?.journal===draft.journal && stored.saveId===draft.saveId)sessionStorage.removeItem(draftKey(id));
+  }catch{}
+  try{
+    const key=recoveryPrefix(id)+draft.journal;
+    const stored=JSON.parse(localStorage.getItem(key)||'null');
+    if(stored?.saveId===draft.saveId)localStorage.removeItem(key);
+  }catch{}
+}
+function readDraft(id){
+  try{
+    const local=JSON.parse(sessionStorage.getItem(draftKey(id))||'null');
+    if(local)return local;
+  }catch{}
+  try{
+    // Independent tabs keep distinct recovery records when they close mid-save.
+    const prefix=recoveryPrefix(id);
+    return Object.keys(localStorage).filter(key=>key.startsWith(prefix))
+      .map(key=>JSON.parse(localStorage.getItem(key))).sort((a,b)=>b.updatedAt-a.updatedAt)[0];
+  }catch{}
+}
+function clearInaccessibleDrafts(available){
+ const editable=new Set(available.filter(item=>['owner','edit'].includes(item.access)).map(item=>item.id));
+ for(const [id,draft] of pending)if(!editable.has(id))discardDraft(id,draft);
+ const prefix=draftKey('');
+ for(const storage of ['sessionStorage','localStorage']){
+  try{
+   const bucket=window[storage];
+   for(const key of Object.keys(bucket)){
+    if(key.startsWith(prefix)&&!editable.has(key.slice(prefix.length).split(':')[0]))bucket.removeItem(key);
+   }
+  }catch{}
+ }
+}
+function acknowledged(saved,draft){
+  return saved?.version===draft.version+1 && saved.lastSaveId && draft.attempted.includes(saved.lastSaveId);
 }
 let freshEditor=null;
 function changed(item,edit=null){
@@ -75,26 +121,56 @@ function changed(item,edit=null){
   history.record(item.id,item.items,edit);
   updateActions();
   let draft=pending.get(item.id);
-  if(!draft){draft={items:item.items,version:item.version,sequence:0};pending.set(item.id,draft)}
+  if(!draft){draft={items:item.items,version:item.version,sequence:0,journal:crypto.randomUUID(),attempted:[]};pending.set(item.id,draft)}
   draft.items=item.items;
   draft.sequence++;
+  draft.saveId=crypto.randomUUID();
+  draft.updatedAt=Date.now();
   storeDraft(item.id,draft);
   clearTimeout(draft.timer);
   draft.timer=setTimeout(()=>void flush(item.id),350);
 }
-async function flush(id){
+function flush(id,exiting=false){
   const draft=pending.get(id);
-  if(!draft||draft.saving||draft.conflict)return;
-  draft.saving=true;
+  if(!draft||draft.conflict)return;
+  if(draft.saving)return draft.saving;
   const sequence=draft.sequence;
+  draft.saving=writeDraft(id,draft,sequence,exiting).finally(()=>{
+    draft.saving=null;
+    if(pending.get(id)===draft&&!draft.conflict&&(draft.sequence!==sequence||draft.resume)){
+      draft.resume=false;void flush(id);
+    }
+  });
+  return draft.saving;
+}
+async function writeDraft(id,draft,sequence,exiting){
+  const saveId=draft.saveId;
+  if(!draft.attempted.includes(saveId))draft.attempted.push(saveId);
+  storeDraft(id,draft);
   try{
-    const result=await request({operation:'save',editingVersion:1,id,version:draft.version,items:draft.items});
+    const payload={operation:'save',editingVersion:1,id,version:draft.version,saveId,items:structuredClone(draft.items)};
+    const result=await (exiting?sendRequest(payload):request(payload));
+    if(pending.get(id)!==draft)return;
     draft.version=result.boards.find(item=>item.id===id).version;
-    if(sequence===draft.sequence){pending.delete(id);storeDraft(id,null);status('');}
+    draft.attempted=[];
+    if(sequence===draft.sequence){discardDraft(id,draft);status('');}
     else storeDraft(id,draft);
     receive(result,id);
   }catch(error){
+    if(pending.get(id)!==draft)return;
+    if(error.httpStatus===409){
+      try{
+        const result=await request(),stored=result.boards.find(b=>b.id===id);
+        if(acknowledged(stored,draft)){
+          draft.version=stored.version;draft.attempted=[];
+          if(stored.lastSaveId===draft.saveId){discardDraft(id,draft);receive(result,id);}
+          else{storeDraft(id,draft);draft.resume=true;}
+          return;
+        }
+      }catch{/* Keep the draft if the refreshed state is unavailable. */}
+    }
     draft.conflict=true;
+    draft.retryable=!error.httpStatus||error.httpStatus>=500;
     status(error.httpStatus===409?'':error.message);
     const retry=button('التحقق وإعادة المحاولة',async()=>{
       retry.disabled=true;
@@ -103,7 +179,7 @@ async function flush(id){
         const saved=result.boards.find(item=>item.id===id);
         if(saved?.version!==draft.version){
           if(saved && JSON.stringify(saved.items)===JSON.stringify(draft.items)){
-            pending.delete(id);storeDraft(id,null);receive(result);render();status('');return;
+            discardDraft(id,draft);receive(result);render();status('');return;
           }
           status('');
         }else{
@@ -115,9 +191,6 @@ async function flush(id){
       if(draft.conflict)get('status').append(retry);
     });
     get('status').append(retry);
-  }finally{
-    draft.saving=false;
-    if(!draft.conflict&&pending.has(id)&&draft.sequence!==sequence)void flush(id);
   }
 }
 function renderBoards(){
@@ -129,13 +202,16 @@ function renderBoards(){
   for(const item of boards){
    if((item.ownerId!==actor.id)!==shared)continue;
    const row=document.createElement('div');row.className='board-row';
-   const name=button(item.name,()=>{current=item.id;selected=null;clearSelection();status('');render();});
+   const name=button(item.name,()=>{
+    if(current!==item.id)void flush(current);
+    current=item.id;framedBoard=null;selected=null;clearSelection();status('');render();
+   });
    if(item.id===current){name.className='active';name.setAttribute('aria-current','true');}
    row.append(name);
    if(!shared)row.append(removeControl(label('حذف اللوحة','Delete board'),item.name,async()=>{
     if(!confirm(label('حذف لوحة «'+item.name+'» وكل محتوياتها؟','Delete “'+item.name+'” and all its contents?')))return;
     receive(await request({operation:'delete',id:item.id}));
-    clearTimeout(pending.get(item.id)?.timer);pending.delete(item.id);storeDraft(item.id,null);cameras.delete(item.id);
+    discardDraft(item.id,pending.get(item.id));cameras.delete(item.id);
     selected=null;clearSelection();render();
    }));
    list.append(row);
@@ -151,9 +227,11 @@ function render(){
  renderPeople();
  const showFlow=currentBoard?currentBoard.space==='workflow':workflowSpace;
  if(workflowSpace&&currentBoard)try{sessionStorage.setItem('dawamkom-flow:'+prefix+':'+actor.id,currentBoard.id);}catch{}
+ if(currentBoard&&!showFlow)try{localStorage.setItem('dawamkom-last-board:'+prefix+':'+actor.id,currentBoard.id);}catch{}
  get('taskFlow').hidden=!showFlow;
  document.querySelector('.workspace').classList.toggle('show-task-flow',showFlow);
  if(showFlow){
+   framedBoard=null;
    flow.draw(currentBoard);
    return;
  }
@@ -166,7 +244,7 @@ function render(){
  arrows.reset();
  get('surface').replaceChildren(...(currentBoard?.items??[]).map(makeItem));
  for(const item of currentBoard?.items??[])fitWriting(item,elementFor(item.id),currentBoard.items);
- paintOrder();arrows.paint();showSelection();
+ paintOrder();arrows.paint();showSelection();frameOnEntry();
 }
 function pick(item,element){
  arrows.deselect();
@@ -648,8 +726,10 @@ function boundedSnap(value,min,max){
  const first=Math.ceil(min/grid)*grid,last=Math.floor(max/grid)*grid;
  return first<=last?clamp(snap(value),first,last):clamp(value,min,max);
 }
-const arrows=boardConnectors({surface,canvas,board,canEdit,elementFor,camera,grid,boundedSnap,changed,add:(type,paper,position)=>add(type,paper,position,undefined,false),label});
+const arrows=boardConnectors({surface,canvas,board,canEdit,elementFor,camera,grid,boundedSnap,changed,add:(type,paper,position)=>add(type,paper,position,undefined,false),label,
+ toolKind:()=>placing==='connector'?chosenShape:null,finishTool:()=>stopPlacement()});
 const cameras=new Map();
+let framedBoard=null;
 const overview=boardOverview(get('boardOverview').querySelector('svg'),canvas,surface,camera);
 function camera(){
  if(!cameras.has(current))cameras.set(current,{x:0,y:0,scale:1});
@@ -677,16 +757,32 @@ function zoomAt(factor,x=canvas.clientWidth/2,y=canvas.clientHeight/2){
 }
 get('zoomIn').onclick=()=>zoomAt(1.25);
 get('zoomOut').onclick=()=>zoomAt(.8);
-get('zoomLevel').onclick=()=>{
- overview.show();
+function frameContent(opening=false){
  const items=[...surface.querySelectorAll('.item')];
  if(!items.length){Object.assign(camera(),{x:0,y:0,scale:1});paintCamera();return;}
- const left=Math.min(...items.map(el=>el.offsetLeft)),top=Math.min(...items.map(el=>el.offsetTop));
- const width=Math.max(...items.map(el=>el.offsetLeft+el.offsetWidth))-left;
- const height=Math.max(...items.map(el=>el.offsetTop+el.offsetHeight))-top;
- const scale=clamp(Math.min((canvas.clientWidth-48)/width,(canvas.clientHeight-48)/height),.25,1);
+ let left=Math.min(...items.map(el=>el.offsetLeft)),top=Math.min(...items.map(el=>el.offsetTop));
+ let width=Math.max(...items.map(el=>el.offsetLeft+el.offsetWidth))-left;
+ let height=Math.max(...items.map(el=>el.offsetTop+el.offsetHeight))-top;
+ const fit=Math.min((canvas.clientWidth-48)/width,(canvas.clientHeight-48)/height);
+ let scale=clamp(fit,.25,1);
+ if(opening && fit<.55){
+  // Scattered objects can leave the bounding-box centre completely empty.
+  const focus=items.find(el=>!el.classList.contains('section'))??items[0];
+  left=focus.offsetLeft;top=focus.offsetTop;
+  width=focus.offsetWidth;height=focus.offsetHeight;
+  scale=clamp(Math.min((canvas.clientWidth-48)/width,(canvas.clientHeight-48)/height),.65,1);
+  width=Math.min(width,(canvas.clientWidth-48)/scale);height=Math.min(height,(canvas.clientHeight-48)/scale);
+ }
  Object.assign(camera(),{scale,x:(canvas.clientWidth-width*scale)/2-left*scale,y:(canvas.clientHeight-height*scale)/2-top*scale});
  paintCamera();
+}
+function frameOnEntry(){
+ if(!current || framedBoard===current || board()?.space==='workflow' || !canvas.clientWidth || !canvas.clientHeight)return;
+ framedBoard=current;frameContent(true);
+}
+new ResizeObserver(frameOnEntry).observe(canvas);
+get('zoomLevel').onclick=()=>{
+ overview.show();frameContent();
 };
 canvas.addEventListener('wheel',event=>{
  if(event.target.closest('textarea,[contenteditable]')&&event.target===document.activeElement&&!event.ctrlKey)return;
@@ -983,12 +1079,13 @@ function stampIcon(stamp){
  use.setAttribute('href','#stamp-'+stamp);icon.append(use);return icon;
 }
 const paperKey=()=> 'dawamkom-board-paper:'+prefix+':'+actor.id;
-const placementTools={note:'newNote',stamp:'newStamp',sticker:'newStickers',template:'newTemplates',shape:'newShape'};
+const placementTools={note:'newNote',stamp:'newStamp',sticker:'newStickers',template:'newTemplates',shape:'newShape',connector:'newShape'};
 let chosenTemplate,chosenSticker,chosenShape='rectangle';
 let chosenPaper='#ffedaa',chosenStamp='good',placing=null,placementPointer=null,lastPoint=null;
 const placementGhost=document.createElement('div');
 placementGhost.setAttribute('aria-hidden','true');
 function stopPlacement(){
+ if(placing==='connector')arrows.cancel();
  placing=null;placementPointer=null;lastPoint=null;
  placementGhost.remove();canvas.classList.remove('placing','connecting');
  for(const id of Object.values(placementTools))get(id).setAttribute('aria-pressed','false');
@@ -999,6 +1096,10 @@ function startPlacement(type){
  if(hand)get('hand').click();
  canvas.classList.add('placing');
  get(placementTools[type]).setAttribute('aria-pressed','true');
+ if(type==='connector'){
+  arrows.deselect();canvas.classList.add('connecting');
+  return;
+ }
  if(type==='note'){
   try{const saved=localStorage.getItem(paperKey());if([...get('swatches').children].some(b=>b.dataset.paper===saved))chosenPaper=saved;}catch{}
  }
@@ -1010,7 +1111,6 @@ function startPlacement(type){
  placementGhost.style.width='';placementGhost.style.height='';
  if(type==='shape'){
   placementGhost.replaceChildren(shapeIcon(chosenShape));
-  canvas.classList.toggle('connecting',connectorKinds.includes(chosenShape));
  }
  if(type==='sticker')placementGhost.replaceChildren(stickerIcon(chosenSticker));
  if(type==='template'){
@@ -1038,7 +1138,7 @@ function placeHere(position){
  add(type,type==='note'?chosenPaper:undefined,position,variant);
 }
 canvas.addEventListener('pointermove',e=>{
- if(!placing||fingers.size>1||pan||e.target.closest('.zoom-controls'))return;
+ if(!placing||placing==='connector'||fingers.size>1||pan||e.target.closest('.zoom-controls'))return;
  if(e.pointerType==='touch'&&placementPointer!==e.pointerId)return;
  previewPlacement(e.clientX,e.clientY);
 });
@@ -1047,8 +1147,10 @@ canvas.addEventListener('pointerdown',e=>{
  if(!placing||!canEdit()||fingers.size>1||pan||!e.isPrimary||e.button!==0||e.target.closest('.zoom-controls'))return;
  e.preventDefault();e.stopImmediatePropagation();
  const source=e.target.closest('.item');
- if(placing==='shape'&&connectorKinds.includes(chosenShape)&&source){
-  const kind=chosenShape;stopPlacement();closeToolPanels();arrows.startFromItem(e,source,kind);return;
+ if(placing==='connector'){
+  if(source)arrows.startFromItem(e,source,chosenShape);
+  else arrows.cancel();
+  return;
  }
  placementPointer=e.pointerId;canvas.setPointerCapture(e.pointerId);
  previewPlacement(e.clientX,e.clientY);
@@ -1062,7 +1164,7 @@ canvas.addEventListener('pointerup',e=>{
 },true);
 canvas.addEventListener('pointercancel',()=>{placementPointer=null;placementGhost.remove();});
 canvas.addEventListener('keydown',e=>{
- if(placing&&e.target===canvas&&e.key==='Enter'){
+ if(placing&&placing!=='connector'&&e.target===canvas&&e.key==='Enter'){
   e.preventDefault();
    const bounds=canvas.getBoundingClientRect();
    placeHere(previewPlacement(lastPoint?.x??bounds.left+bounds.width/2,lastPoint?.y??bounds.top+bounds.height/2));
@@ -1132,7 +1234,7 @@ for(const [id,options,ar,en] of [['newTemplates','templateOptions','قوالب',
  tool.setAttribute('aria-label',name);tool.nextElementSibling.textContent=name;get(options).setAttribute('aria-label',name);
 }
 function shapeChoice(key){
- const choice=button('',()=>{chosenShape=key;closeToolPanels();startPlacement('shape');canvas.focus({preventScroll:true});});
+ const choice=button('',()=>{chosenShape=key;closeToolPanels();startPlacement(connectorKinds.includes(key)?'connector':'shape');canvas.focus({preventScroll:true});});
  choice.dataset.shape=key;choice.title=label(...shapes[key]);choice.setAttribute('aria-label',choice.title);
  choice.append(shapeIcon(key));return choice;
 }
@@ -1370,7 +1472,7 @@ async function refreshBoards(){
   const contentChanged=active?.version!==latest?.version&&!pending.has(id);
   if(!listChanged&&!contentChanged)return;
   if(active&&accessChanged&&latest?.access!=='edit'&&latest?.access!=='owner'){
-   clearTimeout(pending.get(id)?.timer);pending.delete(id);storeDraft(id,null);
+   discardDraft(id,pending.get(id));
   }
   // Event handlers on the current canvas retain these item references during edits.
   if(active&&latest&&!accessChanged&&!contentChanged)latest.items=active.items;
@@ -1388,13 +1490,53 @@ const flow=createTaskFlow({
 });
 setInterval(refreshBoards,15000);
 window.addEventListener('focus',refreshBoards);
-document.addEventListener('visibilitychange',refreshBoards);
+function flushOnExit(){
+ for(const [id,draft] of pending){
+  draft.recoverable=true;storeDraft(id,draft);clearTimeout(draft.timer);
+  void flush(id,true);
+ }
+}
+function finishBoardEdits(){
+ const ids=[...pending.keys()].filter(id=>!pending.get(id).conflict);
+ if(!ids.length)return null;
+ for(const id of ids){
+  const draft=pending.get(id);
+  draft.recoverable=true;storeDraft(id,draft);clearTimeout(draft.timer);
+ }
+ const drain=async id=>{
+  while(pending.has(id)&&!pending.get(id).conflict){
+   await flush(id);
+  }
+ };
+ // A slow network may outlive this page; the recoverable draft survives it.
+ let timeout;
+ return Promise.race([Promise.all(ids.map(drain)),new Promise(resolve=>{timeout=setTimeout(resolve,3000);})])
+  .finally(()=>clearTimeout(timeout));
+}
+window.dawamkomFinishBoardEdits=finishBoardEdits;
+get('back').addEventListener('click',event=>{
+ if(event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+ const saving=finishBoardEdits();
+ if(saving){event.preventDefault();void saving.then(()=>location.assign(get('back').href));}
+});
+window.addEventListener('pagehide',flushOnExit);
+window.addEventListener('pageshow',event=>{if(event.persisted){framedBoard=null;frameOnEntry();}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flushOnExit();else void refreshBoards();});
+window.addEventListener('online',()=>{
+ for(const [id,draft] of pending)if(draft.retryable){draft.conflict=draft.retryable=false;void flush(id);}
+});
 try{
  receive(await request());
  for(const item of boards){
    try{
-     const draft=JSON.parse(sessionStorage.getItem(draftKey(item.id))||'null');
+     const draft=readDraft(item.id);
      if(!draft||!['owner','edit'].includes(item.access))continue;
+     draft.journal??=crypto.randomUUID();draft.saveId??=crypto.randomUUID();draft.attempted??=[];
+     draft.recoverable=true;
+     if(acknowledged(item,draft)){
+       if(draft.saveId===item.lastSaveId){discardDraft(item.id,draft);continue;}
+       draft.version=item.version;draft.attempted=[];
+     }
      item.items=draft.items;history.reset(item.id,item.items);
      pending.set(item.id,{...draft,sequence:1});
      void flush(item.id);

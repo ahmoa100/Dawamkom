@@ -371,11 +371,12 @@ function fillHistory(panel, rows, empty) {
 }
 const employeeScroll = new Map();
 let restoringEmployeeHistory=false;
+let returningToMenu = null;
 let employeeSalaryVisible = false;
 let selectedAttendanceScope = 'own';
 let selectedTeamAttendanceDay;
 let reloadTeamAttendance;
-function showEmployeeView(page, attendanceScope = selectedAttendanceScope) {
+function showEmployeeView(page, attendanceScope = selectedAttendanceScope, replaceEntry = false) {
   if(page==='more'&&!managerPreview())page='profile';
   if(page==='profile-salary')page='profile-personal';
   const previous=employeeView;
@@ -394,7 +395,26 @@ function showEmployeeView(page, attendanceScope = selectedAttendanceScope) {
     employeeSalaryVisible = false;
     if (session?.ok) renderPersonalProfile();
   }
-  if(previous!==page){employeeScroll.set(previous,window.scrollY);if(!restoringEmployeeHistory){history.replaceState({...history.state,employeeView:previous,scroll:window.scrollY},'');history.pushState({employeeView:page,previousView:previous,profileTab:employeeProfileTab,leaveTab:employeeLeaveTab},'',location.pathname+'#view/'+page);}}
+  if (previous !== page) {
+    employeeScroll.set(previous, window.scrollY);
+    if (!restoringEmployeeHistory) {
+      const root = managerPreview() ? 'more' : 'profile';
+      const entry = {employeeView:page, profileTab:employeeProfileTab, leaveTab:employeeLeaveTab};
+      const url = location.pathname + location.search + '#view/' + page;
+      if (replaceEntry) {
+        history.replaceState(entry, '', url);
+      } else {
+        const prior = history.state;
+        if (page.startsWith('profile') && page !== root && (previous === root || prior?.menuRoot === root)) {
+          entry.menuRoot = root;
+          entry.menuDepth = previous === root ? 1 : prior.menuDepth + 1;
+        }
+        entry.previousView = previous;
+        history.replaceState({...prior, employeeView:previous, scroll:window.scrollY}, '');
+        history.pushState(entry, '', url);
+      }
+    }
+  }
   employeeView = page;
   const preview = managerPreview();
   document.body.classList.toggle('manager-preview', preview);
@@ -413,6 +433,22 @@ function showEmployeeView(page, attendanceScope = selectedAttendanceScope) {
   if (page === 'attendance') showManagerAttendance(attendanceScope);
   if (page === 'home') homeView.insertBefore(attendanceCard, $(preview ? '#manager-preview-summary' : '#employee-personal-home'));
   if(previous!==page)requestAnimationFrame(()=>window.scrollTo({top:employeeScroll.get(page)??0}));
+}
+function openEmployeeMenu(root) {
+  if (returningToMenu) return;
+  employeeScroll.delete(root);
+  if (employeeView === root) {
+    window.scrollTo({top:0});
+    return;
+  }
+  const entry = history.state;
+  if (entry?.menuRoot === root && entry.menuDepth > 0) {
+    returningToMenu = root;
+    history.go(-entry.menuDepth);
+    return;
+  }
+  // A link or saved URL can open a detail without a menu entry in this tab.
+  showEmployeeView(root, selectedAttendanceScope, employeeView.startsWith('profile'));
 }
 const attendanceLabels = { complete: 'حضور مكتمل', issue: 'بصمة ناقصة أو غياب', missing: 'بصمة ناقصة', off: 'لا يلزم الحضور', pending: 'الفترة لم تكتمل بعد' };
 const attendanceDayLabel = day => day.officialHoliday?.length ? day.officialHoliday.map(name=>employeeLanguage==='ar'?(ar[name]??name):name).join(' / ') : day.correctionApproved && day.status === 'complete' ? (L('تصحيح معتمد', 'Correction approved')) : tr(day.date > session?.today ? 'مستقبلية' : day.leave ? 'إجازة معتمدة' :
@@ -1473,7 +1509,17 @@ for (const link of document.querySelectorAll('#employee-profile-settings-panel a
   url.searchParams.set('returnTo', location.pathname + '#profile-settings');
   link.href = url.href;
 }
-window.addEventListener('popstate',event=>{if(!session?.ok)return;const data=event.state??{};restoringEmployeeHistory=true;showEmployeeView(data.employeeView??'home');restoringEmployeeHistory=false;requestAnimationFrame(()=>window.scrollTo({top:data.scroll??employeeScroll.get(employeeView)??0}));});
+window.addEventListener('popstate',event=>{
+  const root = returningToMenu;
+  returningToMenu = null;
+  if(!session?.ok)return;
+  const data=event.state??{};
+  restoringEmployeeHistory=true;
+  showEmployeeView(data.employeeView??'home');
+  restoringEmployeeHistory=false;
+  const top = root === employeeView ? 0 : data.scroll ?? employeeScroll.get(employeeView) ?? 0;
+  requestAnimationFrame(()=>window.scrollTo({top}));
+});
 let employeeProfileSearch = '';
 const employeePeriodName = period => (employeeLanguage !== 'ar' ? period.nameEn : null) || period.name;
 const employeeCompanyName = () => (employeeLanguage !== 'ar' ? session.companyNameEn : null) || session.company;
@@ -1990,7 +2036,16 @@ dashboard.addEventListener('click', event => {
   const leaveTab = event.target.closest('[data-employee-leave-tab]');
   if (leaveTab) { employeeLeaveTab = leaveTab.dataset.employeeLeaveTab;history.replaceState({...history.state,employeeView,leaveTab:employeeLeaveTab},''); renderEmployeeLeaveProfile(); return; }
   const page = event.target.closest('[data-employee-page]');
-  if (page) {if(page.getAttribute('aria-label')===tr('رجوع')&&history.state?.previousView===page.dataset.employeePage)history.back();else showEmployeeView(page.dataset.employeePage);}
+  if (page) {
+    const target = page.dataset.employeePage;
+    if (page.closest('#employee-bottom-nav') && target === (managerPreview() ? 'more' : 'profile')) {
+      openEmployeeMenu(target);
+    } else if (page.getAttribute('aria-label')===tr('رجوع') && history.state?.previousView===target) {
+      history.back();
+    } else {
+      showEmployeeView(target);
+    }
+  }
   const button = event.target.closest('[data-quick-request]');
   if (button && session?.ok) {
     openRequest(button.dataset.quickRequest, button.dataset.correctionDate);

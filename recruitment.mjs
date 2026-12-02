@@ -111,7 +111,9 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       stages: stages.map(id => ({ id })) });
   } else {
     require(access.edit && campaign, 'الترشيح غير متاح أو لا تملك صلاحية تعديله.');
-    if (body.operation === 'scorecard') {
+    if (body.operation === 'delete-campaign') {
+      data.campaigns=data.campaigns.filter(item=>item.id!==campaign.id);
+    } else if (body.operation === 'scorecard') {
       campaign.scorecard = readScorecard(body.scorecard,campaign.scorecard);
     } else if (body.operation === 'stages') {
       require(Array.isArray(body.stages) && body.stages.length >= 1 && body.stages.length <= 12, 'أضف مرحلة واحدة على الأقل.');

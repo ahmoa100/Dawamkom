@@ -1,3 +1,4 @@
+import {attachTicketMentions} from './ticket-mentions.js';
 import {beginSaveControl,ticketClosureDialog} from './background-save.js';
 import {employeeText} from './employee-chinese.js';
 import {employeeActionDialog,enableCommentDismiss,escapeHtml as esc} from './employee-experience.js';
@@ -6,6 +7,7 @@ import {dateText} from './date-format.js';
 const route='follow-up/tickets';
 export async function showEmployeeFollowUp(api, language, itemId) {
   const L=(ar,en)=>employeeText(language, ar, en);
+  const mentionName=person=>(language==='ar'?person.name:person.nameEn)||person.name;
   const dialog=employeeActionDialog(L('مركز المتابعة','Follow-up centre'),L('إغلاق','Close'),'employee-follow-up');
   const content=document.createElement('section');
   const notice=document.createElement('p');
@@ -68,6 +70,7 @@ export async function showEmployeeFollowUp(api, language, itemId) {
         `<label>${L('الحالة','Status')}<select name="status">${Object.entries(labels).filter(([key])=>key!=='completed'||ticket.canClose!==false||ticket.status===key).map(([key,label])=>`<option value="${key}"${key===ticket.status?' selected':''}>${label}</option>`).join('')}</select></label>`}
       <p role="status"></p><div class="actions"><button type="submit" class="button primary">${creating?L('إرسال','Send'):L('حفظ','Save')}</button><button type="button" class="button secondary" data-cancel>${L('إلغاء','Cancel')}</button>${ticket?.kind==='ticket'&&(!ticket.recurring||ticket.status==='completed')?`<button type="button" class="button secondary" data-delete>${L('حذف التذكرة','Delete ticket')}</button>`:''}</div>`;
     const {branchId,assigneeId}=form.elements;
+    const selectedMentions=creating?attachTicketMentions(form.elements.text,()=>data.mentionChoices??[],mentionName):null;
     const initAssignees=()=>{
       const people=creating?branches.find(b=>b.id===branchId.value)?.assignees??[]:branch?.assignees??[];
       assigneeId.replaceChildren(new Option(creating?L('اختر المسؤول','Choose assignee'):L('غير مسند','Unassigned'),''),...people.map(p=>new Option(language==='ar'?p.name:p.nameEn,p.id)));
@@ -97,7 +100,7 @@ export async function showEmployeeFollowUp(api, language, itemId) {
         const fields=new FormData(form);
         const files=creating?[...form.elements.files.files]:[];
         if(creating&&form.elements.camera.files[0])files.push(await fitCameraImage(form.elements.camera.files[0],L));
-        const payload=creating?{operation:'create',requestId,branchId:fields.get('branchId'),name:fields.get('subject'),text:fields.get('text'),attachments:await readFiles(files,L)}:
+        const payload=creating?{operation:'create',requestId,branchId:fields.get('branchId'),name:fields.get('subject'),text:fields.get('text'),mentionIds:selectedMentions(),attachments:await readFiles(files,L)}:
           {operation:'details',itemId:ticket.id,expectedVersion:ticket.version,status:fields.get('status')};
         const result=await api(route,{...payload,assigneeId:assigneeId.value||null,dueOn:fields.get('dueOn')||null});
         if(!result.ok)throw Error(result.error);
@@ -181,36 +184,15 @@ export async function showEmployeeFollowUp(api, language, itemId) {
       if(ticket.kind!=='ticket'||ticket.status==='completed')return;
       const form=document.createElement('form');
       form.className='ticket-comment-form';
-      form.innerHTML=`<div class="ticket-mention-anchor"><label>${L('تعليق','Comment')}<textarea name="text" maxlength="2000" required></textarea></label><div class="ticket-mention-list" hidden></div></div><button class="button primary" type="submit">${L('إضافة تعليق','Add comment')}</button><p role="status"></p>`;
-      const field=form.elements.text,menu=form.querySelector('.ticket-mention-list'),mentions=new Map();
-      field.addEventListener('keydown',event=>{
-        if(event.key==='Escape'&&!menu.hidden){event.preventDefault();event.stopPropagation();menu.hidden=true;}
-      });
-      field.oninput=event=>{
-        if(!event.isTrusted)return;
-        const caret=field.selectionStart,match=field.value.slice(0,caret).match(/(?:^|\s)@([^@\n]*)$/);
-        menu.replaceChildren();menu.hidden=true;
-        if(!match)return;
-        for(const person of result.mentionChoices??[]){
-          const name=language==='ar'?person.name:person.nameEn;
-          if(!name.toLowerCase().includes(match[1].toLowerCase()))continue;
-          const choice=document.createElement('button'),token='@'+name;
-          choice.type='button';choice.className='button secondary compact';choice.textContent=name;
-          choice.onclick=()=>{
-            mentions.set(person.id,token);
-            field.setRangeText(token+' ',caret-match[1].length-1,caret,'end');
-            menu.hidden=true;field.focus();
-          };
-          menu.append(choice);
-        }
-        menu.hidden=!menu.childElementCount;
-      };
+      form.innerHTML=`<label>${L('تعليق','Comment')}<textarea name="text" maxlength="2000" required></textarea></label><button class="button primary" type="submit">${L('إضافة تعليق','Add comment')}</button><p role="status"></p>`;
+      const field=form.elements.text;
+      const selectedMentions=attachTicketMentions(field,()=>result.mentionChoices??[],mentionName);
       form.onsubmit=async event=>{
         event.preventDefault();
         const button=event.submitter;
         button.disabled=true;
         try{
-          const reply=await api(route,{operation:'comment',itemId:ticket.id,expectedVersion:ticket.version,text:field.value,mentionIds:[...mentions].filter(([,token])=>field.value.includes(token)).map(([id])=>id)});
+          const reply=await api(route,{operation:'comment',itemId:ticket.id,expectedVersion:ticket.version,text:field.value,mentionIds:selectedMentions()});
           if(!reply.ok)throw Error(reply.error);
           editor.close();await load();
           const updated=data.tickets.find(item=>item.id===ticket.id);

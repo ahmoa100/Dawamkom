@@ -112,6 +112,7 @@ const files = new Map([
   ['/report-files.js', ['report-files.js', 'text/javascript']],
   ['/employee.js', ['employee.js', 'text/javascript']],
   ['/employee-follow-up.js', ['employee-follow-up.js', 'text/javascript']],
+  ['/ticket-mentions.js', ['ticket-mentions.js', 'text/javascript']],
   ['/punch-feedback.js', ['punch-feedback.js', 'text/javascript']],
   ['/employee-greetings.js', ['employee-greetings.js', 'text/javascript']],
   ['/employee-notifications-sw.js', ['employee-notifications-sw.js', 'text/javascript']],
@@ -2224,6 +2225,10 @@ async function notifyEmployment(workspace,person,addedOn,recipientIds) {
   }
 }
 
+function publicTicketMentionChoices(workspace) {
+  return followUpMentionChoices(workspace).map(p=>({id:p.id,name:p.nameAr||p.name,nameEn:p.nameEn||p.name}));
+}
+
 function followUpMailSettings(workspace, branchId) {
   return {enabled:true,reassignments:true,...workspace.followUpMailSettings,...workspace.branchFollowUpMailSettings?.[branchId]};
 }
@@ -2231,13 +2236,13 @@ function followUpMailSettings(workspace, branchId) {
 async function notifyFollowUpAssignments(previous, workspace, companyPrefix) {
   if (!runtime.delivery || !(process.env.DAWAMAK_SES_FROM || process.env.DAWAMAK_MAIL_WEBHOOK)) return;
   const oldAssignments=new Map((previous?.followUpAssignments??[]).filter(record=>!record.waitsForTicket).map(record=>[record.itemId,record.assigneeId]));
-  const oldMentions=new Map((previous?.followUpAssignments??[]).filter(record=>record.mentionIds?.length).map(record=>[record.itemId,new Set(record.mentionIds)]));
+  const oldMentions=new Map((previous?.followUpAssignments??[]).filter(record=>!record.waitsForTicket&&record.mentionIds?.length).map(record=>[record.itemId,new Set(record.mentionIds)]));
   const staff=new Map(workspace.staff.map(person=>[person.id,person]));
   const origin=process.env.DAWAMAK_PUBLIC_ORIGIN;
   const url=origin?new URL(workspace.slug?'/company/'+encodeURIComponent(workspace.slug)+'/#followup':'/#followup',origin).href:undefined;
   const mentionUrl=new URL((companyPrefix??'')+'/#followup',origin||'https://www.dawamkom.net').href;
   for (const record of workspace.followUpAssignments??[]) {
-    if (record.status!=='completed' && record.snapshot?.number) {
+    if (!record.waitsForTicket && record.status!=='completed' && record.snapshot?.number) {
       for (const id of record.mentionIds??[]) {
         if (oldMentions.get(record.itemId)?.has(id)) continue;
         const person=staff.get(id);
@@ -2815,7 +2820,8 @@ export async function handleRequest(req, res, punchBatch) {
       people:boardPeople,
       boards:boards.filter(board=>boardAccess(board,boardActor.id)!=='none' &&
         (!['workflow','boards'].includes(boardSpace) || (board.space??'boards')===boardSpace))
-        .map(({members,ownerMention,...board})=>({...board,owner:boardPeople.find(person=>person.id===board.ownerId)??null,
+        .map(({members,ownerMention,lastSave,...board})=>({...board,owner:boardPeople.find(person=>person.id===board.ownerId)??null,
+          ...(lastSave?.by===boardActor.id?{lastSaveId:lastSave.id}:{}),
           access:boardAccess({...board,members},boardActor.id),
           members:Object.keys(members).flatMap(id=>{
             const person=boardPeople.find(person=>person.id===id);
@@ -3131,14 +3137,14 @@ export async function handleRequest(req, res, punchBatch) {
         const item=items.find(candidate=>candidate.id===itemId);
         if(!item)return send(404,{error:'Follow-up item not found.'});
         const canReadComments=item.kind!=='document'||item.assignment?.assigneeId===employee.id;
-        return send(200,{name:item.name,version:item.assignment?.version??0,canReply:canReadComments&&!item.autoCompleted,mentionChoices:item.kind==='ticket'&&item.status!=='completed'?followUpMentionChoices(workspace).map(p=>({id:p.id,name:p.nameAr||p.name,nameEn:p.nameEn||p.name})):[],comments:canReadComments&&item.assignment?publicFollowUpRecords([item.assignment])[0].comments:[]});
+        return send(200,{name:item.name,version:item.assignment?.version??0,canReply:canReadComments&&!item.autoCompleted,mentionChoices:item.kind==='ticket'&&item.status!=='completed'?publicTicketMentionChoices(workspace):[],comments:canReadComments&&item.assignment?publicFollowUpRecords([item.assignment])[0].comments:[]});
       }
       const tickets=items.filter(item=>!followUpReminderDeferred(item)).map(({id,number,name,branchId,kind,status,dueOn,overdue,autoCompleted,assignment,recurring})=>({
         id,number,name,branchId,kind,status,dueOn,overdue,recurring,canClose:kind!=='ticket',editable:!autoCompleted&&(kind==='ticket'?managesBranch(employee,branchId):(kind!=='document'||assignment?.assigneeId===employee.id)),
         closureRequested:Boolean(assignment?.closureRequest),closureNote:assignment?.closureRequest?.note??assignment?.completedClosure?.note,canCloseTicket:kind==='ticket'&&status!=='completed'&&managesBranch(employee,branchId)&&canManageTicketClosure(assignment,employee.id)&&!assignment?.closureRequest,canRequestClose:kind==='ticket'&&status!=='completed'&&assignment?.assigneeId===employee.id&&!assignment.closureRequest,canCancelClose:assignment?.closureRequest?.by===employee.id,canDecideClose:Boolean(assignment?.closureRequest&&managesBranch(employee,branchId)&&canManageTicketClosure(assignment,employee.id)),
         assigneeId:assignment?.assigneeId??null,version:assignment?.version??0,
       }));
-      return send(200,{tickets,branches:branches.map(branch=>({...branch,assignees:assignees({branchId:branch.id})})),today:date()});
+      return send(200,{tickets,branches:branches.map(branch=>({...branch,assignees:assignees({branchId:branch.id})})),mentionChoices:publicTicketMentionChoices(workspace),today:date()});
     }
     if(req.method==='GET'&&path==='/api/employee/follow-up/options'){
       if(!employee||!hasRolePermission(workspace,employee,'tasks'))return send(403,{error:'Follow-up centre permission is required.'});
@@ -3323,6 +3329,9 @@ export async function handleRequest(req, res, punchBatch) {
         }else if(body.operation==='save'){
           if(board.space==='workflow')return send(400,{error:'استخدم محرر المهام لتعديل المسار.'});
           if(!['owner','edit'].includes(boardAccess(board,boardActor.id)))return send(403,{error:'لديك صلاحية مشاهدة اللوحة فقط.'});
+          if(body.saveId!==undefined&&(typeof body.saveId!=='string'||!/^[a-f0-9-]{36}$/i.test(body.saveId)))return send(400,{error:'معرّف الحفظ غير صالح.'});
+          if(body.saveId && board.lastSave?.by===boardActor.id && board.lastSave.id===body.saveId && board.version===body.version+1)
+            return send(200,boardPayload(boards));
           if(body.version!==board.version)return send(409,{error:'حدّث زميلك اللوحة. احتفظنا بمسودتك.'});
           const items=body.items;
           const validText=(value,max)=>typeof value==='string'&&value.length<=max;
@@ -3376,6 +3385,8 @@ export async function handleRequest(req, res, punchBatch) {
             savedItems.push(saved);
           }
           board.items=savedItems;
+          if(body.saveId)board.lastSave={by:boardActor.id,id:body.saveId};
+          else delete board.lastSave;
           board.version++;
         }else return send(400,{error:'الإجراء غير صالح.'});
       }
@@ -3480,6 +3491,7 @@ export async function handleRequest(req, res, punchBatch) {
     if(path==='/api/follow-up/choices'){
       const source=demo?.state??workspace,owner=signedIntoCompany||Boolean(demo)||(!partner&&!hostedDemo),viewer=owner?null:employee;
       if(!owner&&(!viewer||!hasRolePermission(source,viewer,'tasks')))return send(403,{error:'Follow-up centre permission is required.'});
+      if(body.forNewTicket===true)return send(200,{mentionChoices:publicTicketMentionChoices(source)});
       if(!Array.isArray(body.items)||!body.items.length||body.items.length>1000||body.items.some(i=>!i||typeof i.itemId!=='string'||!Number.isSafeInteger(i.expectedVersion))||new Set(body.items.map(i=>i.itemId)).size!==body.items.length)return send(400,{error:'Choose valid follow-ups.'});
       const visible=followUpItems(source,date(),viewer),items=body.items.map(entry=>visible.find(i=>i.id===entry.itemId));
       if(items.some(i=>!i))return send(404,{error:'Follow-up item is unavailable or outside your branch permissions.'});
@@ -3489,7 +3501,7 @@ export async function handleRequest(req, res, punchBatch) {
       const common=eligibleFollowUpAssignees(source,items[0],viewer).filter(person=>choices.every(set=>set.has(person.id)));
       const ticket=items.length===1&&items[0].kind==='ticket'?items[0]:null;
       const mentionOnly=Boolean(ticket&&viewer&&!managesBranch(viewer,ticket.branchId));
-      return send(200,{assignees:common.map(p=>({id:p.id,name:p.nameAr||p.name,nameEn:p.nameEn||p.name,role:p.role})),canManage:!mentionOnly,canComment:Boolean(ticket),mentionChoices:ticket&&ticket.status!=='completed'?followUpMentionChoices(source).map(p=>({id:p.id,name:p.nameAr||p.name,nameEn:p.nameEn||p.name})):[]});
+      return send(200,{assignees:common.map(p=>({id:p.id,name:p.nameAr||p.name,nameEn:p.nameEn||p.name,role:p.role})),canManage:!mentionOnly,canComment:Boolean(ticket),mentionChoices:ticket&&ticket.status!=='completed'?publicTicketMentionChoices(source):[]});
     }
     if (path === '/api/account/avatar' || path === '/api/employee/avatar') {
       const employeePhoto = path === '/api/employee/avatar';
