@@ -69,6 +69,9 @@ export default {
 
   "Tasks": "مهام",
   "Boards": "لوحات",
+  "Workspaces": "مساحات العمل",
+  "Workspace options": "خيارات مساحات العمل",
+  "Task flow": "مسار المهام",
   "No tasks yet.": "لا توجد مهام حاليًا.",
 
   "The entered balance exceeds the maximum accrued balance for this joining date and entitlement.": "الرصيد المُدخل يتجاوز ما يمكن استحقاقه حسب تاريخ الانضمام والاستحقاق السنوي.",

@@ -40,7 +40,7 @@ const pages = {
   home: ['Overview', '⌂'], requests: ['Requests', '≡'], staff: ['Staff', '♙'],
   attendance: ['Attendance', '◷'], leaves: ['Leave balances', '▤'], reports: ['Reports', '▥'],
   payroll: ['Payroll', '▣'], recruitment: ['Recruitment', icon('recruitment')],
-  tasks: ['Boards', '☑'], documents: ['Documents', '▧'], followup: ['Follow-up centre','◎'], settings: ['Settings', '⚙'],
+  tasks: ['Boards', '☑'], 'tasks/workflow': ['Task flow', '☑'], documents: ['Documents', '▧'], followup: ['Follow-up centre','◎'], settings: ['Settings', '⚙'],
   mobile: ['Staff view', '◉'],
 };
 const localDesign = document.documentElement.dataset.design === 'local';
@@ -4326,8 +4326,19 @@ document.addEventListener('click',event=>{
  const trigger=event.target.closest('[data-follow-up-open]');if(trigger)openFollowUp(trigger.dataset.followUpOpen);
 });
 document.addEventListener('change',event=>{if(event.target.matches('[data-follow-up-kind]')){followUpKind=event.target.value;render();}});
-function tasks() { return '<iframe class="team-board-frame" title="لوحات" src="'+esc(companyPrefix+'/team-boards')+'" style="display:block;width:100%;height:100%;min-height:0;border:0"></iframe>'; }
-const views = { recruitment: recruitmentMarkup, followup, tasks, payroll, account: accountPage, home, requests, staff, 'staff-profile': staffProfile, attendance, leaves, reports, documents, settings, mobile };
+function workspaceBoards(space) {
+  const name = t(space === 'workflow' ? 'Task flow' : 'Boards');
+  return '<iframe class="team-board-frame" title="'+esc(name)+'" src="'+esc(companyPrefix+'/team-boards?space='+space)+'" style="display:block;width:100%;height:100%;min-height:0;border:0"></iframe>';
+}
+function workspaceNav(page) {
+  const routes = ['tasks','tasks/workflow'];
+  const active = routes.includes(page);
+  const children = routes.map(key => '<a href="#'+key+'"'+(page === key ? ' aria-current="page"' : '')+'>'+t(pages[key][0])+'</a>').join('');
+  return '<div class="workspace-nav"><div class="workspace-nav-row"><a href="#tasks" data-workspace-home><span aria-hidden="true">'+icon('tasks')+'</span>'+t('Workspaces')+'</a>'+
+    '<button type="button" class="workspace-nav-toggle" aria-label="'+t('Workspace options')+'" aria-controls="workspace-nav-links" aria-expanded="'+active+'"><i aria-hidden="true"></i></button></div>'+
+    '<div id="workspace-nav-links"'+(active?'':' hidden')+'>'+children+'</div></div>';
+}
+const views = { recruitment: recruitmentMarkup, followup, tasks:()=>workspaceBoards('boards'), 'tasks/workflow':()=>workspaceBoards('workflow'), payroll, account: accountPage, home, requests, staff, 'staff-profile': staffProfile, attendance, leaves, reports, documents, settings, mobile };
 function partnersPage() {
   return '<h1>' + t('Partners') + '</h1><section class="card partners-card">' +
     '<div class="catalog-toolbar"><button type="button" class="button primary compact" data-create-catalog="partner">+ ' +
@@ -4461,6 +4472,7 @@ function render() {
   const followUpBadge=pendingFollowUps?'<span class="nav-follow-up-badge" role="img" aria-label="'+esc((language==='ar'?'مهام متابعة غير مكتملة: ':'Pending follow-ups: ')+new Intl.NumberFormat(language).format(pendingFollowUps))+'"><bdi>'+esc(pendingFollowUps>99?'99+':new Intl.NumberFormat(language).format(pendingFollowUps))+'</bdi></span>':'';
   $('#nav').innerHTML = sidebarGroups.map((group,index) => {
     const links = group.filter(key => key !== 'payroll' || state.canViewPayroll !== false).map(key => {
+    if (key === 'tasks') return workspaceNav(page);
     const [name, mark] = pages[key];
     return '<a href="#' + key + '"' + (navPage === key ? ' aria-current="page"' : '') + '><span aria-hidden="true">' +
     (localDesign ? icon(key==='mobile'?'user':key) : mark) + '</span>' + t(name) + (key === 'documents' ? documentAlert : key==='followup'?followUpBadge:'') + '</a>';
@@ -4940,6 +4952,13 @@ async function refreshDraftPayroll() {
   } catch { /* Keep the current view until the workspace is reachable. */ }
 }
 $('#nav').addEventListener('click', event => {
+  const group = event.target.closest('.workspace-nav');
+  if (group && (event.target.closest('.workspace-nav-toggle') || event.target.closest('[data-workspace-home]'))) {
+    const toggle = group.querySelector('.workspace-nav-toggle');
+    const expand = !event.target.closest('.workspace-nav-toggle') || toggle.getAttribute('aria-expanded') === 'false';
+    group.querySelector('#workspace-nav-links').hidden = !expand;
+    toggle.setAttribute('aria-expanded',String(expand));
+  }
   if (!event.target.closest('a[href="#recruitment"]') || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   resetRecruitmentNavigation();
   if (state && location.hash === '#recruitment') {

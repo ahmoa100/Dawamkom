@@ -1,9 +1,14 @@
-import {boardStickers,boardTemplates,libraryLayout,instantiateTemplate,withSectionContents} from './board-library.js';
+import {boardStickers,boardTemplates,boardGrid as grid,libraryLayout,instantiateTemplate,withSectionContents} from './board-library.js';
 import {boardConnectors} from '/board-connectors.js';
 const get=id=>document.getElementById(id);
 const prefix=location.pathname.replace(/\/team-boards\/?$/,'');
-const requestedBoard=new URLSearchParams(location.search).get('board');
-const endpoint=prefix+'/api/team-boards'+(new URLSearchParams(location.search).get('audience')==='employee'?'?audience=employee':'');
+const params=new URLSearchParams(location.search);
+const requestedBoard=params.get('board');
+const workflowSpace=!requestedBoard && params.get('space')==='workflow';
+const boardQuery=new URLSearchParams();
+if(params.get('audience')==='employee')boardQuery.set('audience','employee');
+if(!requestedBoard && ['workflow','boards'].includes(params.get('space')))boardQuery.set('space',params.get('space'));
+const endpoint=prefix+'/api/team-boards'+(boardQuery.size?'?'+boardQuery:'');
 let boards=[],people=[],actor,current=null,next=1,selected,hand=false,save,renderAfterSave;
 const pending=new Map();
 const button=(text,fn)=>Object.assign(document.createElement('button'),{type:'button',textContent:text,onclick:fn});
@@ -98,7 +103,9 @@ async function flush(id){
 }
 function renderBoards(){
  const list=get('boards');list.replaceChildren();
- for(const [heading,shared] of [['لوحاتي',false],['لوحات مشاركة معي',true]]){
+ const own=workflowSpace?label('مساراتي','My task flows'):label('لوحاتي','My boards');
+ const sharedHeading=workflowSpace?label('مسارات مشاركة معي','Task flows shared with me'):label('لوحات مشاركة معي','Boards shared with me');
+ for(const [heading,shared] of [[own,false],[sharedHeading,true]]){
   const title=document.createElement('h3');title.textContent=heading;list.append(title);
   for(const item of boards){
    if((item.ownerId!==actor.id)!==shared)continue;
@@ -121,7 +128,7 @@ function render(){
  if(!canEdit()&&library.open)library.close();
  renderBoards();
  const currentBoard=board();
- get('title').textContent=currentBoard?.name??(requestedBoard?'هذه اللوحة غير متاحة لحسابك':'ما عندك لوحة بعد');
+ get('title').textContent=currentBoard?.name??(requestedBoard?'هذه اللوحة غير متاحة لحسابك':workflowSpace?label('ما عندك مسار مهام بعد','No task flows yet'):'ما عندك لوحة بعد');
  renderPeople();
  paintCamera();
  document.querySelectorAll('.toolbar button,.toolbar select,.toolbar input').forEach(control=>control.disabled=control.id!=='hand'&&!canEdit());
@@ -561,7 +568,25 @@ get('form').onsubmit=async e=>{
  finally{submit.disabled=false}
 };
 get('cancel').onclick=()=>get('editor').close();
-get('newBoard').onclick=()=>{const input=document.createElement('input');input.required=true;input.maxLength=80;input.placeholder='اسم اللوحة';open('لوحة جديدة','إنشاء',[input],async()=>{const id=crypto.randomUUID();receive(await request({operation:'create',id,name:input.value.trim()}));current=id;selected=null})};
+if(workflowSpace){
+ const name=label('مسار المهام','Task flow');
+ document.title=name;
+ document.querySelector('main h1').textContent=name;
+ document.querySelector('#boardSidebar strong').textContent=name;
+ get('toggleBoards').setAttribute('aria-label',name);
+ get('toggleBoards').title=name;
+ get('newBoard').textContent=label('+ مسار جديد','+ New flow');
+}
+get('newBoard').onclick=()=>{
+ const input=document.createElement('input');
+ input.required=true;input.maxLength=80;
+ input.placeholder=workflowSpace?label('اسم المسار','Flow name'):label('اسم اللوحة','Board name');
+ const id=crypto.randomUUID();
+ open(workflowSpace?label('مسار مهام جديد','New task flow'):label('لوحة جديدة','New board'),label('إنشاء','Create'),[input],async()=>{
+  receive(await request({operation:'create',id,name:input.value.trim(),language:boardEnglish()?'en':'ar'}));
+  current=id;selected=null;
+ });
+};
 for(const [id,type] of [['newComment','comment'],['newTable','table'],['newSection','section']])get(id).onclick=()=>add(type);
 get('hand').onclick=()=>{hand=!hand;get('hand').setAttribute('aria-pressed',String(hand));get('surface').classList.toggle('moving',hand)};
 for(const [control,prop,css] of [['font','font','fontFamily'],['ink','ink','color']])get(control).oninput=e=>{
@@ -574,7 +599,6 @@ get('newSection').nextElementSibling.textContent=sectionLabel;
 const selection=new Set();
 const surface=get('surface');
 const canvas=get('canvas');
-const grid=17;
 const snap=value=>Math.round(value/grid)*grid;
 function boundedSnap(value,min,max){
  const first=Math.ceil(min/grid)*grid,last=Math.floor(max/grid)*grid;

@@ -1,6 +1,7 @@
 // Library templates expand into ordinary, editable board sections and notes.
+export const boardGrid = 17;
 export const boardTemplates = [
-  { id: 'scrum', name: ['لوحة سكرم', 'Scrum board'], stages: [
+  { id: 'scrum', name: ['مسار المهام', 'Task flow'], stages: [
     {name: ['قائمة المهام', 'Backlog'], paper: '#e3d5ff', notes: [
       ['جمع اقتراحات الفريق', 'Collect team suggestions'], ['مراجعة ملاحظات العملاء', 'Review customer feedback'],
       ['تحديد الأولويات', 'Prioritize requests'], ['تقدير الجهد', 'Estimate effort']]},

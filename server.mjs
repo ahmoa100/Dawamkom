@@ -41,7 +41,7 @@ import { allowsScheduledPunchAnywhere, allowsCompanyLocation, assignedToPunchLoc
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './public/staff-options.js';
 import { staffRoles, terminationReasons, endOfServiceAward, settlementItems, employmentSettlement } from './public/staff-options.js';
 
-import { boardStickers, captureTemplate } from './public/board-library.js';
+import { boardStickers, boardTemplates, captureTemplate, libraryLayout, boardGrid } from './public/board-library.js';
 
 const releaseDigest = createHash('sha256');
 for (const file of ['attendance-summary-mail.mjs', 'document-suggestions.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'company-credentials.mjs', ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
@@ -2859,10 +2859,12 @@ export async function handleRequest(req, res, punchBatch) {
       const member=board.ownerId===actorId?board.ownerMention:board.members?.[actorId];
       return member&&member.access!=='none'?[{id:board.id,name:board.name,at:member.mentionedAt??member.at,noticeId:member.noticeId}]:[];
     });
+    const boardSpace = url.searchParams.get('space');
     const boardPayload = boards => ({
       actor:boardActor,
       people:boardPeople,
-      boards:boards.filter(board=>boardAccess(board,boardActor.id)!=='none')
+      boards:boards.filter(board=>boardAccess(board,boardActor.id)!=='none' &&
+        (!['workflow','boards'].includes(boardSpace) || (board.space??'boards')===boardSpace))
         .map(({members,ownerMention,...board})=>({...board,owner:boardPeople.find(person=>person.id===board.ownerId)??null,
           access:boardAccess({...board,members},boardActor.id),
           members:Object.keys(members).flatMap(id=>{
@@ -3293,7 +3295,9 @@ export async function handleRequest(req, res, punchBatch) {
         const name=typeof body.name==='string'?body.name.trim():'';
         if(!name||name.length>80||boards.filter(item=>item.ownerId===boardActor.id).length>=100)
           return send(400,{error:'أدخل اسمًا صالحًا للوحة. الحد الأقصى 100 لوحة لكل عضو.'});
-        boards.push({id:body.id,name,ownerId:boardActor.id,members:{},items:[],version:0});
+        const workflow = boardSpace === 'workflow';
+        const items = workflow ? libraryLayout(boardTemplates.find(t=>t.id==='scrum'),boardGrid,body.language!=='en').items : [];
+        boards.push({id:body.id,name,ownerId:boardActor.id,members:{},items,version:0,...(workflow?{space:'workflow'}:{})});
       }else{
         if(!board||boardAccess(board,boardActor.id)==='none')
           return send(404,{error:'اللوحة غير متاحة.'});

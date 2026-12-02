@@ -2734,6 +2734,31 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
   border-block-start: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
   margin: 3px 12px;
 }
+#nav .workspace-nav { min-inline-size:0; flex:none; }
+#nav .workspace-nav-row { display:flex; align-items:center; border-radius:8px; }
+#nav .workspace-nav-row:is(:hover,:focus-within) { background:var(--ui-hover); color:var(--ui-ink); }
+#nav .workspace-nav-row:is(:hover,:focus-within) a { background:transparent; color:inherit; }
+#nav .workspace-nav-row a { flex:1; }
+#nav .workspace-nav-toggle {
+  display:grid; place-items:center; align-self:stretch; min-inline-size:32px;
+  padding:0; border:0; border-radius:7px; background:transparent; color:inherit;
+}
+#nav .workspace-nav-toggle i {
+  width:8px; height:8px; border:solid currentColor; border-width:0 1.5px 1.5px 0;
+  transform:rotate(45deg); opacity:0;
+}
+#nav .workspace-nav-row:is(:hover,:focus-within) .workspace-nav-toggle i,
+#nav .workspace-nav-toggle[aria-expanded=true] i { opacity:1; }
+#nav .workspace-nav-toggle[aria-expanded=true] i { transform:rotate(225deg); }
+#workspace-nav-links:not([hidden]) {
+  display:grid; gap:2px; margin:2px 12px; padding-inline-start:8px;
+  border-inline-start:1px solid currentColor;
+}
+#nav #workspace-nav-links a { min-height:32px; padding:5px 10px; font-size:13px; }
+@media (hover:none) {
+  #nav .workspace-nav-toggle { min-inline-size:44px; min-block-size:44px; }
+  #nav .workspace-nav-toggle i { opacity:1; }
+}
 .settings-page-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 16px; }
 .settings-page-header h1 { margin: 0; }
 .settings-page-header input { width: min(48%, 380px); min-width: 0; }

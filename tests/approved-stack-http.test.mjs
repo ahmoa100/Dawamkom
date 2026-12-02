@@ -1210,6 +1210,24 @@ test('employee location change lists configured sites across branches and applie
  workspace.locations[1].additionalLocations=[{id:'remote-b',name:'Annex',latitude:28.01,longitude:36.01,radius:100}];
 }));
 
+test('workspace sections keep existing boards and seed new task flows once',async()=>fixture(async({call})=>{
+ const api='/api/team-boards', boardId='4afede41-ed46-4e8f-bbec-ebcd836eb609', flowId='91403273-8420-48ff-8dbd-92fc09369005';
+ const ordinary=await call(api,'owner',{operation:'create',id:boardId,name:'Existing board'});
+ assert.deepEqual(ordinary.data.boards[0].items,[]);
+ const flow={operation:'create',id:flowId,name:'My flow'};
+ for(let attempt=0;attempt<2;attempt++){
+   const result=await call(api+'?space=workflow','owner',flow);
+   assert.equal(result.status,200);
+   assert.deepEqual(result.data.boards.map(b=>b.id),[flowId]);
+   const items=result.data.boards[0].items;
+   assert.equal(items.filter(i=>i.type==='section').length,4);
+   assert.equal(items.filter(i=>i.type==='note').length,16);
+ }
+ assert.deepEqual((await call(api+'?space=boards','owner')).data.boards.map(b=>b.id),[boardId]);
+ assert.equal((await call(api,'owner')).data.boards.length,2);
+ assert.deepEqual((await call(api+'?space=workflow','s')).data.boards,[]);
+}));
+
 test('team board arrows retain edge bindings, survive legacy edits and cannot point outside the board',async()=>fixture(async({call})=>{
  const route='/api/team-boards',id='4afede41-ed46-4e8f-bbec-ebcd836eb609';
  await call(route,'owner',{operation:'create',id,name:'روابط'});
