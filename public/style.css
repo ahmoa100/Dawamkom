@@ -3080,6 +3080,11 @@ button[data-save-pending]::after {
 [data-stage-contact-results] label { display:flex; align-items:center; gap:8px; }
 
 .shell:has(> #main > .team-board-frame){display:flex;flex-direction:column;height:100dvh}
+@media(max-width:800px){
+  body:has(.team-board-frame){display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+  body:has(.team-board-frame)>.sidebar{flex:none;position:static}
+  body:has(.team-board-frame)>.shell{height:auto;flex:1;min-height:0;min-width:0}
+}
 .shell:has(> #main > .team-board-frame) > .topbar{flex:none}
 html #main:has(> .team-board-frame){flex:1;min-height:0;width:100%;margin:0;padding:0;max-inline-size:none}
 

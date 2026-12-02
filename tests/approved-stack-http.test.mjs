@@ -1228,6 +1228,33 @@ test('workspace sections keep existing boards and seed new task flows once',asyn
  assert.deepEqual((await call(api+'?space=workflow','s')).data.boards,[]);
 }));
 
+test('task flows persist stage and task fields with project access, conflict and retry checks',async()=>fixture(async({call})=>{
+ const api='/api/team-boards?space=workflow',id='4afede41-ed46-4e8f-bbec-ebcd836eb609';
+ const mutate=(who,data)=>call(api,who,{id,...data});
+ const created=await mutate('owner',{operation:'create',name:'Project'});
+ const project=created.data.boards[0], [first,second]=project.items.filter(i=>i.type==='section');
+ const create={operation:'flow-task',creationKey:'19ee0547-a6d4-4a6f-9780-a277be12d6ab',version:0,
+   stageId:first.id,title:'Review handover',description:'Check the schedule',assigneeId:'s',priority:'high',due:'2026-12-14'};
+ assert.equal((await mutate('owner',create)).status,400);
+ assert.equal((await mutate('owner',{operation:'invite',memberId:'s'})).status,200);
+ assert.equal((await mutate('s',create)).status,403);
+ assert.equal((await mutate('owner',{...create,due:'2026-02-31'})).status,400);
+ const stored=await mutate('owner',create);
+ assert.equal(stored.status,200);
+ const task=stored.data.boards[0].items.at(-1);
+ assert.equal(task.flowTask.assigneeId,'s');
+ assert.equal((await mutate('owner',create)).data.boards[0].version,1);
+ const move={...create,taskId:task.id,stageId:second.id};
+ assert.equal((await mutate('owner',move)).status,409);
+ assert.equal((await mutate('owner',{operation:'access',memberId:'s',access:'edit'})).status,200);
+ assert.equal((await mutate('s',{...move,version:1})).status,200);
+ const saved=(await call(api,'owner')).data.boards[0].items.at(-1);
+ assert.equal(saved.sectionId,second.id);
+ assert.equal(saved.flowTask.due,create.due);
+ assert.equal(saved.flowTask.description,create.description);
+ assert.equal((await mutate('owner',{operation:'save',version:2,items:[]})).status,400);
+}));
+
 test('team board arrows retain edge bindings, survive legacy edits and cannot point outside the board',async()=>fixture(async({call})=>{
  const route='/api/team-boards',id='4afede41-ed46-4e8f-bbec-ebcd836eb609';
  await call(route,'owner',{operation:'create',id,name:'روابط'});

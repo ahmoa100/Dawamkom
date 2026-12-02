@@ -183,6 +183,7 @@
  .template-diagram i[data-kind=table]{border:1px solid var(--dots);background:repeating-linear-gradient(0deg,var(--control) 0 28%,var(--dots) 29% 33%)}
  .template-diagram i[data-kind=sticker],.template-diagram i[data-kind=stamp]{border-radius:50%;background:var(--focus)}
 </style>
+<link rel="stylesheet" href="/task-flow.css">
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none"><defs>
  <path id="thumb-art" d="M4 14h5v14H4zm6 1 6-9c1-3 5-2 5 1l-1 6h6c2 0 3 2 2.5 4l-2 8.5c-.4 1.7-1.7 2.5-3.5 2.5H14l-4-2z"/>
  <symbol id="stamp-good" viewBox="0 0 32 32"><use href="#thumb-art" fill="#319858" stroke="white" stroke-width="1.7" stroke-linejoin="round"/></symbol>
@@ -194,6 +195,7 @@
 
 <main><div class="sidehead"><h1>لوحات</h1><a id="back" hidden>العودة إلى حسابي</a></div><div class="layout" id="boardLayout"><aside id="boardSidebar"><div class="sidehead"><strong>اللوحات</strong><button id="newBoard">+ لوحة</button></div><div class="boards" id="boards"></div></aside>
 <section class="workspace"><div class="boardhead"><div class="board-title"><button id="toggleBoards" type="button" aria-expanded="true" aria-controls="boardSidebar" aria-label="اللوحات" title="اللوحات">☰</button><div><h2 id="title"></h2><p class="muted" id="meta"></p></div></div><div class="people" id="people"></div></div>
+<section id="taskFlow" hidden></section>
 <div class="canvas" id="canvas" tabindex="-1"><div class="surface" id="surface"></div><p id="status" role="status" class="muted"></p><div class="zoom-controls" role="group" aria-label="تكبير اللوحة"><button id="zoomOut" type="button" aria-label="تصغير">−</button><button id="zoomLevel" type="button" title="عرض كل المحتوى" aria-label="عرض كل المحتوى">100%</button><button id="zoomIn" type="button" aria-label="تكبير">+</button></div></div>
 <div class="toolbar" aria-label="أدوات اللوحة">
  <div class="board-library-tools">

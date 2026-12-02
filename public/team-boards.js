@@ -1,5 +1,6 @@
 import {boardStickers,boardTemplates,boardGrid as grid,libraryLayout,instantiateTemplate,withSectionContents} from './board-library.js';
 import {boardConnectors} from '/board-connectors.js';
+import {createTaskFlow} from './task-flow.js';
 const get=id=>document.getElementById(id);
 const prefix=location.pathname.replace(/\/team-boards\/?$/,'');
 const params=new URLSearchParams(location.search);
@@ -13,7 +14,7 @@ let boards=[],people=[],actor,current=null,next=1,selected,hand=false,save,rende
 const pending=new Map();
 const button=(text,fn)=>Object.assign(document.createElement('button'),{type:'button',textContent:text,onclick:fn});
 const board=()=>boards.find(item=>item.id===current);
-const status=text=>get('status').textContent=text;
+const status=text=>(get('taskFlow').hidden?get('status'):get('flow-status')).textContent=text;
 let writeQueue=Promise.resolve();
 function request(values){
  if(!values)return sendRequest();
@@ -41,7 +42,11 @@ function receive(result,savedId){
     if(prior&&prior.access===item.access&&(item.id===savedId||prior.version===item.version))return {...item,items:prior.items};
     return item;
   });
-  if(!boards.some(item=>item.id===current))current=requestedBoard?(boards.find(item=>item.id===requestedBoard)?.id??null):(boards[0]?.id??null);
+  if(!boards.some(item=>item.id===current)){
+    let preferred=requestedBoard;
+    if(!preferred&&workflowSpace)try{preferred=sessionStorage.getItem('dawamkom-flow:'+prefix+':'+actor.id);}catch{}
+    current=boards.find(item=>item.id===preferred)?.id??(requestedBoard?null:boards[0]?.id??null);
+  }
   next=Math.max(next,1,...boards.flatMap(item=>item.items.map(element=>element.id+1)));
 }
 const draftKey=id=>'dawamkom-board-draft:'+prefix+':'+actor.id+':'+id;
@@ -130,6 +135,14 @@ function render(){
  const currentBoard=board();
  get('title').textContent=currentBoard?.name??(requestedBoard?'هذه اللوحة غير متاحة لحسابك':workflowSpace?label('ما عندك مسار مهام بعد','No task flows yet'):'ما عندك لوحة بعد');
  renderPeople();
+ const showFlow=currentBoard?currentBoard.space==='workflow':workflowSpace;
+ if(workflowSpace&&currentBoard)try{sessionStorage.setItem('dawamkom-flow:'+prefix+':'+actor.id,currentBoard.id);}catch{}
+ get('taskFlow').hidden=!showFlow;
+ document.querySelector('.workspace').classList.toggle('show-task-flow',showFlow);
+ if(showFlow){
+   flow.draw(currentBoard);
+   return;
+ }
  paintCamera();
  document.querySelectorAll('.toolbar button,.toolbar select,.toolbar input').forEach(control=>control.disabled=control.id!=='hand'&&!canEdit());
  arrows.reset();
@@ -747,7 +760,7 @@ function deleteSelection(){
 }
 removeSelection.onclick=deleteSelection;
 document.addEventListener('keydown',event=>{
- if(event.defaultPrevented||event.target.closest?.('input,textarea,[contenteditable],dialog'))return;
+ if(board()?.space==='workflow'||event.defaultPrevented||event.target.closest?.('input,textarea,[contenteditable],dialog'))return;
  if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='a'&&canEdit()){
   event.preventDefault();
   selected=null;surface.querySelector('.selected')?.classList.remove('selected');
@@ -1101,6 +1114,13 @@ async function refreshBoards(){
   selected=null;clearSelection();closeMentions();render();
  }catch{/* Refresh on the next visit or poll. */}finally{refreshingBoards=false;}
 }
+const flow=createTaskFlow({
+ root:get('taskFlow'), label, board, people:()=>people, actor:()=>actor,
+ save:async payload=>{receive(await request(payload));render();},
+ refresh:async()=>{receive(await request());render();},
+ invite:(id,person)=>changeMember(id,person,'mention'),
+ newProject:()=>get('newBoard').click()
+});
 setInterval(refreshBoards,15000);
 window.addEventListener('focus',refreshBoards);
 document.addEventListener('visibilitychange',refreshBoards);

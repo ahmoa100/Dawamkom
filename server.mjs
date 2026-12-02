@@ -87,6 +87,8 @@ const files = new Map([
   ['/payroll.js', ['payroll.js', 'text/javascript']],
   ['/team-boards', ['team-boards.html', 'text/html']],
   ['/board-library.js', ['board-library.js', 'text/javascript']],
+  ['/task-flow.js', ['task-flow.js', 'text/javascript']],
+  ['/task-flow.css', ['task-flow.css', 'text/css']],
   ['/board-connectors.js', ['board-connectors.js', 'text/javascript']],
   ['/team-boards.js', ['team-boards.js', 'text/javascript']],
   ['/recruitment.js', ['recruitment.js', 'text/javascript']],
@@ -3335,7 +3337,32 @@ export async function handleRequest(req, res, punchBatch) {
             return send(400,{error:'صلاحية المشاركة غير صالحة.'});
           const member=board.members[body.memberId];
           board.members[body.memberId]={...member,access:body.access,...(member.access==='none'&&body.access!=='none'?{at:new Date().toISOString()}:{})};
+        }else if(body.operation==='flow-task'){
+          if(board.space!=='workflow')return send(400,{error:'اختر مسار مهام.'});
+          if(!['owner','edit'].includes(boardAccess(board,boardActor.id)))return send(403,{error:'تحتاج إلى صلاحية تعديل المسار.'});
+          const creating=body.taskId===undefined;
+          if(creating && (typeof body.creationKey!=='string'||!/^[a-f0-9-]{36}$/.test(body.creationKey)))
+            return send(400,{error:'معرّف المهمة غير صالح.'});
+          if(creating && board.items.some(item=>item.flowTask?.creationKey===body.creationKey))
+            return send(200,boardPayload(boards));
+          if(body.version!==board.version)return send(409,{error:'تغيّر المسار منذ فتح المهمة. راجع أحدث نسخة.'});
+          const stage=board.items.find(item=>item.type==='section'&&item.id===body.stageId);
+          const task=creating?null:board.items.find(item=>item.type==='note'&&item.id===body.taskId);
+          if(!stage||(!creating&&!task))return send(400,{error:'اختر المهمة والمرحلة من هذا المسار.'});
+          if(creating && board.items.length>=200)return send(400,{error:'وصل المسار إلى الحد الأقصى للعناصر.'});
+          const {title,description,assigneeId,due,priority}=body;
+          if(typeof title!=='string'||!title.trim()||title.length>4000||typeof description!=='string'||description.length>4000||
+            typeof due!=='string'||(due&&!validDate(due))||!['','low','normal','high'].includes(priority)||
+            typeof assigneeId!=='string'||(assigneeId && assigneeId!==task?.flowTask?.assigneeId &&
+            !(boardPeople.some(p=>p.id===assigneeId)&&boardAccess(board,assigneeId)!=='none')))
+            return send(400,{error:'تحقق من بيانات المهمة واختر المسؤول من أعضاء المسار.'});
+          const item=task??{id:Math.max(0,...board.items.map(i=>i.id))+1,type:'note',x:stage.x+boardGrid,y:stage.y+3*boardGrid};
+          item.text=title.trim();item.sectionId=stage.id;
+          item.flowTask={description,assigneeId,due,priority,creationKey:creating?body.creationKey:task.flowTask?.creationKey};
+          if(creating)board.items.push(item);
+          board.version++;
         }else if(body.operation==='save'){
+          if(board.space==='workflow')return send(400,{error:'استخدم محرر المهام لتعديل المسار.'});
           if(!['owner','edit'].includes(boardAccess(board,boardActor.id)))return send(403,{error:'لديك صلاحية مشاهدة اللوحة فقط.'});
           if(body.version!==board.version)return send(409,{error:'حدّث زميلك اللوحة. احتفظنا بمسودتك.'});
           const items=body.items;
