@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {submitPunch,punchMessages} from '../public/punch-feedback.js';
+import {submitPunch,punchMessages,punchLocationRulesFor} from '../public/punch-feedback.js';
+const site={latitude:28,longitude:36,radius:100};
 const fixture=(extra={})=>{
  const messages=[];let sends=0;
- const options={timing:{kind:'in',allowed:true},nextPunch:'in',hasLocations:true,anywhere:false,online:true,
+ const options={timing:{kind:'in',allowed:true},nextPunch:'in',hasLocations:true,anywhere:false,sites:[site],online:true,
  locate:async()=>({coords:{latitude:28,longitude:36,accuracy:5}}),
  send:async()=>{sends++;return {ok:true,saved:true};},feedback:(message,tone)=>messages.push({message,tone}),...extra};
  return {options,messages,sends:()=>sends};
@@ -26,6 +27,36 @@ test('buffered punches preserve GPS errors and report a failed local write',asyn
  assert.equal(await submitPunch(storage.options),undefined);
  assert.equal(storage.messages.at(-1).tone,'error');
  assert.equal(storage.sends(),0);
+});
+test('outside arrival and departure never enter the queue or show success, even on a repeated tap',async()=>{
+ for(const online of [true,false]) for(const kind of ['in','out']) for(const alreadyQueued of [true,false]){
+   const x=fixture({online,timing:{kind,allowed:true},alreadyQueued,
+     locate:async()=>({coords:{latitude:28.5,longitude:36,accuracy:5}}),
+     enqueue:()=>assert.fail('outside punch entered the queue')});
+   assert.equal(await submitPunch(x.options),undefined);
+   assert.deepEqual(x.messages.map(m=>m.tone),['pending','error']);
+   assert.deepEqual(x.messages.at(-1).message,punchMessages.outsideLocation);
+   assert.equal(x.sends(),0);
+ }
+ const direct=fixture({locate:async()=>({coords:{latitude:28.5,longitude:36,accuracy:5}})});
+ await submitPunch(direct.options);assert.equal(direct.sends(),0);
+ assert.deepEqual(direct.messages.at(-1).message,punchMessages.outsideLocation);
+});
+test('buffer checks accuracy, accepts a second assigned site and honors anywhere permission',async()=>{
+ const low=fixture({locate:async()=>({coords:{latitude:28,longitude:36,accuracy:101}}),enqueue:()=>assert.fail()});
+ await submitPunch(low.options);assert.match(low.messages.at(-1).message[1],/accuracy/i);
+ for(const options of [{sites:[{...site,latitude:12},site]}, {anywhere:true,sites:[],locate:()=>assert.fail()}]){
+   const entries=[];const x=fixture({...options,enqueue:v=>entries.push(v)});
+   await submitPunch(x.options);assert.equal(entries.length,1);assert.equal(x.messages.at(-1).tone,'success');
+ }
+});
+test('after midnight the punch uses its shift’s location and yesterday’s cached session cannot authorize a new day',()=>{
+ const today='2026-12-02', yesterday='2026-12-01', rules={anywhere:false,sites:[site]};
+ const now=Date.parse(today+'T00:15:00+03:00'),shiftStart=now-2*3600000;
+ const employee={today,punchLocationRules:{[yesterday]:rules,[today]:{anywhere:true,sites:[]}}};
+ assert.equal(punchLocationRulesFor(employee,{shiftStart},now),rules);
+ assert.equal(punchLocationRulesFor(employee,{},now),employee.punchLocationRules[today]);
+ assert.equal(punchLocationRulesFor({...employee,today:yesterday},{shiftStart},now),undefined);
 });
 test('confirmed server save gives success, with progress and explicit coordinate properties',async()=>{
  let body;

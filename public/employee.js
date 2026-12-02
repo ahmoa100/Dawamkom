@@ -7,7 +7,7 @@ import {futureAnnualLeave} from './leave-balance.js';
 import {documentAlertPresenter} from './document-alert-popup.js';
 import {dateText,dateFormatter,notificationDateText} from './date-format.js';
 import {createPickerWheel} from './date-controls.js';
-import {submitPunch,punchMessages,queuedPunchRejection} from './punch-feedback.js';
+import {submitPunch,punchMessages,punchLocationRulesFor,punchPositionError,queuedPunchRejection} from './punch-feedback.js';
 import './ux.js';
 import { displayProfileAvatar } from './profile-avatar.js';
 document.addEventListener('profile-avatar-updated',event=>{if(session)session.photo=event.detail;});
@@ -196,7 +196,7 @@ const walletShortcut = 'document-wallet';
 const followUpShortcut = 'follow-up';
 const defaultShortcuts = ['Missed punch','leave','Attendance excuse',walletShortcut];
 const shortcutTypes = () => [...new Set([
-  ...defaultShortcuts.filter(type => type === walletShortcut ? session.canViewDocuments :
+  ...defaultShortcuts.filter(type => type === walletShortcut ? (session.canViewDocuments || session.canManageDocuments) :
     type === 'leave' ? session.leaveTypes.length : session.attendanceTypes.includes(type)),
   ...(session.canManageFollowUp ? [followUpShortcut] : []), ...session.leaveTypes, ...session.attendanceTypes,
 ])];
@@ -400,7 +400,7 @@ function showEmployeeView(page, attendanceScope = selectedAttendanceScope) {
   document.body.classList.toggle('manager-preview', preview);
   document.body.classList.toggle('mobile-attendance-card', mobileAttendanceCard());
   $('#manager-preview-more').hidden = !preview;
-  $('[data-manager-more=documents]').hidden = !session?.canViewDocuments;
+  $('[data-manager-more=documents]').hidden = !(session?.canViewDocuments || session?.canManageDocuments);
   $('[data-manager-more=followup]').hidden = !session?.canManageFollowUp;
   $('#employee-bottom-nav [data-employee-page=profile]').hidden = preview;
   $('#employee-home-tabs').hidden = preview || page !== 'home' || !session?.ok || !session.canReviewTeam;
@@ -1883,7 +1883,7 @@ dashboard.addEventListener('click', event => {
   if (more && managerPreview()) {
     switch(more.dataset.managerMore) {
       case 'settings': showEmployeeView('profile'); break;
-      case 'documents': if(session.canViewDocuments) $('#employee-document-wallet').click(); break;
+      case 'documents': if(session.canViewDocuments || session.canManageDocuments) $('#employee-document-wallet').click(); break;
       case 'followup': if(session.canManageFollowUp) void showEmployeeFollowUp(api,employeeLanguage); break;
       case 'tasks': {
         const tasks=$('#employee-assigned-tasks');
@@ -2179,14 +2179,15 @@ async function refreshVisibleSession(afterPunch = false) {
     Object.assign(current, { homeRequests: latest.homeRequests, ownRequests: latest.ownRequests,
       today: latest.today, leaveBalance: latest.leaveBalance,
       scheduledPeriods: latest.scheduledPeriods, punchFromAnywhere: latest.punchFromAnywhere, timeFormat: latest.timeFormat,
-      hasLocations: latest.hasLocations, encouragement: latest.encouragement,
+      hasLocations: latest.hasLocations, punchLocationRules: latest.punchLocationRules,
+      offlinePunchPolicy: latest.offlinePunchPolicy, encouragement: latest.encouragement,
       nextPunch: latest.nextPunch, punchWindows: latest.punchWindows, openShiftStart: latest.openShiftStart,
       lastFlexiblePunch: latest.lastFlexiblePunch,
       flexibleDay: latest.flexibleDay, flexibleCompletedMilliseconds: latest.flexibleCompletedMilliseconds,
       flexibleActiveSince: latest.flexibleActiveSince, flexibleActiveUntil: latest.flexibleActiveUntil,
       flexibleRequiredMinutes: latest.flexibleRequiredMinutes,
       leaveTypes: latest.leaveTypes, attendanceTypes: latest.attendanceTypes, availablePunchSites:latest.availablePunchSites,
-      canReviewTeam: latest.canReviewTeam, canViewDocuments: latest.canViewDocuments, teamRequests: latest.teamRequests, deviceRequests: latest.deviceRequests, teamRequestHistory:latest.teamRequestHistory,
+      canReviewTeam: latest.canReviewTeam, canViewDocuments: latest.canViewDocuments, canManageDocuments: latest.canManageDocuments, teamRequests: latest.teamRequests, deviceRequests: latest.deviceRequests, teamRequestHistory:latest.teamRequestHistory,
       clockOffset: Number.isFinite(latest.serverNow) ? latest.serverNow - Date.now() : 0,
       shiftStartsAt: latest.shiftStartsAt, shiftEndsAt: latest.shiftEndsAt,
       punchedInAt: latest.punchedInAt, punchedOutToday: latest.punchedOutToday });
@@ -2521,11 +2522,14 @@ async function refreshPunchArea(position) {
       position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject,
         {enableHighAccuracy:true,timeout:10000,maximumAge:0}));
     }
-    const {latitude, longitude, accuracy} = position.coords;
-    const result = await api('punch-area', {latitude, longitude, accuracy}, 10000);
     if (sequence !== punchAreaSequence || !canShowPunchArea()) return;
-    indicator.textContent = L('داخل النطاق الجغرافي', 'Inside the attendance area');
-    indicator.hidden = result.inside !== true;
+    const rules = punchLocationRulesFor(session, currentPunchTiming(), Date.now() + (session.clockOffset ?? 0));
+    if (!rules) { indicator.hidden = true; return; }
+    const issue = punchPositionError(rules.sites, position.coords);
+    const outside = !rules.anywhere && issue === punchMessages.outsideLocation;
+    indicator.hidden = Boolean(issue) && !outside;
+    indicator.classList.toggle('outside-workplace', outside);
+    indicator.textContent = outside ? L(...punchMessages.outsideLocation) : L('داخل النطاق الجغرافي', 'Inside the attendance area');
   } catch { if (sequence === punchAreaSequence) indicator.hidden = true; }
 }
 document.addEventListener('visibilitychange',()=>void updatePunchAreaWatch());
@@ -2691,19 +2695,22 @@ punch.onclick = async () => {
   punch.disabled = true;
   punch.setAttribute('aria-busy', 'true');
   try {
-    const timing = currentPunchTiming();
     const employee = session;
+    const now = () => Date.now() + (employee.clockOffset ?? 0);
+    if (!punchLocationRulesFor(employee, currentPunchTiming(), now()) && navigator.onLine !== false)
+      await refreshVisibleSession(true);
+    if (session !== employee) return;
+    const timing = currentPunchTiming();
     const capturedAt = Date.now() + (employee.clockOffset ?? 0);
+    const rules = punchLocationRulesFor(employee, timing, capturedAt);
+    if (!rules) { showPunchFeedback(punchMessages.locationRulesUnavailable, 'error'); return; }
     const queued = employee.queuedPunchEnabled && employee.staffId;
     const previous = pendingWebPunches(employee).at(-1)?.punch;
-    if (queued && previous?.kind === timing.kind && previous.shiftStart === timing.shiftStart &&
-        previous.capturedAt >= Date.parse(employee.today + 'T00:00:00+03:00')) {
-      showPunchFeedback(punchMessages.savedOnDevice, 'success');
-      return;
-    }
+    const alreadyQueued = previous?.kind === timing.kind && previous.shiftStart === timing.shiftStart &&
+      previous.capturedAt >= Date.parse(employee.today + 'T00:00:00+03:00');
     const result = await submitPunch({
       timing, nextPunch: session.nextPunch,
-      hasLocations: session.hasLocations, anywhere: session.punchFromAnywhere,
+      hasLocations: rules.sites.length > 0, anywhere: rules.anywhere, sites: rules.sites, alreadyQueued,
       online: navigator.onLine !== false,
       locate: () => new Promise((resolve, reject) => {
         if (!navigator.geolocation) { reject(new Error('Location unavailable')); return; }

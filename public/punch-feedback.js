@@ -7,6 +7,9 @@ export const punchMessages = {
   locationTimeout: ['لم تُرسل البصمة: انتهت مهلة تحديد الموقع. حاول مجددًا في مكان أوضح.', 'Punch not sent: location timed out. Try again with a clearer GPS signal.'],
   locationUnavailable: ['لم تُرسل البصمة: تعذّر تحديد موقعك. تأكد من تشغيل خدمة الموقع وحاول مجددًا.', 'Punch not sent: your location is unavailable. Turn on location services and try again.'],
   noLocation: ['لم تُرسل البصمة: لم تحدد الإدارة موقعًا مسموحًا للحضور. تواصل مع مديرك.', 'Punch not sent: your employer has not configured an attendance location. Contact your manager.'],
+  outsideLocation: ['خارج موقع العمل المسموح', 'You are outside the approved workplace area.'],
+  locationRulesUnavailable: ['تعذّر التحقق من مواقع الحضور المسموحة. اتصل بالإنترنت وحدّث الصفحة.', 'Could not verify the allowed attendance locations. Reconnect and refresh the page.'],
+  alreadyQueued: ['هذه البصمة بانتظار المزامنة.', 'This punch is already waiting to sync.'],
   outside: ['لم تُسجل البصمة: الوقت خارج نافذة تسجيل البصمة المسموح بها. يمكنك تقديم طلب تصحيح بصمة.', 'Punch not recorded: outside the allowed time window. You can submit a punch correction request.'],
   missingIn: ['لم تُسجل بصمة الانصراف: لا توجد بصمة دخول سابقة. قدّم طلب تصحيح بصمة إذا حضرت.', 'Clock-out not recorded: there is no prior clock-in. Submit a punch correction if you attended.'],
   cooldown: ['لم تُسجل البصمة: انتظر قليلًا قبل تسجيل بصمة أخرى.', 'Punch not recorded: wait before recording another punch.'],
@@ -20,7 +23,7 @@ const rejectionMessages = {
   'Clock in before clocking out.': 'missingIn',
   'Wait before recording another punch.': 'cooldown',
   'You have already clocked out.': ['لم تُسجل بصمة جديدة: لديك بصمة انصراف مسجلة لهذه الفترة. راجع سجل الحضور.', 'No new punch recorded: you have already clocked out for this shift. Check your attendance record.'],
-  'You are outside the approved workplace area.': ['لم تُسجل البصمة: أنت خارج موقع العمل المسموح.', 'Punch not recorded: you are outside the approved workplace area.'],
+  'You are outside the approved workplace area.': 'outsideLocation',
   'Location accuracy is too low. Move closer to the workplace centre and try again.': ['لم تُسجل البصمة: دقة الموقع غير كافية. اقترب من مركز موقع العمل وحاول مجددًا.', 'Punch not recorded: location accuracy is too low. Move closer to the workplace centre and try again.'],
   'You have already clocked in.': ['لم تُسجل بصمة جديدة: لديك بصمة حضور مسجلة مسبقًا. راجع سجل الحضور.', 'No new punch recorded: you have already clocked in. Check your attendance record.'],
 };
@@ -31,7 +34,33 @@ export function queuedPunchRejection(error) {
     'The punch was not accepted. Check Attendance and request a correction if needed.',
   ];
 }
-export async function submitPunch({timing, nextPunch, hasLocations, anywhere, online, locate, send, enqueue, feedback}) {
+export function punchLocationRulesFor(employee, timing, now) {
+  const dayAt = time => new Date(time + 10800000).toISOString().slice(0, 10);
+  if (dayAt(now) !== employee.today) return;
+  return employee.punchLocationRules?.[dayAt(Number.isFinite(timing.shiftStart) ? timing.shiftStart : now)];
+}
+
+export function punchPositionError(sites, coords) {
+  if (!Array.isArray(sites)) return punchMessages.locationRulesUnavailable;
+  if (!sites.length) return punchMessages.noLocation;
+  if (![coords?.latitude, coords?.longitude, coords?.accuracy].every(Number.isFinite) ||
+      Math.abs(coords.latitude) > 90 || Math.abs(coords.longitude) > 180 || coords.accuracy < 0)
+    return punchMessages.locationUnavailable;
+  const rad = degrees => degrees * Math.PI / 180;
+  let inside = false;
+  for (const site of sites) {
+    const a = Math.sin(rad(coords.latitude - site.latitude) / 2) ** 2 +
+      Math.cos(rad(site.latitude)) * Math.cos(rad(coords.latitude)) *
+      Math.sin(rad(coords.longitude - site.longitude) / 2) ** 2;
+    const metres = 6371000 * 2 * Math.asin(Math.sqrt(Math.min(1, a)));
+    if (metres <= site.radius) inside = true;
+    if (metres + coords.accuracy <= site.radius) return null;
+  }
+  return inside ? queuedPunchRejection('Location accuracy is too low. Move closer to the workplace centre and try again.') :
+    punchMessages.outsideLocation;
+}
+
+export async function submitPunch({timing, nextPunch, hasLocations, anywhere, sites, alreadyQueued, online, locate, send, enqueue, feedback}) {
   const report = (key, tone='error') => feedback(punchMessages[key] ?? key, key === 'cooldown' ? 'notice' : tone);
   if (!online && !enqueue) { report('offline'); return; }
   if (enqueue && timing.allowed === false) { report('outside'); return; }
@@ -44,11 +73,13 @@ export async function submitPunch({timing, nextPunch, hasLocations, anywhere, on
     catch(error) { locationIssue = error?.code === 1 ? 'locationDenied' : error?.code === 3 ? 'locationTimeout' : 'locationUnavailable'; }
   }
   const values = {latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy,kind:timing.kind};
+  if (!anywhere && !locationIssue) {
+    const error = punchPositionError(sites, coords);
+    if (error) { report(error); return; }
+  }
   if (enqueue) {
     if (locationIssue) { report(locationIssue); return; }
-    if (!anywhere && ![values.latitude, values.longitude, values.accuracy].every(Number.isFinite)) {
-      report('locationUnavailable'); return;
-    }
+    if (alreadyQueued) { report('alreadyQueued','notice'); return; }
     try { enqueue(values); }
     catch {
       report(['تعذّر حفظ البصمة على هذا الجهاز. حاول مجددًا.', 'Could not save the punch on this device. Try again.']);

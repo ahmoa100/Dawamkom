@@ -16,6 +16,7 @@ for (const checkoutOnly of [false,true]) test(checkoutOnly ? 'HTTP checkout with
  const port=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Server startup timeout')),15000);child.stdout.on('data',v=>{const m=String(v).match(/port (\d+)/);if(m){clearTimeout(timer);resolve(m[1]);}});child.on('exit',c=>{clearTimeout(timer);reject(Error('Server exited '+c));});});
  const base=`http://127.0.0.1:${port}/company/${id}`,headers={Cookie:`dawamkom_employee=${token}; dawamkom_employee_session=${token}`};
  const session=await(await fetch(base+'/api/employee/session',{headers})).json();assert.equal(session.nextPunch,'in');assert.equal(session.punchedInAt,null);assert.equal(session.openShiftStart,null);
+ assert.deepEqual(session.punchLocationRules[session.today],{anywhere:false,sites:[{latitude:28,longitude:36,radius:100}]});
  const post=(kind=checkoutOnly?'out':'in',latitude=28)=>fetch(base+'/api/employee/punch',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({kind,latitude,longitude:36,accuracy:5})});
  if(!checkoutOnly){
    const outsideLocation=await post('out',29);assert.equal(outsideLocation.status,400);

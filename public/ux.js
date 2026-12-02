@@ -146,7 +146,7 @@ function mountStaff(options) {
 
 function mountDocuments(options) {
   const { state, companyPrefix } = options, root = q('.document-wallet'); if (!root) return;
-  const rows = new Map(all('[data-rename-document]',root).map(button=>[button.dataset.renameDocument,button.closest('tr')]));
+  const rows = new Map(all('[data-wallet-document]',root).map(cell=>[cell.dataset.walletDocument,cell.closest('tr')]));
   const lead = documentReminderDays(state.notificationSettings);
   const counts = { expired: 0, soon: 0, valid: 0, none: 0 };
   const items = (state.documents ?? []).map(document => {
@@ -163,24 +163,27 @@ function mountDocuments(options) {
   const entries = [];
   for (const documentRecord of state.documents ?? []) {
     const actions = rows.get(documentRecord.id)?.querySelector('.document-actions');
-    if (!actions || actions.querySelector('[data-wallet-row-preview]')) continue;
+    if (!actions || actions.querySelector('[data-wallet-row-preview],[data-wallet-row-renew]')) continue;
     const iconButton = (name,label) => {
       const button = el('button',null,'button secondary compact');
       button.type='button';button.title=label;button.setAttribute('aria-label',label);button.innerHTML=icon(name);
       return button;
     };
-    const preview = iconButton('eye',words('Preview','معاينة'));
+    if (root.dataset.canView === 'true') {
+      const preview = iconButton('eye',words('Preview','معاينة'));
+      preview.dataset.walletRowPreview = '';
+      const url = companyPrefix+'/api/documents?id='+encodeURIComponent(documentRecord.id);
+      const L = (ar,en)=>words(en,ar);
+      const share = walletFileButton('share',url,documentRecord,L);
+      share.classList.add('wallet-mobile-share');
+      actions.prepend(preview,share);
+      entries.push({row:rows.get(documentRecord.id),file:documentRecord,url});
+      preview.onclick=()=>void showWalletPreview(documentRecord,url,L);
+    }
+    if (root.dataset.canManage !== 'true') continue;
     const replace = iconButton('renew',words('Replace / renew','استبدال / تجديد'));
-    preview.dataset.walletRowPreview = '';
     replace.dataset.walletRowRenew = '';
-    const url = companyPrefix+'/api/documents?id='+encodeURIComponent(documentRecord.id);
-    const L = (ar,en)=>words(en,ar);
-    const share = walletFileButton('share',url,documentRecord,L);
-    share.classList.add('wallet-mobile-share');
-    actions.prepend(preview,replace,share);
-    entries.push({row:rows.get(documentRecord.id),file:documentRecord,url});
-    preview.onclick=()=> void showWalletPreview(documentRecord,
-      companyPrefix+'/api/documents?id='+encodeURIComponent(documentRecord.id), (ar,en)=>words(en,ar));
+    actions.prepend(replace);
     replace.onclick=()=>{
       const dialog=q('#document-upload-dialog'),form=q('form',dialog);form.reset();form.dataset.replaceId=documentRecord.id;
       form.elements.branchId.closest('label').hidden=true;
@@ -456,12 +459,14 @@ const actionControlGroups=[
  ['staffEdit','[data-edit-staff]'],['staffRemove','[data-remove-staff]'],
  ['staffAccess','#staff-password-form,[data-staff-send],[data-staff-link],[data-staff-recovery]'],
  ['periods','#add-period,#period-form,[data-edit-period],[data-delete-period],[data-duplicate-period],[data-period-branch]'],
- ['schedules','[data-required-permission="schedules"],.schedule-add,#schedule-assignment-form,#location-form,[data-edit-assignment],[data-remove-assignment],[data-edit-location],[data-edit-attendance-method],[data-attendance-staff]'],
+ ['schedules','[data-required-permission="schedules"],.schedule-add:not(.has-periods),#schedule-assignment-form:not([data-location-only]),#location-form,[data-remove-assignment],[data-edit-location]'],
+ ['attendanceLocations','#schedule-assignment-form[data-location-only],[data-edit-attendance-method],[data-attendance-staff],#save-anywhere'],
+ ['scheduleOrLocation','.schedule-add.has-periods,[data-edit-assignment]'],
  ['requests','[data-decision],[data-device-staff]'],
  ['requestsSettings','[data-request-preference],[data-request-contracts],[data-holiday-toggle],[data-holiday-edit]'],
  ['notifications','[data-edit-notification],[data-notification-preference],#notification-settings-form,#encouragement-settings-form,#attendance-report-settings-form,#follow-up-mail-settings-form'],
  ['approvalChains','[data-edit-approval],#approval-chain-form'],
- ['documents','#open-document-upload,#document-upload-form,.document-expiry-form,[data-delete-document]'],
+ ['documentsManage','#open-document-upload,#document-upload-form,.document-expiry-form,[data-delete-document]'],
  ['payrollEdit','[data-adjustment-category],[data-payroll-adjust],[data-payroll-salary],[data-remove-payroll-adjustment],#payroll-deduction-date'],
  ['payrollApprove','#approve-payroll'],['payrollExport','[data-payroll-export]'],['payrollPayment','[data-payroll-payment],#payroll-bank'],
  ['reports','#attendance-report-form,#absence-report-form'],
@@ -473,6 +478,7 @@ function reflectActionGrants(){
  const person=latest.state.staff?.find(p=>p.id===latest.accountIdentity?.id);if(!person)return;
  const grants=permissionsFor(latest.state,person.role),denied=words('Your role does not allow this action.','لا يملك دورك صلاحية هذا الإجراء.');
  for(const [key,selector] of actionControlGroups){
+  if(key==='scheduleOrLocation' && (grants.schedules || grants.attendanceLocations))continue;
   if((key==='catalogCreate'&&latest.state.canManageRolePermissions)||(key!=='owner'&&grants[key]))continue;
   for(const element of all(selector)){
    const controls=element.matches('form')?all('input,select,textarea,button[type="submit"],button:not([type])',element):[element];

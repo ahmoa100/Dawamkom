@@ -286,7 +286,7 @@ export async function showWalletPreview(file, url, L) {
   }
 }
 
-export async function renderDocumentWallet(dialog, endpoint, language, { manage = false } = {}) {
+export async function renderDocumentWallet(dialog, endpoint, language, { manage: managementEntry = false } = {}) {
   const L = (ar,en) => employeeText(language, ar, en);
   const status = document.createElement('p');
   status.setAttribute('role','status');
@@ -294,7 +294,8 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage 
   dialog.append(status);
   try {
     const response = await fetch(endpoint + '/list');
-    const {documents} = await response.json();
+    const {documents,canView,canManage} = await response.json();
+    const manage = managementEntry && canManage;
     if (!response.ok) throw Error();
     if (!dialog.isConnected || (dialog.tagName === 'DIALOG' && !dialog.open)) return;
     if (!documents.length && !manage) {
@@ -335,8 +336,10 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage 
         L('معاينة','Preview') + '" aria-label="' + L('معاينة','Preview') + '">' + iconBox(cardIcons.eye) +
         '</button></div>';
       row.dataset.walletId = file.id;
-      row.querySelector('button').onclick = () => void showWalletPreview(file,url,L);
-      row.querySelector('.actions').append(walletFileButton('share',url,file,L));
+      if (canView) {
+        row.querySelector('button').onclick = () => void showWalletPreview(file,url,L);
+        row.querySelector('.actions').append(walletFileButton('share',url,file,L));
+      } else row.querySelector('.actions').remove();
       groups.get(branchId).files.append(row);
       entries.push({row,file,url});
     }
@@ -401,6 +404,11 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage 
       const copy = L('نسخ الرابط','Copy link');
       toolbar.innerHTML = '<button type="button" class="button secondary employee-wallet-icon" aria-label="'+esc(copy)+'" title="'+esc(copy)+'">'+iconBox('<svg viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2m2 6a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l2-2"/></svg>')+'</button><a class="button primary" href="'+esc(workspace+'/?walletUpload=1#documents')+'">'+iconBox(cardIcons.share)+L('رفع مستند','Upload document')+'</a>';
       const feedback = document.createElement('p');
+      const manageLink = document.createElement('a');
+      manageLink.className = 'button secondary';
+      manageLink.href = workspace + '/#documents';
+      manageLink.textContent = L('إدارة المستندات','Manage documents');
+      toolbar.append(manageLink);
       feedback.setAttribute('role','status');
       toolbar.querySelector('button').onclick = async () => {
         try {
@@ -412,7 +420,7 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage 
     }
     update();
     status.replaceWith(intro,panel);
-    mountWalletCards(panel, entries, L, pills);
+    if (canView) mountWalletCards(panel, entries, L, pills);
   } catch {
     status.textContent = L('تعذّر تحميل المستندات.','Could not load documents.');
   }

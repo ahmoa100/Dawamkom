@@ -2404,6 +2404,9 @@ function periodChoices(selected, field, focusId, branchId, day) {
 }
 function scheduleAssignmentDialog() {
   const { staffId, date, periodId } = selectedScheduleCell;
+  const grants = state.isCompanyOwner || !companyPrefix ? {schedules:true, attendanceLocations:true} :
+    permissionsFor(state,state.staff.find(item => item.id === accountIdentity?.id)?.role);
+  const locationOnly = !grants.schedules;
   const person = state.staff.find(item => item.id === staffId);
   const selected = effectivePeriodIds(state, person, date);
   const restDay = isScheduleRestDay(state, person, date);
@@ -2420,16 +2423,21 @@ function scheduleAssignmentDialog() {
     '<option value="anywhere"' + (anywhere ? ' selected' : '') + '>' + t('From anywhere') + '</option>' + sites.map(({branch,site}) =>
     '<option value="site:' + esc(site.id) + '"' + (site.id === savedSite ? ' selected' : '') + '>' +
     esc(branch.id === site.id ? site.name : branch.name + ' · ' + site.name) + '</option>').join('');
-  return '<dialog class="catalog-dialog" id="schedule-assignment-dialog" aria-labelledby="schedule-assignment-title">' +
-    '<header><h2 id="schedule-assignment-title">' + t('Assign periods') + '</h2>' +
-    '<button type="button" id="close-schedule-assignment" class="button secondary compact" aria-label="' + t('Close') + '">×</button></header>' +
-    '<p>' + esc(staffName(person)) + ' · <bdi>' + esc(date) + '</bdi></p>' +
-    '<form id="schedule-assignment-form"><fieldset class="schedule-assignment-fields"' + (restDay ? ' disabled' : '') +
-    '>' + periodChoices(selected, 'periodId', periodId, person.branchId,date) + '</fieldset>' +
-    '<fieldset class="schedule-assignment-fields"' + (restDay ? ' disabled' : '') + '><label>' +
-    t('Punch location') + '<select name="punchRule"' + (canChoose ? '' : ' disabled') + '>' +
+  const locationField = '<fieldset class="schedule-assignment-fields"' + (restDay ? ' disabled' : '') + '><label>' +
+    t('Punch location') + '<select name="punchRule"' + (canChoose && grants.attendanceLocations ? '' : ' disabled') + '>' +
     (canChoose ? locationOptions : '<option>' + esc(savedSite ? t('Assigned workplace') : t('Use employee workplace settings')) + '</option>') +
-    '</select></label></fieldset>' +
+    '</select></label></fieldset>';
+  const title = locationOnly ? (language === 'ar' ? 'تحديد موقع التحضير للموظفين' : 'Assign employee attendance locations') : t('Assign periods');
+  const header = '<dialog class="catalog-dialog" id="schedule-assignment-dialog" aria-labelledby="schedule-assignment-title">' +
+    '<header><h2 id="schedule-assignment-title">' + title + '</h2>' +
+    '<button type="button" id="close-schedule-assignment" class="button secondary compact" aria-label="' + t('Close') + '">×</button></header>' +
+    '<p>' + esc(staffName(person)) + ' · <bdi>' + esc(date) + '</bdi></p>';
+  if (locationOnly) return header + '<form id="schedule-assignment-form" data-location-only>' + locationField +
+    '<p class="hint error" id="schedule-assignment-error" role="alert"></p><div class="actions"><button class="button primary"' +
+    (canChoose && grants.attendanceLocations && selected.length && !restDay ? '' : ' disabled') + '>' + t('Save') + '</button></div></form></dialog>';
+  return header + '<form id="schedule-assignment-form"><fieldset class="schedule-assignment-fields"' + (restDay ? ' disabled' : '') +
+    '>' + periodChoices(selected, 'periodId', periodId, person.branchId,date) + '</fieldset>' +
+    locationField +
     '<div class="schedule-options"><label><input name="restDay" type="checkbox"' + (restDay ? ' checked' : '') +
     '><span><strong>' + t('Rest day') + '</strong><small>' +
     t('Applies to the selected employee and date.') + '</small></span></label></div>' +
@@ -3103,8 +3111,9 @@ function punchLocations() {
     const assigned = staff.filter(person => method === 'anywhere' ? allowsAnywhere(state, person) : allowsCompanyLocation(person)).length;
     return '<section class="card"><header class="location-toolbar"><h2>' + t(label) + '</h2>' +
       '<button type="button" class="button secondary compact" data-edit-attendance-method="' + method +
-      '" aria-haspopup="dialog">' + t('Edit') + ' ✎</button></header><small>' + t('Assigned employees') + ' · ' +
-      new Intl.NumberFormat(language).format(assigned) + '</small></section>';
+      '" aria-haspopup="dialog"' + (method === 'anywhere' && anywhereSaving ? ' aria-disabled="true"' : '') + '>' +
+      t('Edit') + ' ✎</button></header><small>' + t('Assigned employees') + ' · <span data-method-count="' + method + '">' +
+      new Intl.NumberFormat(language).format(assigned) + '</span></small></section>';
   }).join('') + '</div>';
   return cards + attendanceMethodDialog(staff) + '<section class="card"><h2>' + t('Geographic locations') + '</h2>' +
     table([t('Location'), t('Coordinates'), t('Radius (metres)'), t('Action')], rows, t('No company branches yet.'), 'location-table') +
@@ -3124,6 +3133,49 @@ function punchLocations() {
 
 let attendanceMethod;
 let attendanceBranch;
+const anywhereChanges = new Map();
+let anywhereSaving = false;
+let anywhereFailure;
+
+async function saveAnywhereAssignments() {
+  if (anywhereSaving || !anywhereChanges.size) return;
+  const changes = [...anywhereChanges].map(([staffId, enabled]) => ({staffId, enabled}));
+  const branch = attendanceBranch;
+  anywhereSaving = true;
+  attendanceMethod = undefined;
+  const trigger = $('[data-edit-attendance-method="anywhere"]');
+  trigger.setAttribute('aria-disabled', 'true');
+  const dialog = $('#attendance-method-dialog');
+  dialog.close();
+  dialog.remove();
+  trigger.focus();
+  try {
+    await save('attendance-methods', {method:'anywhere', changes}, {refreshView:false});
+    anywhereChanges.clear();
+    const count = $('[data-method-count="anywhere"]');
+    if (count) count.textContent = new Intl.NumberFormat(language).format(
+      state.staff.filter(person => person.status !== 'Removed' && allowsAnywhere(state, person)).length);
+  } catch (error) {
+    anywhereFailure = showDrawerSaveFailure(error, () => {
+      const reopen = () => {
+        punchMethodsTab = 'locations';
+        attendanceMethod = 'anywhere';
+        attendanceBranch = branch;
+        anywhereFailure = undefined;
+        render();
+      };
+      if (location.hash === '#settings/punch-methods') reopen();
+      else {
+        window.addEventListener('hashchange', reopen, {once:true});
+        location.hash = 'settings/punch-methods';
+      }
+    });
+  } finally {
+    anywhereSaving = false;
+    $('[data-edit-attendance-method="anywhere"]')?.removeAttribute('aria-disabled');
+  }
+}
+
 function attendanceMethodDialog(staff) {
   if (!attendanceMethod) return '';
   const company = attendanceMethod === 'company';
@@ -3134,7 +3186,7 @@ function attendanceMethodDialog(staff) {
   const selected = groups.find(group => group.id === attendanceBranch);
   const assigned = (group, person) => company
     ? allowsCompanyLocation(person) && (!group.site || assignedToPunchLocation(group.branch, group.site, person))
-    : allowsAnywhere(state, person);
+    : anywhereChanges.get(person.id) ?? allowsAnywhere(state, person);
   const members = !selected ? [] : selected.site ? staff :
     staff.filter(person => (person.branchId ?? '') === (selected.branch?.id ?? ''));
   return '<dialog id="attendance-method-dialog" class="catalog-dialog" aria-labelledby="attendance-method-title"><header><h2 id="attendance-method-title">' +
@@ -3153,7 +3205,10 @@ function attendanceMethodDialog(staff) {
           '</strong><small>' + esc(t(person.jobTitle ?? 'Unassigned')) + '</small></span>' +
           '<input type="checkbox" data-attendance-staff="' + esc(person.id) + '"' + siteAttributes +
           (assigned(selected, person) ? ' checked' : '') + '></label></div>';
-      }).join('') + (!members.length ? '<p class="hint">' + t('No staff members yet.') + '</p>' : '') + '</div>') + '</div></dialog>';
+      }).join('') + (!members.length ? '<p class="hint">' + t('No staff members yet.') + '</p>' : '') + '</div>') + '</div>' +
+    (company ? '' : '<footer class="side-drawer-actions"><button type="button" id="save-anywhere" class="button primary"' +
+      (anywhereChanges.size ? '' : ' disabled') + '>' + t('Save') + '</button>' +
+      '<button type="button" id="cancel-anywhere" class="button secondary">' + t('Cancel') + '</button></footer>') + '</dialog>';
 }
 
 function refreshAttendanceMethodPicker() {
@@ -3803,8 +3858,13 @@ function documentBranchField(selected = '', upload = false) {
     (id === selected ? ' selected' : '') + '>' + esc(name) + '</option>').join('') + '</select></label>';
 }
 let documentWalletStatus = 'all';
+function walletPermissions() {
+  if (state.isCompanyOwner || !companyPrefix) return {documents:true,documentsManage:true};
+  return permissionsFor(state,state.staff.find(person=>person.id===accountIdentity?.id)?.role);
+}
 function documents() {
-  if(!state.isCompanyOwner&&companyPrefix&&!permissionsFor(state,state.staff.find(p=>p.id===accountIdentity?.id)?.role).documents)return '<h1>'+t('Documents')+'</h1><section class="card"><p>'+(language==='ar'?'ليست لديك صلاحية محفظة المستندات. يمكن لمسؤول الحساب منحها من صلاحيات الدور.':'You do not have document wallet permission. The account owner can grant it through role permissions.')+'</p></section>';
+  const {documents:canView, documentsManage:canManage} = walletPermissions();
+  if (!canView && !canManage) return '<h1>'+t('Documents')+'</h1><section class="card"><p>'+(language==='ar'?'ليست لديك صلاحية محفظة المستندات. يمكن لمسؤول الحساب منحها من صلاحيات الدور.':'You do not have document wallet permission. The account owner can grant it through role permissions.')+'</p></section>';
   const walletUrl = companyPrefix && new URL(companyPrefix + '/access?view=documents', location.origin).href;
   const arabic = language === 'ar';
   const expiryStatus = document => documentExpiryStatus(document.expiresOn,state.today,documentReminderDays(state.notificationSettings),document.reminderOn);
@@ -3812,17 +3872,17 @@ function documents() {
     const [alert,tone] = {undated:['Expiry date not set',''],expired:['Document expired','red'],
       urgent:['Document expires very soon','red'],soon:['Document expires soon','amber'],valid:['Document valid','green']}[expiryStatus(document)];
     const confirmation = !document.expiresOn && !document.expiryConfirmedAt && Boolean(document.suggestedExpiresOn);
-    return ['<a href="' + companyPrefix + '/api/documents?id=' + esc(encodeURIComponent(document.id)) + '">' + esc(document.name) + '</a>',
-      confirmation ? '<form class="document-expiry-form" data-document-id="' + esc(document.id) + '"><input name="expiresOn" type="date" required aria-label="' +
+    return [canView ? '<a href="' + companyPrefix + '/api/documents?id=' + esc(encodeURIComponent(document.id)) + '">' + esc(document.name) + '</a>' : esc(document.name),
+      canManage && confirmation ? '<form class="document-expiry-form" data-document-id="' + esc(document.id) + '"><input name="expiresOn" type="date" required aria-label="' +
       t('Document expiry date') + '" value="' + esc(document.suggestedExpiresOn) + '"><button type="submit" class="button secondary compact">' +
       (arabic?'تأكيد التاريخ':'Confirm date') + '</button>' + (document.suggestedHijri?'<small class="hint">'+(arabic?'المقروء بالهجري: ':'Read Hijri date: ')+esc(document.suggestedHijri)+(arabic?' هـ · أم القرى، راجع قبل التأكيد':' AH · Umm al-Qura, review before confirming')+'</small>':'') + '</form>' :
       '<bdi>' + esc(dateText(document.expiresOn) || '—') + '</bdi>',
       '<span class="badge ' + tone + '">' +
       (!document.expiresOn && document.expiryConfirmedAt ? (arabic ? 'لا يوجد تاريخ انتهاء' : 'No expiry date') : t(alert)) + '</span>',
-      '<div class="document-actions"><button type="button" class="button secondary compact" data-rename-document="' + esc(document.id) +
+      '<div class="document-actions" data-wallet-document="' + esc(document.id) + '">' + (canManage ? '<button type="button" class="button secondary compact" data-rename-document="' + esc(document.id) +
       '" aria-haspopup="dialog" title="' + t('Edit document') + '" aria-label="' + t('Edit document') + '">' + icon('edit') +
       '</button><button type="button" class="button secondary compact" data-delete-document="' +
-      esc(document.id) + '" title="' + t('Delete') + '" aria-label="' + t('Delete') + '">' + icon('trash') + '</button></div>'];
+      esc(document.id) + '" title="' + t('Delete') + '" aria-label="' + t('Delete') + '">' + icon('trash') + '</button>' : '') + '</div>'];
   };
   const branches = new Map([['',language === 'ar' ? 'مستندات المنشأة' : 'Company documents'], ...state.locations.map(branch => [branch.id,branch.name])]);
   const groups = new Map([...branches.keys()].map(id=>[id,[]]));
@@ -3848,12 +3908,12 @@ function documents() {
     '><summary>' + esc(branches.get(id)) + ' <small>' + new Intl.NumberFormat(language).format(files.length) + '</small></summary>' +
     table(['Document name','Document expiry date','Reminder status','Actions'].map(t),files.map(documentRow),
       t('No documents uploaded yet.'),'document-wallet-table') + '</details>').join('');
-  return '<header class="document-wallet-heading"><h1>' + t('Documents') + '</h1><div class="actions document-wallet-toolbar"><button type="button" class="button primary" id="open-document-upload">' + t('Upload document') +
-    '</button>' + (walletUrl ? '<button type="button" class="button secondary" id="copy-document-wallet" data-wallet-url="' + esc(walletUrl) + '">' +
+  return '<header class="document-wallet-heading"><h1>' + t('Documents') + '</h1><div class="actions document-wallet-toolbar">' + (canManage ? '<button type="button" class="button primary" id="open-document-upload">' + t('Upload document') +
+    '</button>' : '') + (walletUrl ? '<button type="button" class="button secondary" id="copy-document-wallet" data-wallet-url="' + esc(walletUrl) + '">' +
       (arabic ? 'نسخ الرابط' : 'Copy link') + '</button><span id="copy-document-wallet-status" role="status"></span>' : '') +
-    '</div></header><section class="card document-wallet"><div class="document-wallet-controls"><div class="actions document-wallet-statuses">' + statusControls + '</div></div>' +
+    '</div></header><section class="card document-wallet" data-can-view="' + canView + '" data-can-manage="' + canManage + '"><div class="document-wallet-controls"><div class="actions document-wallet-statuses">' + statusControls + '</div></div>' +
     (branchSections || '<p class="hint">' + t('No documents uploaded yet.') + '</p>') + '</section>' +
-    '<dialog class="catalog-dialog" id="document-upload-dialog" aria-labelledby="document-upload-title">' +
+    (canManage ? '<dialog class="catalog-dialog" id="document-upload-dialog" aria-labelledby="document-upload-title">' +
     '<header><h2 id="document-upload-title">' + t('Upload document') + '</h2><button type="button" id="close-document-upload" class="button secondary compact" aria-label="' +
     t('Close') + '">×</button></header><form id="document-upload-form">' + documentBranchField('', true) + '<label>' + t('Document file') +
     '<input type="file" name="file" accept=".pdf,.png,.jpg,.jpeg" multiple required></label>' +
@@ -3861,7 +3921,7 @@ function documents() {
       (arabic ? 'اقتراح الاسم والتواريخ باستخدام ' : 'Suggest a name and dates with ') + esc(state.documentAiProvider) + '</label><p class="hint">' +
       (arabic ? 'عند التفعيل، يُرسل النص المستخرج من المستند إلى خدمة التحليل.' : 'When selected, the extracted document text is sent to the analysis service.') + '</p>' : '') +
     '<div class="document-upload-progress" role="status" aria-live="polite"></div><p class="hint">' + t('PDF, PNG or JPEG up to 10 MB.') + '</p>' +
-    button(arabic ? 'قراءة ومراجعة' : 'Read and review') + '</form></dialog>';
+    button(arabic ? 'قراءة ومراجعة' : 'Read and review') + '</form></dialog>' : '');
 }
 
 async function reviewDocument(file, local, useAi, status) {
@@ -4428,14 +4488,14 @@ function render() {
   }
   if (page === 'reports/issued') mountIssuedReports();
   const documentDialog = $('#document-upload-dialog');
-  if (documentDialog) {
+  if (page === 'documents') {
     for (const group of document.querySelectorAll('[data-document-branch]')) {
       group.ontoggle = () => {
         if (group.open) openDocumentBranches.add(group.dataset.documentBranch);
         else openDocumentBranches.delete(group.dataset.documentBranch);
       };
     }
-    $('#open-document-upload').onclick = () => {const form=$('#document-upload-form');form.reset();delete form.dataset.replaceId;form.elements.branchId.closest('label').hidden=false;form.elements.file.multiple=true;$('#document-upload-title').textContent=t('Upload document');documentDialog.showModal();};
+    if (documentDialog) $('#open-document-upload').onclick = () => {const form=$('#document-upload-form');form.reset();delete form.dataset.replaceId;form.elements.branchId.closest('label').hidden=false;form.elements.file.multiple=true;$('#document-upload-title').textContent=t('Upload document');documentDialog.showModal();};
     const walletPage = new URL(location.href);
     if (walletPage.searchParams.has('walletUpload')) {
       walletPage.searchParams.delete('walletUpload');
@@ -4452,8 +4512,8 @@ function render() {
         status.textContent = language === 'ar' ? 'تعذّر نسخ الرابط' : 'Could not copy the link';
       }
     };
-    $('#close-document-upload').onclick = () => {if(!$('#document-upload-form').dataset.busy)documentDialog.close();};
-    documentDialog.addEventListener('cancel',e=>{if($('#document-upload-form').dataset.busy)e.preventDefault();});
+    if (documentDialog) $('#close-document-upload').onclick = () => {if(!$('#document-upload-form').dataset.busy)documentDialog.close();};
+    documentDialog?.addEventListener('cancel',e=>{if($('#document-upload-form').dataset.busy)e.preventDefault();});
   }
   const absenceReport = $('#absence-report-dialog');
   if (absenceReport) mountAbsenceReport(absenceReport);
@@ -4489,11 +4549,16 @@ function render() {
   if (attendanceDialog && !isDrawerSavePending(attendanceDialog)) {
     const closeDrawer = bindSideDrawer(attendanceDialog, () => {
       const method = attendanceMethod;
+      if (method === 'anywhere') anywhereChanges.clear();
       attendanceMethod = undefined;
       render();
       $('[data-edit-attendance-method="' + method + '"]')?.focus();
     });
     attendanceDialog.querySelector('#close-attendance-method').onclick = closeDrawer;
+    if (attendanceMethod === 'anywhere') {
+      attendanceDialog.querySelector('#cancel-anywhere').onclick = closeDrawer;
+      attendanceDialog.querySelector('#save-anywhere').onclick = saveAnywhereAssignments;
+    }
     attendanceDialog.showModal();
   }
   filterScheduleRows();
@@ -4810,6 +4875,7 @@ function showDrawerSaveFailure(error, restore) {
     document.body.append(host);
   }
   host.append(notice);
+  return notice;
 }
 async function run(control, action, success, onError = error => say(error.message, true)) {
   const finishControl = beginSaveControl(control);
@@ -4907,7 +4973,12 @@ window.addEventListener('hashchange', event => {
     if (previous === 'settings/requests') requestSettingsTab = 'requests';
     if (previous === 'settings/leave-types' || previous === 'settings/requests') leavePreferencesTab = 'types';
     if (previous === 'settings/notifications') notificationPreferencesTab = 'notifications';
-    if (previous === 'settings/punch-methods') { punchMethodsTab = 'methods'; editingBranch = editingLocationId = undefined; }
+    if (previous === 'settings/punch-methods') {
+      if (attendanceMethod === 'anywhere') anywhereChanges.clear();
+      attendanceMethod = attendanceBranch = undefined;
+      punchMethodsTab = 'methods';
+      editingBranch = editingLocationId = undefined;
+    }
   }
   render();
   void refreshDraftPayroll();
@@ -5152,7 +5223,7 @@ $('#main').addEventListener('click', (event) => {
     const role=permissionButton.dataset.rolePermissions,values=permissionsFor(state,role),owner=state.isCompanyOwner,canEdit=owner||state.canManageRolePermissions,expectedVersion=state.rolePermissions?.[role]?.version??0;
     const dialog=document.createElement('dialog');dialog.className='catalog-dialog role-permissions-dialog';
     const L=(ar,en)=>language==='ar'?ar:en;
-    dialog.innerHTML='<header><h2>'+L('صلاحيات الدور: ','Role permissions: ')+esc(t(role))+'</h2><button type="button" class="button secondary compact" data-close aria-label="'+t('Close')+'">×</button></header><p class="hint">'+L('صلاحيات تنفيذ الإجراءات ضمن الفروع المعينة. لا تغيّر نطاق عرض البيانات الحالي أو مسؤول سلسلة الموافقات. توزيع الصلاحيات متاح لمسؤول الحساب ومن يفوضه. صلاحية محفظة المستندات تشمل جميع مستندات المنشأة.','Action permissions apply within assigned branches. Existing data visibility and approval-chain assignments remain unchanged. The owner can delegate permission management. Document wallet permission covers all company documents.')+'</p><form><details class="role-permission-group" name="role-permission-sections"><summary>'+L('إدارة الدور','Role administration')+'</summary><label class="role-permission-row"><span>'+L('إداري','Administrator')+'</span><input type="checkbox" role="switch" name="administrator"'+(roleIsAdministrator(state,role)?' checked':'')+(!canEdit?' disabled':'')+'></label><p class="hint">'+L('يظهر أصحاب هذا الدور في قائمة الإداريين وإسناد المهام، ضمن فروعهم. صلاحيات الإجراءات تحدد أدناه.','Members appear in administrator and assignment lists within their assigned branches. Action permissions are selected below.')+'</p><label class="role-permission-row"><span>'+L('توزيع الصلاحيات','Distribute permissions')+'</span><input type="checkbox" role="switch" name="managePermissions"'+(state.rolePermissions?.[role]?.managePermissions?' checked':'')+(!owner?' disabled':'')+'></label><p class="hint">'+L('مسؤول الحساب وحده يمنح هذه الصلاحية ويسحبها. يتيح تفعيلها إدارة بقية صلاحيات جميع الأدوار في المنشأة.','Only the account owner can grant or revoke this permission. It allows management of all other role permissions across the company.')+'</p>'+ (owner&&!(state.jobTitles??[]).includes(role)?'<button type="button" class="button secondary compact" data-create-role-title>'+L('إضافة مسمى وظيفي بهذا الاسم','Add a job title with this name')+'</button>':'') + '</details>'+rolePermissionGroups.map(([ar,en,items])=>'<details class="role-permission-group" name="role-permission-sections"><summary>'+esc(L(ar,en))+'</summary><div class="role-permission-items">'+items.map(([key,ar,en])=>'<label class="role-permission-row"><span>'+esc(L(ar,en))+'</span><input type="checkbox" role="switch" name="'+key+'"'+(values[key]?' checked':'')+(!canEdit?' disabled':'')+'></label>').join('')+'</div></details>').join('')+(canEdit?'<button class="button primary" type="submit">'+t('Save')+'</button>':'<p class="hint">'+L('التعديل متاح لمسؤول الحساب أو المفوض بتوزيع الصلاحيات.','The owner or a permission administrator can edit permissions.')+'</p>')+'</form>';
+    dialog.innerHTML='<header><h2>'+L('صلاحيات الدور: ','Role permissions: ')+esc(t(role))+'</h2><button type="button" class="button secondary compact" data-close aria-label="'+t('Close')+'">×</button></header><p class="hint">'+L('صلاحيات تنفيذ الإجراءات ضمن الفروع المعينة. لا تغيّر نطاق عرض البيانات الحالي أو مسؤول سلسلة الموافقات. توزيع الصلاحيات متاح لمسؤول الحساب ومن يفوضه. صلاحيتا عرض المستندات وإدارتها تشملان جميع فروع المنشأة.','Action permissions apply within assigned branches. Existing data visibility and approval-chain assignments remain unchanged. The owner can delegate permission management. The document viewing and management permissions cover all company branches.')+'</p><form><details class="role-permission-group" name="role-permission-sections"><summary>'+L('إدارة الدور','Role administration')+'</summary><label class="role-permission-row"><span>'+L('إداري','Administrator')+'</span><input type="checkbox" role="switch" name="administrator"'+(roleIsAdministrator(state,role)?' checked':'')+(!canEdit?' disabled':'')+'></label><p class="hint">'+L('يظهر أصحاب هذا الدور في قائمة الإداريين وإسناد المهام، ضمن فروعهم. صلاحيات الإجراءات تحدد أدناه.','Members appear in administrator and assignment lists within their assigned branches. Action permissions are selected below.')+'</p><label class="role-permission-row"><span>'+L('توزيع الصلاحيات','Distribute permissions')+'</span><input type="checkbox" role="switch" name="managePermissions"'+(state.rolePermissions?.[role]?.managePermissions?' checked':'')+(!owner?' disabled':'')+'></label><p class="hint">'+L('مسؤول الحساب وحده يمنح هذه الصلاحية ويسحبها. يتيح تفعيلها إدارة بقية صلاحيات جميع الأدوار في المنشأة.','Only the account owner can grant or revoke this permission. It allows management of all other role permissions across the company.')+'</p>'+ (owner&&!(state.jobTitles??[]).includes(role)?'<button type="button" class="button secondary compact" data-create-role-title>'+L('إضافة مسمى وظيفي بهذا الاسم','Add a job title with this name')+'</button>':'') + '</details>'+rolePermissionGroups.map(([ar,en,items])=>'<details class="role-permission-group" name="role-permission-sections"><summary>'+esc(L(ar,en))+'</summary><div class="role-permission-items">'+items.map(([key,ar,en])=>'<label class="role-permission-row"><span>'+esc(L(ar,en))+'</span><input type="checkbox" role="switch" name="'+key+'"'+(values[key]?' checked':'')+(!canEdit?' disabled':'')+'></label>').join('')+'</div></details>').join('')+(canEdit?'<button class="button primary" type="submit">'+t('Save')+'</button>':'<p class="hint">'+L('التعديل متاح لمسؤول الحساب أو المفوض بتوزيع الصلاحيات.','The owner or a permission administrator can edit permissions.')+'</p>')+'</form>';
     document.body.append(dialog);const closeDrawer=bindSideDrawer(dialog);const titleAction=dialog.querySelector('[data-create-role-title]');if(titleAction)titleAction.onclick=()=>run(titleAction,async()=>{await save('job-titles',{name:role});titleAction.remove();});dialog.querySelector('[data-close]').onclick=closeDrawer;dialog.onclose=()=>dialog.remove();
     dialog.querySelectorAll('.role-permission-group').forEach(group=>group.addEventListener('toggle',()=>{if(group.open)dialog.querySelectorAll('.role-permission-group').forEach(other=>{if(other!==group)other.open=false;});}));
     dialog.querySelector('form').onsubmit=e=>{e.preventDefault();e.stopPropagation();if(!canEdit)return;const form=e.currentTarget;run(e.submitter,async()=>{await save('role-permissions',{role,expectedVersion,administrator:form.elements.administrator.checked,...(owner?{managePermissions:form.elements.managePermissions.checked}:{}),values:Object.fromEntries(Object.keys(values).map(key=>[key,form.elements[key].checked]))});await closeDrawer();});};dialog.showModal();return;
@@ -5285,6 +5356,11 @@ $('#main').addEventListener('click', (event) => {
   }
   if (!target) return;
   if (target.dataset.editAttendanceMethod) {
+    if (target.dataset.editAttendanceMethod === 'anywhere') {
+      if (anywhereSaving) return;
+      anywhereFailure?.remove();
+      anywhereFailure = undefined;
+    }
     attendanceMethod = target.dataset.editAttendanceMethod;
     attendanceBranch = undefined;
     render();
@@ -5656,6 +5732,13 @@ $('#main').addEventListener('change', (event) => {
   if (checkbox.matches('input[data-attendance-staff]')) {
     const { attendanceStaff:staffId, locationBranch:branchId, locationId } = checkbox.dataset;
     const enabled = checkbox.checked;
+    if (attendanceMethod === 'anywhere') {
+      const person = state.staff.find(person => person.id === staffId);
+      if (allowsAnywhere(state, person) === enabled) anywhereChanges.delete(staffId);
+      else anywhereChanges.set(staffId, enabled);
+      $('#save-anywhere').disabled = !anywhereChanges.size;
+      return;
+    }
     const picker = checkbox.closest('.attendance-method-picker');
     const scrollTop = picker.querySelector('.attendance-method-members').scrollTop;
     run(checkbox, async () => {
@@ -5829,7 +5912,7 @@ $('#main').addEventListener('submit', async (event) => {
   if (form.id === 'document-upload-form') {
     run(event.submitter, async () => {
       const status=form.querySelector('.document-upload-progress');
-      if(!state.isCompanyOwner&&companyPrefix&&!permissionsFor(state,state.staff.find(p=>p.id===accountIdentity?.id)?.role).documents)throw Error(language==='ar'?'رفع مستندات الشركة متاح لمسؤول الحساب فقط.':'Company document uploads require the account administrator.');
+      if (!walletPermissions().documentsManage) throw Error(L('ليست لديك صلاحية رفع مستندات المنشأة.','Your role cannot upload company documents.'));
       form.querySelectorAll('.ux-action-error').forEach(el=>el.remove());
       const files=[...form.elements.file.files];
       const useAi = form.elements.useAi?.checked === true;
@@ -5867,7 +5950,9 @@ $('#main').addEventListener('submit', async (event) => {
     const deleteAssignment = event.submitter.value === 'default';
     if (deleteAssignment && !window.confirm(t('Dawamkom will use the default period in the employee profile for this date.'))) return;
     event.submitter.disabled = true;
-    const schedule = deleteAssignment ? { useDefault: true } :
+    const locationOnly = form.hasAttribute('data-location-only');
+    const schedule = locationOnly ? {punchSiteId:punchRule?.startsWith('site:') ? punchRule.slice(5) : '', punchAnywhere:punchRule === 'anywhere'} :
+      deleteAssignment ? { useDefault: true } :
       form.elements.restDay.checked ? { restDay: true } :
         { periodIds, repeat: form.elements.repeat.valueAsNumber, restDay: false,
           ...(periodIds.length && punchRule !== null ? {
@@ -5876,7 +5961,7 @@ $('#main').addEventListener('submit', async (event) => {
     const parked = parkSaveDrawer(event.submitter);
     try {
       try {
-        await save('work-assignments', { staffId: cell.staffId, date: cell.date, ...schedule }, { refreshView: false });
+        await save(locationOnly ? 'work-assignments/location' : 'work-assignments', { staffId: cell.staffId, date: cell.date, ...schedule }, { refreshView: false });
       } catch (error) {
         if (!(error.unconfirmedSave || error instanceof TypeError) || !schedule.restDay) throw error;
         const check = await fetch(companyPrefix + '/api/state', { cache: 'no-store' }).catch(() => null);

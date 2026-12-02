@@ -589,7 +589,7 @@ test('HTTP document wallet is explicitly granted, covers company files, and revo
  assert.match(await signedOut.text(),/id="company-auth"/);
  const upload={name:'Fictional permit.pdf',mime:'application/pdf',data:Buffer.from('%PDF-1.4\nFictional fixture').toString('base64'),expiresOn:'2027-12-31'};
  assert.equal((await call('/api/documents','m',upload)).status,403);assert.equal((await call('/api/state','m')).data.documents.length,0);
- const values=Object.fromEntries(rolePermissionKeys.map(k=>[k,['documents','tasks','requests'].includes(k)]));
+ const values=Object.fromEntries(rolePermissionKeys.map(k=>[k,['documents','documentsManage','tasks','requests'].includes(k)]));
  assert.equal((await call('/api/role-permissions','owner',{role:'HR',expectedVersion:0,values,administrator:true})).status,200);
  const created=await call('/api/documents','hr',upload);assert.equal(created.status,200,JSON.stringify(created.data));const doc=read().documents[0];
  const headers={Cookie:`dawamkom_employee=${tokens.hr}; dawamkom_employee_session=${tokens.hr}`};
@@ -653,13 +653,46 @@ test('HTTP document wallet is explicitly granted, covers company files, and revo
  assert.equal((await list())[0].expiresOn,'');
  assert.equal((await list())[0].expiry,null);
  assert.ok(read().documents[0].expiryConfirmedAt);
- values.documents=false;assert.equal((await call('/api/role-permissions','owner',{role:'HR',expectedVersion:1,values,administrator:true})).status,200);
+ values.documents=values.documentsManage=false;assert.equal((await call('/api/role-permissions','owner',{role:'HR',expectedVersion:1,values,administrator:true})).status,200);
  assert.equal((await fetch(walletLink,{headers})).status,403);
  assert.equal((await call('/api/documents/list','hr')).status,403);
  assert.equal((await call('/api/employee/session','hr')).data.canViewDocuments,false);
  assert.equal((await call('/api/state','hr')).data.documents.length,0);assert.equal((await call('/api/documents?id='+doc.id,'hr')).status,404);assert.equal((await call('/api/documents/remove','hr',{id:doc.id})).status,403);
- values.documents=true;assert.equal((await call('/api/role-permissions','owner',{role:'HR',expectedVersion:2,values,administrator:true})).status,200);assert.equal((await call('/api/documents/remove','hr',{id:doc.id})).status,200);assert.equal(read().documents.length,0);
+ values.documents=values.documentsManage=true;assert.equal((await call('/api/role-permissions','owner',{role:'HR',expectedVersion:2,values,administrator:true})).status,200);assert.equal((await call('/api/documents/remove','hr',{id:doc.id})).status,200);assert.equal(read().documents.length,0);
 }));
+
+test('HTTP separates viewing company files from managing them and preserves the previous combined grant',async()=>fixture(async({call,read,base,tokens})=>{
+ const endpoint='/api/documents';
+ const upload={name:'Permit.pdf',mime:'application/pdf',data:Buffer.from('%PDF-1.4\nPermit').toString('base64'),expiresOn:''};
+ const grants=(documents,documentsManage)=>Object.fromEntries(rolePermissionKeys.map(key=>[key,
+   key==='documents'?documents:key==='documentsManage'?documentsManage:key==='tasks']));
+ const saveRole=(expectedVersion,values)=>call('/api/role-permissions','owner',{role:'HR',expectedVersion,values});
+ const list=async()=> (await call(endpoint+'/list','hr')).data;
+ assert.equal((await list()).canManage,true);
+ assert.equal((await call(endpoint,'hr',upload)).status,200);
+ const id=read().documents[0].id;
+ assert.equal((await saveRole(0,grants(true,false))).status,200);
+ assert.equal((await list()).canView,true);
+ assert.equal((await list()).canManage,false);
+ const headers={Cookie:'dawamkom_employee='+tokens.hr+'; dawamkom_employee_session='+tokens.hr};
+ assert.equal((await fetch(base+endpoint+'?id='+id,{headers})).status,200);
+ for(const [suffix,body] of [['',upload],['',{...upload,replaceId:id}],['/expiry',{id,expiresOn:'2028-01-01'}],
+    ['/rename',{id,name:'New name',expectedName:'Permit.pdf'}],['/remove',{id}],['/suggest',{text:'Permit'}]]){
+   assert.equal((await call(endpoint+suffix,'hr',body)).status,403,suffix);
+ }
+ const legacy=grants(true,false);delete legacy.documentsManage;
+ assert.equal((await saveRole(1,legacy)).status,200);
+ assert.equal((await list()).canManage,false);
+ assert.equal((await saveRole(2,grants(false,true))).status,200);
+ const files=await list();
+ assert.equal(files.canView,false);assert.equal(files.canManage,true);assert.equal(files.documents[0].data,undefined);
+ const session=(await call('/api/employee/session','hr')).data;
+ assert.equal(session.canManageDocuments,true);assert.equal(session.canViewDocuments,false);
+ assert.equal((await call(endpoint+'?id='+id+'&view=1','hr')).status,404);
+ assert.equal((await call(endpoint,'hr',{...upload,replaceId:id,name:'Renewed.pdf'})).status,200);
+ assert.equal((await call(endpoint+'/remove','hr',{id})).status,200);
+ assert.equal(read().documents.length,0);
+},workspace=>{workspace.rolePermissions.HR.values.documents=true;}));
 
 test('HTTP document upload accepts 10 MiB and rejects even one byte above it',async()=>fixture(async({call,base,tokens})=>{
  const max=10*1024*1024;
@@ -763,6 +796,26 @@ test('HTTP adds and edits a branch attendance location without replacing its pri
  assert.equal(read().locations.find(site=>site.id==='a').additionalLocations[0].radius,200);
  assert.equal((await call('/api/locations','owner',{...extra,id:'b',additionalId})).status,400);
  }));
+test('HTTP saves from-anywhere assignments together and rejects an invalid or out-of-scope batch in full',async()=>fixture(async({call,read})=>{
+ const endpoint='/api/attendance-methods';
+ const added={staffId:'s',enabled:true}, removed={staffId:'other',enabled:false};
+ const batch={method:'anywhere',changes:[added,removed]};
+ const settings=()=>read().staff.map(person=>person.attendanceMethods);
+ const before=settings();
+ assert.equal((await call(endpoint,'m',batch)).status,403);
+ for(const invalid of [{staffId:'missing',enabled:true},{staffId:'other',enabled:null},added]){
+   assert.equal((await call(endpoint,'owner',{...batch,changes:[added,invalid]})).status,400);
+ }
+ assert.deepEqual(settings(),before);
+ assert.equal((await call(endpoint,'owner',batch)).status,200);
+ const saved=settings();
+ assert.deepEqual(saved,[{company:false,anywhere:true},before[1],before[2],{anywhere:false}]);
+ assert.equal((await call(endpoint,'owner',batch)).status,200);
+ assert.deepEqual(settings(),saved);
+},workspace=>{
+ workspace.staff.find(person=>person.id==='s').attendanceMethods={company:false};
+ workspace.staff.find(person=>person.id==='other').attendanceMethods={anywhere:true};
+}));
 test('HTTP location checkboxes update only the chosen site, including authorized cross-branch sites',async()=>fixture(async({call,read})=>{
  const update={staffId:'s',method:'company',branchId:'a',locationId:'annex',enabled:false};
  assert.equal((await call('/api/attendance-methods','owner',update)).status,200);
@@ -779,6 +832,34 @@ test('HTTP location checkboxes update only the chosen site, including authorized
  Object.assign(workspace.locations[0],{latitude:28,longitude:36,radius:100,additionalLocations:[{id:'annex',name:'Annex',latitude:29,longitude:37,radius:100}]});
  Object.assign(workspace.locations[1],{latitude:29,longitude:37,radius:100});
  }));
+test('HTTP attendance location delegation is independent of period assignment and respects branch scope',async()=>fixture(async({call,read,today})=>{
+ const location='/api/work-assignments/location', schedules='/api/work-assignments', methods='/api/attendance-methods';
+ const day={staffId:'s',date:today}, site={...day,punchSiteId:'a',punchAnywhere:false};
+ const assigned=()=>read().workAssignments.filter(entry=>entry.staffId==='s'&&entry.date===today);
+ const update={method:'company',branchId:'a',locationId:'a',staffId:'s',enabled:true};
+ const saved=await call(location,'hr',site);
+ assert.equal(saved.status,200,JSON.stringify(saved.data.error));
+ assert.deepEqual(assigned().map(e=>[e.periodId,e.punchSiteId]),[['day','a']]);
+ assert.equal((await call(methods,'hr',update)).status,200);
+ assert.equal((await call(methods,'hr',{...update,branchId:'b',locationId:'b'})).status,403);
+ assert.equal((await call(location,'hr',{...site,staffId:'other'})).status,403);
+ assert.equal((await call(location,'hr',{...site,punchSiteId:'b'})).status,403);
+ assert.notEqual((await call(location,'hr',{...site,periodIds:[]})).status,200);
+ assert.equal((await call(schedules,'hr',{...day,periodIds:['day']})).status,403);
+ const values=Object.fromEntries(rolePermissionKeys.map(key=>[key,key==='schedules']));
+ assert.equal((await call('/api/role-permissions','owner',{role:'HR',administrator:true,expectedVersion:0,values})).status,200);
+ assert.equal((await call(location,'hr',site)).status,403);
+ assert.equal((await call(methods,'hr',update)).status,403);
+ const override={...day,periodIds:['day'],punchSiteId:'',punchAnywhere:true};
+ assert.equal((await call(schedules,'hr',override)).status,403);
+ assert.equal((await call(schedules,'hr',{batch:[override]})).status,403);
+ assert.equal((await call(schedules,'hr',{...day,periodIds:['day']})).status,200);
+ assert.equal(assigned()[0].punchSiteId,'a');
+},workspace=>{
+ workspace.rolePermissions.HR.values={attendanceLocations:true,schedules:false};
+ for(const site of workspace.locations)Object.assign(site,{latitude:28,longitude:36,radius:100});
+}));
+
 test('HTTP compact request settings enforce the approved correction cap at submission and final approval',async()=>fixture(async({call,read,yesterday})=>{
  const settings={type:'Missed punch',contractTypes:['Annual','Tamheer'],correctionMonthlyLimit:1,compact:true};
  const saved=await call('/api/request-preferences','owner',settings);

@@ -1935,6 +1935,7 @@ html[lang="ar"] .manager-preview #manager-preview-summary .employee-team-metrics
   height:8px;
   flex:none;
 }
+.mobile-attendance-card #manager-punch-area.outside-workplace::before { background: var(--warning, #e4a640); }
 .manager-preview #employee-messages-dialog[open] {
   animation:manager-notifications-enter 180ms ease-out;
 }
@@ -2157,6 +2158,11 @@ html[data-theme=dark] .side-drawer:is(dialog,#period-dialog,#follow-up-workflow-
 #attendance-method-dialog .attendance-method-branches button { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: start; white-space: normal; }
 #attendance-method-dialog .attendance-method-branches [aria-pressed="true"] { background: var(--dark-raised, #d8ebe5); }
 #attendance-method-dialog .attendance-method-branches small { flex: none; }
+#attendance-method-dialog[open]:has(#save-anywhere) { display: flex; flex-direction: column; overflow: hidden; }
+#attendance-method-dialog:has(#save-anywhere) .attendance-method-picker { flex: 1; min-height: 0; overflow: auto; }
+#attendance-method-dialog:has(#save-anywhere) .attendance-method-members { max-height: none; overflow: visible; }
+#attendance-method-dialog:has(#save-anywhere) > header,
+#attendance-method-dialog:has(#save-anywhere) > footer { flex: none; }
 
 .attendance-toolbar { justify-content: space-between; }
 .attendance-toolbar-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

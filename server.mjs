@@ -5,7 +5,7 @@ import {documentAlerts} from './public/document-alerts.js';
 import {documentMaxBytes,documentDisplayName} from './public/document-reader.js';
 import {documentSuggestionTextLimit,suggestDocument} from './document-suggestions.mjs';
 import { recruitmentCriteria, recruitmentState, updateRecruitment, recruitmentSources } from './recruitment.mjs';
-import {hasAdministration,hasRolePermission,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
+import {hasAdministration,hasRolePermission,hasDocumentWalletAccess,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
 import {enrichmentPatch} from './public/employee-enrichment.js';
 import {followUpItems,followUpCommentAlerts,followUpReminderDeferred,eligibleFollowUpAssignees,followUpMentionChoices,assignFollowUp,assignFollowUpBatch,receiveFollowUp,updateFollowUp,publicFollowUpRecords,createFollowUpTicket,deleteFollowUpTicket,materializeRecurringFollowUps,canManageTicketClosure} from './public/follow-up.js';
 import {claimAttendanceSummaryMessages,finishAttendanceSummaryMessage} from './attendance-summary-mail.mjs';
@@ -1108,6 +1108,27 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       });
       break;
     }
+    case '/api/work-assignments/location': {
+      const {staffId,date,punchSiteId,punchAnywhere} = body;
+      const person = next.staff.find(item => item.id === staffId && ['Active','Pending activation'].includes(item.status));
+      demand(person && validDate(date) && Object.keys(body).every(key=>['staffId','date','punchSiteId','punchAnywhere'].includes(key)),
+        'Choose an employee and a valid date.');
+      demand(typeof punchAnywhere === 'boolean' && (punchSiteId === '' || (!punchAnywhere &&
+        schedulePunchSites(next).some(({site})=>site.id===punchSiteId))), 'Choose an available workplace location.');
+      const periods=effectivePeriodIds(next,person,date);
+      demand(periods.length && !isScheduleRestDay(next,person,date), 'Choose an available period.');
+      let entries=next.workAssignments.filter(entry=>entry.staffId===staffId && entry.date===date && entry.periodId);
+      if (!entries.length) {
+        if (!punchSiteId && !punchAnywhere) break;
+        entries=periods.map(periodId=>({staffId,date,periodId}));
+        next.workAssignments.push(...entries);
+      }
+      for (const entry of entries) {
+        if (punchSiteId) entry.punchSiteId=punchSiteId; else delete entry.punchSiteId;
+        if (punchAnywhere) entry.punchAnywhere=true; else delete entry.punchAnywhere;
+      }
+      break;
+    }
     case '/api/work-assignments': {
       if (body.batch !== undefined) {
         demand(Array.isArray(body.batch) && body.batch.length > 0 && body.batch.length <= 3500 && body.batch.every(item => item && !Object.hasOwn(item,'batch')), 'Choose up to 500 employees for one week.');
@@ -1227,6 +1248,22 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       break;
     }
     case '/api/attendance-methods': {
+      if (body.changes !== undefined) {
+        const message = 'Choose valid employees for this location.';
+        demand(body.method === 'anywhere' && Array.isArray(body.changes) && body.changes.length > 0 &&
+          body.changes.length <= next.staff.length, message);
+        const staff = new Map(next.staff.filter(person => person.status !== 'Removed').map(person => [person.id, person]));
+        const seen = new Set();
+        for (const change of body.changes) {
+          demand(change && staff.has(change.staffId) && typeof change.enabled === 'boolean' && !seen.has(change.staffId), message);
+          seen.add(change.staffId);
+        }
+        for (const {staffId, enabled} of body.changes) {
+          const person = staff.get(staffId);
+          person.attendanceMethods = {...person.attendanceMethods, anywhere:enabled};
+        }
+        break;
+      }
       const person = next.staff.find(item => item.id === body.staffId && item.status !== 'Removed');
       demand(person && ['company', 'anywhere'].includes(body.method) && typeof body.enabled === 'boolean',
         'Choose valid employees for this location.');
@@ -1958,7 +1995,7 @@ function branchWorkspace(workspace, manager) {
     issuedReports: (workspace.issuedReports ?? []).filter(report => canViewPayroll || report.type !== 'payroll').filter(report => report.branchIds?.length
       ? report.branchIds.every(branchId => managesBranch(manager, branchId))
       : managesBranch(manager, report.branchId)),
-    documents: hasRolePermission(workspace,manager,'documents') ? workspace.documents??[] : [],
+    documents: hasDocumentWalletAccess(workspace,manager) ? workspace.documents??[] : [],
   };
 }
 function authorizeBranchAction(workspace, manager, path, body) {
@@ -1997,6 +2034,10 @@ function authorizeBranchAction(workspace, manager, path, body) {
   const permitted = new Set(branchWorkspace(workspace, manager).staff.map(person => person.id));
   const branchId = body.branchId || manager.branchId || roleBranches(manager)[0];
   const error = 'This action is outside your branch permissions.';
+  if (path === '/api/attendance-methods' && body.changes !== undefined) {
+    demand(Array.isArray(body.changes) && body.changes.every(change => change && permitted.has(change.staffId)), error);
+    return;
+  }
   if (path==='/api/work-periods/branch') {
     const period=workspace.workPeriods.find(p=>p.id===body.id);
     demand(managesBranch(manager,body.branchId) && period && (!Array.isArray(period.branchIds) || period.branchIds.some(id=>managesBranch(manager,id))),error);
@@ -2023,7 +2064,7 @@ function authorizeBranchAction(workspace, manager, path, body) {
     return;
   }
   const staffActions = ['/api/staff/update', '/api/staff/enrich', '/api/staff/remove', '/api/staff/activation-link', '/api/staff/recovery-link', '/api/staff/password', '/api/leave-balances/adjust',
-    '/api/work-assignments', '/api/attendance-methods'];
+    '/api/work-assignments', '/api/work-assignments/location', '/api/attendance-methods'];
   if (['/api/payroll','/api/request-preferences','/api/official-holidays','/api/attendance-report-settings','/api/follow-up-mail-settings'].includes(path)) { demand(manager.branchId, error); return; }
   if (path === '/api/encouragement-settings') { demand(manager.branchId, error); return; }
   if (path === '/api/work-assignments' && body.batch !== undefined) {
@@ -2034,7 +2075,9 @@ function authorizeBranchAction(workspace, manager, path, body) {
   if (staffActions.includes(path)) {
     demand(permitted.has(body.staffId), error);
     if (path==='/api/staff/remove' && body.settlement!==undefined) demand(hasRolePermission(workspace,manager,'staffSalary'),error);
-    if (path === '/api/work-assignments' && body.punchSiteId)
+    if (path === '/api/work-assignments' && (Object.hasOwn(body,'punchSiteId') || Object.hasOwn(body,'punchAnywhere')))
+      demand(hasRolePermission(workspace,manager,'attendanceLocations'),error);
+    if ((path === '/api/work-assignments' || path === '/api/work-assignments/location') && body.punchSiteId)
       demand(schedulePunchSites(workspace).some(({branch,site}) => site.id === body.punchSiteId && managesBranch(manager,branch.id)),error);
     if (Object.hasOwn(body, 'branchId')) demand(managesBranch(manager, body.branchId), error);
     if (body.managerId) demand(eligibleDirectManager(workspace,workspace.staff.find(p=>p.id===body.managerId),body.branchId??workspace.staff.find(p=>p.id===body.staffId)?.branchId,body.staffId),error);
@@ -2056,7 +2099,10 @@ function authorizeBranchAction(workspace, manager, path, body) {
   }
   if (path === '/api/locations' || path === '/api/locations/remove-geofence') {
     demand(managesBranch(manager, body.id), error);
-    demand(!body.staffIds || body.staffIds.every(id => permitted.has(id)), error);
+    if (body.staffIds !== undefined) {
+      demand(hasRolePermission(workspace,manager,'attendanceLocations') && Array.isArray(body.staffIds) &&
+        body.staffIds.every(id=>permitted.has(id)) && (workspace.locations.find(site=>site.id===body.id)?.staffIds??[]).every(id=>permitted.has(id)),error);
+    }
     return;
   }
   throw new Error(error);
@@ -2898,7 +2944,7 @@ export async function handleRequest(req, res, punchBatch) {
       return send(200, {attempts});
     }
     if (req.method === 'GET' && path === '/api/documents/list') {
-      if (!partner || (!signedIntoCompany && !hasRolePermission(workspace, employee, 'documents'))) {
+      if (!partner || (!signedIntoCompany && !hasDocumentWalletAccess(workspace, employee))) {
         return send(403, {error: 'ليست لديك صلاحية عرض ملفات محفظة المستندات.'});
       }
       const branch = !signedIntoCompany && employee &&
@@ -2911,9 +2957,11 @@ export async function handleRequest(req, res, punchBatch) {
         const expiry = days < 0 ? 'expired' : days <= lead ? 'soon' : null;
         return {id,name,mime,expiresOn,expiry,expiryStatus:documentExpiryStatus(expiresOn,date(),lead,reminderOn),branchId,branchName:branchNames.get(branchId)};
       });
-      return send(200, {documents});
+      return send(200, {documents, canView:signedIntoCompany || hasRolePermission(workspace,employee,'documents'),
+        canManage:signedIntoCompany || hasRolePermission(workspace,employee,'documentsManage')});
     }
     if (req.method === 'GET' && path === '/api/documents') {
+      if (partner && !signedIntoCompany && !hasRolePermission(workspace,employee,'documents')) return send(404, {error:'Document not found.'});
       const document = visibleWorkspace(demo?.state ?? workspace).documents?.find(item => item.id === url.searchParams.get('id'));
       if (!document) return send(404, { error: 'Document not found.' });
       const extension = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' }[document.mime];
@@ -2985,6 +3033,10 @@ export async function handleRequest(req, res, punchBatch) {
       const nextTiming = punchTiming(punchWindows, now, nextPunch, openPunchShift(punchWindows, openPunch), openPunch);
       const punchDay = punchScheduleDay(today, nextTiming.shiftStart);
       const punchFromAnywhere = allowsScheduledPunchAnywhere(workspace, employee, punchDay);
+      const punchLocationRules = Object.fromEntries([today,shiftDayBy(today,-1)].map(day => [day,{
+        anywhere:allowsScheduledPunchAnywhere(workspace,employee,day),
+        sites:punchLocations(workspace,employee.id,day).map(({latitude,longitude,radius}) => ({latitude,longitude,radius})),
+      }]));
       const punchedIn = Boolean(openPunch);
       const midnight = Date.parse(today + 'T00:00:00+03:00');
       const shifts = (employee.attendanceExempt ? [] : [shiftDayBy(today, -1), today]).flatMap(day => effectiveRanges(workspace, employee, day))
@@ -3082,10 +3134,7 @@ export async function handleRequest(req, res, punchBatch) {
           punches: workspace.punches.filter(punch => punch.staffId === employee.id &&
             Date.parse(punch.time) >= midnight - dayMilliseconds)
             .map(({kind,time,shiftStart,shiftEnd,flexible,punchId}) => ({kind,time,shiftStart,shiftEnd,flexible,punchId})),
-          locations: Object.fromEntries([today,shiftDayBy(today,-1)].map(day => [day,{
-            anywhere:allowsScheduledPunchAnywhere(workspace,employee,day),
-            sites:punchLocations(workspace,employee.id,day).map(({latitude,longitude,radius}) => ({latitude,longitude,radius})),
-          }])),
+          locations:punchLocationRules,
         } : undefined,
         queuedPunchEnabled:queuedPunchEnabled(employee),
         assignedTasks:hasAdministration(workspace,employee)?followUpItems(workspace,today,employee).filter(item=>(item.assignment?.assigneeId===employee.id||item.assignment?.delivery?.state==='pending'&&item.assignment.delivery.reviewerId===employee.id)&&item.status!=='completed'&&(!followUpReminderDeferred(item)||item.assignment?.delivery?.state==='pending')).map(({id,name,kind,expiresOn,dueOn,status,overdue,assignment})=>({id,name,kind,expiresOn,dueOn,status,overdue,assignedAt:assignment?.assignedAt,deliveryPending:assignment?.delivery?.state==='pending',version:assignment?.version??0})):[],
@@ -3094,13 +3143,15 @@ export async function handleRequest(req, res, punchBatch) {
           const closure=canManageTicketClosure(assignment,employee.id)?assignment.closureRequest:null;
           return [...(mention?[{id,name,key:mention.id,at:mention.at}]:[]),...(closure?[{id,name,key:closure.at,at:closure.at,closure:true}]:[])];
         }):[],
-        canManageFollowUp:hasRolePermission(workspace,employee,'tasks'), canViewDocuments:Boolean(partner && hasRolePermission(workspace,employee,'documents')), ownRequestsTruncated:ownRequests.length>30, teamSummary,
+        canManageFollowUp:hasRolePermission(workspace,employee,'tasks'), canViewDocuments:Boolean(partner && hasRolePermission(workspace,employee,'documents')),
+        canManageDocuments:Boolean(partner && hasRolePermission(workspace,employee,'documentsManage')), ownRequestsTruncated:ownRequests.length>30, teamSummary,
         homeRequests, canReviewTeam: canReviewTeam(employee,workspace), canManageCompany,
         canSubmitForStaff:isAdministrator(employee,workspace), reviewerId: eligibleApprover(employee,workspace) ? employee.id : undefined, teamRequests, teamRequestHistory,
         ownRequests: ownRequests.slice(0, 30).map(request => displayRequest({ ...request, status: requestStatus(request, now) })),
         canReviewDeviceRequests: canReviewTeam(employee,workspace),
         ...deviceRequestInbox(workspace, employee),
         punchFromAnywhere,
+        punchLocationRules,
         hasLocations: punchFromAnywhere || punchLocations(workspace, employee.id, punchDay).length > 0,
         nextPunch });
     }
@@ -3370,7 +3421,7 @@ export async function handleRequest(req, res, punchBatch) {
       return send(200,approvalQueueSnapshot(next,approvalActor));
     }
     if (path === '/api/documents/suggest') {
-      if (!partner || (!signedIntoCompany && !hasRolePermission(workspace,employee,'documents'))) {
+      if (!partner || (!signedIntoCompany && !hasRolePermission(workspace,employee,'documentsManage'))) {
         return send(403,{error:'Document wallet permission is required.'});
       }
       if (!documentAiProvider) return send(503,{error:'AI suggestions are unavailable.'});

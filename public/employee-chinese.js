@@ -420,6 +420,8 @@ Correction approved|补卡已批准
 You have already clocked in.|你已完成上班打卡。
 You have already clocked out.|你已完成下班打卡。
 You are outside the approved workplace area.|你不在允许打卡的范围内。
+Could not verify the allowed attendance locations. Reconnect and refresh the page.|无法验证允许打卡的地点。请联网后刷新页面。
+This punch is already waiting to sync.|此打卡记录正在等待同步。
 Network error|网络错误
 Done|完成
 Unknown|未知
