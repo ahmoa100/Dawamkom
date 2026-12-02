@@ -54,51 +54,134 @@ export function compareAttendanceRows(a, b, sort) {
   return a.scheduled.length - b.scheduled.length;
 }
 
-// A displayed absence is final only when every scheduled attendance window is over.
-export function attendanceState(workspace, person, day, now = Date.now()) {
-  const periods = new Map((workspace.workPeriods ?? []).map(period => [period.id, period]));
-  const shifts = effectivePeriodIds(workspace, person, day).map(id => periodOnDay(periods.get(id),day)).filter(Boolean);
-  const records = (workspace.punches ?? []).filter(record => record.staffId === person.id && record.date === day)
-    .sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
-  // Include an overnight clock-out belonging to the previous day's clock-in.
-  const lastIn = records.findLast(record => record.kind === 'in');
-  const all = (workspace.punches ?? []).filter(record => record.staffId === person.id);
-  const laterOut = lastIn && all.some(record => record.kind === 'out' && Date.parse(record.time) > Date.parse(lastIn.time) &&
-    Date.parse(record.time) - Date.parse(lastIn.time) <= 86400000);
-  const windows = shifts.map(period => ({ ...periodBounds(period, day), period }));
-  const begins = Math.min(...windows.map(window => window.start));
-  const ends = Math.max(...windows.map(window => window.end + (window.period.departure?.after ?? 0) * 60000));
-  if (records.length) {
-    const excusedStarts = approvedEarlyDepartureStarts(workspace.requests, person.id, day, windows);
-    if (excusedStarts.size && windows.length) {
-      const shiftEntries = windows.map(({start,end,period}) => {
-        const arrivals = all.filter(p => p.kind === 'in' && (p.shiftStart != null ? p.shiftStart === start :
-          Date.parse(p.time) >= start - (period.arrival?.before ?? 60)*60000 &&
-          Date.parse(p.time) <= (isFlexiblePeriod(period) ? end : start + (period.arrival?.after ?? 60)*60000)));
-        const departure = all.some(p => p.kind === 'out' && (p.shiftStart != null ? p.shiftStart === start :
-          Date.parse(p.time) >= (isFlexiblePeriod(period) ? start : end - (period.departure?.before ?? 60)*60000) &&
-          Date.parse(p.time) <= end + (period.departure?.after ?? 60)*60000));
-        return {excused:arrivals.length > 0 && excusedStarts.has(start), paired:arrivals.length > 0 && departure};
+const minute = 60000;
+const dayMs = 86400000;
+const riyadhDate = time => new Date(time + 3 * 3600000).toISOString().slice(0,10);
+
+// Build a read-only attendance index for this employee. Stored shift starts take
+// precedence even when a schedule has subsequently changed.
+export function attendanceReader(workspace, person, staffPunches) {
+  const periods = new Map((workspace.workPeriods ?? []).map(p => [p.id,p]));
+  const schedules = new Map();
+  const buckets = new Map();
+  const leaves = approvedAttendanceLeaves(workspace,person);
+  const approved = (workspace.requests ?? []).filter(r => r.staffId === person.id && r.status === 'Approved');
+  function schedule(day) {
+    if (!schedules.has(day)) {
+      const ranges = effectivePeriodIds(workspace,person,day).map(id => periodOnDay(periods.get(id),day)).filter(Boolean).map(period => {
+        const {start,end} = periodBounds(period,day);
+        const flexible = isFlexiblePeriod(period);
+        return {start,end,period,flexible,arrivalStart:flexible ? start : start-(period.arrival?.before ?? 60)*minute,
+          arrivalEnd:flexible ? end-1 : start+(period.arrival?.after ?? 60)*minute,
+          departureStart:flexible ? start : end-(period.departure?.before ?? 60)*minute,
+          departureEnd:flexible ? end-1 : end+(period.departure?.after ?? 60)*minute};
       });
-      if (shiftEntries.some(shift => shift.excused)) {
-        if (shiftEntries.every(shift => shift.paired || shift.excused)) return 'Present with permission';
-        if (now > ends) return 'Incomplete record';
+      schedules.set(day,ranges);
+    }
+    return schedules.get(day);
+  }
+  for (const punch of staffPunches ?? workspace.punches ?? []) {
+    if (punch.staffId !== person.id || !['in','out'].includes(punch.kind)) continue;
+    const at = Date.parse(punch.time);
+    if (!Number.isFinite(at)) continue;
+    const day = Number.isFinite(punch.shiftStart) ? riyadhDate(punch.shiftStart) : punch.date || riyadhDate(at);
+    if (!buckets.has(day)) buckets.set(day,[]);
+    buckets.get(day).push(punch);
+  }
+  const assignments = new Map();
+  function assignment(punch,day) {
+    if (Number.isFinite(punch.shiftStart)) return {day,start:punch.shiftStart};
+    if (assignments.has(punch)) return assignments.get(punch);
+    const at = Date.parse(punch.time), isIn = punch.kind === 'in';
+    const ranges = schedule(day);
+    const candidates = [-1,0,1].flatMap(offset => {
+      const date = new Date(Date.parse(day)+offset*dayMs).toISOString().slice(0,10);
+      return schedule(date).filter(r => isIn ? at >= r.arrivalStart && at <= r.arrivalEnd : at >= r.departureStart && at <= r.departureEnd)
+        .map(r => ({day:date,start:r.start}));
+    });
+    const fallback = isIn && ranges.length === 1 && at <= ranges[0].end ? ranges[0].start : null;
+    const match = candidates.length === 1 ? candidates[0] : {day,start:candidates.length ? null : fallback};
+    assignments.set(punch,match);
+    return match;
+  }
+  return function read(day, now = Date.now()) {
+    const ranges = schedule(day);
+    const groups = new Map(ranges.map(r => [r.start,{...r,records:[]}]));
+    const records = [];
+    for (const offset of [-1,0,1]) {
+      const date = new Date(Date.parse(day)+offset*dayMs).toISOString().slice(0,10);
+      for (const punch of buckets.get(date) ?? []) {
+        const match = assignment(punch,date);
+        if (match.day !== day) continue;
+        if (!groups.has(match.start)) groups.set(match.start,{start:match.start,records:[]});
+        groups.get(match.start).records.push(punch);
+        records.push(punch);
       }
     }
-    if (lastIn && !laterOut) {
-      if (now <= ends || !windows.length) return 'Working';
-      return 'Incomplete record';
+    const byTime = (a,b) => Date.parse(a.time)-Date.parse(b.time);
+    records.sort(byTime);
+    const excused = approvedEarlyDepartureStarts(approved,person.id,day,ranges);
+    const missingKinds = new Set();
+    let elapsed = 0;
+    for (const group of groups.values()) {
+      const rows = group.records.sort(byTime);
+      group.arrival = rows.find(r => r.kind === 'in');
+      group.departure = rows.findLast(r => r.kind === 'out');
+      group.excused = Boolean(group.arrival && excused.has(group.start));
+      // Historical groups have no current window. Their recorded end, or the
+      // end of their workday, still bounds the waiting state.
+      const closedAt = group.departureEnd ?? rows.find(r => Number.isFinite(r.shiftEnd))?.shiftEnd ?? Date.parse(day+'T00:00:00+03:00')+dayMs;
+      group.closed = now >= closedAt;
+      let open = null, orphanExit = false;
+      group.elapsed = 0;
+      for (const row of rows) {
+        const at = Date.parse(row.time);
+        if (row.kind === 'in') { open ??= at; continue; }
+        if (open === null || at-open > dayMs) { orphanExit = true; continue; }
+        group.elapsed += group.flexible ? Math.max(0,Math.min(at,group.end)-Math.max(open,group.start)) : at-open;
+        open = null;
+      }
+      if (group.start === null && ranges.length) group.elapsed = 0;
+      elapsed += group.elapsed;
+      const paired = Boolean(group.arrival && group.departure && open === null && !orphanExit);
+      group.shortfall = paired && group.flexible ? Math.max(0,(group.period.duration ?? 0)-Math.floor(group.elapsed/minute)) : 0;
+      group.complete = group.excused || paired && group.shortfall === 0 && (group.start !== null || !ranges.length);
+      group.issue = !group.complete && group.closed;
+      if (group.issue && rows.length) {
+        if (orphanExit) missingKinds.add('in');
+        if (open !== null) missingKinds.add('out');
+      }
     }
-    if (!lastIn) return 'Incomplete record';
-    return 'Present';
-  }
-  const holidays=officialHolidaysOn(workspace,person,day);
-  if(holidays.length)return holidays.map(h=>h.name).join(' / ');
-  if (approvedLeaveTypesOn(workspace, person.id, day).length) return 'Approved leave';
-  if (!windows.length) return 'Not required';
-  if (now < begins) return 'Not started';
-  if (now <= ends) return 'Awaiting clock-in';
-  return 'Absent';
+    const shifts = [...groups.values()];
+    const leave = leaves.some(r => r.date<=day && (r.end ?? r.date)>=day);
+    const holidays = officialHolidaysOn(workspace,person,day);
+    const allClosed = shifts.length && shifts.every(g => now > (g.departureEnd ?? -Infinity));
+    const complete = records.length > 0 && shifts.every(g => g.complete || !g.records.length && (leave || holidays.length || person.attendanceExempt));
+    const withPermission = complete && shifts.some(g => g.excused);
+    let status;
+    if (records.length) status = complete ? (withPermission ? 'Present with permission' : 'Present') :
+      shifts.some(g => g.issue && (g.records.length || !leave && !holidays.length && !person.attendanceExempt)) || !records.some(p => p.kind === 'in') ? 'Incomplete record' : 'Working';
+    else if (holidays.length) status = holidays.map(h => h.name).join(' / ');
+    else if (leave) status = 'Approved leave';
+    else if (!ranges.length || person.attendanceExempt) status = 'Not required';
+    else if (allClosed) status = 'Absent';
+    else status = ranges.every(r => now < r.start) ? 'Not started' : 'Awaiting clock-in';
+    let required = 0, late = 0, excusedLate = 0, early = 0, excusedEarly = 0;
+    const lateExcuse = approved.some(r => r.date === day && r.type === 'Attendance excuse' && r.excuseType === 'Late arrival');
+    if (!leave) for (const shift of shifts) {
+      if (!shift.period) continue;
+      required += shift.flexible ? (shift.period.duration ?? (shift.end-shift.start)/minute)*minute : shift.end-shift.start;
+      if (shift.flexible) continue;
+      const arrivedLate = shift.arrival ? Math.max(0, Date.parse(shift.arrival.time)-shift.start) : 0;
+      const leftEarly = shift.departure ? Math.max(0, shift.end-Date.parse(shift.departure.time)) : 0;
+      if (lateExcuse) excusedLate += arrivedLate; else late += arrivedLate;
+      if (excused.has(shift.start)) excusedEarly += leftEarly; else early += leftEarly;
+    }
+    return {records,shifts,ranges,status,complete,withPermission,leave,holidays,required,late,excusedLate,early,excusedEarly,missingKinds:[...missingKinds],workedMinutes:Math.floor(elapsed/minute)};
+  };
+}
+export function attendanceState(workspace, person, day, now = Date.now()) {
+  return attendanceReader(workspace,person)(day,now).status;
 }
 
 export function bankPaymentIssues(entries, bank) {

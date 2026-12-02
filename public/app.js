@@ -12,7 +12,7 @@ import {followUpItems,followUpReminderDeferred,pendingFollowUpCount,eligibleFoll
 import {documentDisplayName,uploadDocuments} from './document-reader.js';
 import {officialHolidays,holidaySettings,holidayOccurrences,officialHolidaysOn,holidayDefaultDays} from './official-holidays.js';
 import { mountManagerUX, mountRequestFilters, mountAttendanceFilters, columnChooser, resetPageFilters, fieldError, actionError, icon } from './ux.js';
-import { approvedAttendanceLeaves, approvedLeaveTypesOn, approvedEarlyDepartureStarts, attendanceState, compareAttendanceRows, normalizeSearch, homeReviewGroups } from './ux-model.js';
+import { approvedAttendanceLeaves, approvedLeaveTypesOn, attendanceReader, compareAttendanceRows, normalizeSearch, homeReviewGroups } from './ux-model.js';
 import { notificationDisplay, newNotificationIds } from './notification-display.js';
 import { isAdministrator, roleBranches, roleIsAdministrator, eligibleDirectManager, needsDirectManager } from './branch-roles.js';
 import { recruitmentMarkup, mountRecruitment, resetRecruitmentNavigation } from './recruitment.js';
@@ -1524,35 +1524,11 @@ function attendanceTable(day, staffId) {
       .map(id => periodOnDay(periods.get(id),day)).filter(Boolean).sort((a, b) => (a.start || '24:00').localeCompare(b.start || '24:00') ||
         (a.end || '24:00').localeCompare(b.end || '24:00') || a.id.localeCompare(b.id));
     const entries = punches.get(person.id) ?? [];
-    const overnight = scheduled.some(period => period.end < period.start);
-    const daily = entries.filter(entry => entry.date === day);
+    const result = attendanceReader(state,person,entries)(day);
+    const daily = result.records, minutes = result.workedMinutes, status = result.status;
     const first = daily.find(entry => entry.kind === 'in');
-    const dayStart = Date.parse(day + 'T00:00:00+03:00');
-    const dayEnd = dayStart + 86400000;
-    let open, lastOut, worked = 0, completed = false;
-    for (const entry of entries) {
-      if (entry.kind === 'in') open = entry;
-      if (entry.kind !== 'out' || !open) continue;
-      const began = Date.parse(open.time), finished = Date.parse(entry.time);
-      const elapsed = finished - began;
-      if (open.flexible) {
-        const assigned = scheduled.filter(isFlexiblePeriod).map(period => periodBounds(period, day)).find(range => range.start === open.shiftStart);
-        const validDay = open.shiftStart == null || assigned || (open.date === day && open.shiftEnd == null);
-        const portion = validDay ? Math.max(0, Math.min(finished, open.shiftEnd ?? Infinity, assigned?.end ?? dayEnd) - Math.max(began, assigned?.start ?? dayStart)) : 0;
-        if (portion > 0) {
-          worked += portion;
-          completed = true;
-          lastOut = entry;
-        }
-      } else if (open.date === day && (entry.date === day || (overnight && elapsed <= 86400000))) {
-        worked += elapsed;
-        completed = true;
-        lastOut = entry;
-      }
-      open = undefined;
-    }
-    const minutes = Math.floor(worked / 60000);
-    const status = attendanceState(state, person, day);
+    const lastOut = daily.findLast(entry => entry.kind === 'out');
+    const completed = result.shifts.some(shift => shift.elapsed > 0);
     const statusLabel = status === 'Approved leave' ? approvedLeaveTypesOn(state, person.id, day).map(t).join(' / ') : t(status);
     const required = scheduled.reduce((total, period) => total + (period.duration ?? Math.max(0, (periodBounds(period,day).end-periodBounds(period,day).start)/60000)), 0);
     const shortfall = scheduled.length && required > 0 && lastOut ? Math.max(0, required - minutes) : null;
@@ -1562,7 +1538,7 @@ function attendanceTable(day, staffId) {
       '<span data-attendance-status="' + esc(status) + '" class="badge ' + (['Present','Present with permission','Working'].includes(status) ? 'green' : ['Absent','Incomplete record'].includes(status) ? 'red' : 'amber') + '">' + esc(statusLabel) + '</span>',
       scheduled.length ? scheduled.map(period => '<div class="attendance-shift"' + periodColor(period) + '><strong>' + esc(period.name) + '</strong><small><bdi>' +
         esc(periodHours(period)) + '</bdi>' + (isFlexiblePeriod(period) ? '' : ' · ' + esc(formatDuration(period.duration))) + '</small></div>').join('') : t('Not scheduled'),
-      time(first?.time), time(lastOut?.time ?? daily.findLast(entry => entry.kind === 'out')?.time),
+      time(first?.time), time(lastOut?.time),
       completed ? esc(formatDuration(minutes)) : '—',
       shortfall === null ? '—' : esc(formatDuration(shortfall)),
       esc(t(daily.findLast(entry => entry.device)?.device ?? person.approvedDevice ?? '—')),
@@ -1583,15 +1559,14 @@ function openAttendanceDetails(trigger) {
   if (!person) return;
   const day = trigger.dataset.day, cells = [...trigger.closest('tr').cells];
   const label = (arabic, english) => language === 'ar' ? arabic : english;
-  const entries = state.punches.filter(entry => entry.staffId === person.id && (entry.date === day ||
-    (entry.kind === 'out' && entry.shiftStart != null && new Date(entry.shiftStart + 10800000).toISOString().slice(0,10) === day)))
-    .sort((a,b) => Date.parse(a.time)-Date.parse(b.time));
+  const result = attendanceReader(state,person)(day);
+  const entries = result.records;
   const metrics = [[t('Status'), cells[1].innerHTML], [t('Scheduled shift'),cells[2].innerHTML],
     [t('First punch-in'),cells[3].innerHTML],[t('Latest punch-out'),cells[4].innerHTML],
     [t('Worked duration'),cells[5].innerHTML],[t('Shortfall'),cells[6].innerHTML]];
-  const overtimePeriods = correctionPeriods(state, person, day).filter(range => range.period.overtime);
+  const overtimePeriods = result.shifts.filter(shift => shift.period?.overtime);
   if (overtimePeriods.length) {
-    const minutes = overtimePeriods.reduce((total, range) => total + scheduledOvertimeMinutes(range, periodPunches(state, person, range)), 0);
+    const minutes = overtimePeriods.reduce((total, range) => total + scheduledOvertimeMinutes(range,range.records), 0);
     metrics.push([t('Calculated overtime'), esc(formatDuration(minutes))]);
   }
   const requests = state.requests.filter(request => request.staffId === person.id && request.date &&
@@ -3614,7 +3589,6 @@ function attendanceRecordsReport(staffIds, start, end) {
 }
 function attendanceReportSummary(staffIds, first, last, followUp = false, onAbsence) {
   const dayMs = 86400000, minuteMs = 60000;
-  const periods = new Map(state.workPeriods.map(period => [period.id, period]));
   const days = [];
   const end = followUp ? last : Math.min(last, Date.parse(state.today));
   for (let time = first; time <= end; time += dayMs) {
@@ -3627,22 +3601,8 @@ function attendanceReportSummary(staffIds, first, last, followUp = false, onAbse
     return '<bdi>' + Math.floor(minutes / 60) + ':' + String(minutes % 60).padStart(2, '0') + '</bdi>';
   };
   const rows = state.staff.filter(person => staffIds.has(person.id)).map(person => {
-    const punches = state.punches.filter(entry => entry.staffId === person.id)
-      .map(entry => ({ ...entry, timestamp: Date.parse(entry.time) })).sort((a, b) => a.timestamp - b.timestamp);
-    const requests = state.requests.filter(item => item.staffId === person.id && item.status === 'Approved');
+    const readDay = attendanceReader(state,person);
     const leaves = approvedAttendanceLeaves(state,person);
-    const pairs = [];
-    let arrival;
-    for (const punch of punches) {
-      if (punch.kind === 'in') arrival = punch;
-      else if (punch.kind === 'out' && arrival) {
-        if (punch.timestamp - arrival.timestamp <= dayMs &&
-          (arrival.shiftStart == null || punch.shiftStart == null || arrival.shiftStart === punch.shiftStart)) {
-          pairs.push([arrival, punch]);
-        }
-        arrival = undefined;
-      }
-    }
     let total = 0, late = 0, excusedLate = 0, early = 0, excusedEarly = 0;
     let absent = 0, missing = 0, onLeave = 0, workedDays = 0;
     const dailyStatuses = [];
@@ -3658,67 +3618,21 @@ function attendanceReportSummary(staffIds, first, last, followUp = false, onAbse
         if (followUp) dailyStatuses.push('Not scheduled');
         continue;
       }
-      const midnight = Date.parse(day + 'T00:00:00+03:00');
-      const scheduled = effectivePeriodIds(state, person, day).map(id => periodOnDay(periods.get(id),day)).filter(Boolean).map(period => {
-        const flexible = isFlexiblePeriod(period);
-        const { start, end } = periodBounds(period, day);
-        return { period, flexible, start, end };
-      });
-      const leave = leaves.some(item => item.date <= day && (item.end ?? item.date) >= day);
-      if (leave) onLeave++;
-      const starts = new Set(scheduled.map(shift => shift.start));
-      const daily = punches.filter(entry => entry.shiftStart == null ? entry.date === day : starts.has(entry.shiftStart));
-      const dayPairs = pairs.filter(([entry]) => entry.shiftStart == null ? entry.date === day : starts.has(entry.shiftStart));
-      for (const [entry, exit] of dayPairs) {
-        total += Math.max(0, Math.min(exit.timestamp, entry.shiftEnd ?? Infinity) - entry.timestamp);
-      }
-      if (leave) {
-        if (followUp) dailyStatuses.push('On leave');
-        continue;
-      }
-      const excusedStarts = approvedEarlyDepartureStarts(requests,person.id,day,scheduled);
-      let missedArrivals = 0, missedPunches = 0, completeShifts = 0, shortFlexible = false, excusedOpen = 0;
-      for (const { period, flexible, start, end } of scheduled) {
-        const records = daily.filter(entry => entry.shiftStart === start || (entry.shiftStart == null &&
-          (scheduled.length === 1 || (entry.kind === 'in' ?
-            entry.timestamp >= start - (period.arrival?.before ?? 60) * minuteMs && entry.timestamp <= start + (period.arrival?.after ?? 60) * minuteMs :
-            entry.timestamp >= end - (period.departure?.before ?? 60) * minuteMs && entry.timestamp <= end + (period.departure?.after ?? 60) * minuteMs))));
-        const clockIn = records.find(entry => entry.kind === 'in');
-        const clockOut = records.findLast(entry => entry.kind === 'out');
-        const excused = Boolean(clockIn && excusedStarts.has(start));
-        if (excused && records.at(-1)?.kind === 'in') excusedOpen++;
-        if (!clockIn && now > (flexible ? end - 1 : start + (period.arrival?.after ?? 60) * minuteMs)) { missedPunches++; missedArrivals++; }
-        if (!excused && (!clockOut || records.at(-1)?.kind === 'in') && now > (flexible ? end - 1 : end + (period.departure?.after ?? 60) * minuteMs)) missedPunches++;
-        const closed = clockIn && clockOut && clockOut.timestamp >= clockIn.timestamp && records.at(-1)?.kind === 'out';
-        const workedMilliseconds = dayPairs.filter(([entry]) => records.includes(entry)).reduce((total, [entry, exit]) =>
-          total + Math.max(0, Math.min(exit.timestamp, end, entry.shiftEnd ?? Infinity) - Math.max(entry.timestamp, start)), 0);
-        const enough = !flexible || !period.duration || workedMilliseconds >= period.duration * minuteMs;
-        if (excused || (closed && enough)) completeShifts++;
-        if (!excused && flexible && closed && !enough && now > end) shortFlexible = true;
-        if (flexible) continue;
-        const lateBy = clockIn ? Math.max(0, clockIn.timestamp - start) : 0;
-        const earlyBy = clockOut ? Math.max(0, end - clockOut.timestamp) : 0;
-        const excuse = type => requests.some(item => item.type === 'Attendance excuse' && item.date === day && item.excuseType === type);
-        if (excuse('Late arrival')) excusedLate += lateBy; else late += lateBy;
-        if (excusedStarts.has(start)) excusedEarly += earlyBy; else early += earlyBy;
-      }
-      const unmatched = daily.length > dayPairs.length * 2 + excusedOpen;
-      if (missedPunches || (day < state.today && unmatched && !scheduled.length)) missing++;
-      const worked = dayPairs.some(([entry, exit]) => exit.timestamp > entry.timestamp);
-      if ((worked || excusedOpen) && !unmatched && completeShifts === scheduled.length) workedDays++;
-      const isAbsent = scheduled.length > 0 && missedArrivals === scheduled.length && !daily.length;
-      if (isAbsent) {
-        absent++;
-        onAbsence?.(person, day);
-      }
+      const result = readDay(day,now);
+      total += result.workedMinutes * minuteMs;
+      late += result.late; excusedLate += result.excusedLate;
+      early += result.early; excusedEarly += result.excusedEarly;
+      if (result.leave) onLeave++;
+      if (result.status === 'Absent') { absent++; onAbsence?.(person,day); }
+      else if (result.status === 'Incomplete record') missing++;
+      else if (result.complete) workedDays++;
       if (followUp) {
-        const workday = !isScheduleRestDay(state, person, day);
-        const started = scheduled.some(shift => now >= shift.start) || daily.length > 0;
-        dailyStatuses.push(isAbsent ? 'Absence' : missedPunches ? 'Incomplete record' : shortFlexible ? 'Hours shortfall' :
-          scheduled.length ? (completeShifts === scheduled.length && !unmatched ? (excusedStarts.size ? 'Present with permission' : 'Present') :
-            day === state.today && started ? 'In progress' : 'Scheduled') :
-          unmatched ? (day === state.today ? 'In progress' : 'Incomplete record') :
-            worked ? 'Present' : workday ? 'Not scheduled' : 'Rest day');
+        const short = result.shifts.some(shift => shift.issue && shift.shortfall > 0);
+        const label = result.status === 'Approved leave' ? 'On leave' : short ? 'Hours shortfall' :
+          result.status === 'Absent' ? 'Absence' : result.status === 'Working' ? 'In progress' :
+          ['Not started','Awaiting clock-in'].includes(result.status) ? 'Scheduled' :
+          result.status === 'Not required' ? (isScheduleRestDay(state,person,day) ? 'Rest day' : 'Not scheduled') : result.status;
+        dailyStatuses.push(label);
       }
     }
     if (followUp) return [esc(person.employeeNumber ?? '—'), esc(staffName(person)),
@@ -4333,13 +4247,13 @@ function workspaceBoards(space) {
   const name = t(space === 'workflow' ? 'Task flow' : 'Boards');
   return '<iframe class="team-board-frame" title="'+esc(name)+'" src="'+esc(companyPrefix+'/team-boards?space='+space)+'" style="display:block;width:100%;height:100%;min-height:0;border:0"></iframe>';
 }
+let workspaceNavExpanded = false;
 function workspaceNav(page) {
   const routes = ['tasks','tasks/workflow'];
-  const active = routes.includes(page);
   const children = routes.map(key => '<a href="#'+key+'"'+(page === key ? ' aria-current="page"' : '')+'>'+t(pages[key][0])+'</a>').join('');
   return '<div class="workspace-nav"><div class="workspace-nav-row"><a href="#tasks" data-workspace-home><span aria-hidden="true">'+icon('tasks')+'</span>'+t('Workspaces')+'</a>'+
-    '<button type="button" class="workspace-nav-toggle" aria-label="'+t('Workspace options')+'" aria-controls="workspace-nav-links" aria-expanded="'+active+'"><i aria-hidden="true"></i></button></div>'+
-    '<div id="workspace-nav-links"'+(active?'':' hidden')+'>'+children+'</div></div>';
+    '<button type="button" class="workspace-nav-toggle" aria-label="'+t('Workspace options')+'" aria-controls="workspace-nav-links" aria-expanded="'+workspaceNavExpanded+'"><i aria-hidden="true"></i></button></div>'+
+    '<div id="workspace-nav-links"'+(workspaceNavExpanded?'':' hidden')+'>'+children+'</div></div>';
 }
 const views = { recruitment: recruitmentMarkup, followup, tasks:()=>workspaceBoards('boards'), 'tasks/workflow':()=>workspaceBoards('workflow'), payroll, account: accountPage, home, requests, staff, 'staff-profile': staffProfile, attendance, leaves, reports, documents, settings, mobile };
 function partnersPage() {
@@ -4955,12 +4869,12 @@ async function refreshDraftPayroll() {
   } catch { /* Keep the current view until the workspace is reachable. */ }
 }
 $('#nav').addEventListener('click', event => {
-  const group = event.target.closest('.workspace-nav');
-  if (group && (event.target.closest('.workspace-nav-toggle') || event.target.closest('[data-workspace-home]'))) {
-    const toggle = group.querySelector('.workspace-nav-toggle');
-    const expand = !event.target.closest('.workspace-nav-toggle') || toggle.getAttribute('aria-expanded') === 'false';
-    group.querySelector('#workspace-nav-links').hidden = !expand;
-    toggle.setAttribute('aria-expanded',String(expand));
+  const workspaceControl = event.target.closest('.workspace-nav-toggle, [data-workspace-home]');
+  if (workspaceControl && !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) {
+    const group = workspaceControl.closest('.workspace-nav');
+    workspaceNavExpanded = workspaceControl.hasAttribute('data-workspace-home') || !workspaceNavExpanded;
+    group.querySelector('#workspace-nav-links').hidden = !workspaceNavExpanded;
+    group.querySelector('.workspace-nav-toggle').setAttribute('aria-expanded',String(workspaceNavExpanded));
   }
   if (!event.target.closest('a[href="#recruitment"]') || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   resetRecruitmentNavigation();

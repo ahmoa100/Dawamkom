@@ -27,7 +27,7 @@ import { mutatePayroll, syncDraftPayrollSalary, publicPayrollRuns, canApprovePay
 import { updatedCompanyCredentials } from './company-credentials.mjs';
 import { encouragementSettings, validateEncouragementPhrases, dailyGreetingDecision } from './public/employee-greetings.js';
 import { annualLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview, futureAnnualLeave } from './public/leave-balance.js';
-import { approvedAttendanceLeaves, approvedEarlyDepartureStarts } from './public/ux-model.js';
+import { attendanceReader } from './public/ux-model.js';
 import { createServer } from 'node:http';
 import { gzip, gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync, writeFileSync, renameSync } from 'node:fs';
@@ -459,53 +459,23 @@ function openPunchShift(windows, lastPunch) {
   return windows.find(shift => time >= shift.arrivalStart && time <= shift.arrivalEnd)?.start ?? null;
 }
 function employeeCalendar(workspace, employee, firstDay, today, now) {
-  const punches = workspace.punches.filter(entry => entry.staffId === employee.id);
-  const leaves = approvedAttendanceLeaves(workspace,employee);
-  const permissions = workspace.requests.filter(request => request.staffId === employee.id && request.type === 'Attendance excuse');
+  const readDay = attendanceReader(workspace,employee);
   const correctedDates = new Set(workspace.requests
     .filter(request => request.staffId === employee.id && request.type === 'Missed punch' && request.status === 'Approved')
     .map(request => request.date));
   const days = [];
   for (let day = firstDay; day.slice(0, 7) === firstDay.slice(0, 7); day = shiftDayBy(day, 1)) {
-    const ranges = effectiveRanges(workspace, employee, day);
-    const starts = new Set(ranges.map(range => range.start));
-    const isLeave = leaves.some(leave => leave.date <= day && (leave.end ?? leave.date) >= day);
-    const holiday=officialHolidaysOn(workspace,employee,day);
-    const records = punches.filter(entry => holiday.length ? (entry.shiftStart==null?entry.date===day:new Date(entry.shiftStart+10800000).toISOString().slice(0,10)===day) : entry.shiftStart == null ? entry.date === day : starts.has(entry.shiftStart));
-    const windows = employeePunchWindows(workspace, employee, day).filter(window => starts.has(window.start));
-    const missingPunchKinds = new Set();
-    const excusedStarts = approvedEarlyDepartureStarts(permissions,employee.id,day,ranges);
-    let attendedWithPermission = false;
-    const punchPeriods = new Map();
-    const checks = windows.map(window => {
-      const entries = records.filter(entry => entry.shiftStart === window.start || (entry.shiftStart == null &&
-        (windows.length === 1 || (entry.kind === 'in'
-          ? Date.parse(entry.time) >= window.arrivalStart && Date.parse(entry.time) <= window.arrivalEnd
-          : Date.parse(entry.time) >= window.departureStart && Date.parse(entry.time) <= window.departureEnd))));
-      const period = ranges.find(range => range.start === window.start)?.period;
-      for (const entry of entries) {
-        punchPeriods.set(entry, punchPeriods.has(entry) ? null : period?.name);
-      }
-      const arrival = entries.find(entry => entry.kind === 'in');
-      const departure = entries.findLast(entry => entry.kind === 'out');
-      if (arrival && excusedStarts.has(window.start)) {
-        attendedWithPermission = true;
-        return 'complete';
-      }
-      if (!isLeave && !holiday.length && now > window.departureEnd && Boolean(arrival) !== Boolean(departure)) missingPunchKinds.add(arrival ? 'out' : 'in');
-      if (arrival && departure && entries.at(-1)?.kind === 'out' && Date.parse(departure.time) >= Date.parse(arrival.time)) {
-        // Evaluate the effective schedule, not historical punch classification flags.
-        if (window.flexible && period?.duration > 0 && flexibleDayTotals(entries.map(entry => ({...entry, flexible:true, shiftEnd:window.end})), day, now, window).completedMilliseconds < period.duration * 60000)
-          return now > window.end ? 'issue' : 'pending';
-        return 'complete';
-      }
-      return now > (arrival ? window.departureEnd : window.arrivalEnd) ? 'issue' : 'pending';
-    });
-    const status = isLeave || employee.attendanceExempt || !ranges.length ? 'off' : day > today ? 'pending' :
-      checks.includes('issue') ? 'issue' : checks.every(check => check === 'complete') ? 'complete' : 'pending';
-    days.push({ date: day, status, ...(attendedWithPermission && status === 'complete' ? {attendedWithPermission:true} : {}), correctionApproved: correctedDates.has(day), missingPunchKinds:[...missingPunchKinds], leave: isLeave, officialHoliday:officialHolidaysOn(workspace,employee,day).map(h=>h.name),
-      periods: ranges.map(({ period }) => ({ name: period.name, nameEn: period.nameEn, duration: period.duration, start: period.start, end: period.end, flexible: isFlexiblePeriod(period) })),
-      workedMinutes: monthlyEmployeeSummary(workspace,employee,firstDay.slice(0,7),now,{first:day,last:day}).workedMinutes,
+    const result = readDay(day,now);
+    const {ranges,records,status,leave:isLeave,holidays} = result;
+    const off = !records.length && (isLeave || employee.attendanceExempt || holidays.length || !ranges.length);
+    const calendarStatus = off ? 'off' : day > today ? 'pending' : result.complete ? 'complete' :
+      ['Incomplete record','Absent'].includes(status) ? 'issue' : 'pending';
+    const punchPeriods = new Map(result.shifts.flatMap(group => group.records.map(record => [record,group.period?.name])));
+    days.push({ date:day, status:calendarStatus, ...(result.withPermission && !off ? {attendedWithPermission:true} : {}),
+      correctionApproved:correctedDates.has(day), missingPunchKinds:off ? [] : result.missingKinds, leave:isLeave,
+      officialHoliday:holidays.map(h=>h.name),
+      periods:ranges.map(({period})=>({name:period.name,nameEn:period.nameEn,duration:period.duration,start:period.start,end:period.end,flexible:isFlexiblePeriod(period)})),
+      workedMinutes:result.workedMinutes,
       punches: records.map(entry => {
         const { kind, time, site, device } = entry;
         const period = punchPeriods.get(entry);
@@ -516,90 +486,46 @@ function employeeCalendar(workspace, employee, firstDay, today, now) {
 }
 function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,signedIntoCompany,today,now) {
   metricStaff = metricStaff.filter(person => !person.attendanceExempt);
-  const metricPeople = new Map(metricStaff.map(person => [person.id,person]));
+
   const teamBranchIds = new Set(metricStaff.map(person => person.branchId).filter(Boolean));
   const teamBranches = workspace.locations.filter(site => signedIntoCompany ||
     (branchManager ? managesBranch(branchManager, site.id) : teamBranchIds.has(site.id) || managesBranch(employee, site.id)))
     .map(({id,name}) => ({id,name}));
-  const arrivals = new Set();
-  const teamPunches = [];
-  const teamPeriods = new Map();
-  const permissions = workspace.requests.filter(request => request.date === today && request.type === 'Attendance excuse');
-  const scheduledShift = range => ({
-    periodName: range?.period.name ?? null, periodNameEn: range?.period.nameEn,
-    scheduledStart: range?.period.start && range?.period.end ? range.start : null,
-    scheduledEnd: range?.period.start && range?.period.end ? range.end : null,
-  });
+  const byStaff = new Map(metricStaff.map(p=>[p.id,[]]));
+  for (const punch of workspace.punches) byStaff.get(punch.staffId)?.push(punch);
+  const arrivals = new Set(), teamPunches = [], absentShifts = [], scheduledShifts = [];
+  const workedMinutesByStaff = Object.create(null), workedMinutesByShift = Object.create(null);
+  const statusByStaff = Object.create(null);
   for (const person of metricStaff) {
+    const day = attendanceReader(workspace,person,byStaff.get(person.id))(today,now);
+    statusByStaff[person.id] = day.status;
     const metadata = {staffId:person.id,name:person.name,nameAr:person.nameAr,nameEn:person.nameEn,
       branchId:person.branchId ?? null,administrator:isAdministrator(person,workspace)};
-    const ranges = effectiveRanges(workspace,person,today);
-    const windows = employeePunchWindows(workspace,person,today).filter(window => ranges.some(range => range.start === window.start));
-    teamPeriods.set(person.id,{metadata,ranges,windows,entries:new Map(),excusedStarts:approvedEarlyDepartureStarts(permissions,person.id,today,ranges)});
-  }
-  for (const punch of workspace.punches) {
-    const person = metricPeople.get(punch.staffId);
-    if (!person || !['in','out'].includes(punch.kind)) continue;
-    const day = punch.shiftStart == null ? punch.date : new Date(punch.shiftStart + 10800000).toISOString().slice(0,10);
-    if (day !== today) continue;
-    if (punch.kind === 'in') arrivals.add(punch.staffId);
-    const {metadata,ranges,windows,entries} = teamPeriods.get(person.id);
-    let shiftStart = punch.shiftStart;
-    if (shiftStart == null) {
-      const time = Date.parse(punch.time);
-      const matching = windows.filter(window => punch.kind === 'in' ?
-        time >= window.arrivalStart && time <= window.arrivalEnd : time >= window.departureStart && time <= window.departureEnd);
-      if (matching.length === 1) shiftStart = matching[0].start;
-    }
-    const range = ranges.find(shift => shift.start === shiftStart);
-    const row = {...metadata,shiftStart:shiftStart ?? null,...scheduledShift(range),kind:punch.kind,time:punch.time};
-    if (!entries.has(row.shiftStart)) entries.set(row.shiftStart,[]);
-    entries.get(row.shiftStart).push(row);
-    teamPunches.push(row);
-  }
-  const absentShifts = [];
-  const approvedLeaveStaff = new Set(workspace.requests.filter(request => request.status === 'Approved' &&
-    workspace.leaveTypes.includes(request.type) && request.date <= today && (request.end ?? request.date) >= today).map(request => request.staffId));
-  const workedMinutesByStaff = Object.create(null);
-  const workedMinutesByShift = Object.create(null);
-  for (const {metadata,ranges,windows,entries,excusedStarts} of teamPeriods.values()) {
-    let workedMilliseconds = 0;
-    for (const [start,rows] of entries) {
-      rows.sort((a,b) => Date.parse(a.time) - Date.parse(b.time));
-      const window = windows.find(item => item.start === start);
-      const period = ranges.find(item => item.start === start)?.period;
-      const paired = Boolean(window && rows.some(item => item.kind === 'in') && rows.at(-1)?.kind === 'out');
-      const shiftClosed = Boolean(window && now > window.departureEnd);
-      const elapsed = flexibleDayTotals(rows.map(row => ({...row,date:today,flexible:true})), today, now,
-        window?.flexible ? window : {start:-Infinity,end:Infinity}).completedMilliseconds;
-      workedMilliseconds += elapsed;
-      if (elapsed > 0) (workedMinutesByShift[metadata.staffId] ??= Object.create(null))[start] = Math.floor(elapsed / 60000);
-      const shortfallMinutes = paired && window.flexible && period?.duration > 0
-        ? Math.max(0, period.duration - Math.floor(elapsed / 60000)) : 0;
-      const sufficient = paired && shortfallMinutes === 0;
-      const arrival = rows.find(row => row.kind === 'in');
-      const excused = arrival && excusedStarts.has(ranges.length <= 1 ? (ranges[0]?.start ?? null) : start);
-      if (arrival && window && !window.flexible && Date.parse(arrival.time) > window.start + (period?.arrival?.grace ?? 0) * 60000) arrival.lateArrival = true;
-      for (const row of rows) {
-        row.shiftStatus = excused ? 'excused' : sufficient ? 'complete' : 'incomplete';
-        row.shiftClosed = shiftClosed;
-        if (!excused && shiftClosed && shortfallMinutes > 0) row.shortfallMinutes = shortfallMinutes;
+    if (day.workedMinutes > 0) workedMinutesByStaff[person.id] = day.workedMinutes;
+    for (const shift of day.shifts) {
+      const period = shift.period;
+      const times = {shiftStart:shift.start,periodName:period?.name ?? null,periodNameEn:period?.nameEn,
+        scheduledStart:period?.start && period?.end ? shift.start : null,scheduledEnd:period?.start && period?.end ? shift.end : null};
+      if (period) scheduledShifts.push({staffId:person.id,...times});
+      if (!shift.records.length) {
+        if (!day.leave && !day.holidays.length && now > shift.arrivalEnd) absentShifts.push({...metadata,...times,shiftStatus:'absent',shiftClosed:shift.closed});
+        continue;
       }
-    }
-    if (workedMilliseconds > 0) workedMinutesByStaff[metadata.staffId] = Math.floor(workedMilliseconds / 60000);
-    if (approvedLeaveStaff.has(metadata.staffId) || entries.has(null)) continue;
-    for (const window of windows) {
-      if (!entries.has(window.start) && now > window.arrivalEnd) absentShifts.push({...metadata,shiftStart:window.start,
-        ...scheduledShift(ranges.find(range => range.start === window.start)),shiftStatus:'absent',shiftClosed: now > window.departureEnd});
+      if (shift.arrival) arrivals.add(person.id);
+      if (shift.elapsed > 0) (workedMinutesByShift[person.id] ??= Object.create(null))[shift.start] = Math.floor(shift.elapsed/60000);
+      for (const punch of shift.records) {
+        const row = {...metadata,...times,kind:punch.kind,time:punch.time,shiftClosed:shift.closed,
+          shiftStatus:shift.excused ? 'excused' : shift.complete ? 'complete' : 'incomplete'};
+        if (punch === shift.arrival && period && !shift.flexible &&
+            Date.parse(punch.time) > shift.start+(period.arrival?.grace ?? 0)*60000) row.lateArrival = true;
+        if (shift.closed && shift.shortfall && !shift.excused) row.shortfallMinutes = shift.shortfall;
+        teamPunches.push(row);
+      }
     }
   }
   teamPunches.sort((a,b) => Date.parse(b.time) - Date.parse(a.time));
   const presentStaff = metricStaff.filter(person => arrivals.has(person.id)).map(({name,nameAr,nameEn}) => ({name,nameAr,nameEn}));
-  const visibleStaff = new Set([...teamPunches,...absentShifts].map(row => row.staffId));
-  const scheduledShifts = [...visibleStaff].flatMap(staffId => teamPeriods.get(staffId).ranges.map(range => ({
-    staffId, shiftStart:range.start, ...scheduledShift(range),
-  })));
-  return {staff:metricStaff.length,present:arrivals.size,presentStaff,punches:teamPunches,branches:teamBranches,absentShifts,scheduledShifts,workedMinutesByStaff,workedMinutesByShift};
+  return {staff:metricStaff.length,present:arrivals.size,presentStaff,punches:teamPunches,branches:teamBranches,absentShifts,scheduledShifts,workedMinutesByStaff,workedMinutesByShift,statusByStaff};
 }
 function validateWorkOverlap(workspace, person, overrideDay) {
   function validateDay(schedule, staff, day) {

@@ -43,6 +43,7 @@ test('existing flexible periods without a window keep their legacy all-day behav
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { approvedAttendanceLeaves, approvedEarlyDepartureStarts } from '../public/ux-model.js';
+import { attendanceReader } from '../public/ux-model.js';
 import { periodOnDay as reportPeriodOnDay } from '../public/work-schedule.js';
 const appSource=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
 const reportSource=appSource.slice(appSource.indexOf('function attendanceReportSummary('),appSource.indexOf('function mountAttendanceReport('));
@@ -50,7 +51,7 @@ function flexibleReport(sessions, followUp=false){
  const day='2026-11-17', bounds=periodBounds(period,day);
  const punches=sessions.flatMap(([arrival,departure])=>['in','out'].map((kind,index)=>({staffId:'staff',kind,date:day,time:day+'T'+[arrival,departure][index]+':00+03:00',shiftStart:bounds.start,shiftEnd:bounds.end,flexible:true})));
  class ReportDate extends Date { static now(){return Date.parse('2026-11-19T20:00:00Z');} }
- const context={dateFormatter,approvedAttendanceLeaves,approvedEarlyDepartureStarts,periodOnDay:reportPeriodOnDay,state:{today:'2026-11-18',staff:[{id:'staff',name:'Test'}],workPeriods:[{...period,id:'flex'}],punches,requests:[],leaveTypes:[]},Date:ReportDate,Intl,Map,Set,Math,language:'en',periodBounds,effectivePeriodIds:()=>['flex'],isFlexiblePeriod:p=>p.kind==='flexible',isScheduleRestDay:()=>false,esc:x=>String(x??''),t:x=>x,staffName:p=>p.name,table:(headers,rows)=>rows};
+ const context={attendanceReader,dateFormatter,approvedAttendanceLeaves,approvedEarlyDepartureStarts,periodOnDay:reportPeriodOnDay,state:{workSchedule:{days:[0,1,2,3,4,5,6]},today:'2026-11-18',staff:[{id:'staff',name:'Test',periodIds:['flex']}],workPeriods:[{...period,id:'flex'}],punches,requests:[],leaveTypes:[]},Date:ReportDate,Intl,Map,Set,Math,language:'en',periodBounds,effectivePeriodIds:()=>['flex'],isFlexiblePeriod:p=>p.kind==='flexible',isScheduleRestDay:()=>false,esc:x=>String(x??''),t:x=>x,staffName:p=>p.name,table:(headers,rows)=>rows};
  vm.createContext(context);vm.runInContext(reportSource,context);
  return context.attendanceReportSummary(new Set(['staff']),Date.parse(day),Date.parse(day),followUp)[0];
 }

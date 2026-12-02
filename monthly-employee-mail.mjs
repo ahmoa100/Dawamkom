@@ -1,8 +1,8 @@
 import {dateText} from './public/date-format.js';
 import {attendanceReportEmail} from './public/attendance-report-email.js';
-import {effectivePeriodIds, isFlexiblePeriod, periodBounds, periodOnDay} from './public/work-schedule.js';
+
 import {annualLeaveBalance, annualLeaveRequired} from './public/leave-balance.js';
-import {approvedAttendanceLeaves,approvedEarlyDepartureStarts} from './public/ux-model.js';
+import {attendanceReader} from './public/ux-model.js';
 import ar from './public/ar.js';
 
 const dayMs = 86400000, minuteMs = 60000;
@@ -25,60 +25,25 @@ function bounds(month) {
 // A wholly absent day is kept separate from a partly recorded day.
 export function monthlyEmployeeSummary(workspace, person, month, now=Date.now(), range=null) {
   const {first,last}=range??bounds(month);
-  const periods=new Map((workspace.workPeriods??[]).map(period=>[period.id,period]));
-  const punches=(workspace.punches??[]).filter(p=>p.staffId===person.id)
-    .map(p=>({...p,timestamp:Date.parse(p.time)})).sort((a,b)=>a.timestamp-b.timestamp);
-  const approved=(workspace.requests??[]).filter(r=>r.staffId===person.id && r.status==='Approved');
-  const approvedLeaves = approvedAttendanceLeaves(workspace,person);
-  const pairs=[]; let arrival;
-  for(const punch of punches) {
-    if(punch.kind==='in') arrival=punch;
-    else if(punch.kind==='out' && arrival) {
-      if(punch.timestamp-arrival.timestamp<=dayMs &&
-        (arrival.shiftStart==null || punch.shiftStart==null || arrival.shiftStart===punch.shiftStart)) pairs.push([arrival,punch]);
-      arrival=undefined;
-    }
-  }
+  const readDay=attendanceReader(workspace,person);
   const result={requiredMinutes:0,workedMinutes:0,lateMinutes:0,excusedLateMinutes:0,
     earlyMinutes:0,excusedEarlyMinutes:0,absentDates:[],incompleteDates:[],leaveDates:[],workedDays:0};
   let readyAt=Date.parse(bounds(month).next+'T09:00:00+03:00');
   for(let time=Date.parse(first);time<=Date.parse(last);time+=dayMs) {
     const day=new Date(time).toISOString().slice(0,10);
     if(person.joinDate && day<person.joinDate) continue;
-    const scheduled=effectivePeriodIds(workspace,person,day).map(id=>periodOnDay(periods.get(id),day)).filter(Boolean)
-      .map(period=>({period,...periodBounds(period,day),flexible:isFlexiblePeriod(period)}));
-    if(day===last) for(const shift of scheduled) readyAt=Math.max(readyAt,shift.end+(shift.period.departure?.after??60)*minuteMs);
-    const starts=new Set(scheduled.map(s=>s.start));
-    const daily=punches.filter(p=>p.shiftStart==null ? p.date===day : starts.has(p.shiftStart));
-    const dayPairs=pairs.filter(([p])=>p.shiftStart==null ? p.date===day : starts.has(p.shiftStart));
-    result.workedMinutes+=dayPairs.reduce((total,[entry,exit])=>total+Math.max(0,Math.min(exit.timestamp,entry.shiftEnd??Infinity)-entry.timestamp)/minuteMs,0);
-    const leave=approvedLeaves.some(r=>r.date<=day && (r.end??r.date)>=day);
-    if(leave) {result.leaveDates.push(day);continue;}
-    const excusedStarts=approvedEarlyDepartureStarts(approved,person.id,day,scheduled);
-    let missing=false,complete=0,excusedOpen=0;
-    for(const shift of scheduled) {
-      const {period,start,end,flexible}=shift;
-      result.requiredMinutes+=flexible ? (period.duration??(end-start)/minuteMs) : (end-start)/minuteMs;
-      const records=daily.filter(p=>p.shiftStart===start || (p.shiftStart==null &&
-        (scheduled.length===1 || (p.kind==='in' ? p.timestamp>=start-(period.arrival?.before??60)*minuteMs && p.timestamp<=start+(period.arrival?.after??60)*minuteMs :
-          p.timestamp>=end-(period.departure?.before??60)*minuteMs && p.timestamp<=end+(period.departure?.after??60)*minuteMs))));
-      const clockIn=records.find(p=>p.kind==='in'),clockOut=records.findLast(p=>p.kind==='out');
-      const excused=Boolean(clockIn && excusedStarts.has(start));
-      if(excused && records.at(-1)?.kind==='in') excusedOpen++;
-      if(!excused && (!clockIn || !clockOut || records.at(-1)?.kind==='in')) missing=true;
-      const worked=dayPairs.filter(([p])=>records.includes(p)).reduce((sum,[entry,exit])=>sum+
-        Math.max(0,Math.min(exit.timestamp,end,entry.shiftEnd??Infinity)-Math.max(entry.timestamp,start)),0);
-      if(excused || (clockIn && clockOut && clockOut.timestamp>=clockIn.timestamp && records.at(-1)?.kind==='out' &&
-        (!flexible || !period.duration || worked>=period.duration*minuteMs))) complete++;
-      if(flexible) continue;
-      const excuse=kind=>approved.some(r=>r.type==='Attendance excuse' && r.date===day && r.excuseType===kind);
-      result[excuse('Late arrival')?'excusedLateMinutes':'lateMinutes']+=clockIn?Math.max(0,clockIn.timestamp-start)/minuteMs:0;
-      result[excusedStarts.has(start)?'excusedEarlyMinutes':'earlyMinutes']+=clockOut?Math.max(0,end-clockOut.timestamp)/minuteMs:0;
-    }
-    const unmatched=daily.length>dayPairs.length*2+excusedOpen;
-    if(scheduled.length && !daily.length) result.absentDates.push(day);
-    else if(missing || unmatched) result.incompleteDates.push(day);
-    if((excusedOpen || dayPairs.some(([entry,exit])=>exit.timestamp>entry.timestamp)) && !unmatched && complete===scheduled.length) result.workedDays++;
+    const daily = readDay(day,now);
+    if(day===last) for(const shift of daily.ranges) readyAt=Math.max(readyAt,shift.end+(shift.period.departure?.after??60)*minuteMs);
+    result.workedMinutes+=daily.workedMinutes;
+    result.requiredMinutes+=daily.required/minuteMs;
+    result.lateMinutes+=daily.late/minuteMs;
+    result.excusedLateMinutes+=daily.excusedLate/minuteMs;
+    result.earlyMinutes+=daily.early/minuteMs;
+    result.excusedEarlyMinutes+=daily.excusedEarly/minuteMs;
+    if(daily.leave) result.leaveDates.push(day);
+    if(daily.status==='Absent') result.absentDates.push(day);
+    else if(daily.status==='Incomplete record') result.incompleteDates.push(day);
+    else if(daily.complete) result.workedDays++;
   }
   for(const key of ['requiredMinutes','workedMinutes','lateMinutes','excusedLateMinutes','earlyMinutes','excusedEarlyMinutes'])
     result[key]=Math.floor(result[key]);

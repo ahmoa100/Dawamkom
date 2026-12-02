@@ -1452,3 +1452,32 @@ test('HTTP team boards persist edits, share with a mentioned employee, and isola
  assert.equal(page.status,200);
  assert.match(await page.text(),/team-boards\.js/);
 }));
+
+test('each attendance surface keeps original shift ownership after changes and across workdays', async()=>fixture(async({call,read,yesterday,today})=>{
+  const state=read(), raw=JSON.stringify(state.punches);
+  const calendar=(await call('/api/employee/calendar?month='+yesterday.slice(0,7),'s')).data.days.find(d=>d.date===yesterday);
+  const team=(await call('/api/employee/team-attendance?date='+yesterday,'m')).data;
+  for (const [id,status,minutes] of [['s','Incomplete record',480],['m','Incomplete record',0],['hr','Present',489]]) {
+    const person=state.staff.find(p=>p.id===id);
+    const monthly=monthlyEmployeeSummary(state,person,yesterday.slice(0,7),Date.now(),{first:yesterday,last:yesterday});
+    assert.equal(attendanceState(state,person,yesterday),status);
+    assert.equal(team.statusByStaff[id],status);
+    assert.equal(team.workedMinutesByStaff[id]??0,minutes);
+    assert.equal(monthly.workedMinutes,minutes);
+    assert.equal(monthly.incompleteDates.includes(yesterday),status==='Incomplete record');
+  }
+  assert.equal(calendar.status,'issue');
+  assert.equal(calendar.workedMinutes,480);
+  assert.equal(calendar.punches.length,3);
+  assert.deepEqual(calendar.missingPunchKinds,['out']);
+  assert.deepEqual((await call('/api/employee/team-attendance?date='+today,'m')).data.punches.filter(p=>p.staffId==='m').map(p=>p.kind),['out','in']);
+  assert.equal(JSON.stringify(read().punches),raw);
+},(w,{today,yesterday})=>{
+  const at=(d,t)=>Date.parse(d+'T'+t+':00+03:00');
+  const row=(staffId,date,kind,time,start)=>({staffId,date,kind,time:new Date(at(date,time)).toISOString(),shiftStart:start?at(date,start):null});
+  w.workPeriods.push({id:'noon',start:'12:00',end:'20:00',arrival:{before:0,after:30}});
+  w.staff.find(p=>p.id==='hr').periodIds=['noon'];
+  w.punches=[row('s',yesterday,'in','09:00','09:00'),row('s',yesterday,'in','14:01','14:00'),row('s',yesterday,'out','17:00','09:00'),
+    row('m',yesterday,'in','14:00','14:00'),row('m',today,'in','10:02','10:00'),row('m',today,'out','13:01','10:00'),
+    row('hr',yesterday,'in','11:51',null),row('hr',yesterday,'out','20:00','12:00')];
+}));

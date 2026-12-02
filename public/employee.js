@@ -712,7 +712,10 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
   const status = person => {
     const punches = person.rows.filter(row => row.kind === 'in' || row.kind === 'out');
     if (!punches.length) return 'absent';
-    if (person.rows.some(row => row.shiftClosed && (row.shiftStatus === 'absent' || row.shiftStatus === 'incomplete'))) return 'incomplete';
+    const dayStatus = summary.statusByStaff?.[punches[0].staffId];
+    if (dayStatus === 'Incomplete record') return 'incomplete';
+    if (dayStatus === 'Present with permission') return 'present';
+    if (!dayStatus && person.rows.some(row => row.shiftClosed && (row.shiftStatus === 'absent' || row.shiftStatus === 'incomplete'))) return 'incomplete';
     if (punches.some(row => row.shiftStatus === 'excused')) return 'present';
     if (punches.some(row => row.lateArrival)) return 'late';
     return punches.some(row => row.kind === 'in') ? 'present' : 'incomplete';
