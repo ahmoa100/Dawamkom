@@ -64,7 +64,7 @@ export function reorder(items, ids, command) {
 
 // Fit the occupied board and current view together, even when panning outside the grid.
 export function boardOverview(svg, canvas, surface, camera) {
-  let timer, frame, held = false;
+  let timer, frame, dismissEvents, held = false;
   const ns = 'http://www.w3.org/2000/svg';
   function rect(x,y,width,height,attributes) {
     const node = document.createElementNS(ns,'rect');
@@ -92,7 +92,21 @@ export function boardOverview(svg, canvas, surface, camera) {
     const boundary=rect(ox,oy,surface.clientWidth*factor,surface.clientHeight*factor,{rx:2,fill:'var(--control)',stroke:'var(--line)'});
     svg.replaceChildren(boundary,...tiles,viewport);
   }
+  function listenForDismissal() {
+    dismissEvents = new AbortController();
+    const options = {capture:true, passive:true, signal:dismissEvents.signal};
+    // The desktop sidebar and header live outside the board's iframe.
+    for (const doc of [document, window.frameElement?.ownerDocument].filter(Boolean)) {
+      for (const type of ['pointerdown','keydown','contextmenu']) doc.addEventListener(type,hide,options);
+      doc.addEventListener('wheel',event => { if (!canvas.contains(event.target)) hide(); },options);
+      // Keyboard and assistive activations can dispatch click without pointerdown.
+      doc.addEventListener('click',event => { if (event.detail === 0) hide(); },options);
+    }
+    window.addEventListener('blur',hide,options);
+    window.addEventListener('pagehide',hide,options);
+  }
   function show(hold = held) {
+    if (!dismissEvents) listenForDismissal();
     held = hold;
     clearTimeout(timer);
     svg.parentElement.hidden = false;
@@ -100,10 +114,15 @@ export function boardOverview(svg, canvas, surface, camera) {
     if (!held) timer = setTimeout(hide,1800);
   }
   function hide() {
+    dismissEvents?.abort();
+    dismissEvents = undefined;
     held = false;
     clearTimeout(timer);
     cancelAnimationFrame(frame); frame = 0;
     svg.parentElement.hidden = true;
   }
-  return {show,hide};
+  function release() {
+    if (held) show(false);
+  }
+  return {show,hide,release};
 }

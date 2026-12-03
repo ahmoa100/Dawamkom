@@ -785,7 +785,9 @@ get('zoomLevel').onclick=()=>{
  overview.show();frameContent();
 };
 canvas.addEventListener('wheel',event=>{
- if(event.target.closest('textarea,[contenteditable]')&&event.target===document.activeElement&&!event.ctrlKey)return;
+ if(event.target.closest('textarea,[contenteditable]')&&event.target===document.activeElement&&!event.ctrlKey){
+  overview.hide();return;
+ }
  event.preventDefault();
  const bounds=canvas.getBoundingClientRect();
  if(event.ctrlKey||event.metaKey){
@@ -808,7 +810,8 @@ canvas.addEventListener('pointerdown',event=>{
  event.preventDefault();event.stopPropagation();
  canvas.setPointerCapture(event.pointerId);
  pan={id:event.pointerId,x:event.clientX,y:event.clientY};
- canvas.classList.add('panning');overview.show(true);
+ canvas.classList.add('panning');
+ if(event.button===1||fingers.size===2)overview.show(true);
 },true);
 canvas.addEventListener('pointermove',event=>{
  if(fingers.has(event.pointerId)){
@@ -824,13 +827,13 @@ canvas.addEventListener('pointermove',event=>{
    return;
   }
  }
- if(pan?.id!==event.pointerId)return;
+ if(pan?.id!==event.pointerId||(pan.x===event.clientX&&pan.y===event.clientY))return;
  camera().x+=event.clientX-pan.x;camera().y+=event.clientY-pan.y;
  pan.x=event.clientX;pan.y=event.clientY;paintCamera();overview.show(true);
 });
 for(const type of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(type,event=>{
  if(type!=='lostpointercapture'||event.target===canvas)fingers.delete(event.pointerId);
- if(pan?.id===event.pointerId){pan=null;canvas.classList.remove('panning');overview.show(false);}
+ if(pan?.id===event.pointerId){pan=null;canvas.classList.remove('panning');overview.release();}
 });
 const removeSelection=get('deleteSelection');
 function showSelection(){
