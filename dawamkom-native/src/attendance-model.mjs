@@ -19,7 +19,7 @@ function personStatus(rows, dayStatus, hasLeave) {
   const punches = rows.filter(r => r.kind === 'in' || r.kind === 'out');
   if (!punches.length) return hasLeave ? 'leave' : 'absent';
   if (dayStatus === 'Incomplete record') return 'incomplete';
-  if (dayStatus === 'Present with permission') return 'present';
+  if (dayStatus === 'Present with permission' || dayStatus === 'Present' && punches.some(row => row.arrivalExcused)) return 'present';
   if (!dayStatus && rows.some(r => r.shiftClosed && (r.shiftStatus === 'absent' || r.shiftStatus === 'incomplete'))) return 'incomplete';
   if (punches.some(r => r.shiftStatus === 'excused')) return 'present';
   if (rows.some(r => r.lateArrival)) return 'late';
@@ -45,9 +45,11 @@ export function teamPeople(data, branch, language) {
     const dayStatus = data.statusByStaff?.[id];
     const hasLeave = Boolean(leave) || dayStatus === 'Approved leave';
     const status = personStatus(rows, dayStatus, hasLeave);
-    const withPermission = status === 'present' && (dayStatus === 'Present with permission' ||
+    const completedWithArrivalPermission = status === 'present' && (dayStatus === 'Present' || dayStatus === 'Present with permission') &&
+      rows.some(row => row.arrivalExcused);
+    const withPermission = completedWithArrivalPermission || status === 'present' && (dayStatus === 'Present with permission' ||
       rows.some(row => row.shiftStatus === 'excused'));
-    return {id, name: name(leave ?? rows[0]), rows, status, hasLeave, leaveTypes: leave?.types ?? [], withPermission};
+    return {id, name: name(leave ?? rows[0]), rows, status, hasLeave, leaveTypes: leave?.types ?? [], withPermission, completedWithArrivalPermission};
   }).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
 }
 
@@ -94,6 +96,7 @@ export function teamShiftBlocks(rows, workedByShift) {
     const head = list.find(r => Number.isFinite(r.scheduledStart) && Number.isFinite(r.scheduledEnd));
     const key = head?.scheduledStart ?? list[0].shiftStart;
     const minutes = workedByShift ? workedByShift[key] ?? null : pairedMinutes(sorted);
-    return {first, last, head, minutes, period: head?.periodName ?? list.find(r => r.periodName)?.periodName};
+    return {first, last, head, minutes, arrivalExcused: !first && list.some(row => row.arrivalExcused),
+      period: head?.periodName ?? list.find(r => r.periodName)?.periodName};
   });
 }

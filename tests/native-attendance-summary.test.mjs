@@ -51,3 +51,22 @@ test('team shift totals follow the server and pair only observed intervals on ol
   assert.deepEqual(teamShiftBlocks(rows, {[at('08:00')]: 295}).map(b => b.minutes), [295, null]);
   assert.deepEqual(teamShiftBlocks(rows).map(b => b.minutes), [300, 120]);
 });
+
+test('the approved-arrival card is complete and keeps the recorded checkout and the morning minutes', () => {
+  const morning = {staffId:'s',scheduledStart:at('10:00'),scheduledEnd:at('13:00'),shiftStatus:'complete'};
+  const afternoon = {staffId:'s',scheduledStart:at('17:00'),scheduledEnd:at('22:00'),shiftStatus:'complete'};
+  const punches = [{...morning,kind:'in',time:new Date(at('10:00')).toISOString()},
+    {...morning,kind:'out',time:new Date(at('13:00')).toISOString()},
+    {...afternoon,kind:'out',time:new Date(at('22:00')).toISOString(),arrivalExcused:true}];
+  const [worker] = teamPeople({punches,statusByStaff:{s:'Present'}},'','ar');
+  assert.equal(worker.status,'present');
+  assert.equal(worker.withPermission,true);
+  assert.equal(worker.completedWithArrivalPermission,true);
+  const periods = teamShiftBlocks(worker.rows,{[at('10:00')]:179});
+  assert.deepEqual(periods.map(period=>[period.arrivalExcused,period.minutes]),[[false,179],[true,null]]);
+  assert.equal(periods[1].last.time,punches[2].time);
+  assert.equal(periods[1].first,undefined);
+  const [otherMissing] = teamPeople({punches,statusByStaff:{s:'Incomplete record'}},'','ar');
+  assert.equal(otherMissing.status,'incomplete');
+  assert.equal(otherMissing.completedWithArrivalPermission,false);
+});
