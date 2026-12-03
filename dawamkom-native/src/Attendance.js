@@ -9,6 +9,7 @@ import {Icon} from './icons';
 import {DateField, Select} from './fields';
 import {clock, dateText, monthLabel, recordedDuration, weekdays} from './format';
 import {shareAttendanceCards} from './native-share';
+import {useAttendanceCapture} from './AttendanceCaptureHost';
 
 // The الحضور tab in manager-preview mode: أنا (own calendar) / فريقي (team cards), measured at 375 px.
 const SCOPE_KEY = 'dawamkom-attendance-scope';
@@ -213,6 +214,7 @@ function Team({session, api, scrollY, top, onShareAction}) {
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
   const [teamY, setTeamY] = React.useState(0);
+  const cardWidth = React.useRef(0);
   const [chipsY, setChipsY] = React.useState(0);
   const today = session.today;
   const [date, setDate] = React.useState(today);
@@ -231,16 +233,16 @@ function Team({session, api, scrollY, top, onShareAction}) {
     }).catch(() => { if (live) { setData(null); setError(true); } });
     return () => { live = false; };
   }, [date, session.staffId, session.serverNow, session.offlineSnapshot]);
-  const people = teamPeople(data, branch, language);
+  const people = React.useMemo(() => teamPeople(data, branch, language), [data, branch, language]);
   const statuses = Object.entries(statusNames(translate));
   const counts = Object.fromEntries(statuses.map(([key]) => [key, people.filter(person => person.status === key).length]));
-  const shown = filter === 'all' ? people : people.filter(p => p.status === filter);
+  const shown = React.useMemo(() => filter === 'all' ? people : people.filter(p => p.status === filter), [people, filter]);
   const branches = data?.branches ?? [];
   // The status chips stay pinned under the top bar while the cards scroll, as on the live page.
   const pinAt = top + teamY + chipsY - 8;
   const pin = scrollY && pinAt > 0 ? {transform: [{translateY: scrollY.interpolate({inputRange: [pinAt, pinAt + 1], outputRange: [0, 1], extrapolateLeft: 'clamp'})}]} : null;
   const dateLabel = translate("تاريخ الحضور", "Attendance date", "考勤日期");
-  return <View onLayout={e => setTeamY(e.nativeEvent.layout.y)}>
+  return <View onLayout={({nativeEvent: {layout}}) => { cardWidth.current = layout.width; setTeamY(layout.y); }}>
     <View style={[st.datebar, row]}>
       <StepButton label={translate("السابق", "Previous", "上一天")} onPress={() => setDate(addDay(date, -1))}/>
       <View style={st.dateField}>
@@ -265,17 +267,18 @@ function Team({session, api, scrollY, top, onShareAction}) {
     {error ? <Text style={[t(14, 400, mode === 'light' ? c.danger : '#ffb4ad'), {marginTop: 12}]}>{translate("تعذّر تحميل الحضور لهذا اليوم.", "Could not load attendance for this day.", "无法加载当天的考勤。")}</Text> : null}
     {data && !shown.length && <Text style={[t(13, 400, c.muted), {paddingVertical: 12}]}>{translate("لا توجد سجلات بهذا الاختيار.", "No records match these filters.", "没有符合筛选条件的记录。")}</Text>}
     {shown.length > 0 && <SelectableTeamCards key={JSON.stringify([session.staffId, date, branch, filter])}
-      people={shown} worked={data.workedMinutesByStaff} workedByShift={data.workedMinutesByShift} timeFormat={session.timeFormat} onShareAction={onShareAction}/>}
+      people={shown} worked={data.workedMinutesByStaff} workedByShift={data.workedMinutesByShift} timeFormat={session.timeFormat} onShareAction={onShareAction} cardWidth={cardWidth}/>}
   </View>;
 }
 
-function SelectableTeamCards({people, worked, workedByShift, timeFormat, onShareAction}) {
+function SelectableTeamCards({people, worked, workedByShift, timeFormat, onShareAction, cardWidth}) {
   const st = useStyles();
   const {label: translate} = useLanguage();
   const [selected, setSelected] = React.useState(() => new Set());
   const [busy, setBusy] = React.useState(false);
-  const sharing = React.useRef(false);
-  const cardViews = React.useRef(new Map());
+  const sharing = React.useRef(null);
+  const capture = useAttendanceCapture();
+  React.useEffect(() => () => sharing.current?.abort(), []);
   const errorTitle = translate('تعذّرت مشاركة البطاقات', 'Could not share cards', '无法分享卡片');
   const shareLabel = translate('مشاركة بطاقات الحضور المحددة', 'Share selected attendance cards', '分享所选考勤卡片');
   const selectHint = translate('اضغط مطولاً للتحديد', 'Touch and hold to select', '长按以选择');
@@ -289,21 +292,29 @@ function SelectableTeamCards({people, worked, workedByShift, timeFormat, onShare
       return next;
     });
   };
+  const renderCard = React.useCallback(person => <TeamCard person={person} worked={worked?.[person.id]}
+    workedByShift={workedByShift && (workedByShift[person.id] ?? {})} timeFormat={timeFormat}/>, [worked, workedByShift, timeFormat]);
   const share = React.useCallback(async () => {
     if (!selected.size || sharing.current) return;
-    sharing.current = true;
+    const controller = new AbortController();
+    sharing.current = controller;
     setBusy(true);
     try {
-      const views = [...selected].map(id => cardViews.current.get(id));
-      if (views.some(view => !view)) throw Error('Card is no longer available');
-      if (await shareAttendanceCards(views)) setSelected(new Set());
+      const byId = new Map(people.map(person => [person.id, person]));
+      const cards = [...selected].map(id => {
+        const person = byId.get(id);
+        if (!person) throw Error('Card is no longer available');
+        return renderCard(person);
+      });
+      const shared = await shareAttendanceCards(cards, card => capture(card, cardWidth.current, controller.signal), controller.signal);
+      if (shared && !controller.signal.aborted) setSelected(new Set());
     } catch {
-      Alert.alert(errorTitle);
+      if (!controller.signal.aborted) Alert.alert(errorTitle);
     } finally {
-      sharing.current = false;
-      setBusy(false);
+      sharing.current = null;
+      if (!controller.signal.aborted) setBusy(false);
     }
-  }, [selected, errorTitle]);
+  }, [selected, people, renderCard, capture, cardWidth, errorTitle]);
   React.useLayoutEffect(() => {
     if (!selected.size) return;
     onShareAction({onPress: share, busy, label: shareLabel});
@@ -317,8 +328,7 @@ function SelectableTeamCards({people, worked, workedByShift, timeFormat, onShare
       accessibilityActions={[{name: 'longpress', label: selectHint}]}
       onAccessibilityAction={({nativeEvent}) => { if (nativeEvent.actionName === 'longpress') toggle(person.id); }}
       delayLongPress={250} onLongPress={() => toggle(person.id)} onPress={() => { if (selected.size) toggle(person.id); }}>
-      <TeamCard person={person} worked={worked?.[person.id]} workedByShift={workedByShift && (workedByShift[person.id] ?? {})} timeFormat={timeFormat}
-        captureRef={node => { if (node) cardViews.current.set(person.id, node); else cardViews.current.delete(person.id); }}/>
+      {renderCard(person)}
     </Pressable>;
   });
 }
@@ -332,7 +342,7 @@ function StepButton({label, onPress, disabled}) {
   </Pressable>;
 }
 
-function TeamCard({person, worked, workedByShift, timeFormat, captureRef}) {
+function TeamCard({person, worked, workedByShift, timeFormat}) {
   const {c, mode} = useTheme();
   const st = useStyles();
   const {label: translate, language} = useLanguage();
@@ -353,7 +363,7 @@ function TeamCard({person, worked, workedByShift, timeFormat, captureRef}) {
     <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{dt}</Text>
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[t(12, 700, c.text, {lineHeight: 18}), {flexShrink: 1}]}>{dd}</Text>
   </View>;
-  return <View ref={captureRef} collapsable={false} style={[st.card, mode === 'dark' && {backgroundColor: mix(tone, 0.13, c.panel), borderColor: mix(tone, 0.36, c.line)}]}>
+  return <View collapsable={false} style={[st.card, mode === 'dark' && {backgroundColor: mix(tone, 0.13, c.panel), borderColor: mix(tone, 0.36, c.line)}]}>
     <View style={[st.cardTop, row]}>
       <View style={st.initial}><Text style={t(15, 400, c.text, {textAlign: 'center', lineHeight: 22})}>{Array.from(person.name.trim())[0] ?? '•'}</Text></View>
       <View style={{flex: 1}}>
@@ -409,6 +419,6 @@ const useStyles = createThemedStyles((c, mode) => ({
   pill: {borderRadius: 20, paddingVertical: 4, paddingHorizontal: 7},
   dl: {flexDirection: 'row-reverse', gap: 7, marginTop: 10},
   dd: {flex: 1, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 4, backgroundColor: mode === 'light' ? '#F1F5F0' : c.page, borderRadius: 10, paddingVertical: 5, paddingHorizontal: 7},
-  ddWide: {flex: 0, width: '40%'},
+  ddWide: {flexGrow: 0, flexShrink: 0, flexBasis: '45%', minWidth: 132},
   shiftSplit: {marginTop: 12, borderTopWidth: 1, borderTopColor: mode === 'light' ? c.line : 'rgba(120,160,170,0.25)'},
 }));

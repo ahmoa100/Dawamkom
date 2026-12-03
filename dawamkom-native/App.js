@@ -23,6 +23,7 @@ import {RequestDetails} from './src/RequestSheet';
 import RequestForm from './src/RequestForm';
 import Login, {autoLogin, forgetLogin, savedLogin} from './src/Login';
 import Attendance from './src/Attendance';
+import {AttendanceCaptureHost} from './src/AttendanceCaptureHost';
 import ShareButton from './src/ShareButton';
 import More from './src/More';
 import WorkTools from './src/WorkTools';
@@ -64,7 +65,7 @@ function AppContent() {
   const {c, mode} = useTheme();
   return <>
     <StatusBar barStyle={mode === 'light' ? 'dark-content' : 'light-content'} backgroundColor={c.statusBar}/>
-    {fontsLoaded ? <LanguageProvider><AppEntry/></LanguageProvider> : <View style={{flex: 1, backgroundColor: c.page}}/>}
+    {fontsLoaded ? <LanguageProvider><AttendanceCaptureHost><AppEntry/></AttendanceCaptureHost></LanguageProvider> : <View style={{flex: 1, backgroundColor: c.page}}/>}
   </>;
 }
 
