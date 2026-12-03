@@ -6,7 +6,7 @@ export function employeeNotices(latest, now = Date.now(), language = 'ar') {
   const translate = (ar,en,zh) => language === 'ar' ? ar : language === 'zh-CN' ? zh : en;
   const items = [];
   for (const comment of latest.followUpCommentAlerts ?? []) items.push({id: 'task-comment:' + comment.itemId + ':' + comment.commentId,
-    action: false, title: translate("تعليق جديد على مهمة", "New task comment", "任务有新评论"), body: comment.name, date: comment.at});
+    action: false, title: translate("تعليق جديد على مهمة", "New task comment", "任务有新评论"), body: comment.name, date: comment.at, followUpItemId: comment.itemId});
   for (const task of latest.assignedTasks ?? []) {
     if (task.status === 'completed') continue;
     items.push({id: 'task:' + task.id + ':' + task.version, action: task.status === 'new',

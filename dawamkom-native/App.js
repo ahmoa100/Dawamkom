@@ -486,6 +486,9 @@ function EmployeeApp() {
       onOpen={item => { setBell(false);
         if (item.request) setDetail({request: item.request, approval: true});
         else if (item.ownRequest) setDetail({request: item.ownRequest});
+        else if ((item.followUpItemId || item.task?.id) && visible.canManageFollowUp) {
+          setHomeTool({kind: 'follow-up', itemId: item.followUpItemId || item.task.id});
+        }
         else if (item.task || item.documentAlert) openTab('more');
         else openTab('home'); }}/>
     <View style={st.scrollArea} onLayout={e => ownCalendar.setViewport(e.nativeEvent.layout.height)}>
@@ -495,7 +498,7 @@ function EmployeeApp() {
         <Gradient from={c.glow} to={c.page} style={st.pageGlow}/>
         {tab === 'home' && <Home session={visible} shortcutAccount={workspace.prefix + ':' + visible.staffId} now={now} punches={homePunches} busy={busy}
           onPunch={punch} onOpenTeamAttendance={() => openTab('attendance')} onOpenRequests={() => openTab('requests')}
-          onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? setHomeTool(type === 'document-wallet' ? 'documents' : 'follow-up') : setForm(type)}
+          onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? setHomeTool({kind: type === 'document-wallet' ? 'documents' : 'follow-up'}) : setForm(type)}
           onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
         {tab === 'requests' && <Requests session={visible}
           onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
@@ -507,8 +510,8 @@ function EmployeeApp() {
       {tab === 'attendance' && attendanceShare && <ShareButton {...attendanceShare} style={st.floatingShare}/>}
     </View>
     <BottomNav tab={tab} onTab={openTab}/>
-    {(homeTool === 'documents' && visible.canViewDocuments || homeTool === 'follow-up' && visible.canManageFollowUp) &&
-      <WorkTools key={homeTool} kind={homeTool} workspace={workspace} staffId={visible.staffId} onClose={() => setHomeTool(null)} onChange={() => reload().catch(() => {})}/>}
+    {(homeTool?.kind === 'documents' && visible.canViewDocuments || homeTool?.kind === 'follow-up' && visible.canManageFollowUp) &&
+      <WorkTools key={homeTool.kind} kind={homeTool.kind} initialTicketId={homeTool.itemId} workspace={workspace} staffId={visible.staffId} onClose={() => setHomeTool(null)} onChange={() => reload().catch(() => {})}/>}
     <RequestDetails request={detail?.request} onClose={() => setDetail(null)}>
       {detail?.approval ? <ApprovalActions request={detail.request} onDecide={(...args) => { setDetail(null); decide(...args); }}/> : null}
     </RequestDetails>

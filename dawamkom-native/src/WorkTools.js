@@ -13,54 +13,12 @@ import {useLanguage} from './language';
 import {shareDocumentFiles} from './native-share';
 import ShareButton from './ShareButton';
 
-const fileExtensions = {'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg'};
-function documentFile(folder, title, extension) {
-  const titlePart = String(title ?? '').replace(/[\\/\u0000-\u001f\u007f]/g, '_').trim();
-  const existing = titlePart.match(/\.(pdf|png|jpe?g)$/i);
-  const clean = existing ? titlePart.slice(0, -existing[0].length) : titlePart;
-  const fileExtension = existing && existing[1].toLowerCase().replace('jpeg', 'jpg') === extension ? existing[1] : extension;
-  const encoder = new TextEncoder();
-  let stem = '', length = 0;
-  for (const character of clean) {
-    length += encoder.encode(character).length;
-    if (length > 230) break;
-    stem += character;
-  }
-  stem = stem || 'document';
-  let file = new File(folder, stem + '.' + fileExtension);
-  for (let suffix = 2; file.exists; suffix++) file = new File(folder, stem + ' (' + suffix + ').' + fileExtension);
-  return file;
-}
+import {downloadDocument, fileExtensions} from './downloaded-file';
+import FollowUpTicket from './FollowUpTicket';
 
-async function downloadDocument(workspace, item, shareFolder) {
-  const url = new URL(workspace.prefix + '/api/documents', origin);
-  url.searchParams.set('id', item.id);
-  const result = await fetch(url.href, {credentials: 'include'});
-  const mime = result.headers.get('content-type')?.split(';')[0];
-  if (!result.ok || !Object.hasOwn(fileExtensions, mime)) throw Error('Unsupported or unavailable document');
-  const bytes = new Uint8Array(await result.arrayBuffer());
-  const folder = shareFolder ?? new Directory(Paths.cache, 'dawamkom-documents');
-  if (!shareFolder) {
-    folder.create({idempotent: true});
-    for (const cached of folder.list()) {
-      if (cached instanceof File && cached.modificationTime && Date.now() - cached.modificationTime > 3600000) {
-        try { cached.delete(); } catch {}
-      }
-    }
-  }
-  const file = documentFile(folder, item.name, fileExtensions[mime]);
-  file.create();
-  try {
-    file.write(bytes);
-  } catch (error) {
-    try { file.delete(); } catch {}
-    throw error;
-  }
-  return {file, mime};
-}
 const errorLabel = 'Could not complete the action.';
 
-export default function WorkTools({kind, workspace, staffId, onChange, onClose}) {
+export default function WorkTools({kind, workspace, staffId, onChange, onClose, initialTicketId}) {
   const {c, mode} = useTheme();
   const styles = useStyles();
   const warning = mode === 'light' ? c.danger : '#edaba2';
@@ -80,12 +38,8 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
   const title = documents ? label('محفظة المستندات', 'Documents') : label('مركز المتابعة', 'Follow-up centre');
   const [filter, setFilter] = React.useState('all');
   const [items, setItems] = React.useState(null);
-  const [task, setTask] = React.useState(null);
-  const [assignee, setAssignee] = React.useState('');
-  const [taskStatus, setTaskStatus] = React.useState('');
-  const [taskDue, setTaskDue] = React.useState('');
-  const [thread, setThread] = React.useState(null);
-  const [comment, setComment] = React.useState('');
+  const [ticketId, setTicketId] = React.useState(initialTicketId ?? null);
+  const [missingTicket, setMissingTicket] = React.useState(false);
   const [search, setSearch] = React.useState('');
   const [branches, setBranches] = React.useState([]);
   const [today, setToday] = React.useState('');
@@ -129,37 +83,6 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
     load().catch(() => { if (active.current) setError(true); });
   }, [load]);
 
-  const inspect = item => run(async () => {
-    const data = await employeeRequest(workspace, 'follow-up/options?itemId=' + encodeURIComponent(item.id));
-    if (!data.ok) throw Error(errorLabel);
-    if (active.current) {
-      setTask({...data, source: item});
-      setAssignee(data.assigneeId ?? '');
-      setTaskStatus(data.status);
-      setTaskDue(item.dueOn ?? '');
-    }
-  });
-  const loadThread = async itemId => {
-    const data = await employeeRequest(workspace, 'follow-up/tickets?itemId=' + encodeURIComponent(itemId));
-    if (!data.ok) throw Error(errorLabel);
-    if (active.current) setThread({itemId, ...data});
-  };
-  const sendComment = () => run(async () => {
-    const result = await employeeRequest(workspace, 'follow-up/tickets', {
-      operation: 'comment', itemId: thread.itemId, expectedVersion: thread.version, text: comment.trim(),
-    });
-    if (!result.ok) throw Error(errorLabel);
-    if (active.current) setComment('');
-    await loadThread(thread.itemId);
-    onChange();
-  });
-  const change = (action, body) => run(async () => {
-    const result = await employeeRequest(workspace, 'follow-up/' + action, body);
-    if (!result.ok) throw Error(errorLabel);
-    if (active.current) setTask(null);
-    await load();
-    onChange();
-  });
   const previewDocument = item => run(async () => {
     const {file, mime} = await downloadDocument(workspace, item);
     await File.preview(file, {mimeType: mime, title: item.name});
@@ -220,7 +143,6 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
   const query = search.trim().toLocaleLowerCase(language);
   const shown = query ? byStatus?.filter(item => [item.name, item.branchName, item.number]
     .some(value => String(value ?? '').toLocaleLowerCase(language).includes(query))) : byStatus;
-  const delivery = operation => change('tickets', {itemId: task.itemId, expectedVersion: task.version, operation});
   const statusOptions = Object.entries(statusLabels).map(([value, label]) => ({value, label}));
   const eligibleBranches = branches.filter(branch => branch.assignees.length);
   const groups = new Map();
@@ -286,15 +208,25 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
       {shown?.length === 0 && <Text style={t(14, 400, c.muted)}>{label('لا توجد مستندات.', 'No documents.')}</Text>}
     </View>
   </View>;
+  const ticket = !documents && items?.find(item => item.id === ticketId);
+  React.useEffect(() => {
+    if (ticketId && items && !ticket) { setMissingTicket(true); setTicketId(null); }
+  }, [ticketId, items, ticket]);
   const close = () => {
     if (busy) return;
-    if (thread) { setThread(null); setComment(''); }
-    else if (task) setTask(null);
+    if (ticketId) { setTicketId(null); run(load); }
     else if (draft) setDraft(null);
     else onClose();
   };
-  return <BottomSheet visible expanded onClose={close} title={draft ? label('فتح تذكرة', 'Open ticket') : task?.name || thread?.name || title}>
+  const updateList = async () => {
+    onChange();
+    await load().catch(() => { if (active.current) setError(true); });
+  };
+  return <BottomSheet visible expanded onClose={close} title={draft ? label('فتح تذكرة', 'Open ticket') : ticket?.name || title}>
+    {ticket ? <FollowUpTicket key={ticket.id} workspace={workspace} ticket={ticket} staffId={staffId}
+      branches={branches} statusLabels={statusLabels} onChange={updateList}/> : <>
     <ScrollView style={{flex: 1}} contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled">
+      {missingTicket && !draft && <Text accessibilityLiveRegion="polite" style={t(14, 500, c.muted)}>{label('لم تعد هذه التذكرة متاحة.', 'This ticket is no longer available.')}</Text>}
       {error ? <Text accessibilityLiveRegion="polite" style={t(14, 650)}>{label('تعذّر إكمال الإجراء. حاول مرة أخرى.', 'Could not complete the action. Try again.', '操作未完成，请重试。')}</Text> : null}
       {error && !items && <Button label={label('إعادة المحاولة', 'Retry')} onPress={() => run(load)}/>}
       {!items && !error ? <Text style={t(14, 400)}>{label("جارٍ التحميل…", "Loading…", "加载中…")}</Text> : null}
@@ -310,34 +242,6 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
         <Button label={label('إضافة مرفقات', 'Add attachments')} disabled={busy} onPress={chooseAttachments}/>
         {draft.files.map(file => <Text key={file.uri} style={t(12, 400, c.muted)}>{file.name}</Text>)}
         <Button tone="teal" label={label('إرسال', 'Send')} disabled={busy || !draft.name.trim() || !draft.assigneeId || !draft.dueOn} onPress={createTicket}/>
-      </View> : thread ? <View style={styles.card}>
-        <Text accessibilityRole="header" style={t(16, 700)}>{thread.name}</Text>
-        {(thread.comments ?? []).map(item => <View key={item.id} style={styles.card}>
-          {item.text ? <Text style={t(14, 400)}>{item.text}</Text> : null}
-          {item.attachment ? <Text style={t(13, 400, c.muted)}>{item.attachment.name}</Text> : null}
-          <Text style={t(12, 400, c.muted)}>{dateText(item.at)}</Text>
-        </View>)}
-        {thread.canReply ? <>
-          <TextInput value={comment} onChangeText={setComment} maxLength={2000} multiline style={[styles.input, text]} keyboardAppearance={mode}
-            accessibilityLabel={label('اكتب تعليقًا', 'Write a comment', '撰写评论')}/>
-          <Button label={label('إرسال', 'Send', '发送')} disabled={busy || !comment.trim()} onPress={sendComment}/>
-        </> : null}
-        <Button label={label('رجوع', 'Back', '返回')} disabled={busy} onPress={() => { setThread(null); setComment(''); }}/>
-      </View> : task ? <View style={styles.card}>
-        <Text accessibilityRole="header" style={t(16, 700)}>{task.name}</Text>
-        <Text style={t(13, 400, c.muted)}>{statusLabels[task.status] ?? label("بانتظار الإسناد", "Awaiting assignment", "待分配")}</Text>
-        {task.deliveryPending ? <Text style={t(13, 400, c.muted)}>{label("بانتظار اعتماد التسليم", "Awaiting delivery approval", "待验收")}</Text> : null}
-        <Field label={label('إسناد إلى', 'Assign to')}><Select label={label('إسناد إلى', 'Assign to')} value={assignee} onChange={setAssignee}
-          options={options(task.assignees ?? [])} placeholder={label('غير مسند', 'Unassigned')} disabled={busy || task.source.kind === 'document'}/></Field>
-        <Field label={label('موعد الإنجاز', 'Completion deadline')}><DateField value={taskDue} label={label('موعد الإنجاز', 'Completion deadline')} onChange={setTaskDue}/></Field>
-        <Field label={label('الحالة', 'Status')}><Select label={label('الحالة', 'Status')} value={taskStatus} onChange={setTaskStatus}
-          options={statusOptions.filter(option => option.value !== 'completed' || task.source.canClose !== false || task.status === 'completed')} disabled={busy}/></Field>
-        <Button tone="teal" label={label('حفظ', 'Save')} disabled={busy}
-          onPress={() => change('tickets', {operation: 'details', itemId: task.itemId, expectedVersion: task.version, assigneeId: assignee || null, dueOn: taskDue || null, status: taskStatus})}/>
-        <Button label={label('التعليقات', 'Comments')} disabled={busy} onPress={() => run(() => loadThread(task.itemId))}/>
-        {task.canSubmitDelivery ? <Button label={label("تسليم المهمة", "Submit task", "提交任务")} disabled={busy} onPress={() => delivery('submit-delivery')}/> : null}
-        {task.canApproveDelivery ? <Button label={label("اعتماد التسليم", "Approve delivery", "确认验收")} disabled={busy} onPress={() => delivery('approve-delivery')}/> : null}
-        <Button label={label("رجوع", "Back", "返回")} disabled={busy} onPress={() => setTask(null)}/>
       </View> : items && <>
         <View style={[row, styles.ticketTools]}>
           <View style={{flex: 1}}><Field label={label('الحالة', 'Status')}>
@@ -346,7 +250,9 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
           <Button tone="teal" label={label('فتح تذكرة', 'Open ticket')} disabled={busy || !eligibleBranches.length}
             onPress={() => setDraft({id: randomUUID(), name: '', branchId: eligibleBranches[0].id, assigneeId: '', dueOn: '', text: '', files: []})}/>
         </View>
-        {(shown ?? []).map(item => <View key={item.id} style={styles.ticket}>
+        {(shown ?? []).map(item => <Pressable key={item.id} accessibilityRole="button" disabled={busy}
+          accessibilityLabel={[item.name, item.number, statusLabels[item.status]].filter(Boolean).join(' · ')}
+          onPress={() => {setMissingTicket(false); setTicketId(item.id);}} style={({pressed}) => [styles.ticket, pressed && {backgroundColor: c.subtle}]}>
           <View style={[row, {justifyContent: 'space-between', alignItems: 'center'}]}>
             <Text style={t(14, 400, c.text, {writingDirection: 'ltr'})}>{item.number}</Text>
             <Text style={[styles.status, t(12, 700, item.overdue ? warning : c.muted)]}>
@@ -355,15 +261,10 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
           </View>
           <Text style={t(16, 700)}>{item.name}</Text>
           <Text style={t(13, 400, c.muted)}>{(branches.find(branch => branch.id === item.branchId)?.name || label('المنشأة', 'Company')) + ' · ' + (dateText(item.dueOn) || '—')}</Text>
-          <View style={[row, styles.actions, {justifyContent: 'flex-end'}]}>
-            {item.status === 'new' && item.assigneeId === staffId &&
-              <Button label={label('استلام', 'Receive')} disabled={busy} onPress={() => change('receive', {itemId: item.id, expectedVersion: item.version})}/>}
-            {item.editable && <Button label={label('تعديل', 'Edit')} disabled={busy} onPress={() => inspect(item)}/>}
-          </View>
-        </View>)}
+        </Pressable>)}
         {shown?.length === 0 && <Text style={t(14, 400)}>{label('لا توجد تذاكر في هذه القائمة.', 'No tickets in this list.')}</Text>}
       </>}
-    </ScrollView>
+    </ScrollView></>}
     {documents && selected.size > 0 && <ShareButton onPress={shareSelected} busy={busy}
       label={label('مشاركة المستندات المحددة', 'Share selected documents', '共享所选文档')}/>}
   </BottomSheet>;
@@ -373,7 +274,6 @@ const useStyles = createThemedStyles(c => ({
   list: {gap: 10, paddingBottom: 10},
   input: {padding: 10, marginTop: 8, borderWidth: 1, borderColor: c.line, borderRadius: 8, color: c.text},
   actions: {alignItems: 'center', gap: 6},
-  card: {padding: 12, marginTop: 8, gap: 8, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.inset},
   walletPanel: {borderWidth: 1, borderColor: c.line, borderRadius: 14, padding: 12, gap: 8},
   folder: {borderTopWidth: 1, borderColor: c.line, gap: 4},
   document: {borderWidth: 1, borderColor: c.line, borderRadius: 12, padding: 8, alignItems: 'center', gap: 8},
