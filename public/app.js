@@ -3451,7 +3451,7 @@ const reportTypes = {
   'reports/absence': ['Absence report', '⊘', 'Absence rates and total workdays'],
   'reports/attendance': ['Attendance and clock-out report', '◷', 'Attendance hours, lateness, and absence'],
   'reports/attendance-follow-up': ['Attendance follow-up report', '☷', 'Attendance and absence days'],
-  'reports/attendance-records': ['Attendance and absence records', '▤', 'Punch records'],
+  'reports/attendance-records': ['Attendance and absence records', '▤', 'Punch records from the app'],
   'reports/overtime': ['Overtime report', '◷', 'Overtime calculated from attendance records'],
 };
 function reportLinks(sections) {

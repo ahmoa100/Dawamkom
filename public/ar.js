@@ -210,7 +210,7 @@ export default {
   "Attendance hours, lateness, and absence": "ساعات الحضور والتأخير والغياب",
   "Attendance follow-up report": "تقرير متابعة الحضور والانصراف",
   "Attendance and absence days": "أيام الحضور والغياب",
-  "Punch records": "سجلات البصمة",
+  "Punch records from the app": "سجلات البصمة من التطبيق",
   "Assigned employees": "الموظفون المسندون",
   "Approve all visible requests": "اعتماد كل الطلبات المعروضة",
   "Sending approval…": "جارٍ إرسال الاعتماد…",
