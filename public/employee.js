@@ -376,6 +376,7 @@ let employeeSalaryVisible = false;
 let selectedAttendanceScope = 'own';
 let selectedTeamAttendanceDay;
 let reloadTeamAttendance;
+let reloadTeamAttendanceDialog;
 function showEmployeeView(page, attendanceScope = selectedAttendanceScope, replaceEntry = false) {
   if(page==='more'&&!managerPreview())page='profile';
   if(page==='profile-salary')page='profile-personal';
@@ -451,8 +452,18 @@ function openEmployeeMenu(root) {
   showEmployeeView(root, selectedAttendanceScope, employeeView.startsWith('profile'));
 }
 const attendanceLabels = { complete: 'حضور مكتمل', issue: 'بصمة ناقصة أو غياب', missing: 'بصمة ناقصة', off: 'لا يلزم الحضور', pending: 'الفترة لم تكتمل بعد' };
-const attendanceDayLabel = day => day.officialHoliday?.length ? day.officialHoliday.map(name=>employeeLanguage==='ar'?(ar[name]??name):name).join(' / ') : day.correctionApproved && day.status === 'complete' ? (L('تصحيح معتمد', 'Correction approved')) : tr(day.date > session?.today ? 'مستقبلية' : day.leave ? 'إجازة معتمدة' :
-  day.missingPunchKinds?.length ? (L('بصمة ناقصة', 'Missing punch')) : day.attendedWithPermission ? L('حاضر باستئذان','Present with permission') : day.status === 'issue' && !day.punches.length ? 'غائب' : attendanceLabels[day.status]);
+function attendanceDayLabel(day){
+  if(day.working)return L('في العمل','At work');
+  if(day.officialHoliday?.length)return day.officialHoliday.map(name=>employeeLanguage==='ar'?(ar[name]??name):name).join(' / ');
+  if(day.correctionApproved&&day.status==='complete')return L('تصحيح معتمد','Correction approved');
+  if(day.date>session?.today)return tr('مستقبلية');
+  if(day.leave)return tr('إجازة معتمدة');
+  if(day.missingPunchKinds?.length)return L('بصمة ناقصة','Missing punch');
+  if(day.attendedWithPermission)return L('حاضر باستئذان','Present with permission');
+  if(day.shortfallMinutes>0)return L('نقص ساعات','Insufficient hours')+' · '+recordedDuration(day.shortfallMinutes,employeeLanguage);
+  if(day.status==='pending'&&day.punches.length)return L('قيد الانتظار','Pending');
+  return tr(day.status==='issue'&&!day.punches.length?'غائب':attendanceLabels[day.status]);
+}
 let attendanceMonth, attendanceDay, attendanceCalendar;
 let calendarLoad = 0;
 const managerPreview = () => Boolean(session?.ok && session.canReviewTeam && (isMobileDevice() || mobilePreviewMode));
@@ -506,7 +517,7 @@ function sampleCalendar(month, today) {
 function renderCalendarDay() {
  const details=$('#employee-calendar-details'),day=attendanceCalendar.days.find(item=>item.date===attendanceDay);if(!day)return;
  const heading=dateFormatter(employeeLanguage,{day:'numeric',month:'long',calendar:'gregory',timeZone:'UTC'}).format(Date.parse(day.date));
- const badgeTone=day.missingPunchKinds?.length?'amber':day.status==='complete'?'green':day.status==='issue'?'red':'neutral';
+ const badgeTone=day.working?'neutral':day.missingPunchKinds?.length||day.shortfallMinutes>0?'amber':day.status==='complete'?'green':day.status==='issue'?'red':'neutral';
  details.innerHTML='<header class="employee-section-heading"><h3>'+esc(L('ملخص ','Summary · ')+heading)+'</h3><span class="badge '+badgeTone+'">'+esc(attendanceDayLabel(day))+'</span></header>';
  const punches = [...(day.punches ?? [])].sort((a,b) => Date.parse(a.time) - Date.parse(b.time));
  const arrival = punches.find(punch => punch.kind === 'in');
@@ -540,25 +551,31 @@ function renderCalendarDay() {
  for(const button of $('#employee-calendar-grid').querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.date===attendanceDay));
 }
 
-async function loadAttendanceCalendar(step = 0) {
+async function loadAttendanceCalendar(step = 0, background = false) {
   const current = session;
   if (!current?.ok) return;
   const month = new Date((attendanceMonth ?? current.today.slice(0, 7)) + '-01T00:00:00Z');
   month.setUTCMonth(month.getUTCMonth() + step);
   const selectedMonth = month.toISOString().slice(0, 7);
+  if(background&&attendanceCalendar?.days[0]?.date.slice(0,7)!==selectedMonth)return;
   attendanceMonth = selectedMonth;
   const load = ++calendarLoad;
   const grid = $('#employee-calendar-grid');
   const details = $('#employee-calendar-details');
   const options = { calendar: 'gregory', timeZone: 'UTC' };
   $('#employee-calendar-month').textContent = new Intl.DateTimeFormat(employeeLanguage, { ...options, month: 'long', year: 'numeric' }).format(month);
-  grid.replaceChildren();
-  details.textContent = tr('جاري تحميل البصمات…');
+  if(!background){
+    grid.replaceChildren();
+    details.textContent = tr('جاري تحميل البصمات…');
+  }
   try {
     const result = sampleRequestPreview ? { ok: true, ...sampleCalendar(month, current.today) } :
       await api('calendar?month=' + encodeURIComponent(selectedMonth));
     if (load !== calendarLoad || current !== session) return;
     if (!result.ok) throw new Error();
+    if(background&&JSON.stringify(attendanceCalendar)===JSON.stringify(result))return;
+    const focusedDay=grid.contains(document.activeElement)?document.activeElement.dataset.date:null;
+    grid.replaceChildren();
     attendanceCalendar = result;
     if (!result.days.some(day => day.date === attendanceDay)) {
       attendanceDay = result.today.startsWith(selectedMonth) ? result.today : result.days[0].date;
@@ -583,8 +600,9 @@ async function loadAttendanceCalendar(step = 0) {
       grid.append(button);
     }
     renderCalendarDay();
+    if(focusedDay)grid.querySelector('[data-date="'+focusedDay+'"]')?.focus({preventScroll:true});
   } catch {
-    if (load === calendarLoad && current === session) details.textContent = tr('تعذّر تحميل التقويم.');
+    if (!background && load === calendarLoad && current === session) details.textContent = tr('تعذّر تحميل التقويم.');
   }
 }
 
@@ -693,7 +711,9 @@ function showPresentStaff(L, panel) {
     else if (attendance) renderPresentStaff(content,attendance,L,filter);
   };
   branch.onchange = render;
-  for (const [key,text] of (panel ? [['present',L('حاضر','Present')],['late',L('متأخر','Late')],['incomplete',L('غير مكتمل','Incomplete')],['absent',L('لم يسجل بعد','No clock-in')],['all',L('الكل','All')]] : [['all',L('الكل','All')],['incomplete',L('غير مكتمل','Incomplete')],['absent',L('غياب','Absent')]])) {
+  const workingFilter = ['working',L('في العمل','At work')];
+  const shortfallFilter=['shortfall',L('نقص ساعات','Insufficient hours')];
+  for (const [key,text] of (panel ? [['present',L('حاضر','Present')],workingFilter,['late',L('متأخر','Late')],['incomplete',L('غير مكتمل','Incomplete')],shortfallFilter,['between',L('بين الفترات','Between shifts')],['pending',L('قيد الانتظار','Pending')],['absent',L('لم يسجل بعد','No clock-in')],['all',L('الكل','All')]] : [['all',L('الكل','All')],workingFilter,['incomplete',L('غير مكتمل','Incomplete')],shortfallFilter,['absent',L('غياب','Absent')]])) {
     const button = stepButton(text);
     button.setAttribute('aria-pressed',String(key === filter));
     button.dataset.attendanceFilter=key;
@@ -707,7 +727,19 @@ function showPresentStaff(L, panel) {
     };
     filters.append(button);
   }
-  const select = async day => {
+  const display = result => {
+    status.hidden = true;
+    if(attendance&&JSON.stringify(attendance)===JSON.stringify(result))return;
+    attendance = result;
+    const previousBranch = branch.value;
+    branch.replaceChildren(new Option(L('كل الفروع','All branches'), ''));
+    for (const site of result.branches ?? []) branch.add(new Option(site.name, site.id));
+    if ([...branch.options].some(option => option.value === previousBranch)) branch.value = previousBranch;
+    render();
+  };
+  const select = async (day,background=false) => {
+    const today=session.today;
+    picker.max=today;
     if (!day || day > today) { picker.value = selected; return; }
     selected = picker.value = day;
     if (panel) selectedTeamAttendanceDay = day;
@@ -718,31 +750,42 @@ function showPresentStaff(L, panel) {
     }
     next.disabled = day >= today;
     const request = ++load;
-    attendance = null;
-    content.replaceChildren();
-    status.hidden = false;
-    status.textContent = status.hidden ? '' : L('جارٍ تحميل الحضور…','Loading attendance…');
+    if(!background){
+      attendance = null;
+      content.replaceChildren();
+      status.hidden = false;
+      status.textContent = L('جارٍ تحميل الحضور…','Loading attendance…');
+    }
     try {
       const result = await api('team-attendance?date=' + encodeURIComponent(day));
       if (request !== load || !isVisible()) return;
       if (result.ok === false) throw new Error('Could not load team attendance');
-      status.hidden = true;
-      attendance = result;
-      const previousBranch = branch.value;
-      branch.replaceChildren(new Option(L('كل الفروع','All branches'), ''));
-      for (const site of result.branches ?? []) branch.add(new Option(site.name, site.id));
-      if ([...branch.options].some(option => option.value === previousBranch)) branch.value = previousBranch;
-      render();
+      display(result);
     } catch {
-      if (request === load && isVisible()) status.textContent = L('تعذّر تحميل الحضور لهذا اليوم.','Could not load attendance for this day.');
+      if (!background && request === load && isVisible()) status.textContent = L('تعذّر تحميل الحضور لهذا اليوم.','Could not load attendance for this day.');
     }
   };
   const step = delta => void select(new Date(Date.parse(selected) + delta * 86400000).toISOString().slice(0,10));
   previous.onclick = () => step(-1);
   next.onclick = () => step(1);
   picker.onchange = () => void select(picker.value);
-  if (!panel) dialog.showModal();
-  if (panel) reloadTeamAttendance = () => select(selected);
+  const refreshDay=teamChanged=>{
+    if(!isVisible())return;
+    if(!session.canReviewTeam){if(panel)showManagerAttendance('own');else dialog.close();return;}
+    picker.max=session.today;
+    next.disabled=selected>=session.today;
+    if(selected===session.today&&session.teamSummary){
+      if(teamChanged&&attendance)display(session.teamSummary);
+    }else if(teamChanged||attendance?.punches?.some(row=>['working','pending'].includes(row.shiftStatus))){
+      return select(selected,true);
+    }
+  };
+  if(panel)reloadTeamAttendance=refreshDay;
+  else{
+    reloadTeamAttendanceDialog=refreshDay;
+    dialog.addEventListener('close',()=>{if(reloadTeamAttendanceDialog===refreshDay)reloadTeamAttendanceDialog=undefined;},{once:true});
+    dialog.showModal();
+  }
   void select(panel && selectedTeamAttendanceDay && selectedTeamAttendanceDay <= today ? selectedTeamAttendanceDay : today);
 }
 
@@ -759,18 +802,31 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
     const punches = person.rows.filter(row => row.kind === 'in' || row.kind === 'out');
     if (!punches.length) return 'absent';
     const dayStatus = summary.statusByStaff?.[punches[0].staffId];
+    if (dayStatus === 'Working' || punches.some(row=>row.shiftStatus==='working')) return 'working';
+    if (dayStatus === 'Between shifts') return 'between';
+    if (dayStatus === 'Awaiting clock-in') return 'pending';
+    if (dayStatus === 'Insufficient hours') return 'shortfall';
     if (dayStatus === 'Incomplete record') return 'incomplete';
     if (dayStatus === 'Present with permission') return 'present';
     if (!dayStatus && person.rows.some(row => row.shiftClosed && (row.shiftStatus === 'absent' || row.shiftStatus === 'incomplete'))) return 'incomplete';
+    if (!dayStatus && punches.some(row=>row.shiftStatus==='shortfall')) return 'shortfall';
+    if (!dayStatus && punches.some(row=>row.shiftStatus==='pending')) return 'pending';
     if (punches.some(row => row.shiftStatus === 'excused')) return 'present';
     if (punches.some(row => row.lateArrival)) return 'late';
     return punches.some(row => row.kind === 'in') ? 'present' : 'incomplete';
   };
+  const counts={all:people.size};
+  for(const person of people.values()){
+    person.status=status(person);
+    counts[person.status]=(counts[person.status]??0)+1;
+  }
   for (const button of filters.querySelectorAll('[data-attendance-filter]')){
     const key=button.dataset.attendanceFilter;
-    button.textContent=button.dataset.label+' '+[...people.values()].filter(person=>key==='all'||status(person)===key).length;
+    const count=counts[key]??0;
+    button.textContent=button.dataset.label+' '+count;
+    button.hidden=['between','pending','shortfall'].includes(key)&&count===0&&filter!==key;
   }
-  const titles={present:L('حاضر','Present'),late:L('متأخر','Late'),absent:L('لم يسجل بعد','No clock-in'),incomplete:L('غير مكتمل','Incomplete')};
+  const titles={present:L('حاضر','Present'),working:L('في العمل','At work'),between:L('بين الفترات','Between shifts'),pending:L('قيد الانتظار','Pending'),shortfall:L('نقص ساعات','Insufficient hours'),late:L('متأخر','Late'),absent:L('لم يسجل بعد','No clock-in'),incomplete:L('غير مكتمل','Incomplete')};
   const format=time=>time ? employeeClock().format(Date.parse(time)) : '—';
   const schedules = new Map();
   for (const shift of summary.scheduledShifts ?? []) {
@@ -784,7 +840,7 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
   const sortedPeople = [...people].sort(([,a],[,b]) => nameOrder.compare(a.name?.trim() ?? '',b.name?.trim() ?? ''));
   const digits = new Intl.NumberFormat(employeeLanguage === 'ar' ? 'ar-SA-u-nu-arab' : employeeLanguage, {useGrouping:false});
   for (const [staffId,person] of sortedPeople){
-    const state=status(person);
+    const state=person.status;
     if (filter!=='all' && filter!==state) continue;
     const periods = new Map((schedules.get(staffId) ?? []).map(shift => [shift.shiftStart,{shift,rows:[]}]));
     for (const row of person.rows) {
@@ -800,7 +856,7 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
       const duration = minutes < 60 ? minutes + L(' د', ' min') : recordedDuration(minutes, employeeLanguage);
       return L('ناقص ', 'Short by ') + duration;
     };
-    const shortfall = !multiple && state === 'incomplete' ? shortfallLabel(grouped[0][1].rows) : '';
+    const shortfall = !multiple && state === 'shortfall' ? shortfallLabel(grouped[0][1].rows) : '';
     const shiftTime = shift => Number.isFinite(shift.scheduledStart)&&Number.isFinite(shift.scheduledEnd)
       ? employeeClock().format(shift.scheduledStart)+' – '+employeeClock().format(shift.scheduledEnd) : '';
     const card=document.createElement('article');
@@ -825,7 +881,11 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
       const total = formatWorked(multiple ? summary.workedMinutesByShift?.[staffId]?.[key] : dayWorked);
       const ordered = rows.filter(row=>row.time).sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));
       const label = key===null ? L('بصمات غير مرتبطة بفترة','Punches without a shift') : (employeeLanguage !== 'ar' && shift.periodNameEn) || shift.periodName || L('فترة الدوام','Shift');
-      const periodStatus = rows.some(row => row.shiftStatus === 'excused') ? L('حاضر باستئذان','Present with permission') : shortfallLabel(rows);
+      const periodStatus = rows.some(row => row.shiftStatus === 'working') ? titles.working :
+        rows.some(row => row.shiftStatus === 'excused') ? L('حاضر باستئذان','Present with permission') :
+        rows.some(row => row.shiftStatus === 'shortfall') ? [titles.shortfall,shortfallLabel(rows)].filter(Boolean).join(' · ') :
+        rows.some(row => row.shiftStatus === 'incomplete') ? titles.incomplete :
+        rows.some(row => row.shiftClosed && row.shiftStatus === 'absent') ? L('غياب','Absent') : '';
       card.insertAdjacentHTML('beforeend','<section class="manager-preview-person-shift">'+
         (multiple?'<small>'+esc([label,shiftTime(shift),periodStatus].filter(Boolean).join(' · '))+'</small>':'')+
         '<dl class="manager-attendance-total"><div><dt>'+L('حضور','Clock-in')+'</dt><dd>'+
@@ -871,6 +931,9 @@ function renderPresentStaff(content,{punches, branches = [], absentShifts = []},
   const name = person => attendanceStaffName(person,employeeLanguage) || L('اسم الموظف غير متوفر','Employee name unavailable');
   const collator = new Intl.Collator(employeeLanguage);
   const statusLabels = {
+    working:L('في العمل','At work'),
+    pending:L('قيد الانتظار','Pending'),
+    shortfall:L('نقص ساعات','Insufficient hours'),
     complete:L('مكتمل','Complete'),
     excused:L('حاضر باستئذان','Present with permission'),
     absent:L('غياب','Absent'),
@@ -943,7 +1006,7 @@ function renderPresentStaff(content,{punches, branches = [], absentShifts = []},
         period.append(hours);
       }
       const status = document.createElement('small');
-      status.textContent = statusLabels[shiftStatus];
+      status.textContent = statusLabels[shiftStatus]+(shiftStatus==='shortfall'&&punch.shortfallMinutes>0?' · '+recordedDuration(punch.shortfallMinutes,employeeLanguage):'');
       period.append(status);
       const timing = row.insertCell();
       if (!punch.kind) {
@@ -2369,7 +2432,8 @@ async function refreshVisibleSession(afterPunch = false) {
     if (changed) renderEmployeeRequests();
     if(leaveChanged){renderPersonalProfile();if(employeeView==='profile-leaves')renderEmployeeLeaveProfile();}
     if (scheduleChanged) renderScheduledPeriods();
-    if (teamChanged && employeeView === 'attendance' && selectedAttendanceScope === 'team') void reloadTeamAttendance?.();
+    if (employeeView === 'attendance' && selectedAttendanceScope === 'team') void reloadTeamAttendance?.(teamChanged);
+    void reloadTeamAttendanceDialog?.(teamChanged);
     if (teamChanged||tasksChanged||documentsChanged) {
       showHomeTab(homeTab);
       renderTeamHome();
@@ -2378,7 +2442,8 @@ async function refreshVisibleSession(afterPunch = false) {
     }
     updateEmployeeBell(current);
     updateTime();
-    if (afterPunch && employeeView === 'attendance') void loadAttendanceCalendar();
+    if (employeeView === 'attendance' && selectedAttendanceScope === 'own' &&
+      (afterPunch || attendanceCalendar?.days.some(day=>day.working || day.date===latest.today))) void loadAttendanceCalendar(0,true);
   } catch {
     // Keep the current display during a transient connection failure.
   }

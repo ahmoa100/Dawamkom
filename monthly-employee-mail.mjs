@@ -27,7 +27,7 @@ export function monthlyEmployeeSummary(workspace, person, month, now=Date.now(),
   const {first,last}=range??bounds(month);
   const readDay=attendanceReader(workspace,person);
   const result={requiredMinutes:0,workedMinutes:0,lateMinutes:0,excusedLateMinutes:0,
-    earlyMinutes:0,excusedEarlyMinutes:0,absentDates:[],incompleteDates:[],leaveDates:[],workedDays:0};
+    earlyMinutes:0,excusedEarlyMinutes:0,absentDates:[],incompleteDates:[],shortfallDates:[],leaveDates:[],workedDays:0};
   let readyAt=Date.parse(bounds(month).next+'T09:00:00+03:00');
   for(let time=Date.parse(first);time<=Date.parse(last);time+=dayMs) {
     const day=new Date(time).toISOString().slice(0,10);
@@ -43,6 +43,7 @@ export function monthlyEmployeeSummary(workspace, person, month, now=Date.now(),
     if(daily.leave) result.leaveDates.push(day);
     if(daily.status==='Absent') result.absentDates.push(day);
     else if(daily.status==='Incomplete record') result.incompleteDates.push(day);
+    else if(daily.status==='Insufficient hours') result.shortfallDates.push(day);
     else if(daily.complete) result.workedDays++;
   }
   for(const key of ['requiredMinutes','workedMinutes','lateMinutes','excusedLateMinutes','earlyMinutes','excusedEarlyMinutes'])
@@ -79,6 +80,7 @@ export function monthlyEmployeeMessage(workspace, person, month, now) {
       `الخروج المبكر بعذر معتمد: ${summary.excusedEarlyMinutes} دقيقة`,
       `أيام الغياب: ${summary.absentDates.length}\nالتواريخ: ${list(summary.absentDates)}`,
       `أيام عدم اكتمال البصمة: ${summary.incompleteDates.length}\nالتواريخ: ${list(summary.incompleteDates)}`,
+      ...(summary.shortfallDates.length ? [`أيام نقص ساعات العمل: ${summary.shortfallDates.length}\nالتواريخ: ${list(summary.shortfallDates)}`] : []),
       `أيام العمل المكتملة: ${summary.workedDays}\nأيام الإجازات المعتمدة خلال الشهر: ${summary.leaveDates.length}`,
       summary.leave ? `رصيد الإجازة السنوية بنهاية الشهر:\nالافتتاحي: ${leaveDays(summary.leave.opening)} يوم\nالمستحق من السنة الحالية: ${leaveDays(summary.leave.current)} يوم\nالمتاح للاستخدام: ${leaveDays(summary.leave.available)} يوم` : '',
       'الطلبات المقدمة خلال الشهر:\n'+statuses.map(status=>`${label(status)}: ${summary.requests.filter(r=>r.status===status).length}`).join(' | '),

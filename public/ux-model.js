@@ -37,8 +37,8 @@ export function approvedEarlyDepartureStarts(requests, staffId, day, ranges) {
   return starts;
 }
 
-const attendanceStatusOrder = new Map(['Present', 'Present with permission', 'Working', 'Incomplete record', 'Absent',
-  'Awaiting clock-in', 'Not started', 'Approved leave', 'Not required'].map((status, index) => [status, index]));
+const attendanceStatusOrder = new Map(['Present', 'Present with permission', 'Working', 'Incomplete record', 'Insufficient hours', 'Absent',
+  'Between shifts', 'Awaiting clock-in', 'Not started', 'Approved leave', 'Not required'].map((status, index) => [status, index]));
 
 export function compareAttendanceRows(a, b, sort) {
   if (sort === 'status') return (attendanceStatusOrder.get(a.status) ?? attendanceStatusOrder.size) -
@@ -128,10 +128,6 @@ export function attendanceReader(workspace, person, staffPunches) {
       group.arrival = rows.find(r => r.kind === 'in');
       group.departure = rows.findLast(r => r.kind === 'out');
       group.excused = Boolean(group.arrival && excused.has(group.start));
-      // Historical groups have no current window. Their recorded end, or the
-      // end of their workday, still bounds the waiting state.
-      const closedAt = group.departureEnd ?? rows.find(r => Number.isFinite(r.shiftEnd))?.shiftEnd ?? Date.parse(day+'T00:00:00+03:00')+dayMs;
-      group.closed = now >= closedAt;
       let open = null, orphanExit = false;
       group.elapsed = 0;
       for (const row of rows) {
@@ -146,7 +142,16 @@ export function attendanceReader(workspace, person, staffPunches) {
       const paired = Boolean(group.arrival && group.departure && open === null && !orphanExit);
       group.shortfall = paired && group.flexible ? Math.max(0,(group.period.duration ?? 0)-Math.floor(group.elapsed/minute)) : 0;
       group.complete = group.excused || paired && group.shortfall === 0 && (group.start !== null || !ranges.length);
+      const recordedEnd = group.period ? undefined : rows.find(r => Number.isFinite(r.shiftEnd))?.shiftEnd;
+      const shiftEnd = group.end ?? recordedEnd ?? (ranges.length === 1 ? ranges[0].end : undefined);
+      const dayEnd = Date.parse(day+'T00:00:00+03:00')+dayMs;
+      // Checkout can still be accepted during grace after the scheduled shift ends.
+      const closesAt = open !== null || orphanExit || group.shortfall ? shiftEnd : group.departureEnd ?? shiftEnd;
+      group.closed = now >= (closesAt ?? dayEnd);
       group.issue = !group.complete && group.closed;
+      const working = open !== null && open <= now && Number.isFinite(group.start) && group.start <= now && now < shiftEnd && !orphanExit;
+      group.status = group.excused ? 'excused' : group.complete ? 'complete' :
+        group.issue ? (group.shortfall ? 'shortfall' : 'incomplete') : working ? 'working' : 'pending';
       if (group.issue && rows.length) {
         if (orphanExit) missingKinds.add('in');
         if (open !== null) missingKinds.add('out');
@@ -159,8 +164,14 @@ export function attendanceReader(workspace, person, staffPunches) {
     const complete = records.length > 0 && shifts.every(g => g.complete || !g.records.length && (leave || holidays.length || person.attendanceExempt));
     const withPermission = complete && shifts.some(g => g.excused);
     let status;
-    if (records.length) status = complete ? (withPermission ? 'Present with permission' : 'Present') :
-      shifts.some(g => g.issue && (g.records.length || !leave && !holidays.length && !person.attendanceExempt)) || !records.some(p => p.kind === 'in') ? 'Incomplete record' : 'Working';
+    if (records.length) {
+      if (complete) status = withPermission ? 'Present with permission' : 'Present';
+      else if (shifts.some(g => g.status === 'incomplete' && (g.records.length || !leave && !holidays.length && !person.attendanceExempt))) status = 'Incomplete record';
+      else if (shifts.some(g => g.status === 'shortfall')) status = 'Insufficient hours';
+      else if (shifts.some(g => g.status === 'working')) status = 'Working';
+      else if (shifts.some(g => g.complete) && shifts.filter(g => !g.complete).every(g => !g.records.length && now < g.start)) status = 'Between shifts';
+      else status = 'Awaiting clock-in';
+    }
     else if (holidays.length) status = holidays.map(h => h.name).join(' / ');
     else if (leave) status = 'Approved leave';
     else if (!ranges.length || person.attendanceExempt) status = 'Not required';
@@ -256,11 +267,10 @@ export function homeReviewGroups(workspace,{viewer=null,owner=false,requestConte
      if(arrival)records.push(arrival);
     }
    }
-   if(ranges.some(({start,end,period,records})=>{
-    const expiry=isFlexiblePeriod(period)?end:end+(period.departure?.after??60)*60000;
-    if(now<=expiry)return false;
-    const entered=records.some(p=>p.kind==='in'),departed=records.some(p=>p.kind==='out');
-    return entered!==departed&&!(entered&&excusedStarts.has(start));
+   if(ranges.some(({start,end,records})=>{
+    const last=records.reduce((latest,punch)=>!latest||Date.parse(punch.time)>=Date.parse(latest.time)?punch:latest,null);
+    if(last?.kind==='in')return now>=end&&!excusedStarts.has(start);
+    return now>=end&&last?.kind==='out'&&!records.some(p=>p.kind==='in');
    }))add('punches',{...base,id:person.id+':'+day,date:day,href:'#attendance'});
   }
  }

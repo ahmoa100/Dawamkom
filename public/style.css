@@ -2120,15 +2120,17 @@ html[lang="ar"] .manager-preview #manager-preview-summary .employee-team-metrics
 .ux-theme-segments input { position:absolute; opacity:0; }
 .ux-theme-segments label:has(input:checked) { font-weight:700; }
 .ux-theme-segments label:has(input:focus-visible) { outline:2px solid var(--mint); border-radius:6px; }
-.manager-preview .manager-preview-person[data-attendance-tone] {
+.manager-preview .manager-preview-person:is([data-attendance-tone=present],[data-attendance-tone=late],[data-attendance-tone=incomplete],[data-attendance-tone=shortfall],[data-attendance-tone=absent]) {
   background: color-mix(in srgb,var(--attendance-tone) 13%,var(--portal-surface));
   border-color: color-mix(in srgb,var(--attendance-tone) 36%,var(--line));
 }
 .manager-preview-person[data-attendance-tone=present] { --attendance-tone:#71c998; }
 .manager-preview-person[data-attendance-tone=late] { --attendance-tone:#e6af51; }
+.manager-preview-person[data-attendance-tone=shortfall] { --attendance-tone:#e6af51; }
 .manager-preview-person[data-attendance-tone=incomplete] { --attendance-tone:#e48e67; }
 .manager-preview-person[data-attendance-tone=absent] { --attendance-tone:#e17279; }
 .manager-preview .manager-preview-person [data-status=incomplete] { background:#633f32; color:#ffd0b4; }
+.manager-preview .manager-preview-person :is([data-status=working],[data-status=between],[data-status=pending]) { background:transparent; color:inherit; }
 .manager-preview .manager-preview-person [data-status] .manager-attendance-shortfall { color:inherit; font-size:inherit; text-align:center; }
 .manager-preview .manager-preview-person .manager-attendance-total { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .manager-preview .manager-preview-person .manager-attendance-total > div { flex-wrap:wrap; column-gap:4px; row-gap:2px; }

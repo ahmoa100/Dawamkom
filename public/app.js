@@ -1600,17 +1600,23 @@ function attendanceTable(day, staffId) {
         (a.end || '24:00').localeCompare(b.end || '24:00') || a.id.localeCompare(b.id));
     const entries = punches.get(person.id) ?? [];
     const result = attendanceReader(state,person,entries)(day);
-    const daily = result.records, minutes = result.workedMinutes, status = result.status;
+    const daily = result.records, minutes = result.workedMinutes;
+    const status = result.shifts.some(shift => shift.status === 'working') ? 'Working' :
+      daily.length && result.status==='Awaiting clock-in' ? 'Pending attendance' : result.status;
     const first = daily.find(entry => entry.kind === 'in');
     const lastOut = daily.findLast(entry => entry.kind === 'out');
     const completed = result.shifts.some(shift => shift.elapsed > 0);
-    const statusLabel = status === 'Approved leave' ? approvedLeaveTypesOn(state, person.id, day).map(t).join(' / ') : t(status);
+    const statusLabel = status === 'Approved leave' ? approvedLeaveTypesOn(state, person.id, day).map(t).join(' / ') :
+      status==='Pending attendance'?L('قيد الانتظار','Pending'):
+      status==='Insufficient hours'?t(status)+' · '+formatDuration(result.shifts.reduce((sum,shift)=>sum+(shift.status==='shortfall'?shift.shortfall:0),0)):
+      t(status === 'Working' ? 'At work' : status);
+    const statusTone = ['Working','Between shifts','Pending attendance'].includes(status) ? 'neutral' : ['Present','Present with permission'].includes(status) ? 'green' : ['Absent','Incomplete record'].includes(status) ? 'red' : 'amber';
     const required = scheduled.reduce((total, period) => total + (period.duration ?? Math.max(0, (periodBounds(period,day).end-periodBounds(period,day).start)/60000)), 0);
     const shortfall = scheduled.length && required > 0 && lastOut ? Math.max(0, required - minutes) : null;
     const branchName = !staffId && !attendanceListBranch && branchNames.size > 1 && branchNames.get(person.branchId);
     return { status, scheduled, cells: [
       '<button type="button" class="attendance-person" data-attendance-person="' + esc(person.id) + '" data-day="' + esc(day) + '">' + esc(staffName(person)) + '</button>' + (branchName ? '<small class="attendance-person-branch">' + esc(branchName) + '</small>' : '') + (person.jobTitle ? '<small>' + esc(t(person.jobTitle)) + '</small>' : ''),
-      '<span data-attendance-status="' + esc(status) + '" class="badge ' + (['Present','Present with permission','Working'].includes(status) ? 'green' : ['Absent','Incomplete record'].includes(status) ? 'red' : 'amber') + '">' + esc(statusLabel) + '</span>',
+      '<span data-attendance-status="' + esc(status) + '" class="badge ' + statusTone + '">' + esc(statusLabel) + '</span>',
       scheduled.length ? scheduled.map(period => '<div class="attendance-shift"' + periodColor(period) + '><strong>' + esc(period.name) + '</strong><small><bdi>' +
         esc(periodHours(period)) + '</bdi>' + (isFlexiblePeriod(period) ? '' : ' · ' + esc(formatDuration(period.duration))) + '</small></div>').join('') : t('Not scheduled'),
       time(first?.time), time(lastOut?.time),
@@ -1639,6 +1645,10 @@ function openAttendanceDetails(trigger) {
   const metrics = [[t('Status'), cells[1].innerHTML], [t('Scheduled shift'),cells[2].innerHTML],
     [t('First punch-in'),cells[3].innerHTML],[t('Latest punch-out'),cells[4].innerHTML],
     [t('Worked duration'),cells[5].innerHTML],[t('Shortfall'),cells[6].innerHTML]];
+  if(result.shifts.length>1)for(const shift of result.shifts.filter(s=>s.issue&&s.period)){
+    metrics.push([shift.period.name,esc(shift.status==='shortfall'?t('Insufficient hours')+' · '+formatDuration(shift.shortfall):
+      t(shift.records.length?'Incomplete record':'Absent'))]);
+  }
   const overtimePeriods = result.shifts.filter(shift => shift.period?.overtime);
   if (overtimePeriods.length) {
     const minutes = overtimePeriods.reduce((total, range) => total + scheduledOvertimeMinutes(range,range.records), 0);
@@ -3685,7 +3695,7 @@ function attendanceReportSummary(staffIds, first, last, followUp = false, onAbse
     const readDay = attendanceReader(state,person);
     const leaves = approvedAttendanceLeaves(state,person);
     let total = 0, late = 0, excusedLate = 0, early = 0, excusedEarly = 0;
-    let absent = 0, missing = 0, onLeave = 0, workedDays = 0;
+    let absent = 0, missing = 0, shortfallDays = 0, onLeave = 0, workedDays = 0;
     const dailyStatuses = [];
     for (const day of days) {
       if (followUp && day > state.today) {
@@ -3707,10 +3717,12 @@ function attendanceReportSummary(staffIds, first, last, followUp = false, onAbse
       if (result.status === 'Absent') { absent++; onAbsence?.(person,day); }
       else if (result.status === 'Incomplete record') missing++;
       else if (result.complete) workedDays++;
+      if (result.shifts.some(shift=>shift.status==='shortfall')) shortfallDays++;
       if (followUp) {
-        const short = result.shifts.some(shift => shift.issue && shift.shortfall > 0);
+        const short = result.status === 'Insufficient hours';
         const label = result.status === 'Approved leave' ? 'On leave' : short ? 'Hours shortfall' :
-          result.status === 'Absent' ? 'Absence' : result.status === 'Working' ? 'In progress' :
+          result.status === 'Absent' ? 'Absence' : result.status === 'Working' ? 'At work' :
+          result.records.length&&result.status==='Awaiting clock-in' ? L('قيد الانتظار','Pending') :
           ['Not started','Awaiting clock-in'].includes(result.status) ? 'Scheduled' :
           result.status === 'Not required' ? (isScheduleRestDay(state,person,day) ? 'Rest day' : 'Not scheduled') : result.status;
         dailyStatuses.push(label);
@@ -3719,16 +3731,16 @@ function attendanceReportSummary(staffIds, first, last, followUp = false, onAbse
     if (followUp) return [esc(person.employeeNumber ?? '—'), esc(staffName(person)),
       ...dailyStatuses.map(status => '<span class="' + (['Absence', 'Incomplete record', 'Hours shortfall'].includes(status) ? 'attendance-follow-up-issue' : '') + '">' + t(status) + '</span>')];
     return [esc(person.employeeNumber ?? '—'), esc(staffName(person)), hours(total),
-      hours(late), hours(excusedLate), hours(early), hours(excusedEarly), absent, missing, onLeave, workedDays];
+      hours(late), hours(excusedLate), hours(early), hours(excusedEarly), absent, missing, shortfallDays, onLeave, workedDays];
   });
   if (followUp) return table([t('Employee number'), t('Staff member'), ...days.map(day => esc(dateLabel.format(Date.parse(day))))],
     days.length ? rows : [], t('No attendance records in this period.'), 'attendance-follow-up-table',
     [['Basic details', 2], ['Daily attendance', days.length]]);
   return table(['Employee number', 'Staff member', 'Total work hours', 'Unexcused late arrival',
     'Excused late arrival', 'Unexcused early departure', 'Excused early departure',
-    'Absent days', 'Days with missing punches', 'Approved leave days', 'Days worked'].map(t),
+    'Absent days', 'Days with missing punches', 'Days with insufficient hours', 'Approved leave days', 'Days worked'].map(t),
   days.length ? rows : [], t('No attendance records in this period.'), 'attendance-summary-table',
-  [['Basic details', 2], ['Attendance summary columns', 9]]);
+  [['Basic details', 2], ['Attendance summary columns', 10]]);
 }
 
 function mountAttendanceReport(dialog) {
@@ -6181,6 +6193,27 @@ document.addEventListener('keydown', event => {
 });
 
 
-window.setInterval(()=>{if(!state||document.hidden||route()!=='attendance'||document.querySelector('dialog[open]'))return;const panel=$('#attendance-results');if(!panel)return;const old=panel.querySelector('.table-wrap'),scroll=old?.scrollTop??0;panel.innerHTML=attendanceTable(attendanceDate||state.today);mountAttendanceFilters({state,language,companyPrefix,t});const next=panel.querySelector('.table-wrap');if(next)next.scrollTop=scroll;},60000);
+let refreshingAttendanceTable=false;
+async function refreshVisibleAttendance(){
+  const panel=$('#attendance-results'),snapshot=state;
+  if(!snapshot||!panel||route()!=='attendance'||document.hidden||refreshingAttendanceTable||document.querySelector('dialog[open]'))return;
+  refreshingAttendanceTable=true;
+  let updated;
+  try {
+    const response=await fetch(companyPrefix+'/api/state',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    if(response.ok)updated=await response.json();
+  } catch { /* Recalculate from the last available punches if the network drops. */ }
+  finally { refreshingAttendanceTable=false; }
+  if(state!==snapshot||!panel.isConnected||document.hidden||document.querySelector('dialog[open]'))return;
+  if(updated)state=updated;
+  if(!attendanceDate&&snapshot.today!==state.today){render();return;}
+  const scroll=panel.querySelector('.table-wrap')?.scrollTop??0;
+  panel.innerHTML=attendanceTable(attendanceDate||state.today);
+  mountAttendanceFilters({state,language,companyPrefix,t});
+  const next=panel.querySelector('.table-wrap');
+  if(next)next.scrollTop=scroll;
+}
+window.setInterval(refreshVisibleAttendance,60000);
+document.addEventListener('visibilitychange',refreshVisibleAttendance);
 
 document.addEventListener('input',event=>{if(!event.target.matches('[data-branch-administrator-search]'))return;const query=normalizeSearch(event.target.value);for(const option of event.target.closest('.branch-administrator-picker').querySelectorAll('[data-administrator-option]'))option.hidden=!normalizeSearch(option.textContent).includes(query);});

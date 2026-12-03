@@ -572,10 +572,12 @@ function employeeCalendar(workspace, employee, firstDay, today, now) {
     const {ranges,records,status,leave:isLeave,holidays} = result;
     const off = !records.length && (isLeave || employee.attendanceExempt || holidays.length || !ranges.length);
     const calendarStatus = off ? 'off' : day > today ? 'pending' : result.complete ? 'complete' :
-      ['Incomplete record','Absent'].includes(status) ? 'issue' : 'pending';
+      ['Incomplete record','Insufficient hours','Absent'].includes(status) ? 'issue' : 'pending';
+    const shortfallMinutes = result.shifts.reduce((sum,shift)=>sum+(shift.status==='shortfall'?shift.shortfall:0),0);
     const punchPeriods = new Map(result.shifts.flatMap(group => group.records.map(record => [record,group.period?.name])));
-    days.push({ date:day, status:calendarStatus, ...(result.withPermission && !off ? {attendedWithPermission:true} : {}),
+    days.push({ date:day, status:calendarStatus, ...(status === 'Working' ? {working:true} : {}), ...(result.withPermission && !off ? {attendedWithPermission:true} : {}),
       correctionApproved:correctedDates.has(day), missingPunchKinds:off ? [] : result.missingKinds, leave:isLeave,
+      ...(shortfallMinutes && status==='Insufficient hours' ? {shortfallMinutes} : {}),
       officialHoliday:holidays.map(h=>h.name),
       periods:ranges.map(({period})=>({name:period.name,nameEn:period.nameEn,duration:period.duration,start:period.start,end:period.end,flexible:isFlexiblePeriod(period)})),
       workedMinutes:result.workedMinutes,
@@ -618,7 +620,7 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
       if (shift.elapsed > 0) (workedMinutesByShift[person.id] ??= Object.create(null))[shift.start] = Math.floor(shift.elapsed/60000);
       for (const punch of shift.records) {
         const row = {...metadata,...times,kind:punch.kind,time:punch.time,shiftClosed:shift.closed,
-          shiftStatus:shift.excused ? 'excused' : shift.complete ? 'complete' : 'incomplete'};
+          shiftStatus:shift.status};
         if (punch === shift.arrival && period && !shift.flexible &&
             Date.parse(punch.time) > shift.start+(period.arrival?.grace ?? 0)*60000) row.lateArrival = true;
         if (shift.closed && shift.shortfall && !shift.excused) row.shortfallMinutes = shift.shortfall;
@@ -3350,18 +3352,19 @@ export async function handleRequest(req, res, punchBatch) {
       const id=url.searchParams.get('staffId');
       const person=id===null?employee:delegatedApplicant(id);
       if(!person)return send(403,{error:'This action is outside your branch permissions.'});
-      const logs = workspace.punches.filter(entry => entry.staffId === person.id && entry.date === day);
+      const attendance = attendanceReader(workspace,person)(day);
+      const logs = attendance.records;
       const recorded = entry => entry ? { time: entry.time, geofence: Boolean(entry.site) } : null;
       const periods=correctionPeriods(workspace,person,day).map(range=>{
         const punches=periodPunches(workspace,person,range);
         return {id:range.period.id,name:range.period.name,nameEn:range.period.nameEn,start:range.start,end:range.end,
           arrival:recorded(punches.find(entry=>entry.kind==='in')),
           departure:recorded(punches.findLast(entry=>entry.kind==='out')),
-          inProgress:day===date() && Date.now()<range.end && punches.at(-1)?.kind==='in'};
+          inProgress:attendance.shifts.some(shift=>shift.start===range.start && shift.status==='working')};
       });
       return send(200, { arrival: recorded(logs.find(entry => entry.kind === 'in')),
         departure: recorded(logs.findLast(entry => entry.kind === 'out')),
-        inProgress: day === date() && logs.at(-1)?.kind === 'in', periods,
+        inProgress: attendance.shifts.some(shift=>shift.status==='working'), periods,
         correctionLimitReached: reachedCorrectionMonthlyLimit(workspace,person,day) });
     }
     if (req.method !== 'POST' || !path.startsWith('/api/')) return send(404, { error: 'Page not found.' });

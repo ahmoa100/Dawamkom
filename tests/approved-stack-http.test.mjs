@@ -4,6 +4,7 @@ import {attendanceState} from '../public/ux-model.js';
 import {monthlyEmployeeSummary} from '../monthly-employee-mail.mjs';
 import {createServer} from 'node:http';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {spawn} from 'node:child_process';import {createHash,scryptSync} from 'node:crypto';
+const atTestTime = timestamp => ({NODE_OPTIONS:'--import=data:text/javascript,Date.now%3D()%3D%3E'+timestamp});
 async function fixture(run,configure,extraEnv={}){
  const root=path.resolve(import.meta.dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'dawamkom-approved-ux-'));
  for(const f of fs.readdirSync(root).filter(f=>f.endsWith('.mjs')))fs.copyFileSync(path.join(root,f),path.join(dir,f));fs.cpSync(path.join(root,'public'),path.join(dir,'public'),{recursive:true});
@@ -528,6 +529,37 @@ test('HTTP team punches identify both managed branches and scope previous days',
  for (const staffId of ['s','other','outside']) workspace.punches.push({staffId,kind:'in',date:today,time:today+'T09:00:00+03:00'});
  for (const staffId of ['other','outside']) workspace.punches.push({staffId,kind:'in',date:yesterday,time:yesterday+'T08:00:00+03:00'});
 }));
+test('HTTP active or ended shifts agree across team, calendar, correction and monthly summary at the same instant',async()=>{
+ const day='2025-05-14',now=Date.parse(day+'T16:00:00+03:00');
+ await fixture(async({call,read})=>{
+  const original=read(), team=(await call('/api/employee/team-attendance?date='+day,'m')).data;
+  const home=(await call('/api/employee/session','m')).data.teamSummary;
+  assert.deepEqual(home.statusByStaff,team.statusByStaff);
+  for(const [id,daily,shift,calendarStatus] of [
+   ['s','Working','working','pending'],
+   ['hr','Incomplete record','incomplete','issue'],
+   ['m','Present with permission','excused','complete']
+  ]){
+   assert.equal(team.statusByStaff[id],daily);
+   assert.equal(team.punches.find(p=>p.staffId===id).shiftStatus,shift);
+   const calendar=(await call('/api/employee/calendar?month=2025-05',id)).data.days.find(row=>row.date===day);
+   assert.equal(calendar.status,calendarStatus);assert.equal(Boolean(calendar.working),shift==='working');
+   assert.deepEqual(calendar.missingPunchKinds,shift==='incomplete'?['out']:[]);
+   const detail=(await call('/api/employee/punches?date='+day,id)).data;
+   assert.equal(detail.inProgress,shift==='working');assert.equal(detail.periods[0].inProgress,detail.inProgress);
+   const person=original.staff.find(p=>p.id===id);
+   const summary=monthlyEmployeeSummary(original,person,'2025-05',now,{first:day,last:day});
+   assert.deepEqual(summary.incompleteDates,shift==='incomplete'?[day]:[]);
+   assert.equal(summary.workedMinutes,0);
+  }
+  assert.deepEqual(read().punches,original.punches);
+ },w=>{
+  w.workPeriods=[{id:'day',start:'09:00',end:'16:30'},{id:'ended',start:'09:00',end:'16:00',departure:{after:60}}];
+  w.staff.find(p=>p.id==='hr').periodIds=['ended'];
+  w.punches=['s','hr','m'].map(staffId=>({staffId,kind:'in',date:day,time:day+'T09:00:00+03:00'}));
+  w.requests=[{id:'excuse',staffId:'m',type:'Attendance excuse',excuseType:'Early departure',excuseTime:'15:00',status:'Approved',date:day}];
+ },atTestTime(now));
+});
 test('HTTP team attendance applies an approved early departure to the attended shift without creating a punch', async () => fixture(async ({call,read,yesterday}) => {
  const before=read().punches;
  const {status,data}=await call('/api/employee/team-attendance?date='+yesterday,'m');
@@ -600,13 +632,20 @@ test('HTTP team attendance recognizes both automatic and manager-approved early 
   id:'excuse-'+staffId,staffId,excuseTime,autoApproved,date:yesterday,type:'Attendance excuse',excuseType:'Early departure',status:'Approved'
  }));
 }));
-test('HTTP closed flexible shift exposes the exact shortfall across multiple punch pairs', async () => fixture(async ({call,yesterday}) => {
+test('HTTP closed flexible shift exposes the exact shortfall across multiple punch pairs', async () => fixture(async ({call,read,yesterday}) => {
  const {status,data}=await call('/api/employee/team-attendance?date='+yesterday,'m');
  assert.equal(status,200);
  const rows=data.punches.filter(row=>row.staffId==='s');
  assert.equal(rows.length,6);
- assert.ok(rows.every(row=>row.shiftClosed && row.shiftStatus==='incomplete' && row.shortfallMinutes===6));
+ assert.ok(rows.every(row=>row.shiftClosed && row.shiftStatus==='shortfall' && row.shortfallMinutes===6));
+ assert.equal(data.statusByStaff.s,'Insufficient hours');
  assert.equal(data.workedMinutesByStaff.s,474);
+ const calendar=(await call('/api/employee/calendar?month='+yesterday.slice(0,7),'s')).data.days.find(item=>item.date===yesterday);
+ assert.equal(calendar.status,'issue');assert.equal(calendar.shortfallMinutes,6);assert.deepEqual(calendar.missingPunchKinds,[]);
+ const workspace=read(),person=workspace.staff.find(p=>p.id==='s');
+ const summary=monthlyEmployeeSummary(workspace,person,yesterday.slice(0,7),Date.now(),{first:yesterday,last:yesterday});
+ assert.deepEqual(summary.shortfallDates,[yesterday]);assert.deepEqual(summary.incompleteDates,[]);
+ assert.equal(summary.requiredMinutes,480);assert.equal(summary.workedMinutes,474);
 }, (workspace,{yesterday})=>{
  workspace.workPeriods=[{id:'day',name:'Flexible',kind:'flexible',start:'08:00',end:'23:00',duration:480}];
  workspace.punches=['11:02','12:04','14:33','21:05','21:06','21:26'].map((time,index)=>({
@@ -740,7 +779,8 @@ test('HTTP scoped team totals, truthful daily hours and mobile follow-up reassig
  assert.equal((await call('/api/employee/follow-up/options?itemId='+encodeURIComponent(itemId),'hr')).status,404);
 }));
 
-test('HTTP team punch rows show actual times and shifts in descending order within viewer scope',async()=>fixture(async({call,today})=>{
+test('HTTP team punch rows show actual times and shifts in descending order within viewer scope',async()=>fixture(async({call})=>{
+ const today='2025-05-14';
  const {data}=await call('/api/employee/session','m');
  assert.deepEqual(data.teamSummary.branches,[{id:'a',name:'A'}]);
  assert.equal(data.teamSummary.present,1);
@@ -753,13 +793,15 @@ test('HTTP team punch rows show actual times and shifts in descending order with
  assert.deepEqual(data.teamSummary.punches.map(({administrator,shiftStatus})=>[administrator,shiftStatus]),
    [[false,'complete'],[false,'complete'],[false,'complete'],[true,'incomplete']]);
  assert.equal((await call('/api/employee/session','s')).data.teamSummary,null);
-},(workspace,{today})=>{
+},workspace=>{
+ const today='2025-05-14';
+ workspace.punches=[];
  workspace.punches.push({staffId:'s',kind:'in',date:today,time:today+'T09:35:00+03:00',shiftStart:Date.parse(today+'T09:00:00+03:00')});
  workspace.punches.push({staffId:'s',kind:'out',date:today,time:today+'T17:00:00+03:00'});
  for (const [staffId,kind] of [['s','in'],['hr','out'],['other','in']]) {
    workspace.punches.push({staffId,kind,date:today,time:today+'T09:00:00+03:00'});
  }
-}));
+},atTestTime(Date.parse('2025-05-14T18:00:01+03:00'))));
 
 test('HTTP calendar distinguishes missing punches without fabricating attendance',async()=>{
  for(const kind of ['in','out',null]) await fixture(async({call,read,yesterday})=>{
@@ -767,7 +809,14 @@ test('HTTP calendar distinguishes missing punches without fabricating attendance
   assert.deepEqual(day.missingPunchKinds,kind?[kind==='in'?'out':'in']:[]);
   assert.equal(day.punches.length,kind?1:0);assert.equal(read().punches.length,kind?1:0);
  },w=>{w.punches=w.punches.filter(p=>p.kind===kind);});
- await fixture(async({call,today})=>{const day=(await call('/api/employee/calendar?month='+today.slice(0,7),'s')).data.days.find(d=>d.date===today);assert.deepEqual(day.missingPunchKinds,[]);},(w,{today})=>{w.workPeriods[0].start='23:00';w.workPeriods[0].end='23:59';w.punches=[{staffId:'s',kind:'in',date:today,time:today+'T23:00:00+03:00'}];});
+ const today='2025-05-14';
+ await fixture(async({call})=>{
+  const day=(await call('/api/employee/calendar?month='+today.slice(0,7),'s')).data.days.find(d=>d.date===today);
+  assert.deepEqual(day.missingPunchKinds,[]);assert.equal(day.working,true);
+ },w=>{
+  w.workPeriods[0].start='23:00';w.workPeriods[0].end='23:59';
+  w.punches=[{staffId:'s',kind:'in',date:today,time:today+'T23:00:00+03:00'}];
+ },atTestTime(Date.parse(today+'T23:30:00+03:00')));
 });
 
 test('HTTP fresh follow-up choices include authorized cross-branch administrators without exposing their employee profiles',async()=>fixture(async({call})=>{

@@ -206,6 +206,9 @@ Approval notifications enabled.|已启用审批通知。
 Notifications permission was not granted.|未授予通知权限。
 Could not enable notifications.|无法启用通知。
 At work|工作中
+Between shifts|班次间休息
+Insufficient hours|工时不足
+Awaiting clock-in|等待上班打卡
 Outside working hours|非工作时间
 Employee account|员工账户
 Activate your Dawamkom account|激活你的 Dawamkom 账户

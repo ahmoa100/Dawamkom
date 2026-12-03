@@ -123,7 +123,7 @@ export function mountAttendanceFilters(options=latest) {
     select=el('select');select.id='ux-attendance-status';
     select.setAttribute('aria-label',words('Attendance status','حالة الحضور'));
     select.append(new Option(words('All attendance states','كل حالات الحضور'),''),
-      ...['Not started','Awaiting clock-in','Working','Present','Incomplete record','Absent','Approved leave','Not required'].map(status=>new Option(options.t(status),status)));
+      ...['Not started','Awaiting clock-in','Working','Between shifts','Pending attendance','Present','Present with permission','Incomplete record','Insufficient hours','Absent','Approved leave','Not required'].map(status=>new Option(status==='Pending attendance'?words('Pending','قيد الانتظار'):options.t(status==='Working'?'At work':status),status)));
     const params=new URLSearchParams(location.hash.split('?')[1]??'');
     select.value=params.get('status')??readPageFilter(key,'');
     if(params.has('status'))history.replaceState(history.state,'',location.pathname+location.hash.split('?')[0]);

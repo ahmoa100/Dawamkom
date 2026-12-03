@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { approvedLeaveTypesOn, attendanceState, compareAttendanceRows, normalizeSearch, bankPaymentIssues, scheduleWeekPlan } from '../public/ux-model.js';
+import { approvedLeaveTypesOn, attendanceReader, attendanceState, compareAttendanceRows, normalizeSearch, bankPaymentIssues, scheduleWeekPlan } from '../public/ux-model.js';
 
 test('approved Jisr history applies only to the matching employee and inclusive leave dates',()=>{
   const first={id:'first',branchId:'men',historicalLeave:[{source:'jisr',type:'سنوية',date:'2026-11-10',end:'2026-11-11'}]};
@@ -46,12 +46,79 @@ test('attendance distinguishes future, waiting, final absence and approved leave
   assert.equal(attendanceState(workspace, person, '2026-11-19', at('17:31')), 'Absent');
   assert.equal(attendanceState({...workspace,requests:[{staffId:'a',type:'Annual leave',status:'Approved',date:'2026-11-19',end:'2026-11-20'}]},person,'2026-11-19',at('18:00')), 'Approved leave');
 });
-test('open records and overnight shifts remain in progress until their window ends', () => {
+test('open records and overnight shifts remain in progress until the scheduled end', () => {
   const night = {...workspace,workPeriods:[{id:'shift',start:'22:00',end:'06:00'}],punches:[{staffId:'a',date:'2026-11-19',kind:'in',time:'2026-11-19T22:00:00+03:00'}]};
   assert.equal(attendanceState(night,person,'2026-11-19',Date.parse('2026-11-20T03:00:00+03:00')),'Working');
+  assert.equal(attendanceState(night,person,'2026-11-19',Date.parse('2026-11-20T06:00:00+03:00')),'Incomplete record');
   assert.equal(attendanceState(night,person,'2026-11-19',Date.parse('2026-11-20T07:00:00+03:00')),'Incomplete record');
   night.punches.push({staffId:'a',date:'2026-11-20',kind:'out',time:'2026-11-20T06:00:00+03:00'});
   assert.equal(attendanceState(night,person,'2026-11-19',Date.parse('2026-11-20T07:00:00+03:00')),'Present');
+});
+test('a missing arrival or departure becomes incomplete at shift end, while an approved checkout excuse is final', () => {
+  const day='2026-11-19';
+  const punch=(kind,time)=>({staffId:'a',kind,date:day,time:day+'T'+time+':00+03:00',shiftStart:at('09:00')});
+  for (const [kind,clock] of [['in','08:58'],['out','16:30']]) {
+    const input={...workspace,punches:[punch(kind,clock)]};
+    const read=attendanceReader(input, person);
+    if(kind==='in'){
+      assert.equal(read(day,at(clock)).shifts[0].status,'pending');
+      assert.equal(read(day,at('09:00')).shifts[0].status,'working');
+    }
+    const before=read(day,at('17:00')-1), after=read(day,at('17:00'));
+    assert.equal(before.shifts[0].status,kind==='in'?'working':'pending');
+    assert.deepEqual(before.missingKinds,[]);
+    assert.equal(after.status,'Incomplete record');assert.equal(after.shifts[0].status,'incomplete');
+    assert.deepEqual(after.missingKinds,kind==='in'?['out']:['in']);assert.equal(after.workedMinutes,0);
+    const permission={staffId:'a',type:'Attendance excuse',excuseType:'Early departure',date:day,excuseTime:'16:30'};
+    for(const status of ['Pending','Approved','Declined']){
+      const approved=attendanceReader({...input,requests:[{...permission,status}]},person)(day,at('17:00'));
+      assert.equal(approved.status,status==='Approved'&&kind==='in'?'Present with permission':'Incomplete record');
+      assert.equal(approved.workedMinutes,0);assert.deepEqual(approved.records,input.punches);
+    }
+  }
+});
+test('completed periods, active work and earlier missing punches are distinct on split shifts', () => {
+  const day='2026-11-19';
+  const worker={...person,periodIds:['am','pm']};
+  const split={...workspace,workPeriods:[{id:'am',start:'09:00',end:'12:00'},{id:'pm',start:'16:00',end:'20:00'}]};
+  const punch=(kind,time,shift)=>({staffId:'a',kind,date:day,time:day+'T'+time+':00+03:00',shiftStart:at(shift)});
+  const morning=[punch('in','09:00','09:00'),punch('out','12:00','09:00')];
+  const read=items=>attendanceReader({...split,punches:items},worker);
+  assert.equal(read(morning)(day,at('14:00')).status,'Between shifts');
+  assert.equal(read(morning)(day,at('16:10')).status,'Awaiting clock-in');
+  const afternoon=punch('in','16:00','16:00');
+  const active=read([...morning,afternoon])(day,at('16:10'));
+  assert.equal(active.status,'Working');assert.equal(active.workedMinutes,180);
+  const mixed=read([morning[0],afternoon])(day,at('16:10'));
+  assert.equal(mixed.status,'Incomplete record');assert.deepEqual(mixed.shifts.map(g=>g.status),['incomplete','working']);
+  assert.deepEqual(mixed.missingKinds,['out']);assert.equal(mixed.workedMinutes,0);
+});
+test('flexible periods use actual open sessions, retain earned time, and separate shortfalls from missing punches', () => {
+  const day='2026-11-19';
+  const flex={...workspace,workPeriods:[{id:'shift',kind:'flexible',start:'09:00',end:'17:00',duration:240}]};
+  const pair=[['in','09:00'],['out','10:00']];
+  const read=(rows,clock)=>attendanceReader({...flex,punches:rows.map(([kind,time])=>({
+    staffId:'a',kind,date:day,time:day+'T'+time+':00+03:00',shiftStart:at('09:00')
+  }))},person)(day,at(clock));
+  const resting=read(pair,'11:00');
+  assert.equal(resting.shifts[0].status,'pending');assert.equal(resting.workedMinutes,60);
+  const reopened=read([...pair,['in','14:00']],'16:00');
+  assert.equal(reopened.status,'Working');assert.equal(reopened.workedMinutes,60);
+  const closed=read(pair,'17:00');
+  assert.equal(closed.status,'Insufficient hours');assert.equal(closed.shifts[0].status,'shortfall');
+  assert.equal(closed.shifts[0].shortfall,180);assert.deepEqual(closed.missingKinds,[]);
+  const complete=read([...pair,['in','14:00'],['out','17:00']],'17:00');
+  assert.equal(complete.status,'Present');assert.equal(complete.workedMinutes,240);
+});
+test('a missing punch takes precedence over a separate hours shortfall on the same workday',()=>{
+  const day='2026-11-19',worker={...person,periodIds:['am','pm']};
+  const periods=[{id:'am',kind:'flexible',start:'09:00',end:'13:00',duration:180},{id:'pm',start:'16:00',end:'20:00'}];
+  const punches=[['in','09:00','09:00'],['out','10:00','09:00'],['in','16:00','16:00']].map(([kind,time,start])=>({
+    staffId:'a',kind,date:day,time:day+'T'+time+':00+03:00',shiftStart:at(start)
+  }));
+  const dayResult=attendanceReader({...workspace,workPeriods:periods,punches},worker)(day,at('20:00'));
+  assert.equal(dayResult.status,'Incomplete record');assert.deepEqual(dayResult.shifts.map(g=>g.status),['shortfall','incomplete']);
+  assert.deepEqual(dayResult.missingKinds,['out']);assert.equal(dayResult.workedMinutes,60);
 });
 test('search normalizes Arabic and week copy respects per-day overrides', () => {
   assert.equal(normalizeSearch('أَحْمَد  علي'), normalizeSearch('احمد علي'));

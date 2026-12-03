@@ -18,7 +18,8 @@ export function reportEmailLayout({title,subtitle,content}) {
 
 export function attendanceReportEmail(workspace,person,period,summary){
   const duration=value=>Math.floor(value/60)+' ساعة و'+value%60+' دقيقة';
-  const rows=[['أيام الحضور',summary.workedDays+summary.incompleteDates.length],['ساعات العمل المسجلة',duration(summary.workedMinutes)],['الساعات المطلوبة',duration(summary.requiredMinutes)],['دقائق التأخير',summary.lateMinutes+summary.excusedLateMinutes],['دقائق الخروج المبكر',summary.earlyMinutes+summary.excusedEarlyMinutes],['أيام الغياب',summary.absentDates.length],['السجلات غير المكتملة حتى وقت الإرسال',summary.incompleteDates.length],['أيام الإجازات المعتمدة',summary.leaveDates.length]];
+  const shortDays=summary.shortfallDates?.length ?? 0;
+  const rows=[['أيام الحضور',summary.workedDays+summary.incompleteDates.length+shortDays],['ساعات العمل المسجلة',duration(summary.workedMinutes)],['الساعات المطلوبة',duration(summary.requiredMinutes)],['دقائق التأخير',summary.lateMinutes+summary.excusedLateMinutes],['دقائق الخروج المبكر',summary.earlyMinutes+summary.excusedEarlyMinutes],['أيام الغياب',summary.absentDates.length],['السجلات غير المكتملة حتى وقت الإرسال',summary.incompleteDates.length],...(shortDays?[['أيام نقص ساعات العمل',shortDays]]:[]),['أيام الإجازات المعتمدة',summary.leaveDates.length]];
   const title='تقرير ملخص الدوام '+(period.kind==='weekly'?'الأسبوعي':'الشهري'),name=person.nameAr||person.name||person.nameEn;
   const requestText=summary.requests.map(r=>[ar[r.type]??r.type,dateText(r.date),ar[r.status]??r.status].join(' | '));
   const requests=summary.requests.map(r=>'<tr><td align="right" style="padding:12px">'+esc(ar[r.type]??r.type)+'</td><td align="right">'+esc(dateText(r.date))+'</td><td align="right">'+esc(ar[r.status]??r.status)+'</td></tr>').join('');
