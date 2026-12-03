@@ -149,6 +149,7 @@ function EmployeeApp() {
   const [session, setSession] = useState(null);
   const [punches, setPunches] = useState(null);
   const [tab, setTab] = useState('home');
+  const [moreRootKey, setMoreRootKey] = useState(0);
   const [attendanceShare, setAttendanceShare] = useState(null);
   const [homeTool, setHomeTool] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -456,7 +457,11 @@ function EmployeeApp() {
       ]);
     } finally { clearTimeout(timer); setRestoring(false); }
   };
-  const openTab = key => { setTab(key); scroller.current?.scrollTo({y: 0, animated: false}); };
+  const openTab = key => {
+    if (key === 'more' && tab === 'more') setMoreRootKey(previous => previous + 1);
+    setTab(key);
+    scroller.current?.scrollTo({y: 0, animated: false});
+  };
 
   return <View style={{flex: 1, backgroundColor: c.page}}>
     <TopBar count={unread.length} onBell={() => setBell(true)}/>
@@ -479,7 +484,7 @@ function EmployeeApp() {
           onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
         {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)} onShareAction={setAttendanceShare} onOwnHeight={ownCalendar.setBody}
           onCorrection={date => setForm({kind: 'Missed punch', date})}/>}
-        {tab === 'more' && <More session={visible} workspace={workspace}
+        {tab === 'more' && <More key={moreRootKey} session={visible} workspace={workspace}
           onNavigate={() => scroller.current?.scrollTo({y: 0, animated: false})} onChange={() => reload().catch(() => {})} onLogout={logout}/>}
       </Animated.ScrollView>
       {tab === 'attendance' && attendanceShare && <ShareButton {...attendanceShare} style={st.floatingShare}/>}
