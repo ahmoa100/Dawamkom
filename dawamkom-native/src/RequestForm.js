@@ -37,11 +37,13 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
     repaymentInstallments: translate("طريقة السداد", "Repayment method", "还款方式"), excuseTime: translate("وقت الاستئذان", "Permission time", "请假时间"), proposed: translate("وقت الحضور المقترح", "Proposed clock-in time", "建议上班打卡时间")};
   const insets = useSafeAreaInsets();
   const [applicant, setApplicant] = React.useState({mode: '', branches: [], branch: '', staffId: '', options: null, pending: false});
-  const options = applicant.options ?? session;
+  const applicantVersion = React.useRef(0);
+  const delegated = applicant.mode === 'other';
+  const options = delegated ? applicant.options ?? {} : session;
   const allTypes = [...(options.leaveTypes ?? []), ...(options.attendanceTypes ?? [])];
   const types = kind === 'all' ? allTypes : kind === 'leave' ? (options.leaveTypes ?? []) : [kind].filter(type => allTypes.includes(type));
   const blank = {type: kind === 'all' || kind === 'leave' ? '' : kind, date: date ?? (kind === 'Missed punch' || kind === 'Leave cancellation' ? '' : session.today), end: '', note: '',
-    excuseType: '', reason: '', excuseTime: '', correctionReason: '', periodId: '', secondPeriodId: '', leaveRequestId: '', loanAmount: '', repaymentInstallments: '1', attachment: null};
+    excuseType: '', reason: '', excuseTime: '', correctionReason: '', periodId: '', secondPeriodId: '', punchSiteId: '', leaveRequestId: '', loanAmount: '', repaymentInstallments: '1', attachment: null};
   const [v, setV] = React.useState(blank);
   const [dirty, setDirty] = React.useState(false);
   const [status, setStatus] = React.useState({text: '', field: null});
@@ -54,6 +56,10 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
   const leave = kind === 'leave' || (options.leaveTypes ?? []).includes(type);
   const cancellation = type === 'Leave cancellation', excuse = type === 'Attendance excuse', isCorrection = type === 'Missed punch';
   const loan = type === 'Loan request', shiftChange = type === 'Shift change';
+  const siteChange = type === 'Punch location change';
+  const siteOptions = (options.availablePunchSites ?? []).map(site => ({value: site.id,
+    label: site.id === 'anywhere' ? translate('أي مكان', 'Anywhere', '任意地点') : site.name}));
+  const siteLabel = translate('موقع التحضير المطلوب', 'Requested clock-in location', '申请的打卡地点');
   const cancellable = options.cancellableLeaves ?? [];
   const noCancellable = cancellation && !cancellable.length;
   const chosenLeave = cancellable.find(item => item.id === v.leaveRequestId);
@@ -84,19 +90,23 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
   }, [isCorrection, v.date, applicant.staffId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chooseMode = async mode => {
+    const version = ++applicantVersion.current;
     setApplicant({mode, branches: [], branch: '', staffId: '', options: null, pending: Boolean(mode)});
     setV(blank); setStatus({text: '', field: null});
     if (!mode) return;
     const result = await api('request-applicants').catch(() => ({ok: false}));
+    if (version !== applicantVersion.current) return;
     if (!result.ok) { setStatus({text: translate("تعذّر تحميل الفروع.", "Could not load branches.", "无法加载分支。")}); return; }
     if (!result.branches?.length) { setStatus({text: translate("لا توجد فروع متاحة.", "No branches available.", "没有可用的分支。")}); return; }
     setApplicant(a => ({...a, branches: result.branches, branch: result.branches.length === 1 ? result.branches[0].id : ''}));
   };
   const chooseStaff = async staffId => {
+    const version = ++applicantVersion.current;
     setApplicant(a => ({...a, staffId: '', options: null, pending: true}));
     setV(blank);
     if (!staffId) return;
     const result = await api('request-applicants?staffId=' + encodeURIComponent(staffId)).catch(() => ({ok: false}));
+    if (version !== applicantVersion.current) return;
     if (!result.ok) { setStatus({text: translate("تعذّر تحميل إعدادات الموظف. أعد اختياره.", "Could not load employee settings. Select the employee again.", "无法加载员工设置，请重新选择。")}); return; }
     setApplicant(a => ({...a, staffId, options: result, pending: false}));
   };
@@ -109,8 +119,9 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
   };
 
   const submit = async () => {
-    if (applicant.pending || busy) return;
+    if (applicant.pending || busy || (delegated && !applicant.staffId)) return;
     const checks = [
+      ['punchSiteId', siteChange && !siteOptions.some(site => site.value === v.punchSiteId)],
       ['type', !type], ['periodId', shiftChange && !v.periodId], ['loanAmount', loan && !(Number(v.loanAmount) > 0)],
       ['leaveRequestId', cancellation && !v.leaveRequestId], ['excuseType', excuse && !v.excuseType],
       ['excuseTime', excuse && false], ['date', !v.date || (isCorrection && v.date > session.today)],
@@ -118,10 +129,11 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
       ['correctionReason', isCorrection && !v.correctionReason], ['note', needsNote && !v.note.trim()],
     ];
     const bad = checks.find(([, wrong]) => wrong);
-    if (bad) { setStatus({text: translate("تحقّق من ", "Check ", "请检查") + fieldNames[bad[0]] + translate(" وأدخل قيمة صحيحة.", " and enter a valid value.", "并输入有效值。"), field: bad[0]}); return; }
+    if (bad) { setStatus({text: translate("تحقّق من ", "Check ", "请检查") + (bad[0] === 'punchSiteId' ? siteLabel : fieldNames[bad[0]]) + translate(" وأدخل قيمة صحيحة.", " and enter a valid value.", "并输入有效值。"), field: bad[0]}); return; }
     const values = {type, date: v.date};
     if (leave || shiftChange) values.end = v.end;
     if (needsNote) values.note = v.note;
+    if (siteChange) values.punchSiteId = v.punchSiteId;
     if (shiftChange) { values.periodId = v.periodId; if (secondVisible && v.secondPeriodId) values.secondPeriodId = v.secondPeriodId; }
     if (cancellation) values.leaveRequestId = v.leaveRequestId;
     if (excuse) Object.assign(values, {excuseType: v.excuseType, reason: v.reason, excuseTime: v.excuseTime || undefined});
@@ -137,7 +149,7 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
       if (!edits.length) { setStatus({text: errors['Choose at least one valid proposed time.']}); return; }
       if (edits[0].periodId) values.periodCorrections = edits; else Object.assign(values, {proposedIn: edits[0].proposedIn, proposedOut: edits[0].proposedOut});
     }
-    if (applicant.staffId) values.onBehalfOf = applicant.staffId;
+    if (delegated) values.onBehalfOf = applicant.staffId;
     setBusy(true);
     try {
       const file = v.attachment;
@@ -181,15 +193,17 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
         {kind === 'all' && session.canSubmitForStaff ? <View style={{gap: 14}}>
           <Field label={translate("الموظف", "Employee", "员工")}><Select label={translate("الموظف", "Employee", "员工")} value={applicant.mode} onChange={chooseMode} options={[{value: '', label: translate("أنا", "Me", "本人")}, {value: 'other', label: translate("موظف آخر", "Another employee", "其他员工")}]}/></Field>
           {applicant.mode && applicant.branches.length ? <Field label={translate("الفرع", "Branch", "分支")}><Select label={translate("الفرع", "Branch", "分支")} value={applicant.branch} placeholder={applicant.branches.length > 1 ? translate("اختر الفرع", "Choose a branch", "选择分支") : undefined}
-            onChange={branch => { setApplicant(a => ({...a, branch, staffId: '', options: null, pending: true})); }} options={applicant.branches.map(b => ({value: b.id, label: b.name}))}/></Field> : null}
+            onChange={branch => { ++applicantVersion.current; setV(blank); setStatus({text: '', field: null}); setApplicant(a => ({...a, branch, staffId: '', options: null, pending: true})); }} options={applicant.branches.map(b => ({value: b.id, label: b.name}))}/></Field> : null}
           {applicant.mode && applicant.branch ? <Field label={translate("الموظف", "Employee", "员工")}><Select label={translate("الموظف", "Employee", "员工")} value={applicant.staffId} placeholder={translate("اختر الموظف", "Choose an employee", "选择员工")} onChange={chooseStaff}
             options={branchStaff.map(s => ({value: s.id, label: s.nameAr || s.name || s.nameEn}))}/></Field> : null}
         </View> : null}
         <Field label={kind === 'leave' ? translate("نوع الإجازة", "Leave type", "休假类型") : translate("نوع الطلب", "Request type", "申请类型")} hidden={kind !== 'all' && kind !== 'leave'}>
           {status.field === 'type' && message}
           <Select label={translate("نوع الطلب", "Request type", "申请类型")} value={type} placeholder={translate("اختر النوع", "Choose a type", "选择类型")} options={typeOptions} disabled={applicant.pending} invalid={invalid('type')}
-            onChange={next => set({type: next, end: '', periodId: '', secondPeriodId: '', leaveRequestId: ''})}/>
+            onChange={next => set({type: next, end: '', periodId: '', secondPeriodId: '', punchSiteId: '', leaveRequestId: ''})}/>
         </Field>
+        {siteChange && <Field label={siteLabel}><Select label={siteLabel} value={v.punchSiteId} options={siteOptions} invalid={invalid('punchSiteId')}
+          placeholder={translate('اختر الموقع', 'Choose a location', '选择地点')} onChange={punchSiteId => set({punchSiteId})}/></Field>}
         <Field label={translate("مبلغ السلفة (ر.س)", "Advance amount (SAR)", "预支金额（沙特里亚尔）")} hidden={!loan}><NumberInput value={v.loanAmount} onChangeText={loanAmount => set({loanAmount})} invalid={invalid('loanAmount')}/></Field>
         <Field label={translate("طريقة السداد", "Repayment method", "还款方式")} hidden={!loan}><Select value={v.repaymentInstallments} onChange={repaymentInstallments => set({repaymentInstallments})}
           options={[['1', translate("كامل المبلغ", "Full amount", "全额")], ['2', translate("دفعتين", "Two installments", "两期")], ['3', translate("3 دفعات", "Three installments", "三期")], ['4', translate("4 دفعات", "Four installments", "四期")]].map(([value, label]) => ({value, label}))}/></Field>
@@ -208,7 +222,7 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
           <Field style={shiftChange && {flex: 1}} label={shiftChange ? translate("من", "From", "开始") : cancellation ? translate("تاريخ العودة للدوام", "Return-to-work date", "返岗日期") : leave ? translate("بدء", "Start", "开始") : translate("التاريخ", "Date", "日期")}>
             {status.field === 'date' && message}
             <DateField label={translate("التاريخ", "Date", "日期")} value={v.date} disabled={noCancellable} invalid={invalid('date')}
-              max={isCorrection ? session.today : cancellation ? (chosenLeave?.end ?? chosenLeave?.date) : undefined} min={cancellation ? session.today : undefined}
+            max={isCorrection ? session.today : cancellation ? (chosenLeave?.end ?? chosenLeave?.date) : undefined} min={cancellation || siteChange ? session.today : undefined}
               onChange={date => set({date, end: v.end && v.end < date ? '' : v.end})}/>
           </Field>
           <Field style={shiftChange && {flex: 1}} label={shiftChange ? translate("إلى", "To", "结束") : translate("انتهاء", "End", "结束")} hidden={!(leave || shiftChange)}>

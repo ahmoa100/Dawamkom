@@ -7,7 +7,7 @@ import {IconButton} from './ui';
 import {dateText} from './format';
 import {requestLabel} from './labels';
 
-export const availableLeave = balance => Number.isFinite(balance?.available) ? balance.available :
+export const availableLeave = balance => balance && Object.hasOwn(balance, 'available') ? (Number.isFinite(balance.available) ? balance.available : null) :
   Number.isFinite(balance?.current) && Number.isFinite(balance?.opening) ? balance.current + balance.opening : null;
 
 export function AccountPageHeader({title, onBack}) {
@@ -43,6 +43,7 @@ export default function LeaveDetails({session, onBack}) {
   const formatter = new Intl.NumberFormat(language, {maximumFractionDigits: 2, numberingSystem: 'latn'});
   const number = value => Number.isFinite(value) ? formatter.format(value) : '—';
   const available = availableLeave(balance);
+  const showPriorLeave = filter !== 'current' && Number.isFinite(session.priorDocumentedLeaveDays) && session.priorDocumentedLeaveDays > 0;
   const maximum = (balance?.entitlement ?? 0) + (balance?.opening ?? 0);
   const earned = maximum > 0 ? Math.max(0, Math.min(1, (balance?.current ?? 0) / maximum)) : 0;
   const opening = maximum > 0 ? Math.max(0, Math.min(1 - earned, (balance?.opening ?? 0) / maximum)) : 0;
@@ -93,8 +94,8 @@ export default function LeaveDetails({session, onBack}) {
           <Text style={[t(14, 400, c.muted), {flex: 1}]}>{caption}</Text>
           <Text style={t(14, 500, c.text, {writingDirection: 'ltr'})}>{value}</Text>
         </View>)}
-        <Text style={t(14, 400, c.muted)}>{label('المتاح = المكتسب هذا العام + الرصيد المرحل. يُستهلك الأقدم أولًا. الرصيد السالب يعني استخدام رصيد مقدمًا.',
-          'Available = earned this year + carried-over balance. The oldest balance is used first. A negative balance means leave was taken in advance.')}</Text>
+        <Text style={t(14, 400, c.muted)}>{label('يُحسب المتاح من الاستحقاق منذ التعيين بعد خصم الإجازات المستخدمة وإضافة صافي التعديلات اليدوية. إذا تمت تسوية الرصيد، يظهر عدد الأيام المعتمد في التسوية.',
+          'Available leave is the entitlement earned since hire, less leave used, plus net manual adjustments. A settled balance shows the approved number of days.')}</Text>
       </>}
       {leaves.map(item => {
         const end = item.end ?? item.date;
@@ -105,9 +106,17 @@ export default function LeaveDetails({session, onBack}) {
             <Text style={t(12, 500, c.mint)}>{status}</Text>
           </View>
           <Text style={t(13, 400, c.muted)}>{dateText(item.date) + (end !== item.date ? ' — ' + dateText(end) : '')}</Text>
+          {Number.isFinite(item.days) && <Text style={t(13, 400, c.muted)}>{label('عدد الأيام', 'Days') + ' · ' + number(item.days)}</Text>}
+          {Number.isFinite(item.deductedDays) && <Text style={t(13, 400, c.muted)}>{label('الرصيد المستقطع', 'Days deducted') + ' · ' + number(item.deductedDays)}</Text>}
         </View>;
       })}
-      {filter !== 'all' && !leaves.length && <Text style={t(14, 400, c.muted)}>{label('لا توجد إجازات في هذه القائمة.', 'No leave in this list.')}</Text>}
+      {showPriorLeave &&
+        <View style={styles.leave}>
+          <Text style={t(14, 700)}>{label('إجازة موثقة سابقاً', 'Previously documented leave')}</Text>
+          <Text style={t(13, 400, c.muted)}>{label('عدد الأيام', 'Days') + ' · ' + number(session.priorDocumentedLeaveDays)}</Text>
+        </View>}
+      {filter !== 'all' && !leaves.length && !showPriorLeave &&
+        <Text style={t(14, 400, c.muted)}>{label('لا توجد إجازات في هذه القائمة.', 'No leave in this list.')}</Text>}
     </View>
   </View>;
 }

@@ -28,4 +28,4 @@ export async function employeeWorkspaces(email) {
 }
 
 export const employeeRequest = (workspace, action, data, options) => request(workspace.prefix + '/api/employee/' + action, data,
-  action === 'session' && data === undefined ? {...options, headers: {'X-Dawamkom-Offline-Attendance': '1'}} : options);
+  action === 'session' && data === undefined ? {...options, headers: {...options?.headers, 'X-Dawamkom-Offline-Attendance': '1', 'X-Dawamkom-Request-Sites': '1'}} : options);

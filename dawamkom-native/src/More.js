@@ -1,5 +1,5 @@
 import React from 'react';
-import {ActivityIndicator, Image, Linking, Pressable, ScrollView, Switch, Text, View} from 'react-native';
+import {ActivityIndicator, AppState, Image, Linking, Pressable, ScrollView, Switch, Text, View} from 'react-native';
 import {origin, request} from '../api';
 import {assignedScrumTasks} from './scrum-tasks.mjs';
 import {createThemedStyles, useLayout, useTheme} from './theme';
@@ -29,7 +29,7 @@ export default function More({session, workspace, onLogout, onChange, onNavigate
   const [sheet, setSheet] = React.useState(null);
   const cards = [
     ['tasks', label('المهام', 'Tasks', '任务'), 'cardRequest', true],
-    ['documents', label('محفظة المستندات', 'Documents', '文档'), 'cardLeave', session.canViewDocuments],
+    ['documents', label('محفظة المستندات', 'Documents', '文档'), 'cardLeave', session.canViewDocuments || session.canManageDocuments],
     ['follow-up', label('مركز المتابعة', 'Follow-up centre', '跟进中心'), 'cardFollowUp', session.canManageFollowUp],
     ['settings', label('الإعدادات', 'Settings', '设置'), 'profile', true],
   ].filter(card => card[3]);
@@ -46,8 +46,8 @@ export default function More({session, workspace, onLogout, onChange, onNavigate
     </View>
     {sheet === 'tasks' && <AssignedTasks key={JSON.stringify([workspace.prefix, session.staffId])}
       prefix={workspace.prefix} staffId={session.staffId} onClose={() => setSheet(null)}/>}
-    {(sheet === 'documents' && session.canViewDocuments || sheet === 'follow-up' && session.canManageFollowUp) &&
-      <WorkTools key={sheet} kind={sheet} workspace={workspace} staffId={session.staffId} onChange={onChange} onClose={() => setSheet(null)}/>}
+    {(sheet === 'documents' && (session.canViewDocuments || session.canManageDocuments) || sheet === 'follow-up' && session.canManageFollowUp) &&
+      <WorkTools key={sheet} kind={sheet} workspace={workspace} staffId={session.staffId} session={session} onChange={onChange} onClose={() => setSheet(null)}/>}
   </View>;
 }
 
@@ -60,13 +60,19 @@ function AssignedTasks({prefix, staffId, onClose}) {
   const [error, setError] = React.useState(false);
   const [attempt, setAttempt] = React.useState(0);
   React.useEffect(() => {
-    const controller = new AbortController();
-    request(prefix + '/api/team-boards?space=workflow&audience=employee', undefined, {signal: controller.signal})
-      .then(payload => {
-        if (!controller.signal.aborted) setTasks(assignedScrumTasks(payload, staffId));
-      })
-      .catch(() => { if (!controller.signal.aborted) setError(true); });
-    return () => controller.abort();
+    let controller;
+    const refresh = () => {
+      controller?.abort();
+      controller = new AbortController();
+      const {signal} = controller;
+      request(prefix + '/api/team-boards?space=workflow&audience=employee', undefined, {signal}).then(payload => {
+        if (!signal.aborted) { setTasks(assignedScrumTasks(payload, staffId)); setError(false); }
+      }).catch(() => { if (!signal.aborted) setError(true); });
+    };
+    refresh();
+    const listener = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
+    const timer = setInterval(() => { if (AppState.currentState === 'active') refresh(); }, 30000);
+    return () => { controller?.abort(); clearInterval(timer); listener.remove(); };
   }, [prefix, staffId, attempt]);
   return <BottomSheet visible expanded onClose={onClose} title={label('مهامي المسندة', 'Assigned tasks')}>
     <ScrollView style={{flex: 1}} contentContainerStyle={{paddingBottom: 10}}>

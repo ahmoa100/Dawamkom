@@ -18,7 +18,7 @@ import FollowUpTicket from './FollowUpTicket';
 
 const errorLabel = 'Could not complete the action.';
 
-export default function WorkTools({kind, workspace, staffId, onChange, onClose, initialTicketId}) {
+export default function WorkTools({kind, workspace, staffId, session, onChange, onClose, initialTicketId}) {
   const {c, mode} = useTheme();
   const styles = useStyles();
   const warning = mode === 'light' ? c.danger : '#edaba2';
@@ -38,6 +38,9 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose, 
   const title = documents ? label('محفظة المستندات', 'Documents') : label('مركز المتابعة', 'Follow-up centre');
   const [filter, setFilter] = React.useState('all');
   const [items, setItems] = React.useState(null);
+  const [walletGrants, setWalletGrants] = React.useState(null);
+  const canViewFiles = session?.canViewDocuments !== false && walletGrants?.canView === true;
+  const canManageFiles = session?.canManageDocuments !== false && walletGrants?.canManage === true;
   const [ticketId, setTicketId] = React.useState(initialTicketId ?? null);
   const [missingTicket, setMissingTicket] = React.useState(false);
   const [search, setSearch] = React.useState('');
@@ -61,7 +64,8 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose, 
     if (!result.ok) throw Error(errorLabel);
     if (active.current) {
       setItems(documents ? result.documents : result.tickets);
-      if (!documents) { setBranches(result.branches ?? []); setToday(result.today); }
+      if (documents) setWalletGrants({canView: result.canView, canManage: result.canManage});
+      else { setBranches(result.branches ?? []); setToday(result.today); }
     }
   }, [documents, endpoint]);
 
@@ -162,12 +166,12 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose, 
       (items?.filter(item => matchDocument(item, 'soon')).length ?? 0) + ' ' + label('قريبة الانتهاء', 'expiring soon') + ' · ' +
       (items?.filter(item => matchDocument(item, 'undated')).length ?? 0) + ' ' + label('بدون تاريخ', 'undated')}</Text>
     <View style={[row, styles.actions]}>
-      {iconButton('link', label('مشاركة الرابط', 'Share link'), () => run(() => {
+      {canViewFiles && iconButton('link', label('مشاركة الرابط', 'Share link'), () => run(() => {
         const url = new URL(workspace.prefix + '/access?view=documents', origin).href;
         return Share.share({message: url, url});
       }))}
-      <Button label={label('رفع مستند', 'Upload document')} style={{flex: 1}} tone="teal" disabled={busy}
-        onPress={() => run(() => Linking.openURL(new URL(workspace.prefix + '/?walletUpload=1#documents', origin).href))}/>
+      {canManageFiles && <Button label={label('رفع مستند', 'Upload document')} style={{flex: 1}} tone="teal" disabled={busy}
+        onPress={() => run(() => Linking.openURL(new URL(workspace.prefix + '/?walletUpload=1#documents', origin).href))}/>}
     </View>
     <View style={styles.walletPanel}>
       <View style={[row, styles.actions, {flexWrap: 'wrap'}]}>
@@ -190,19 +194,19 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose, 
           <Text style={t(12, 650, c.muted)}>{group.items.length + ' ' + label('مستندات', 'documents')}</Text>
           <Text style={t(15, 700)}>{expanded.has(key) ? '⌄' : '›'}</Text>
         </Pressable>
-        {expanded.has(key) && group.items.map(item => <Pressable key={item.id} disabled={busy}
-          accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{selected: selected.has(item.id), disabled: busy}}
-          accessibilityHint={label('اضغط مطولًا لتحديد المستند', 'Hold to select the document', '长按以选择文档')}
+        {expanded.has(key) && group.items.map(item => <Pressable key={item.id} disabled={busy || !canViewFiles}
+          accessibilityRole={canViewFiles ? 'button' : undefined} accessibilityLabel={item.name} accessibilityState={{selected: canViewFiles && selected.has(item.id), disabled: busy || !canViewFiles}}
+          accessibilityHint={canViewFiles ? label('اضغط مطولًا لتحديد المستند', 'Hold to select the document', '长按以选择文档') : undefined}
           delayLongPress={250} onLongPress={() => toggle(setSelected, item.id)}
           onPress={() => selected.size ? toggle(setSelected, item.id) : previewDocument(item)}
-          style={[styles.document, row, selected.has(item.id) && styles.selectedDocument]}>
+          style={[styles.document, row, canViewFiles && selected.has(item.id) && styles.selectedDocument]}>
           <View style={{flex: 1, gap: 6}}>
             <Text style={t(14, 700)}>{item.name}</Text>
             <Text style={t(12, 400, c.muted)}>{label('تاريخ الانتهاء', 'Expiry date') + ' · ' + (dateText(item.expiresOn) || '—')}</Text>
             <Text style={t(12, 650, item.expiry === 'expired' ? warning : c.mint)}>{item.expiry === 'expired' ? label('منتهية', 'Expired') :
               matchDocument(item, 'soon') ? label('قريبة الانتهاء', 'Expiring soon') : item.expiresOn ? label('ساري', 'Valid') : label('لا يوجد تاريخ انتهاء', 'No expiry date')}</Text>
           </View>
-          <Icon name="filePreview" size={21} color={c.mint}/>
+          {canViewFiles && <Icon name="filePreview" size={21} color={c.mint}/>}
         </Pressable>)}
       </View>)}
       {shown?.length === 0 && <Text style={t(14, 400, c.muted)}>{label('لا توجد مستندات.', 'No documents.')}</Text>}
@@ -265,7 +269,7 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose, 
         {shown?.length === 0 && <Text style={t(14, 400)}>{label('لا توجد تذاكر في هذه القائمة.', 'No tickets in this list.')}</Text>}
       </>}
     </ScrollView></>}
-    {documents && selected.size > 0 && <ShareButton onPress={shareSelected} busy={busy}
+    {documents && canViewFiles && selected.size > 0 && <ShareButton onPress={shareSelected} busy={busy}
       label={label('مشاركة المستندات المحددة', 'Share selected documents', '共享所选文档')}/>}
   </BottomSheet>;
 }

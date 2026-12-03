@@ -6,6 +6,7 @@ import {Image, Pressable, ScrollView, Text, View} from 'react-native';
 import {createThemedStyles, useLayout, useTheme} from './theme';
 import {Badge, Gradient, IconButton, SectionHeading} from './ui';
 import {Icon, requestIcon} from './icons';
+import {attendanceState} from './attendance-model.mjs';
 import {clock, clockRange, dateText, hhmm, requestDates, riyadhHour, weekdayOf} from './format';
 import {requestLabel, requestStatus} from './labels';
 import {ApprovalCard, Button} from './cards';
@@ -20,20 +21,7 @@ const attendanceColors = {
     total: 'rgba(255,255,255,0.68)', button: '#116655', shortcutEdge: '#A6CAB7'},
 };
 
-// Same rules as updateTime() in the website's employee.js.
-export function attendanceState(session, now, punches) {
-  const started = Date.parse(session.shiftStartsAt);
-  const outside = session.punchedOutToday || (session.shiftEndsAt != null && now >= session.shiftEndsAt);
-  const working = session.flexibleDay ? session.flexibleActiveSince != null :
-    Boolean(!outside && session.punchedInAt && (!Number.isFinite(started) || now >= started));
-  const dayStart = Date.parse(session.today + 'T00:00:00+03:00');
-  const active = session.flexibleActiveSince == null ? 0 : Math.max(0,
-    Math.min(now, session.flexibleActiveUntil ?? dayStart + 86400000) - session.flexibleActiveSince);
-  const elapsed = session.flexibleDay ? Math.floor(((session.flexibleCompletedMilliseconds ?? 0) + active) / 60000) :
-    working ? Math.max(0, Math.floor((now - Date.parse(session.punchedInAt)) / 60000)) : 0;
-  const logs = punches?.day === session.today ? punches : null;
-  return {working, elapsed, logs};
-}
+export {attendanceState} from './attendance-model.mjs';
 
 const shortcutMeta = {
   'Missed punch': ['تصحيح البصمة', 'correction'],
@@ -45,7 +33,7 @@ const shortcutMeta = {
 export function shortcuts(session) {
   const types = session.attendanceTypes ?? [];
   return ['Missed punch', 'leave', 'Attendance excuse', 'document-wallet', 'follow-up'].filter(type =>
-    type === 'document-wallet' ? session.canViewDocuments : type === 'follow-up' ? session.canManageFollowUp :
+    type === 'document-wallet' ? session.canViewDocuments || session.canManageDocuments : type === 'follow-up' ? session.canManageFollowUp :
     type === 'leave' ? (session.leaveTypes ?? []).length : types.includes(type));
 }
 

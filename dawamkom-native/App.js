@@ -5,6 +5,7 @@ import {useFonts} from 'expo-font';
 import * as Location from 'expo-location';
 import * as Crypto from 'expo-crypto';
 import {createPunchQueue} from './src/punch-queue.mjs';
+import {createReviewOutbox} from './src/review-outbox.mjs';
 import {homePunchDisplay} from './src/punch-display.mjs';
 import {clock, riyadhDay} from './src/format';
 import {employeeRequest, origin} from './api';
@@ -167,6 +168,8 @@ function EmployeeApp() {
   const [punches, setPunches] = useState(null);
   const [tab, setTab] = useState('home');
   const [initialRequestScope, setInitialRequestScope] = useState('team');
+  const [requestNavigation, setRequestNavigation] = useState({key: 0, filter: 'pending'});
+  const [notificationRoute, setNotificationRoute] = useState(null);
   const [moreRootKey, setMoreRootKey] = useState(0);
   const [attendanceShare, setAttendanceShare] = useState(null);
   const [homeTool, setHomeTool] = useState(null);
@@ -178,8 +181,8 @@ function EmployeeApp() {
   // Read notices stay read across launches, as the website keeps them in localStorage.
   useEffect(() => { AsyncStorage.getItem('dawamkom-read-notices').then(v => { if (v) setRead(new Set(JSON.parse(v))); }).catch(() => {}); }, []);
   const markRead = ids => setRead(prev => { const next = new Set([...prev, ...ids]); AsyncStorage.setItem('dawamkom-read-notices', JSON.stringify([...next].slice(-500))).catch(() => {}); return next; });
-  const [hidden, setHidden] = useState(() => new Set());
-  const [queue, setQueue] = useState([]);
+  const [reviewView, setReviewView] = useState(null);
+  const reviewOutbox = useRef(null);
   const [detail, setDetail] = useState(null);
   const [form, setForm] = useState(null);
   const scroller = useRef(null);
@@ -270,7 +273,62 @@ function EmployeeApp() {
   // Once signed in: ask for notification permission and register this phone with the server.
   useEffect(() => { if (workspace) registerPush((action, data) => employeeRequest(workspace, action, data), language); }, [workspace, language]);
   // Tapping a notification opens the page it is about.
-  useEffect(() => onOpenNotification(key => setTab(key)), []);
+  useEffect(() => onOpenNotification(setNotificationRoute), []);
+  useEffect(() => {
+    if (!notificationRoute || !session?.staffId || !workspace?.prefix) return;
+    if (notificationRoute.prefix !== workspace.prefix) { setNotificationRoute(null); return; }
+    const {tab: target, requestId} = notificationRoute;
+    setBell(false); setDetail(null); setForm(null); setHomeTool(null); setTab(target);
+    if (target !== 'requests' || !requestId) { setNotificationRoute(null); return; }
+    let live = true;
+    setInitialRequestScope('own');
+    const open = row => {
+      if (!live) return;
+      setRequestNavigation(prev => ({key: prev.key + 1, filter: row?.status === 'Approved' ? 'approved' : row?.status === 'Declined' ? 'declined' : 'pending'}));
+      if (row) setDetail({request: row});
+      else setToast({message: translate('تعذّر فتح هذا الطلب. راجع طلباتك.', 'Could not open this request. Check My requests.', '无法打开此申请，请查看我的申请。'), tone: 'error', at: Date.now()});
+      setNotificationRoute(null);
+    };
+    const find = data => [data?.linkedOwnRequest, ...(data?.ownRequests ?? []), ...(data?.homeRequests ?? [])]
+      .find(row => row && String(row.id) === requestId);
+    const known = find(session);
+    if (known && known.status !== 'Pending') open(known);
+    else {
+      const controller = new AbortController();
+      employeeRequest(workspace, 'session?ownRequestId=' + encodeURIComponent(requestId), undefined, {signal: controller.signal})
+        .then(result => open(result.ok && result.staffId === session.staffId ? find(result) : null)).catch(() => open(null));
+      return () => { live = false; controller.abort(); };
+    }
+    return () => { live = false; };
+  }, [notificationRoute, session?.staffId, workspace?.prefix]);
+
+  const reviewScope = workspace?.prefix && session?.staffId ? JSON.stringify([origin, workspace.prefix, session.staffId]) : null;
+  const reviewCallbacks = useRef(null);
+  reviewCallbacks.current = {reload, translate};
+  useEffect(() => {
+    if (!reviewScope || session.offlineSnapshot) return;
+    const outbox = createReviewOutbox({
+      scope: reviewScope, actor: session.staffId, storage: AsyncStorage, uuid: () => Crypto.randomUUID(),
+      send: ({correctionApproval, ...data}) => employeeRequest(workspace, correctionApproval ? 'correction-approval' : 'review-decision', data),
+      update: items => setReviewView({scope: reviewScope, items}),
+      finish: state => {
+        const messages = {
+          approved: ['تم اعتماد الطلب.', 'Request approved.', '申请已批准。'],
+          declined: ['تم رفض الطلب.', 'Request declined.', '申请已拒绝。'],
+          forwarded: ['تم تحويل الطلب لمسؤول الموافقة التالي.', 'Request forwarded to the next approver.', '申请已转交下一位审批人。'],
+          undone: ['أُلغي إرسال القرار.', 'Decision cancelled.', '已取消提交决定。'],
+          failed: ['تعذّر إكمال الإجراء. راجع حالة الطلب.', 'Could not complete the action. Check the request status.', '未能完成操作，请检查申请状态。'],
+        };
+        const messagesForState = messages[state] || messages.failed;
+        setToast({message: reviewCallbacks.current.translate(...messagesForState), tone: state === 'failed' ? 'error' : undefined, at: Date.now()});
+        reviewCallbacks.current.reload().catch(() => {});
+      },
+    });
+    reviewOutbox.current = outbox;
+    outbox.restore().catch(() => {});
+    const listener = AppState.addEventListener('change', state => { if (state === 'active') outbox.resume().catch(() => {}); });
+    return () => { reviewOutbox.current = null; outbox.stop(); listener.remove(); };
+  }, [reviewScope, session?.offlineSnapshot]);
 
   // The website refreshes the visible session every 30 seconds.
   useEffect(() => {
@@ -353,7 +411,8 @@ function EmployeeApp() {
   }}/>;
 
   const now = tick + session.clockOffset;
-  // Decisions being sent (or waiting out their 5-second undo) disappear from every list straight away.
+  const queue = reviewScope && reviewView?.scope === reviewScope ? reviewView.items : [];
+  const hidden = new Set(queue.map(item => item.id));
   const journal = punchView?.account === queueAccount ? punchView.journal : emptyPunchJournal;
   const localPlan = punchQueue && offlinePunchPlan(session.offlinePunchPolicy, journal, now, session.staffId);
   const day = riyadhDay(now);
@@ -433,35 +492,15 @@ function EmployeeApp() {
     }
   };
 
-  // queueTeamDecision(): wait 5 seconds with an Undo button, then send the decision.
-  const decide = (request, status, rejectionNote) => {
-    if (queue.some(item => item.id === request.id)) return;
-    const hide = on => setHidden(prev => { const next = new Set(prev); on ? next.add(request.id) : next.delete(request.id); return next; });
-    const send = async () => {
-      setQueue(items => items.filter(item => item.id !== request.id));
-      hide(true);
-      try {
-        const approved = status === 'Approved';
-        const comment = approved ? {} : {rejectionNote};
-        const result = request.browser ?
-          await employeeRequest(workspace, 'device-approval', {staffId: request.staffId, requestId: request.id, decision: approved ? 'approve' : 'reject', ...comment}) :
-          await employeeRequest(workspace, 'team-decision', {id: request.id, status, ...comment});
-        if (!result.ok) throw Error(result.error);
-        feedback(result.forwarded ? translate("تم تحويل الطلب لمسؤول الموافقة التالي.", "Request forwarded to the next approver.", "申请已转交下一位审批人。") : approved ? translate("تم اعتماد الطلب.", "Request approved.", "申请已批准。") : translate("تم رفض الطلب.", "Request declined.", "申请已拒绝。"));
-        await reload().catch(() => {});
-      } catch {
-        feedback(translate("تعذّر إكمال الإجراء. حاول مرة أخرى.", "Could not complete the action. Try again.", "操作未完成，请重试。"), 'error');
-      } finally { hide(false); }
-    };
-    const timer = setTimeout(send, 5000);
-    setQueue(items => [...items, {id: request.id, deadline: Date.now() + 5000, timer}]);
-    hide(true);
-  };
-  const undo = item => {
-    clearTimeout(item.timer);
-    setQueue(items => items.filter(x => x.id !== item.id));
-    setHidden(prev => { const next = new Set(prev); next.delete(item.id); return next; });
-    feedback(translate("أُلغي إرسال القرار.", "Decision cancelled.", "已取消提交决定。"));
+  const reviewSaveFailed = () => feedback(translate('تعذّر حفظ الإجراء على الجهاز. أعد المحاولة.', 'Could not save the action on this device. Try again.', '无法在本机保存操作，请重试。'), 'error');
+  const decide = (...args) => reviewOutbox.current?.decide(...args).catch(reviewSaveFailed);
+  const undo = item => reviewOutbox.current?.undo(item.id).catch(reviewSaveFailed);
+  const reviewMessage = item => {
+    if (item.state === 'queued') return translate('استلم الخادم القرار.', 'Decision received by the server.', '服务器已收到决定。');
+    if (item.state === 'waiting') return translate('القرار محفوظ على الجهاز بانتظار الاتصال.', 'Decision saved on this device, waiting for connection.', '决定已保存在本机，正等待网络。');
+    if (item.state === 'login') return translate('سجّل الدخول لإكمال القرار.', 'Sign in to finish this decision.', '请登录以完成此操作。');
+    if (item.state === 'checking') return translate('جارٍ التحقق من نتيجة القرار…', 'Checking decision status…', '正在检查决定状态…');
+    return translate('جارٍ إرسال القرار…', 'Sending decision…', '正在提交决定…');
   };
 
   const logout = async () => {
@@ -476,7 +515,7 @@ function EmployeeApp() {
     } finally { clearTimeout(timer); setRestoring(false); }
   };
   const openTab = (key, requestScope = 'team') => {
-    if (key === 'requests') setInitialRequestScope(requestScope);
+    if (key === 'requests') { setInitialRequestScope(requestScope); setRequestNavigation(prev => ({key: prev.key + 1, filter: 'pending'})); }
     if (key === 'more' && tab === 'more') setMoreRootKey(previous => previous + 1);
     setTab(key);
     scroller.current?.scrollTo({y: 0, animated: false});
@@ -502,7 +541,7 @@ function EmployeeApp() {
           onPunch={punch} onOpenTeamAttendance={() => openTab('attendance')} onOpenRequests={scope => openTab('requests', scope)}
           onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? setHomeTool({kind: type === 'document-wallet' ? 'documents' : 'follow-up'}) : setForm(type)}
           onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
-        {tab === 'requests' && <Requests session={visible} initialScope={initialRequestScope}
+        {tab === 'requests' && <Requests key={requestNavigation.key} session={visible} initialScope={initialRequestScope} initialFilter={requestNavigation.filter}
           onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
         {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)} onShareAction={setAttendanceShare} onOwnHeight={ownCalendar.setBody}
           onCorrection={date => setForm({kind: 'Missed punch', date})}/>}
@@ -512,15 +551,16 @@ function EmployeeApp() {
       {tab === 'attendance' && attendanceShare && <ShareButton {...attendanceShare} style={st.floatingShare}/>}
     </View>
     <BottomNav tab={tab} onTab={openTab}/>
-    {(homeTool?.kind === 'documents' && visible.canViewDocuments || homeTool?.kind === 'follow-up' && visible.canManageFollowUp) &&
-      <WorkTools key={homeTool.kind} kind={homeTool.kind} initialTicketId={homeTool.itemId} workspace={workspace} staffId={visible.staffId} onClose={() => setHomeTool(null)} onChange={() => reload().catch(() => {})}/>}
+    {(homeTool?.kind === 'documents' && (visible.canViewDocuments || visible.canManageDocuments) || homeTool?.kind === 'follow-up' && visible.canManageFollowUp) &&
+      <WorkTools key={homeTool.kind} kind={homeTool.kind} initialTicketId={homeTool.itemId} workspace={workspace} staffId={visible.staffId} session={visible} onClose={() => setHomeTool(null)} onChange={() => reload().catch(() => {})}/>}
     <RequestDetails request={detail?.request} onClose={() => setDetail(null)}>
       {detail?.approval ? <ApprovalActions request={detail.request} onDecide={(...args) => { setDetail(null); decide(...args); }}/> : null}
     </RequestDetails>
     {queue.length ? <View pointerEvents="box-none" style={[st.queue, {bottom: 78 + insetsBottom}]}>
       {queue.map(item => <View key={item.id} style={st.countdown}>
-        <Text accessibilityLiveRegion="polite" style={t(16, 400)}>{translate("إرسال القرار خلال ", "Sending decision in ", "提交倒计时：") + Math.max(0, Math.ceil((item.deadline - tick) / 1000)) + translate(" ث", " s", " 秒")}</Text>
-        <Button label={translate("تراجع", "Undo", "撤销")} onPress={() => undo(item)} style={{minHeight: 36, paddingVertical: 4}}/>
+        <Text accessibilityLiveRegion="polite" style={t(16, 400)}>{reviewMessage(item)}</Text>
+        {item.state === 'queued' && (item.deadline == null || item.deadline > tick) &&
+          <Button label={translate("تراجع", "Undo", "撤销")} onPress={() => undo(item)} style={{minHeight: 36, paddingVertical: 4}}/>}
       </View>)}
     </View> : null}
     {form ? <RequestForm kind={form.kind ?? form} date={form.date} session={visible} api={(action, data) => employeeRequest(workspace, action, data)}

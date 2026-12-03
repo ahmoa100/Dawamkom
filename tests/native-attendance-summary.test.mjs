@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {attendanceState, teamPeople, teamShiftBlocks} from '../dawamkom-native/src/attendance-model.mjs';
+import {captureHome, offlineHome} from '../dawamkom-native/src/offline-home.mjs';
+
+const day = '2026-12-03';
+const at = time => Date.parse(day + 'T' + time + ':00+03:00');
+
+test('Home keeps confirmed work after clock-out and across a same-day offline restart', () => {
+  const session = {staffId: 'staff', today: day, clockOffset: 0, punchedOutToday: true,
+    attendanceWork: {date: day, completedMinutes: 480}};
+  const cached = captureHome(session);
+  assert.equal(attendanceState(session, at('17:02')).elapsed, 480);
+  assert.equal(attendanceState(offlineHome(cached, at('17:03')).session, at('17:03')).elapsed, 480);
+  const tomorrow = at('17:03') + 86400000;
+  assert.equal(attendanceState(offlineHome(cached, tomorrow).session, tomorrow).elapsed, 0);
+});
+
+test('Home adds the open interval once and preserves completed shift time during breaks', () => {
+  const session = {today: day, attendanceWork: {date: day, completedMinutes: 300},
+    flexibleDay: true, flexibleCompletedMilliseconds: 300 * 60000, flexibleActiveSince: at('17:00'),
+    flexibleActiveUntil: at('19:00')};
+  assert.equal(attendanceState(session, at('17:40')).elapsed, 340);
+  assert.equal(attendanceState({...session, flexibleActiveSince: null}, at('17:40')).elapsed, 300);
+  const fixed = {...session, flexibleActiveSince: null, shiftStartsAt: new Date(at('17:00')).toISOString(),
+    shiftEndsAt: at('19:00'), punchedInAt: new Date(at('17:10')).toISOString()};
+  assert.equal(attendanceState(fixed, at('17:40')).elapsed, 330);
+});
+
+test('a scheduled member without punches belongs to the explicitly assigned branch', () => {
+  const scheduled = [{staffId: 's', branchId: 'a'}, {staffId: 's2', branchId: 'b'}];
+  const payload = {scheduledShifts: scheduled};
+  assert.equal(teamPeople(payload, '', 'ar').length, 2);
+  assert.deepEqual(teamPeople(payload, 'a', 'ar').map(p => [p.id, p.status]), [['s', 'absent']]);
+  assert.deepEqual(teamPeople(payload, 'b', 'ar').map(p => p.id), ['s2']);
+});
+
+test('an approved departure gets the present filter while genuinely incomplete split days stay incomplete', () => {
+  const punches = [{staffId: 's', kind: 'in', lateArrival: true, shiftStatus: 'excused'}];
+  assert.equal(teamPeople({punches, statusByStaff: {s: 'Present with permission'}}, '', 'ar')[0].status, 'present');
+  assert.equal(teamPeople({punches, statusByStaff: {s: 'Incomplete record'}}, '', 'ar')[0].status, 'incomplete');
+  assert.equal(teamPeople({punches}, '', 'ar')[0].status, 'present');
+});
+
+test('team shift totals follow the server and pair only observed intervals on older responses', () => {
+  const rows = [['in', '08:00'], ['out', '10:00'], ['in', '11:00'], ['out', '14:00'], ['in', '17:00'], ['out', '19:00']].map(([kind, time], i) => ({
+    kind, time: new Date(at(time)).toISOString(), scheduledStart: at(i < 4 ? '08:00' : '17:00'),
+    scheduledEnd: at(i < 4 ? '14:00' : '19:00'),
+  }));
+  assert.deepEqual(teamShiftBlocks(rows, {[at('08:00')]: 300, [at('17:00')]: 120}).map(b => b.minutes), [300, 120]);
+  assert.deepEqual(teamShiftBlocks(rows, {[at('08:00')]: 295}).map(b => b.minutes), [295, null]);
+  assert.deepEqual(teamShiftBlocks(rows).map(b => b.minutes), [300, 120]);
+});

@@ -8,13 +8,13 @@ import {RequestRow} from './Home';
 import {requestListForScope} from './request-list.mjs';
 import {requestLabel} from './labels';
 
-export default function Requests({session, initialScope = 'team', onAdd, onOpenRequest, onDecide}) {
+export default function Requests({session, initialScope = 'team', initialFilter = 'pending', onAdd, onOpenRequest, onDecide}) {
   const {c, mode} = useTheme();
   const st = useStyles();
   const {label, language} = useLanguage();
   const {type: t, row, text} = useLayout();
   const [query, setQuery] = React.useState('');
-  const [filter, setFilter] = React.useState('pending');
+  const [filter, setFilter] = React.useState(initialFilter);
   const [scope, setScope] = React.useState(initialScope);
   const list = requestListForScope(session, scope);
   const q = query.trim().toLocaleLowerCase();
@@ -27,7 +27,7 @@ export default function Requests({session, initialScope = 'team', onAdd, onOpenR
   return <View>
     <View style={[st.heading, row]}>
       <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>{label('الطلبات', 'Requests', '申请')}</Text>
-      <Button tone="teal" label={label('＋ إضافة طلب', '＋ New request', '＋ 新建申请')} onPress={onAdd} style={st.add} textStyle={t(12, 650, c.onAccent, {lineHeight: 18, textAlign: 'center'})}/>
+      <Button tone="teal" label={label('＋ إضافة طلب', '＋ New request', '＋ 新建申请')} onPress={onAdd} style={st.add} textStyle={{fontSize: 12, lineHeight: 18}}/>
     </View>
     {list.canViewTeam && <View style={[st.filters, row]}>
       {[[false, label('طلباتي', 'My requests', '我的申请')], [true, label('طلبات الفريق', 'Team requests', '团队申请')]].map(([team, title]) =>

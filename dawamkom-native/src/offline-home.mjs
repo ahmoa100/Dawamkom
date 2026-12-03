@@ -2,11 +2,11 @@ import {riyadhDay} from './format.js';
 
 const dayFields = ['nextPunch', 'timingKind', 'openShiftStart', 'shiftStartsAt', 'shiftEndsAt',
   'punchedInAt', 'punchedOutToday', 'flexibleDay', 'flexibleActiveSince', 'flexibleActiveUntil',
-  'flexibleCompletedMilliseconds'];
+  'flexibleCompletedMilliseconds', 'attendanceWork'];
 const pick = (source, keys) => Object.fromEntries(keys.filter(key => source?.[key] != null).map(key => [key, source[key]]));
 const emailOf = value => String(value || '').trim().toLowerCase();
 const homeFields = ['staffId', 'name', 'nameAr', 'nameEn', 'timeFormat', 'clockOffset', 'queuedPunchEnabled',
-  'canReviewTeam', 'canViewDocuments', 'canManageFollowUp'];
+  'canReviewTeam', 'canViewDocuments', 'canManageDocuments', 'canManageFollowUp'];
 
 export function homeAccount(origin, space, email) {
   const address = emailOf(email);

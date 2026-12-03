@@ -20,7 +20,7 @@ export function Button({label, onPress, tone = 'secondary', style, textStyle, di
   const primary = mode === 'light' ? c.mint : '#80c8a9';
   const look = tone === 'primary' ? {backgroundColor: primary, borderColor: primary} :
     tone === 'teal' ? {backgroundColor: c.teal, borderColor: 'transparent'} : {backgroundColor: c.panel, borderColor: c.line};
-  const color = tone === 'primary' ? (mode === 'light' ? c.onAccent : '#102b26') : tone === 'teal' ? c.onAccent : c.text;
+  const color = tone === 'primary' ? (mode === 'light' ? c.onAccent : '#102b26') : tone === 'teal' ? c.white : c.text;
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} disabled={disabled} onPress={onPress}
     style={({pressed}) => [st.button, look, (pressed || disabled) && {opacity: 0.8}, style]}>
     <View style={st.highlight}/>

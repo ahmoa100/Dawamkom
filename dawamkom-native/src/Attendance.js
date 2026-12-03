@@ -1,5 +1,6 @@
 import React from 'react';
 import {useLanguage} from './language';
+import {teamPeople, teamShiftBlocks} from './attendance-model.mjs';
 import {ActivityIndicator, Alert, Animated, Pressable, StyleSheet, Text, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {createThemedStyles, useLayout, useTheme} from './theme';
@@ -88,16 +89,17 @@ function Own({session, api, onCorrection}) {
   const [error, setError] = React.useState('');
   const [selected, setSelected] = React.useState(today);
   const [width, setWidth] = React.useState(0);
+  React.useEffect(() => { setDays(null); }, [month, session.staffId]);
   React.useEffect(() => {
     let live = true;
-    setDays(null); setError('');
+    setError('');
     api('calendar?month=' + month).then(result => {
       if (!live) return;
       if (result.ok === false || !Array.isArray(result.days)) throw Error();
       setDays(result.days);
-    }).catch(() => live && setError(true));
+    }).catch(() => { if (live) { setDays(null); setError(true); } });
     return () => { live = false; };
-  }, [month]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [month, session.staffId, session.serverNow, session.offlineSnapshot]);
   const go = delta => { const next = addMonth(month, delta); setMonth(next); setSelected(next === today.slice(0, 7) ? today : next + '-01'); };
   const first = new Date(month + '-01T12:00:00Z').getUTCDay();
   const count = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).getUTCDate();
@@ -156,17 +158,19 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
   const holiday = Array.isArray(day.officialHoliday) ? day.officialHoliday[0] : day.officialHoliday;
   const missing = day.missingPunchKinds?.length > 0;
   const label = holiday?.name ?? (typeof holiday === 'string' ? holiday : null) ?? (day.date > today ? translate("مستقبلية", "Future date", "未来日期") : day.leave ? translate("إجازة معتمدة", "Approved leave", "已批准休假") :
-    missing ? translate("بصمة ناقصة", "Missing punch", "缺卡") : day.status === 'issue' && !punches.length ? translate("غائب", "Absent", "缺勤") : attendanceLabels(translate)[day.status] ?? '');
+    missing ? translate("بصمة ناقصة", "Missing punch", "缺卡") : day.attendedWithPermission ? translate("حاضر باستئذان", "Present with permission", "获准提前离岗") :
+    day.status === 'issue' && !punches.length ? translate("غائب", "Absent", "缺勤") : attendanceLabels(translate)[day.status] ?? '');
   const tone = missing ? badge.amber : day.status === 'complete' ? badge.green : day.status === 'issue' ? badge.red : badge.neutral;
   const periods = day.periods ?? [];
   const required = periods.reduce((sum, p) => sum + periodDuration(p), 0);
   const worked = day.workedMinutes ?? 0;
-  const showDiff = required > 0 && day.date <= today && day.status !== 'pending' && day.status !== 'off';
+  const timed = ins.length > 0 && outs.length > 0;
+  const showDiff = required > 0 && day.date <= today && day.status !== 'pending' && day.status !== 'off' && !(day.attendedWithPermission && !timed);
   const diff = worked - required;
   const tiles = [
     [translate("أول حضور", "First clock-in", "首次上班打卡"), ins.length ? clock(Date.parse(ins[0].time), timeFormat, language) : translate("لا يوجد سجل", "No record", "暂无记录")],
     [translate("آخر انصراف", "Last clock-out", "最后下班打卡"), outs.length ? clock(Date.parse(outs.at(-1).time), timeFormat, language) : translate("لا يوجد سجل", "No record", "暂无记录")],
-    [translate("مدة العمل", "Time worked", "工作时长"), punches.length ? recordedDuration(worked, language) : '—'],
+    [translate("مدة العمل", "Time worked", "工作时长"), timed ? recordedDuration(worked, language) : '—'],
     [translate("الفرق", "Difference", "差额"), showDiff ? (diff < 0 ? '−' : '') + recordedDuration(Math.abs(diff), language) : '—', showDiff && diff < 0],
   ];
   return <View style={st.summary}>
@@ -203,14 +207,6 @@ const statusNames = translate => ({
   incomplete: translate('غير مكتمل', 'Incomplete', '未完成'), absent: translate('لم يسجل بعد', 'No punch yet', '尚未打卡'),
 });
 
-function personStatus(rows) {
-  const punches = rows.filter(r => r.kind === 'in' || r.kind === 'out');
-  if (!punches.length) return 'absent';
-  if (rows.some(r => r.shiftClosed && (r.shiftStatus === 'absent' || r.shiftStatus === 'incomplete'))) return 'incomplete';
-  if (rows.some(r => r.lateArrival)) return 'late';
-  return punches.some(r => r.kind === 'in') ? 'present' : 'incomplete';
-}
-
 function Team({session, api, scrollY, top, onShareAction}) {
   const {c, mode} = useTheme();
   const st = useStyles();
@@ -224,26 +220,18 @@ function Team({session, api, scrollY, top, onShareAction}) {
   const [filter, setFilter] = React.useState('all');
   const [data, setData] = React.useState(null);
   const [error, setError] = React.useState('');
+  React.useEffect(() => { setData(null); }, [date, session.staffId]);
   React.useEffect(() => {
     let live = true;
-    setData(null); setError('');
+    setError('');
     api('team-attendance?date=' + encodeURIComponent(date)).then(result => {
       if (!live) return;
       if (result.ok === false) throw Error();
       setData(result);
-    }).catch(() => live && setError(true));
+    }).catch(() => { if (live) { setData(null); setError(true); } });
     return () => { live = false; };
-  }, [date]); // eslint-disable-line react-hooks/exhaustive-deps
-  const name = r => (language === 'ar' ? r.nameAr || r.name || r.nameEn : r.nameEn || r.name || r.nameAr) || '';
-  const attendanceRows = [...(data?.punches ?? []), ...(data?.absentShifts ?? [])]
-    .filter(row => !branch || row.branchId === branch);
-  const staffInBranch = new Set(attendanceRows.map(row => row.staffId));
-  // Schedule rows identify the employee and shift but omit branch metadata.
-  const scheduledRows = (data?.scheduledShifts ?? []).filter(row => !branch || staffInBranch.has(row.staffId));
-  const rows = [...attendanceRows, ...scheduledRows];
-  const people = [...rows.reduce((map, r) => map.set(r.staffId, [...(map.get(r.staffId) ?? []), r]), new Map()).values()]
-    .map(list => ({id: list[0].staffId, name: name(list[0]), rows: list, status: personStatus(list)}))
-    .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  }, [date, session.staffId, session.serverNow, session.offlineSnapshot]);
+  const people = teamPeople(data, branch, language);
   const statuses = Object.entries(statusNames(translate));
   const counts = Object.fromEntries(statuses.map(([key]) => [key, people.filter(person => person.status === key).length]));
   const shown = filter === 'all' ? people : people.filter(p => p.status === filter);
@@ -277,11 +265,11 @@ function Team({session, api, scrollY, top, onShareAction}) {
     {error ? <Text style={[t(14, 400, mode === 'light' ? c.danger : '#ffb4ad'), {marginTop: 12}]}>{translate("تعذّر تحميل الحضور لهذا اليوم.", "Could not load attendance for this day.", "无法加载当天的考勤。")}</Text> : null}
     {data && !shown.length && <Text style={[t(13, 400, c.muted), {paddingVertical: 12}]}>{translate("لا توجد سجلات بهذا الاختيار.", "No records match these filters.", "没有符合筛选条件的记录。")}</Text>}
     {shown.length > 0 && <SelectableTeamCards key={JSON.stringify([session.staffId, date, branch, filter])}
-      people={shown} worked={data.workedMinutesByStaff} timeFormat={session.timeFormat} onShareAction={onShareAction}/>}
+      people={shown} worked={data.workedMinutesByStaff} workedByShift={data.workedMinutesByShift} timeFormat={session.timeFormat} onShareAction={onShareAction}/>}
   </View>;
 }
 
-function SelectableTeamCards({people, worked, timeFormat, onShareAction}) {
+function SelectableTeamCards({people, worked, workedByShift, timeFormat, onShareAction}) {
   const st = useStyles();
   const {label: translate} = useLanguage();
   const [selected, setSelected] = React.useState(() => new Set());
@@ -329,7 +317,7 @@ function SelectableTeamCards({people, worked, timeFormat, onShareAction}) {
       accessibilityActions={[{name: 'longpress', label: selectHint}]}
       onAccessibilityAction={({nativeEvent}) => { if (nativeEvent.actionName === 'longpress') toggle(person.id); }}
       delayLongPress={250} onLongPress={() => toggle(person.id)} onPress={() => { if (selected.size) toggle(person.id); }}>
-      <TeamCard person={person} worked={worked?.[person.id]} timeFormat={timeFormat}
+      <TeamCard person={person} worked={worked?.[person.id]} workedByShift={workedByShift && (workedByShift[person.id] ?? {})} timeFormat={timeFormat}
         captureRef={node => { if (node) cardViews.current.set(person.id, node); else cardViews.current.delete(person.id); }}/>
     </Pressable>;
   });
@@ -344,7 +332,7 @@ function StepButton({label, onPress, disabled}) {
   </Pressable>;
 }
 
-function TeamCard({person, worked, timeFormat, captureRef}) {
+function TeamCard({person, worked, workedByShift, timeFormat, captureRef}) {
   const {c, mode} = useTheme();
   const st = useStyles();
   const {label: translate, language} = useLanguage();
@@ -353,21 +341,12 @@ function TeamCard({person, worked, timeFormat, captureRef}) {
   const colors = mode === 'light' ? lightPills : pills;
   const [pillBg, pillFg] = colors[person.status] ?? colors.late;
   const rows = person.rows;
-  // One block per shift (like the live card): split by scheduled start, ordered by start time.
-  const shifts = [...rows.reduce((map, r) => {
-    const key = Number.isFinite(r.scheduledStart) ? r.scheduledStart : r.shiftStart ?? 'none';
-    return map.set(key, [...(map.get(key) ?? []), r]);
-  }, new Map()).values()].sort((a, b) => (a[0].scheduledStart ?? Infinity) - (b[0].scheduledStart ?? Infinity));
-  const blocks = shifts.map(list => {
-    const sorted = list.filter(r => r.kind).sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
-    const first = sorted.find(r => r.kind === 'in'), last = sorted.filter(r => r.kind === 'out').at(-1);
-    const head = list.find(r => Number.isFinite(r.scheduledStart) && Number.isFinite(r.scheduledEnd));
-    const minutes = first && last ? Math.max(0, (Date.parse(last.time) - Date.parse(first.time)) / 60000) : null;
-    return {first, last, head, minutes, period: head?.periodName ?? list.find(r => r.periodName)?.periodName};
-  });
+  const blocks = teamShiftBlocks(rows, workedByShift);
   const multi = blocks.length > 1;
   const statuses = rows.map(r => r.shiftStatus).filter(Boolean);
-  const pill = person.status === 'present' && statuses.length && statuses.every(s => s === 'complete') ? translate("مكتمل", "Complete", "已完成") : statusNames(translate)[person.status];
+  const pill = person.status === 'present' && (person.dayStatus === 'Present with permission' || statuses.includes('excused'))
+    ? translate("حاضر باستئذان", "Present with permission", "获准提前离岗")
+    : person.status === 'present' && statuses.length && statuses.every(s => s === 'complete') ? translate("مكتمل", "Complete", "已完成") : statusNames(translate)[person.status];
   const dayTotal = worked ?? blocks.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
   const hours = b => b.head ? clock(b.head.scheduledStart, timeFormat, language) + ' - ' + clock(b.head.scheduledEnd, timeFormat, language) : null;
   const cell = (dt, dd, wide) => <View key={dt} style={[st.dd, row, wide && st.ddWide]}>
