@@ -50,7 +50,7 @@ export default function More({session, workspace, onLogout, onChange, onNavigate
   </View>;
 }
 
-function Row({icon, title, subtitle, onPress, children, last, danger}) {
+function Row({icon, title, subtitle, onPress, accessibilityLabel, children, last, danger}) {
   const {rtl} = useLanguage();
   const {type: t, row} = useLayout();
   const body = <>
@@ -62,7 +62,7 @@ function Row({icon, title, subtitle, onPress, children, last, danger}) {
     {children ? <View style={st.rowControl}>{children}</View> : onPress ? <Text style={{fontSize: 20, color: c.muted}}>{rtl ? '‹' : '›'}</Text> : null}
   </>;
   const style = [st.row, row, !last && st.rowLine];
-  return onPress ? <Pressable accessibilityRole="button" onPress={onPress} style={({pressed}) => [...style, pressed && {opacity: 0.8}]}>{body}</Pressable> :
+  return onPress ? <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} style={({pressed}) => [...style, pressed && {opacity: 0.8}]}>{body}</Pressable> :
     <View style={style}>{body}</View>;
 }
 
@@ -70,9 +70,9 @@ function Settings({session, onBack, onLogout, onNavigate}) {
   const {language, label, change, rtl} = useLanguage();
   const {type: t, row, text} = useLayout();
   const [languageError, setLanguageError] = React.useState(false);
-  const selectLanguage = next => {
+  const toggleLanguage = () => {
     setLanguageError(false);
-    change(next).catch(() => setLanguageError(true));
+    change(language === 'ar' ? 'en' : 'ar').catch(() => setLanguageError(true));
   };
   const [sheet, setSheet] = React.useState(null);
   const [face, setFace] = React.useState({available: false, on: false, saved: false});
@@ -122,16 +122,16 @@ function Settings({session, onBack, onLogout, onNavigate}) {
     </View>
     <Text style={[st.section, text]}>{label('تفضيلاتي', 'Preferences', '偏好设置')}</Text>
     <View style={st.menu}>
-      <Row icon="globe" title={label('اللغة', 'Language')}>
-        <View accessibilityRole="tablist" accessibilityLabel={label('اللغة', 'Language')} style={st.languageSwitch}>
+      <Row icon="globe" title={label('اللغة', 'Language')} onPress={toggleLanguage}
+        accessibilityLabel={label('اللغة الحالية العربية، التبديل إلى الإنجليزية', 'Current language English, switch to Arabic')}>
+        <View pointerEvents="none" style={st.languageSwitch}>
           {languages.map(value => {
             const selected = value === language;
-            return <Pressable key={value} accessibilityRole="tab" accessibilityState={{selected}}
-              onPress={() => selectLanguage(value)} style={[st.languageOption, selected && st.languageSelected]}>
+            return <View key={value} style={[st.languageOption, selected && st.languageSelected]}>
               <Text style={t(13, 700, selected ? '#092b26' : c.text, {textAlign: 'center', writingDirection: value === 'ar' ? 'rtl' : 'ltr'})}>
                 {languageNames[value]}
               </Text>
-            </Pressable>;
+            </View>;
           })}
         </View>
       </Row>
