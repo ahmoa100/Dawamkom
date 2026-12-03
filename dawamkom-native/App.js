@@ -21,7 +21,8 @@ import Requests from './src/Requests';
 import {ApprovalActions, Button} from './src/cards';
 import {RequestDetails} from './src/RequestSheet';
 import RequestForm from './src/RequestForm';
-import Login, {autoLogin, forgetLogin, savedLogin} from './src/Login';
+import Login, {forgetLogin, savedLogin} from './src/Login';
+import {loginOnDevice} from './src/device-login.mjs';
 import Attendance from './src/Attendance';
 import {AttendanceCaptureHost} from './src/AttendanceCaptureHost';
 import ShareButton from './src/ShareButton';
@@ -234,6 +235,7 @@ function EmployeeApp() {
 
   // Reopen the last account: its cookie session first, then the saved password if the person kept it.
   const [restoring, setRestoring] = useState(true);
+  const [savedDeviceReview, setSavedDeviceReview] = useState(null);
   useEffect(() => {
     let live = true;
     const controller = new AbortController();
@@ -256,12 +258,16 @@ function EmployeeApp() {
           const home = offlineHome(cached);
           if (home) { setWorkspace(saved.workspace); setSession(home.session); setPunches(home.punches); }
         } else if (error.status === 401 && saved.password) {
-          const space = await autoLogin({face: false, language});
-          if (space && live && currentAccount.current === account) {
-            const renewed = homeAccount(origin, space, saved.email);
+          const result = await loginOnDevice(saved.workspace, saved.email, saved.password);
+          if (!live || currentAccount.current !== account) return;
+          if (result.state === 'pending' || result.state === 'confirm') {
+            setSavedDeviceReview({workspace: saved.workspace, email: saved.email, state: result.state});
+          }
+          if (result.state === 'approved') {
+            const renewed = homeAccount(origin, saved.workspace, saved.email);
             renewed.staffId = account.staffId;
             currentAccount.current = renewed;
-            await reload(space, renewed);
+            await reload(saved.workspace, renewed);
           }
         }
       } finally {
@@ -280,6 +286,11 @@ function EmployeeApp() {
     if (notificationRoute.prefix !== workspace.prefix) { setNotificationRoute(null); return; }
     const {tab: target, requestId} = notificationRoute;
     setBell(false); setDetail(null); setForm(null); setHomeTool(null); setTab(target);
+    if (target === 'requests' && notificationRoute.scope === 'team') {
+      setInitialRequestScope('team');
+      setRequestNavigation(prev => ({key: prev.key + 1, filter: 'pending'}));
+      void reload().catch(() => {});
+    }
     if (target !== 'requests' || !requestId) { setNotificationRoute(null); return; }
     let live = true;
     setInitialRequestScope('own');
@@ -404,7 +415,8 @@ function EmployeeApp() {
     return () => { clearInterval(timer); sub.remove(); };
   }, [punchQueue,flushPunches,refreshPunchView]);
 
-  if (!session || !workspace) return <Login restoring={restoring} onSignedIn={async space => {
+  if (!session || !workspace) return <Login restoring={restoring} savedDeviceReview={savedDeviceReview}
+    setSavedDeviceReview={setSavedDeviceReview} onSignedIn={async space => {
     const saved = await savedLogin();
     const account = homeAccount(origin, space, saved?.workspace?.prefix === space.prefix ? saved.email : null);
     currentAccount.current = account;

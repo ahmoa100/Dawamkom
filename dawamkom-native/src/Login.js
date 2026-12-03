@@ -6,10 +6,11 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {LinearGradient} from 'expo-linear-gradient';
 import * as SecureStore from 'expo-secure-store';
 import Svg, {Path} from 'react-native-svg';
-import {employeeRequest, employeeWorkspaces, origin} from '../api';
+import {employeeWorkspaces, origin} from '../api';
+import {loginOnDevice} from './device-login.mjs';
 import {createThemedStyles, face, t, useTheme} from './theme';
 import {Button} from './cards';
-import {confirmFace, faceIdAsked, faceIdAvailable, faceIdEnabled, setFaceId} from './faceid';
+import {confirmFace, faceIdAsked, faceIdAvailable, faceIdEnabled, faceIdRequired, setFaceId} from './faceid';
 
 // The login the App Store app shows: workspace-login (email → اختر المؤسسة) then the company access page (password).
 const KEY = process.env.EXPO_PUBLIC_DAWAMKOM_PUNCH_PILOT === '1' ? 'dawamkom-punch-pilot-login' : 'dawamkom-login';
@@ -17,17 +18,20 @@ const copy = {
   ar: {email: 'تسجيل الدخول بالبريد الإلكتروني', submit: 'متابعة', select: 'اختر المؤسسة', change: 'تغيير الشركة', password: 'كلمة المرور',
     remember: 'حفظ كلمة المرور على هذا الجهاز', login: 'دخول', forgot: 'نسيت كلمة المرور؟', brand: 'دوامكم', support: 'الدعم', privacy: 'سياسة الخصوصية',
     empty: 'لم نجد مؤسسة مفعّلة تطابق البيانات المدخلة.', error: 'تعذّر البحث. حاول مرة أخرى.', failed: 'تعذّر تسجيل الدخول.',
-    device: 'هذا الجهاز يحتاج اعتمادًا من حسابك الحالي.', opening: 'جارٍ فتح حسابك…', face: 'الدخول ببصمة الوجه',
+    device: 'تعذّر إرسال طلب الموافقة على هذا الجهاز.', confirmDevice: 'تأكيد تغيير الجهاز', replaceDevice: 'هل تريد استبدال جهازك المعتمد بهذا الجهاز؟',
+    pendingDevice: 'طلب تغيير الجهاز بانتظار الموافقة.', checkDevice: 'تحقق من الموافقة', opening: 'جارٍ فتح حسابك…', face: 'الدخول ببصمة الوجه',
     offer: 'تفعيل الدخول ببصمة الوجه؟', offerBody: 'ادخل في المرة القادمة ببصمة وجهك بدل كتابة كلمة المرور.', yes: 'تفعيل', no: 'لاحقًا'},
   en: {email: 'Sign in by email', submit: 'Continue', select: 'Choose your organization', change: 'Change company', password: 'Password',
     remember: 'Save password on this device', login: 'Sign in', forgot: 'Forgot your password?', brand: 'Dawamkom', support: 'Support', privacy: 'Privacy policy',
     empty: 'No active organization matches your search.', error: 'Search failed. Please try again.', failed: 'Could not sign in.',
-    device: 'This device needs approval from your current account.', opening: 'Opening your account…', face: 'Sign in with Face ID',
+    device: 'The approval request for this device could not be sent.', confirmDevice: 'Confirm device change', replaceDevice: 'Replace your approved device with this one?',
+    pendingDevice: 'Your device change request is awaiting approval.', checkDevice: 'Check approval', opening: 'Opening your account…', face: 'Sign in with Face ID',
     offer: 'Turn on Face ID sign-in?', offerBody: 'Next time, sign in with your face instead of typing your password.', yes: 'Turn on', no: 'Not now'},
   'zh-CN': {email: '使用电子邮箱登录', submit: '继续', select: '选择机构', change: '更换公司', password: '密码',
     remember: '在此设备上保存密码', login: '登录', forgot: '忘记密码？', brand: 'Dawamkom',
     empty: '没有找到匹配的有效机构。', error: '查询失败，请重试。', failed: '登录失败，请重试。',
-    device: '此设备需要通过您当前的账户批准。', opening: '正在打开您的账户…', face: '使用面容 ID 登录',
+    device: '无法发送此设备的审批申请。', confirmDevice: '确认更换设备', replaceDevice: '要用此设备替换已批准的设备吗？',
+    pendingDevice: '您的更换设备申请正在等待审批。', checkDevice: '查看审批状态', opening: '正在打开您的账户…', face: '使用面容 ID 登录',
     offer: '启用面容 ID 登录？', offerBody: '下次可使用面容 ID 登录，无需输入密码。',
     yes: '启用', no: '稍后', support: '支持', privacy: '隐私政策'},
 };
@@ -40,18 +44,9 @@ export async function forgetLogin() {
 }
 async function remember(value) { try { await SecureStore.setItemAsync(KEY, JSON.stringify(value)); } catch {} }
 
-// Signs in with the saved password, if the person chose to keep it (after Face ID when it is on). Returns the workspace or null.
-export async function autoLogin({face = true, language = 'ar'} = {}) {
-  const saved = await savedLogin();
-  if (!saved?.workspace || !saved.password) return null;
-  if (face && await faceIdEnabled() && !await confirmFace(undefined, language)) return null;
-  const result = await employeeRequest(saved.workspace, 'login', {email: saved.email, password: saved.password}).catch(() => null);
-  return result?.approved ? saved.workspace : null;
-}
-
 const Tick = () => <Svg width={16} height={16} viewBox="0 0 16 16"><Path d="M3 8.4 6.4 11.6 13 4.6" stroke="#fff" strokeWidth={2.2} fill="none" strokeLinecap="round" strokeLinejoin="round"/></Svg>;
 
-export default function Login({onSignedIn, restoring}) {
+export default function Login({onSignedIn, restoring, savedDeviceReview, setSavedDeviceReview}) {
   const {c, mode, badge} = useTheme();
   const st = useStyles();
   const insets = useSafeAreaInsets();
@@ -62,6 +57,8 @@ export default function Login({onSignedIn, restoring}) {
   const [matches, setMatches] = React.useState(null);
   const [workspace, setWorkspace] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
+  const working = React.useRef(false);
+  const [deviceState, setDeviceState] = React.useState(null);
   const [message, setMessage] = React.useState('');
   const text = copy[lang];
   const align = {textAlign: rtl ? 'right' : 'left', writingDirection: rtl ? 'rtl' : 'ltr'};
@@ -76,9 +73,10 @@ export default function Login({onSignedIn, restoring}) {
   }, []);
 
   const run = async action => {
-    if (busy) return;
+    if (working.current) return;
+    working.current = true;
     setBusy(true); setMessage('');
-    try { await action(); } catch (error) { setMessage(error.message || text.error); } finally { setBusy(false); }
+    try { await action(); } catch (error) { setMessage(error.message || text.error); } finally { working.current = false; setBusy(false); }
   };
   const lookup = () => run(async () => {
     const address = email.trim().toLowerCase();
@@ -87,10 +85,16 @@ export default function Login({onSignedIn, restoring}) {
     setMatches(choices);
     if (!choices.length) throw new Error(text.empty);
   });
-  const login = () => run(async () => {
+  const login = (confirmChange = false) => run(async () => {
     const address = email.trim().toLowerCase();
-    const result = await employeeRequest(workspace, 'login', {email: address, password}).catch(() => { throw new Error(text.failed); });
-    if (!result.approved) throw new Error(result.changeRequired ? text.device : (rtl ? result.error : null) || text.failed);
+    const result = await loginOnDevice(workspace, address, password, confirmChange === true && deviceState === 'confirm').catch(() => { throw new Error(text.failed); });
+    if (result.state === 'pending' || result.state === 'confirm') {
+      setDeviceState(result.state);
+      return;
+    }
+    setDeviceState(null);
+    if (result.state === 'unavailable') throw new Error(text.device);
+    if (result.state !== 'approved') throw new Error((rtl ? result.message : null) || text.failed);
     await remember(keep ? {email: address, workspace, password} : {email: address, workspace});
     setPassword('');
     if (!keep) await setFaceId(false);
@@ -100,11 +104,21 @@ export default function Login({onSignedIn, restoring}) {
     ], {cancelable: false}));
     await onSignedIn(workspace);
   });
-  const faceLogin = () => run(async () => {
-    if (!await confirmFace(text.face, lang)) return;
-    const space = await autoLogin({face: false});
-    if (!space) throw new Error(text.failed);
-    await onSignedIn(space);
+  const faceLogin = (confirmChange = false) => run(async () => {
+    if (await faceIdRequired() && !await confirmFace(text.face, lang)) return;
+    const saved = await savedLogin();
+    if (!saved?.workspace || !saved.password) { setSavedDeviceReview(null); throw new Error(text.failed); }
+    const confirmed = confirmChange === true && savedDeviceReview?.state === 'confirm' &&
+      savedDeviceReview.email === saved.email && savedDeviceReview.workspace.prefix === saved.workspace.prefix;
+    const result = await loginOnDevice(saved.workspace, saved.email, saved.password, confirmed).catch(() => { throw new Error(text.failed); });
+    if (result.state === 'pending' || result.state === 'confirm') {
+      setSavedDeviceReview({workspace: saved.workspace, email: saved.email, state: result.state});
+      return;
+    }
+    setSavedDeviceReview(null);
+    if (result.state === 'unavailable') throw new Error(text.device);
+    if (result.state !== 'approved') throw new Error((rtl ? result.message : null) || text.failed);
+    await onSignedIn(saved.workspace);
   });
   const open = path => Linking.openURL(new URL(path, origin).href);
 
@@ -124,10 +138,16 @@ export default function Login({onSignedIn, restoring}) {
             </View>
             {restoring ? <View style={{alignItems: 'center', gap: 12, paddingVertical: 12}}>
               <ActivityIndicator color={c.mint}/><Text style={t(16, 400, c.muted)}>{text.opening}</Text>
+            </View> : savedDeviceReview ? <View style={{gap: 12}}>
+              <Text accessibilityRole="header" style={[t(20, 700, c.text), align]}>{savedDeviceReview.workspace.name}</Text>
+              <Text accessibilityLiveRegion="polite" style={[t(15, 400, c.text), align]}>{savedDeviceReview.state === 'pending' ? text.pendingDevice : text.replaceDevice}</Text>
+              <Button tone="teal" label={savedDeviceReview.state === 'pending' ? text.checkDevice : text.confirmDevice}
+                disabled={busy} onPress={() => faceLogin(savedDeviceReview.state === 'confirm')}/>
+              <Button label={text.change} disabled={busy} onPress={() => { setSavedDeviceReview(null); setMatches(null); setMessage(''); }}/>
             </View> : !workspace ? <>
               {faceReady && <Button tone="teal" label={text.face} disabled={busy} onPress={faceLogin} style={{marginBottom: 18}}/>}
               <Text style={[t(14, 700, c.text, {lineHeight: 21}), align]}>{text.email}</Text>
-              <TextInput value={email} onChangeText={value => { setEmail(value); setMatches(null); setMessage(''); }} editable={!busy}
+              <TextInput value={email} onChangeText={value => { setEmail(value); setMatches(null); setDeviceState(null); setMessage(''); }} editable={!busy}
                 autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" keyboardType="email-address"
                 returnKeyType="next" onSubmitEditing={() => email.trim() && lookup()} maxLength={254}
                 placeholder="name@company.sa" placeholderTextColor={mode === 'light' ? c.muted : '#a9c2c9'} accessibilityLabel={text.email}
@@ -136,17 +156,17 @@ export default function Login({onSignedIn, restoring}) {
               {matches?.length ? <>
                 <Text style={[t(16, 400, c.text, {lineHeight: 24}), align, {marginTop: 16, marginBottom: 8}]}>{text.select}</Text>
                 <View style={{gap: 8}}>
-                  {matches.map(item => <Button key={item.prefix} label={item.name} onPress={() => { setWorkspace(item); setMessage(''); }}
+                  {matches.map(item => <Button key={item.prefix} label={item.name} disabled={busy} onPress={() => { setWorkspace(item); setDeviceState(null); setMessage(''); }}
                     style={{backgroundColor: c.panel}} textStyle={t(16, 700, c.text, {textAlign: 'center', lineHeight: 24})}/>)}
                 </View>
               </> : null}
             </> : <>
               <View style={{flexDirection: row}}>
-                <Button label={text.change} onPress={() => { setWorkspace(null); setPassword(''); setMessage(''); }} style={{borderRadius: 8, backgroundColor: c.panel, paddingHorizontal: 13}}/>
+                <Button label={text.change} disabled={busy} onPress={() => { setWorkspace(null); setPassword(''); setDeviceState(null); setMessage(''); }} style={{borderRadius: 8, backgroundColor: c.panel, paddingHorizontal: 13}}/>
               </View>
               <Text accessibilityRole="header" style={[t(20, 700, c.text, {lineHeight: 30}), align, {marginTop: 14, marginBottom: 14}]}>{workspace.name}</Text>
               <Text style={[t(14, 700, c.text, {lineHeight: 21}), align, {marginBottom: 0}]}>{text.password}</Text>
-              <TextInput value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" textContentType="password"
+              <TextInput value={password} onChangeText={value => { setPassword(value); setDeviceState(null); setMessage(''); }} editable={!busy} secureTextEntry autoComplete="current-password" textContentType="password"
                 returnKeyType="go" onSubmitEditing={() => password && login()} autoFocus accessibilityLabel={text.password}
                 style={[st.input, align, {fontFamily: face(650), fontSize: 16}]}/>
               <Pressable accessibilityRole="checkbox" accessibilityState={{checked: keep}} onPress={() => setKeep(v => !v)} hitSlop={6}
@@ -154,8 +174,12 @@ export default function Login({onSignedIn, restoring}) {
                 <View style={[st.box, keep && st.boxOn]}>{keep ? <Tick/> : null}</View>
                 <Text style={t(14, 700, c.text, {lineHeight: 21})}>{text.remember}</Text>
               </Pressable>
+              {deviceState && <Text accessibilityLiveRegion="polite" style={[t(15, 400, c.text, {lineHeight: 22}), align, {marginBottom: 12}]}>
+                {deviceState === 'pending' ? text.pendingDevice : text.replaceDevice}
+              </Text>}
               <View style={{flexDirection: row}}>
-                <Button tone="teal" label={busy ? '…' : text.login} disabled={busy || !password} onPress={login} style={{paddingHorizontal: 16}}/>
+                <Button tone="teal" label={busy ? '…' : deviceState === 'pending' ? text.checkDevice : deviceState === 'confirm' ? text.confirmDevice : text.login}
+                  disabled={busy || !password} onPress={() => login(deviceState === 'confirm')} style={{paddingHorizontal: 16}}/>
               </View>
             </>}
             {!!message && <Text accessibilityLiveRegion="polite" style={[t(15, 400, mode === 'light' ? badge.Declined[1] : '#ffb4ad', {lineHeight: 22}), align, {marginTop: 16}]}>{message}</Text>}
