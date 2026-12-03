@@ -708,8 +708,10 @@ p { line-height: 1.5; }
 .ux-request-card { display: block; width: 100%; text-align: start; border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-block: 12px; background: #1b3038; color: inherit; cursor: pointer; }
 .ux-request-card strong { display: block; }
 .ux-request-card small { display: block; color: var(--muted); margin-block-start: 5px; }
-.ux-request-timeline { padding-inline-start: 24px; }
-.ux-request-timeline li { padding: 10px; border-inline-start: 2px solid var(--line); }
+.ux-request-timeline { display: flex; gap: 8px; list-style: none; padding: 0 0 6px; max-width: 100%; overflow-x: auto; }
+.ux-request-timeline li { flex: 1 0 118px; min-width: 0; display: grid; align-content: start; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
+.ux-request-timeline li[aria-current="step"] { border: 2px solid currentColor; padding: 9px; }
+.ux-request-timeline small, .ux-request-timeline time { font-size: .8rem; color: var(--muted); }
 .ux-request-summary { padding: 12px; margin-block: 12px; background: #233f47; border-radius: 12px; }
 .ux-attention-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(210px,1fr)); gap: 12px; }
 .ux-attention-list a { padding: 15px; border: 1px solid var(--line); border-radius: 12px; text-decoration: none; }

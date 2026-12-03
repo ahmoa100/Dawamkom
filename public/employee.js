@@ -1418,6 +1418,43 @@ function renderEmployeeRequests(){
  renderTeamRequestPage();
 }
 
+function requestApprovalTimeline(request) {
+  const steps=request.autoApproved ? [{name:'النظام',nameEn:'System',status:'Approved',at:request.decidedAt}] : (request.approvalSteps??[]);
+  if(!steps.length){
+    const message=document.createElement('p');
+    message.textContent=request.browser
+      ? L('مرحلة الموافقة ','Approval step ')+((request.approvalIndex??0)+1)+L(' من ',' of ')+(request.approvalCount??1)
+      : L('لم تُسجّل تفاصيل مسار الموافقة لهذا الطلب.','No approval steps were recorded for this request.');
+    return message;
+  }
+  const timeline=document.createElement('ol');
+  timeline.className='ux-request-timeline';
+  timeline.dir=employeeLanguage==='ar'?'rtl':'ltr';
+  const statuses={Approved:L('معتمد','Approved'),Declined:L('مرفوض','Declined'),Pending:L('بانتظار الموافقة','Awaiting approval'),
+    Waiting:L('خطوة لاحقة','Upcoming step'),'Not reached':L('لم تصل لهذه المرحلة','Not reached'),'Not recorded':L('غير مسجّل','Not recorded')};
+  for(const step of steps){
+    const row=document.createElement('li'), name=document.createElement('strong'), state=document.createElement('span');
+    const arabicName=step.name==='HR'?'الموارد البشرية':(ar[step.name]??step.name);
+    name.textContent=L(arabicName,step.nameEn||step.name);
+    state.textContent=(step.status==='Approved'?'✓ ':'')+(statuses[step.status]??statuses['Not recorded']);
+    if(step.status==='Pending') row.setAttribute('aria-current','step');
+    row.append(name,state);
+    if(step.actorName){
+      const actor=document.createElement('small');
+      actor.textContent=L('بواسطة ','By ')+L(step.actorName,step.actorNameEn||step.actorName);
+      row.append(actor);
+    }
+    if(step.at && Number.isFinite(Date.parse(step.at))){
+      const time=document.createElement('time');
+      time.dateTime=step.at;
+      time.textContent=dateText(step.at)+' · '+employeeClock().format(Date.parse(step.at));
+      row.append(time);
+    }
+    timeline.append(row);
+  }
+  return timeline;
+}
+
 function openRequestDetails(request) {
   const dialog=document.createElement('dialog');dialog.className='employee-sheet';dialog.setAttribute('aria-label',employeeRequestLabel(request.type));
   const header=document.createElement('header'),heading=document.createElement('h2'),close=document.createElement('button');heading.textContent=employeeRequestLabel(request.type);close.type='button';close.className='button secondary';close.textContent=L('إغلاق', 'Close');close.onclick=()=>dialog.close();header.append(heading,close);dialog.append(header);
@@ -1442,9 +1479,16 @@ function openRequestDetails(request) {
   }
   if(request.loanAmount){const note=document.createElement('p');note.textContent=request.loanAmount+' SAR · '+request.repaymentInstallments+' '+(L('دفعات', 'installments'));dialog.append(note);}
   const title=document.createElement('h3');title.textContent=L('مسار الموافقة', 'Approval progress');dialog.append(title);
-  const timeline=document.createElement('ol');timeline.className='ux-request-timeline';for(const step of request.autoApproved?[{name:'النظام',nameEn:'System',status:'Approved',at:request.decidedAt}]:(request.approvalSteps??[])){const row=document.createElement('li');row.textContent=(L(step.name,step.nameEn||step.name))+' · '+(step.status==='Waiting'?(L('خطوة لاحقة', 'Next step')):tr(ar[step.status]??step.status))+(step.at?' · '+dateText(step.at):'');timeline.append(row);}if(!timeline.children.length){const row=document.createElement('li');row.textContent=request.browser?(L('مرحلة الموافقة ', 'Approval step '))+((request.approvalIndex??0)+1)+(L(' من ', ' of '))+(request.approvalCount??1):(L('تتبع الموافقة غير متاح لهذا الطلب القديم.', 'Approval tracking is not available for this earlier request.'));timeline.append(row);}dialog.append(timeline);
+  const timeline=requestApprovalTimeline(request);
+  dialog.append(timeline);
   if(request.attachmentName){const attachment=document.createElement('a');attachment.href=location.pathname.replace(/\/employee\/?$/,'')+'/api/employee/request-attachment/'+encodeURIComponent(request.id);attachment.textContent=request.attachmentName;dialog.append(attachment);}
-  dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();return dialog;
+  dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();
+  const current=timeline.querySelector('[aria-current="step"]');
+  if(current && timeline.scrollWidth>timeline.clientWidth){
+    const track=timeline.getBoundingClientRect(), stage=current.getBoundingClientRect();
+    timeline.scrollLeft+=stage.left-track.left-(track.width-stage.width)/2;
+  }
+  return dialog;
 }
 let employeeLeaveTab = history.state?.leaveTab ?? 'all';
 function renderEmployeeLeaveProfile() {

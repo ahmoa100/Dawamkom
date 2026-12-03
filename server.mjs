@@ -3024,12 +3024,43 @@ export async function handleRequest(req, res, punchBatch) {
       const pendingPunch = punchedIn && (!previousShift || Date.parse(lastPunch.time) >= previousShift.end) &&
         (lastPunch.date === today || (shift && shift.assignment.date === lastPunch.date && shift.end > now));
       const ownRequests = workspace.requests.filter(item => item.staffId === employee.id).reverse();
+      const staffById = new Map(workspace.staff.map(person => [person.id, person]));
+      const approvalTrace = request => {
+        const decisionName = {name:'قرار الطلب', nameEn:'Request decision'};
+        const system = {name:'النظام', nameEn:'System'};
+        if (request.autoApproved) return [{...system, status:'Approved', at:request.decidedAt}];
+        const stageName = id => {
+          const person = staffById.get(id), role = approvalRole(id);
+          return {name:role || person?.nameAr || person?.name || person?.nameEn || '—', nameEn:role || person?.nameEn || person?.name || person?.nameAr || '—'};
+        };
+        const decision = entry => {
+          const actor = entry.accountOwnerAction ? {name:'مالك الحساب',nameEn:'Account owner'}
+            : entry.approverId === 'system' ? system : staffById.has(entry.approverId) ? stageName(entry.approverId) : null;
+          return {status:entry.status, at:entry.at, ...(actor && actor.name !== '—' ? {actorName:actor.name, actorNameEn:actor.nameEn} : {})};
+        };
+        const history = (request.approvalHistory ?? []).filter(entry => ['Approved','Declined'].includes(entry.status));
+        if (!request.approvalSteps?.length) {
+          if (history.length) return history.map(entry => ({...decisionName, ...decision(entry)}));
+          if (request.decidedBy && ['Approved','Declined'].includes(request.status)) {
+            return [{...decisionName, ...decision({approverId:request.decidedBy, status:request.status, at:request.decidedAt})}];
+          }
+          return [];
+        }
+        const current = request.approvalIndex ?? 0;
+        return request.approvalSteps.map((id, index) => {
+          const entry = history.find(item => item.stepIndex === index || (item.stepIndex === undefined && item.approverId === id));
+          const name = stageName(id);
+          if (entry) return {...name, ...decision(entry)};
+          if (request.status === 'Pending' && index >= current) return {...name, status:index === current ? 'Pending' : 'Waiting'};
+          const stopped = (request.status === 'Declined' && index > current) || (request.status === 'Cancelled' && index >= current);
+          return {...name, status:stopped ? 'Not reached' : 'Not recorded'};
+        });
+      };
       const displayRequest = request => {
         const {id,type,date,end,status,submittedOn,submittedAt,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,note,rejectionNote,decidedAt,autoApproved,periodCorrections,excuseTime} = request;
         return { id,type,date,end,status,submittedOn,submittedAt,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,note,rejectionNote,decidedAt,autoApproved,periodCorrections,excuseTime,
           ...(request.attachment ? {attachmentName:request.attachment.name} : {}),
-          approvalSteps:(request.approvalSteps??[]).map((approverId,index)=>{const person=workspace.staff.find(p=>p.id===approverId);const history=request.approvalHistory?.find(h=>h.stepIndex===index||(h.stepIndex===undefined&&h.approverId===approverId));const role=approvalRole(approverId);
-            return {name:role||person?.nameAr||person?.name||'—',nameEn:role||person?.nameEn||person?.name||'—',status:history?.status??(index<(request.approvalIndex??0)||status==='Approved'?'Approved':index===(request.approvalIndex??0)&&status==='Pending'?'Pending':'Waiting'),at:history?.at};}),
+          approvalSteps:approvalTrace(request),
         };
       };
       const homeRequests = ownRequests.flatMap(request => {
@@ -3044,12 +3075,15 @@ export async function handleRequest(req, res, punchBatch) {
         (!branchManager || managesBranch(branchManager, person.branchId)))
         .map(person => [person.id, person])) : new Map();
       const scopedRequests = visibleWorkspace(workspace).requests;
-      const teamRequestCard = ({ id, staffId, approvalIndex, type, date, end, status, submittedOn, submittedAt, note, loanAmount, repaymentInstallments, periodId, periodName, punchSiteName, proposedIn, proposedOut, periodCorrections, excuseTime }) => ({
-        id, staffId, approvalIndex, type, date, end, status, submittedOn, submittedAt, note, loanAmount, repaymentInstallments, periodId, periodName, punchSiteName, proposedIn, proposedOut, periodCorrections, excuseTime,
-        leaveApproval:annualLeaveApprovalPreview(withPriorDocumentedLeave(team.get(staffId)??workspace.staff.find(person=>person.id===staffId)),today,workspace.requests,{id,staffId,type,date,end,status}),
-        employee: workspace.staff.find(person => person.id === staffId)?.nameAr ||
-          workspace.staff.find(person => person.id === staffId)?.name,
-      });
+      const teamRequestCard = request => {
+        const {id,staffId,approvalIndex,type,date,end,status,submittedOn,submittedAt,note,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,proposedIn,proposedOut,periodCorrections,excuseTime,
+          autoApproved,decidedAt,rejectionNote} = request;
+        const person = staffById.get(staffId);
+        return {id,staffId,approvalIndex,type,date,end,status,submittedOn,submittedAt,note,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,proposedIn,proposedOut,periodCorrections,excuseTime,
+          autoApproved,decidedAt,rejectionNote,approvalSteps:approvalTrace(request),
+          leaveApproval:annualLeaveApprovalPreview(withPriorDocumentedLeave(team.get(staffId) ?? person),today,workspace.requests,{id,staffId,type,date,end,status}),
+          employee:person?.nameAr || person?.name};
+      };
       const teamRequests = scopedRequests.filter(request =>
         (requestStatus(request, now) === 'Pending' &&
           (request.approvalSteps ? eligibleApprover(employee,workspace) && approvalStepMembers(workspace,request).includes(employee.id) : team.has(request.staffId))) ||
