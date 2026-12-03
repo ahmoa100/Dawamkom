@@ -487,6 +487,13 @@ p { line-height: 1.5; }
 :is(#attendance-report-dialog, #absence-report-dialog) { width: min(720px, calc(100% - 24px)); }
 :is(#attendance-report-dialog, #absence-report-dialog) fieldset { display: grid; gap: 12px; border: 0; margin: 0; padding: 0; }
 :is(#attendance-report-dialog, #absence-report-dialog) legend { margin-block-end: 8px; }
+.report-people-filters { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
+.report-people-filters > input[type="search"] { flex: 1 1 220px; min-inline-size: 180px; }
+.report-people-filters > label { flex: 0 1 220px; }
+.report-day-controls { display: flex; align-items: center; justify-content: flex-start; gap: 10px; margin-block-end: 12px; }
+.report-day-controls > strong { min-inline-size: 150px; text-align: center; }
+.report-day-controls .report-export-toolbar { margin-inline-start: auto; }
+.report-period-presets { margin-block-end: 12px; }
 .report-employee-picker { border: 1px solid var(--line); border-radius: 8px; }
 .report-employee-picker summary { padding: 10px 12px; cursor: pointer; }
 .report-employee-options { display: grid; gap: 8px; max-block-size: 220px; overflow: auto; padding: 10px 12px; border-block-start: 1px solid var(--line); }

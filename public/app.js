@@ -2537,53 +2537,69 @@ function reportExportToolbar(periodButtonId) {
     '<button type="button" data-report-format="xlsx"><strong>Excel</strong><bdi>.xlsx</bdi></button>' +
     '<button type="button" data-report-format="pdf"><strong>PDF</strong><bdi>.pdf</bdi></button></div></details></div>';
 }
-function mountReportPeople(result, onChange) {
+function mountReportPeople(result, onChange, searchable = false) {
   const filters = document.createElement('div');
-  filters.className = 'actions report-export-toolbar';
-  filters.innerHTML = branchFilter('report-branch', '', 1) +
-    '<details class="report-employee-picker"><summary>' + t('Everyone') +
+  filters.className = searchable ? 'actions report-people-filters' : 'actions report-export-toolbar';
+  filters.innerHTML = searchable ? '<input id="report-employee-search" type="search" aria-label="' + t('Employee') +
+    '" placeholder="' + L('ابحث عن موظف','Search employees') + '">' + branchFilter('report-branch', '', 1) :
+    branchFilter('report-branch', '', 1) + '<details class="report-employee-picker"><summary>' + t('Everyone') +
     '</summary><div class="report-employee-options"></div></details>';
   result.before(filters);
   const branch = filters.querySelector('select');
-  const options = filters.querySelector('.report-employee-options');
-  const summary = filters.querySelector('summary');
   const people = state.staff.filter(person => person.status !== 'Removed');
-  const selectedIds = () => new Set([...options.querySelectorAll('[name="report-staff"]:checked')].map(input => input.value));
-  function update() {
-    const count = selectedIds().size;
-    const everyone = options.querySelector('[name="report-everyone"]');
-    const total = options.querySelectorAll('[name="report-staff"]').length;
-    everyone.checked = count > 0 && count === total;
-    everyone.indeterminate = count > 0 && count < total;
-    summary.textContent = everyone.checked ? t('Everyone') : t('{count} employees selected').replace('{count}', new Intl.NumberFormat(language).format(count));
-  }
-  function populate() {
-    const visible = people.filter(person => !branch?.value || person.branchId === branch.value);
-    options.innerHTML = '<label class="role-member"><input type="checkbox" name="report-everyone"' +
-      (visible.length ? ' checked' : ' disabled') + '>' + t('Everyone') + '</label>' +
-      visible.map(person => '<label class="role-member"><input type="checkbox" name="report-staff" checked value="' +
-        esc(person.id) + '">' + esc(staffName(person)) + '</label>').join('');
-    update();
-  }
-  if (branch) branch.onchange = () => { populate(); onChange(); };
-  options.onchange = event => {
-    if (event.target.name === 'report-everyone') {
-      for (const employee of options.querySelectorAll('[name="report-staff"]')) employee.checked = event.target.checked;
+  if (!searchable) {
+    const options = filters.querySelector('.report-employee-options');
+    const summary = filters.querySelector('summary');
+    const selectedIds = () => new Set([...options.querySelectorAll('[name="report-staff"]:checked')].map(input => input.value));
+    function update() {
+      const count = selectedIds().size;
+      const everyone = options.querySelector('[name="report-everyone"]');
+      const total = options.querySelectorAll('[name="report-staff"]').length;
+      everyone.checked = count > 0 && count === total;
+      everyone.indeterminate = count > 0 && count < total;
+      summary.textContent = everyone.checked ? t('Everyone') : t('{count} employees selected').replace('{count}', new Intl.NumberFormat(language).format(count));
     }
-    update();
-    onChange();
+    function populate() {
+      const visible = people.filter(person => !branch?.value || person.branchId === branch.value);
+      options.innerHTML = '<label class="role-member"><input type="checkbox" name="report-everyone"' +
+        (visible.length ? ' checked' : ' disabled') + '>' + t('Everyone') + '</label>' +
+        visible.map(person => '<label class="role-member"><input type="checkbox" name="report-staff" checked value="' +
+          esc(person.id) + '">' + esc(staffName(person)) + '</label>').join('');
+      update();
+    }
+    if (branch) branch.onchange = () => { populate(); onChange(); };
+    options.onchange = event => {
+      if (event.target.name === 'report-everyone') {
+        for (const employee of options.querySelectorAll('[name="report-staff"]')) employee.checked = event.target.checked;
+      }
+      update();
+      onChange();
+    };
+    populate();
+    return selectedIds;
+  }
+  const search = filters.querySelector('#report-employee-search');
+  const selectedIds = () => {
+    const query = search.value.trim().toLocaleLowerCase(language);
+    return new Set(people.filter(person =>
+      (!branch?.value || person.branchId === branch.value) &&
+      (!query || staffName(person).toLocaleLowerCase(language).includes(query))
+    ).map(person => person.id));
   };
-  populate();
+  if (branch) branch.onchange = onChange;
+  search.oninput = onChange;
   return selectedIds;
 }
-function attendanceFollowUp() {
-  const start = state.today.slice(0, 7) + '-01';
+function attendanceFollowUp(records = false) {
+  const start = records ? state.today : state.today.slice(0, 7) + '-01';
   const monthEnd = new Date(start + 'T00:00:00Z');
-  monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1, 0);
-  const end = monthEnd.toISOString().slice(0, 10);
+  if (!records) monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1, 0);
+  const end = records ? state.today : monthEnd.toISOString().slice(0, 10);
   return '<div id="attendance-follow-up"></div>' +
     '<dialog id="follow-up-period-dialog" class="catalog-dialog" aria-labelledby="follow-up-period-title">' +
     '<header><h2 id="follow-up-period-title">' + t('Change reporting period') + '</h2></header>' +
+    (records ? '<div class="actions report-period-presets"><button type="button" class="button secondary compact" data-report-preset="current-month">' + L('الشهر الحالي','This month') + '</button>' +
+    '<button type="button" class="button secondary compact" data-report-preset="previous-month">' + L('الشهر السابق','Last month') + '</button></div>' : '') +
     '<form><div class="fields"><label>' + t('Start date') + '<input type="date" name="start" required value="' + start +
     '"></label><label>' + t('End date') + '<input type="date" name="end" required value="' + end + '"></label></div>' +
     '<div class="actions">' + button(t('Apply')) + '<button type="button" class="button secondary" data-cancel-period>' +
@@ -2593,16 +2609,36 @@ function mountAttendanceFollowUp(panel, records = false) {
   const dialog = $('#follow-up-period-dialog');
   const form = dialog.querySelector('form');
   const { start, end } = form.elements;
-  const selectedIds = mountReportPeople(panel, showReport);
+  const selectedIds = mountReportPeople(panel, showReport, records);
+  function shiftDay(amount) {
+    const date = new Date(start.value + 'T00:00:00Z');
+    date.setUTCDate(date.getUTCDate() + amount);
+    start.value = end.value = date.toISOString().slice(0, 10);
+    showReport();
+  }
   function showReport() {
     const staffIds = selectedIds();
-    panel.innerHTML = reportExportToolbar('open-follow-up-period') +
+    panel.innerHTML = (records ? '<div class="report-day-controls"><button type="button" class="button secondary compact" data-report-day="-1" aria-label="' + L('اليوم السابق','Previous day') + '">‹</button>' +
+      '<strong>' + esc(dateText(start.value)) + (start.value === end.value ? '' : ' – ' + esc(dateText(end.value))) + '</strong>' +
+      '<button type="button" class="button secondary compact" data-report-day="1" aria-label="' + L('اليوم التالي','Next day') + '">›</button>' +
+      reportExportToolbar('open-follow-up-period') + '</div>' : reportExportToolbar('open-follow-up-period')) +
       (records ? attendanceRecordsReport(staffIds, start.value, end.value) :
         attendanceReportSummary(staffIds, Date.parse(start.value), Date.parse(end.value), true));
+    for (const control of panel.querySelectorAll('[data-report-day]')) control.onclick = () => shiftDay(Number(control.dataset.reportDay));
     $('#open-follow-up-period').onclick = () => dialog.showModal();
     mountReportExport(panel, records ? 'attendance-records' : 'attendance-follow-up', start.value, end.value);
   }
   bindReportPeriodCancel(dialog, [start, end], '[data-cancel-period]');
+  for (const preset of dialog.querySelectorAll('[data-report-preset]')) preset.onclick = () => {
+    const date = new Date(state.today + 'T00:00:00Z');
+    if (preset.dataset.reportPreset === 'previous-month') date.setUTCMonth(date.getUTCMonth() - 1);
+    const first = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));
+    const last = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0));
+    start.value = first.toISOString().slice(0, 10);
+    end.value = last.toISOString().slice(0, 10);
+    dialog.close();
+    showReport();
+  };
   form.addEventListener('submit', event => {
     event.preventDefault();
     event.stopPropagation();
@@ -3416,7 +3452,7 @@ function render() {
       t(section[0]) + '</h1>' + section[3]()
     : reportSection ? '<a class="settings-back" href="#' + 'reports' + '">' +
       t('Back to Reports') + '</a><h1>' + t(reportSection[0]) + '</h1>' +
-      (page === 'reports/catalog' ? reportLinks(reportTypes) : followUp ? attendanceFollowUp() : page === 'reports/attendance' ?
+      (page === 'reports/catalog' ? reportLinks(reportTypes) : followUp ? attendanceFollowUp(records) : page === 'reports/attendance' ?
         '<div id="attendance-report-result"></div>' + attendanceReportDialog() : page === 'reports/absence' ?
         '<div id="absence-report-result"></div>' + absenceReportDialog() : page === 'reports/issued' ? issuedReports() : '') : views[page]();
   if (page === 'payroll' && state.canViewPayroll !== false) mountPayroll({ state, language, esc, t, save, say, companyPrefix, downloadReport, render });
