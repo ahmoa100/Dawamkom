@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {attendanceState, teamMatchesStatus, teamPeople, teamShiftBlocks} from '../dawamkom-native/src/attendance-model.mjs';
+import {attendanceState, teamMatchesStatus, teamPeople, teamShiftBlocks, teamStatusBoundaries} from '../dawamkom-native/src/attendance-model.mjs';
 import {captureHome, offlineHome} from '../dawamkom-native/src/offline-home.mjs';
 
 const day = '2026-12-03';
@@ -89,6 +89,50 @@ test('team shift totals follow the server and pair only observed intervals on ol
   assert.deepEqual(teamShiftBlocks(rows, {[at('08:00')]: 300, [at('17:00')]: 120}).map(b => b.minutes), [300, 120]);
   assert.deepEqual(teamShiftBlocks(rows, {[at('08:00')]: 295}).map(b => b.minutes), [295, null]);
   assert.deepEqual(teamShiftBlocks(rows).map(b => b.minutes), [300, 120]);
+});
+
+test('an actual open arrival is at work only within the assigned shift; an early checkout waits for closure', () => {
+  const row = (kind, hm, extra = {}) => ({staffId: 's', kind, time: new Date(at(hm)).toISOString(),
+    scheduledStart: at('09:00'), scheduledEnd: at('17:00'), ...extra});
+  const arrival = row('in', '08:59');
+  const checkout = row('out', '16:40');
+  const status = (punches, hm, dayStatus) => teamPeople({punches, statusByStaff: {s:dayStatus}}, '', 'ar', at(hm))[0].status;
+  assert.equal(status([arrival], '08:59', 'Present'), 'pending');
+  assert.equal(status([arrival], '09:00', 'Present'), 'working');
+  assert.equal(status([{...arrival, lateArrival:true}], '13:00'), 'working');
+  assert.equal(status([{...arrival, shiftStatus:'working'}], '17:00', 'Working'), 'incomplete');
+  assert.equal(status([checkout, arrival], '16:41', 'Present'), 'checkedOut');
+  assert.equal(status([checkout, arrival], '17:00', 'Present'), 'present');
+  assert.equal(status([{...checkout, shiftStatus:'complete', shiftClosed:false}, arrival], '17:05', 'Present'), 'checkedOut');
+  assert.equal(status([{...checkout, shiftStatus:'complete', shiftClosed:true}, arrival], '17:30', 'Present'), 'present');
+  assert.equal(status([{...checkout, shiftStatus:'working', shiftClosed:false}, arrival], '16:41', 'Working'), 'checkedOut');
+  assert.equal(status([arrival, row('out', '11:00'), row('in', '12:00')], '12:15', 'Present'), 'working');
+  assert.equal(status([checkout], '17:01'), 'incomplete');
+  assert.equal(status([arrival, {...checkout,shiftClosed:true,lateArrival:true}], '17:30'), 'late');
+});
+
+test('a timed approved departure becomes effective on the clock; actual checkout and untimed legacy approvals are respected', () => {
+  const start = at('09:00'), end = at('17:00'), permission = at('15:00');
+  const arrival = {staffId:'s', kind:'in', time:new Date(start).toISOString(), scheduledStart:start,
+    scheduledEnd:end, shiftStatus:'excused', approvedDepartureAt:permission};
+  const result = (rows, time) => teamPeople({punches:rows, statusByStaff:{s:'Present with permission'}}, '', 'ar', time)[0];
+  assert.deepEqual(teamStatusBoundaries({punches:[arrival]}), [end, permission, start]);
+  const before=result([arrival], permission-1), after=result([arrival],permission);
+  assert.equal(before.status, 'working'); assert.equal(before.withPermission,false);
+  assert.equal(after.status,'present'); assert.equal(after.withPermission,true); assert.ok(teamMatchesStatus(after,'present'));
+  const alreadyOut = result([arrival,{...arrival,kind:'out',time:new Date(at('14:00')).toISOString()}],permission-1);
+  assert.equal(alreadyOut.status,'checkedOut'); assert.equal(alreadyOut.withPermission,false);
+  assert.equal(result([{...arrival,approvedDepartureAt:undefined}], permission-1).withPermission,true);
+});
+
+test('team display crosses midnight at the actual shift end and does not reuse a previous split checkout', () => {
+  const end = at('06:00') + 86400000;
+  const night = {staffId:'s',kind:'in',time:new Date(at('22:00')).toISOString(),scheduledStart:at('22:00'),scheduledEnd:end};
+  const morning = {staffId:'s',kind:'in',time:new Date(at('09:00')).toISOString(),scheduledStart:at('09:00'),scheduledEnd:at('16:00'),shiftClosed:true};
+  const morningOut = {...morning,kind:'out',time:new Date(at('16:00')).toISOString()};
+  const payload = {punches:[morningOut,night,morning]};
+  assert.equal(teamPeople(payload,'','ar',end-1)[0].status,'working');
+  assert.equal(teamPeople(payload,'','ar',end)[0].status,'incomplete');
 });
 
 test('team cards follow the current shift while preserving a previous shift’s missing checkout', () => {

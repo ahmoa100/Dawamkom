@@ -1,6 +1,6 @@
 import React from 'react';
 import {useLanguage} from './language';
-import {teamMatchesStatus, teamPeople, teamShiftBlocks} from './attendance-model.mjs';
+import {teamMatchesStatus, teamPeople, teamShiftBlocks, teamStatusBoundaries} from './attendance-model.mjs';
 import {requestLabel} from './labels';
 import {ActivityIndicator, Alert, Animated, Pressable, StyleSheet, Text, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -43,7 +43,7 @@ const teamDuration = (minutes, language) => {
     language === 'zh-CN' ? h + ' 小时 ' + rest + ' 分钟' : h + ' h ' + rest + ' min';
 };
 
-export default function Attendance({session, api, onCorrection, scrollY, onShareAction, onOwnHeight}) {
+export default function Attendance({session, api, now = session.serverNow, onCorrection, scrollY, onShareAction, onOwnHeight}) {
   const {c} = useTheme();
   const st = useStyles();
   const {label: translate, language} = useLanguage();
@@ -77,7 +77,7 @@ export default function Attendance({session, api, onCorrection, scrollY, onShare
         })}
       </View>}
     </View>
-    {own ? <Own session={session} api={api} onCorrection={onCorrection}/> : <Team session={session} api={api} scrollY={scrollY} top={top} onShareAction={onShareAction}/>}
+    {own ? <Own session={session} api={api} onCorrection={onCorrection}/> : <Team session={session} now={now} api={api} scrollY={scrollY} top={top} onShareAction={onShareAction}/>}
   </View>;
 }
 
@@ -209,6 +209,7 @@ const lightPills = {present: ['#DEF1E6', '#155F44'], absent: ['#F5E3E4', '#833D4
   incomplete: ['#F9E9DF', '#87462A'], late: ['#FFF0D2', '#784808']};
 const statusNames = translate => ({
   working: translate('في العمل', 'At work', '工作中'),
+  checkedOut: translate('سجّل انصرافه', 'Clocked out', '已签退'),
   present: translate('حاضر', 'Present', '出勤'), late: translate('متأخر', 'Late', '迟到'),
   between: translate('بين الفترات', 'Between shifts', '班次之间'), pending: translate('قيد الانتظار', 'Pending', '待定'),
   shortfall: translate('نقص ساعات', 'Insufficient hours', '工时不足'),
@@ -216,7 +217,7 @@ const statusNames = translate => ({
   leave: translate('إجازة معتمدة', 'Approved leave', '已批准休假'),
 });
 
-function Team({session, api, scrollY, top, onShareAction}) {
+function Team({session, api, now, scrollY, top, onShareAction}) {
   const {c, mode} = useTheme();
   const st = useStyles();
   const {label: translate, language} = useLanguage();
@@ -241,7 +242,9 @@ function Team({session, api, scrollY, top, onShareAction}) {
     }).catch(() => { if (live) { setData(null); setError(true); } });
     return () => { live = false; };
   }, [date, session.staffId, session.serverNow, session.offlineSnapshot]);
-  const people = React.useMemo(() => teamPeople(data, branch, language), [data, branch, language]);
+  const boundaries = React.useMemo(() => teamStatusBoundaries(data), [data]);
+  const asOf = boundaries.find(time => time <= now) ?? 0;
+  const people = React.useMemo(() => teamPeople(data, branch, language, asOf), [data, branch, language, asOf]);
   const statuses = Object.entries(statusNames(translate));
   const counts = Object.fromEntries(statuses.map(([key]) => [key, people.filter(person => teamMatchesStatus(person, key)).length]));
   const shown = React.useMemo(() => people.filter(person => teamMatchesStatus(person, filter)), [people, filter]);
@@ -262,7 +265,7 @@ function Team({session, api, scrollY, top, onShareAction}) {
       <Select label={translate("الفرع", "Branch", "分支")} value={branch} placeholder={translate("كل الفروع", "All branches", "所有分支")} options={branches.map(b => ({value: b.id, label: b.name}))} onChange={setBranch}/>
     </View>}
     <Animated.View onLayout={e => setChipsY(e.nativeEvent.layout.y)} style={[st.chips, row, pin]}>
-      {[['all', translate("الكل", "All", "全部")], ...statuses.filter(([key]) => !['between','pending','shortfall','leave'].includes(key) || counts[key] || filter === key)].map(([key, label]) => {
+      {[['all', translate("الكل", "All", "全部")], ...statuses.filter(([key]) => !['checkedOut','between','pending','shortfall','leave'].includes(key) || counts[key] || filter === key)].map(([key, label]) => {
         const on = filter === key;
         const n = key === 'all' ? people.length : counts[key];
         return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
@@ -361,11 +364,10 @@ function TeamCard({person, worked, workedByShift, timeFormat}) {
   const rows = person.rows;
   const blocks = teamShiftBlocks(rows, workedByShift);
   const multi = blocks.length > 1;
-  const statuses = rows.map(r => r.shiftStatus).filter(Boolean);
   const leaveLabel = person.leaveTypes.map(type => requestLabel(type, language)).join(language === 'ar' ? '، ' : language === 'zh-CN' ? '、' : ', ');
-  const statusLabel = person.status === 'present' && (person.dayStatus === 'Present with permission' || statuses.includes('excused'))
+  const statusLabel = person.withPermission
     ? translate("حاضر باستئذان", "Present with permission", "获准提前离岗")
-    : person.status === 'present' && statuses.length && statuses.every(s => s === 'complete') ? translate("مكتمل", "Complete", "已完成") : statusNames(translate)[person.status];
+    : statusNames(translate)[person.status];
   const pill = person.status === 'leave' && leaveLabel ? leaveLabel : statusLabel;
   const dayTotal = worked ?? blocks.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
   const hours = b => b.head ? clock(b.head.scheduledStart, timeFormat, language) + ' - ' + clock(b.head.scheduledEnd, timeFormat, language) : null;

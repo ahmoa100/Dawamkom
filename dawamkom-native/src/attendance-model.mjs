@@ -15,27 +15,58 @@ export function attendanceState(session, now, punches) {
   return {working, elapsed, logs};
 }
 
-function personStatus(rows, dayStatus, leaveTypes) {
-  const punches = rows.filter(r => r.kind === 'in' || r.kind === 'out');
-  if (!punches.length) return leaveTypes.length || dayStatus === 'Approved leave' ? 'leave' : 'absent';
-  if (punches.some(r => r.shiftStatus === 'working')) return 'working';
-  if (dayStatus === 'Incomplete record') return 'incomplete';
-  if (dayStatus === 'Present with permission') return 'present';
-  if (dayStatus === 'Insufficient hours') return 'shortfall';
-  if (dayStatus === 'Working') {
-    const last = punches.reduce((a, b) => Date.parse(a.time) > Date.parse(b.time) ? a : b);
-    if (last.kind === 'in' && !last.shiftClosed) return 'working';
+// Compare the latest punch in each period independently, including overnight or split shifts.
+function shiftPhase(block, dayStatus, now) {
+  const {latest, first, head, status} = block;
+  if (!latest) return null;
+  const start = head?.scheduledStart ?? latest.shiftStart;
+  const end = head?.scheduledEnd ?? latest.shiftEnd;
+  const hasClock = Number.isFinite(now);
+  const ended = hasClock && Number.isFinite(end) && now >= end;
+  const active = hasClock && Number.isFinite(start) && Number.isFinite(end) && start <= now && now < end;
+  const approvedAt = latest.approvedDepartureAt ?? head?.approvedDepartureAt;
+  const excused = Number.isFinite(approvedAt) || status === 'excused' || (!status && dayStatus === 'Present with permission');
+  if (excused && (!Number.isFinite(approvedAt) || !hasClock || now >= approvedAt)) return 'excused';
+  if (latest.kind === 'in') {
+    if (latest.shiftClosed || ended) return 'incomplete';
+    if (hasClock && (now < start || now < Date.parse(latest.time))) return 'pending';
+    if (active || status === 'working' || dayStatus === 'Working') return 'working';
+    return 'pending';
   }
-  if (dayStatus === 'Between shifts') return 'between';
-  if (!dayStatus && rows.some(r => r.shiftClosed && (r.shiftStatus === 'absent' || r.shiftStatus === 'incomplete'))) return 'incomplete';
-  if (punches.some(r => r.shiftStatus === 'shortfall')) return 'shortfall';
-  if (dayStatus === 'Awaiting clock-in' || punches.some(r => r.shiftStatus === 'pending')) return 'pending';
-  if (punches.some(r => r.shiftStatus === 'excused')) return 'present';
-  if (rows.some(r => r.lateArrival)) return 'late';
-  return punches.some(r => r.kind === 'in') ? 'present' : 'incomplete';
+  if (!first) return latest.shiftClosed || ended ? 'incomplete' : 'pending';
+  if (status === 'shortfall' || status === 'incomplete') return status;
+  if (latest.shiftClosed === true || (latest.shiftClosed == null && ended)) return 'complete';
+  return 'checkedOut';
 }
 
-export function teamPeople(data, branch, language) {
+function personStatus(rows, dayStatus, leaveTypes, now) {
+  const punches = rows.filter(r => r.kind === 'in' || r.kind === 'out');
+  if (!punches.length) return leaveTypes.length || dayStatus === 'Approved leave' ? 'leave' : 'absent';
+  const phases = teamShiftBlocks(rows).map(block => shiftPhase(block, dayStatus, now));
+  if (phases.includes('working')) return 'working';
+  if (dayStatus === 'Between shifts') return 'between';
+  if (dayStatus === 'Incomplete record' || phases.includes('incomplete')) return 'incomplete';
+  if (dayStatus === 'Insufficient hours' || phases.includes('shortfall')) return 'shortfall';
+  if (!dayStatus && rows.some(r => r.shiftClosed && (r.shiftStatus === 'absent' || r.shiftStatus === 'incomplete'))) return 'incomplete';
+  if (phases.includes('checkedOut')) return 'checkedOut';
+  if (phases.includes('pending') || dayStatus === 'Awaiting clock-in') return 'pending';
+  if (phases.includes('excused')) return 'excused';
+  if (rows.some(r => r.lateArrival)) return 'late';
+  return 'present';
+}
+
+// Crossing a boundary refreshes the visible cards even between API polls.
+export function teamStatusBoundaries(data) {
+  const times = new Set();
+  for (const row of [...(data?.punches ?? []), ...(data?.scheduledShifts ?? [])]) {
+    for (const time of [row.scheduledStart, row.scheduledEnd, row.shiftStart, row.shiftEnd, row.approvedDepartureAt, Date.parse(row.time)]) {
+      if (Number.isFinite(time)) times.add(time);
+    }
+  }
+  return [...times].sort((a, b) => b - a);
+}
+
+export function teamPeople(data, branch, language, now) {
   const name = r => (language === 'ar' ? r.nameAr || r.name || r.nameEn : r.nameEn || r.name || r.nameAr) || '';
   const approvedLeaves = (data?.approvedLeaves ?? []).filter(row => !branch || row.branchId === branch);
   const leaveByStaff = new Map(approvedLeaves.map(row => [row.staffId, row]));
@@ -54,7 +85,9 @@ export function teamPeople(data, branch, language) {
     const leave = leaveByStaff.get(id);
     const leaveTypes = leave?.types ?? [];
     const dayStatus = data.statusByStaff?.[id];
-    return {id, name: name(leave ?? rows[0]), rows, leaveTypes, dayStatus, status: personStatus(rows, dayStatus, leaveTypes)};
+    const state = personStatus(rows, dayStatus, leaveTypes, now);
+    return {id, name: name(leave ?? rows[0]), rows, leaveTypes, dayStatus,
+      status: state === 'excused' ? 'present' : state, withPermission: state === 'excused'};
   }).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
 }
 
@@ -90,7 +123,7 @@ export function teamShiftBlocks(rows, workedByShift) {
     const head = list.find(r => Number.isFinite(r.scheduledStart) && Number.isFinite(r.scheduledEnd));
     const key = head?.scheduledStart ?? list[0].shiftStart;
     const minutes = workedByShift ? workedByShift[key] ?? null : pairedMinutes(sorted);
-    return {first, last, head, minutes, status: list.find(r => r.shiftStatus)?.shiftStatus,
+    return {first, last, latest: sorted.at(-1), head, minutes, status: list.find(r => r.shiftStatus)?.shiftStatus,
       period: head?.periodName ?? list.find(r => r.periodName)?.periodName};
   });
 }
