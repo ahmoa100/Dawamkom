@@ -898,6 +898,48 @@ test('HTTP separates viewing company files from managing them and preserves the 
  assert.equal(read().documents.length,0);
 },workspace=>{workspace.rolePermissions.HR.values.documents=true;}));
 
+test('a personal notification can open an older decision only for the signed-in applicant', async () => fixture(async ({call}) => {
+  const detail = path => '/api/employee/session?ownRequestId=' + path;
+  const own = await call(detail('old-push'), 's');
+  assert.equal(own.status, 200);
+  assert.equal(own.data.ownRequests.some(row => row.id === 'old-push'), false);
+  assert.equal(own.data.linkedOwnRequest.id, 'old-push');
+  assert.equal(own.data.linkedOwnRequest.note, 'Personal decision');
+  assert.equal((await call(detail('old-push'), 'hr')).data.linkedOwnRequest, null);
+  assert.equal((await call(detail('browser-push'), 's')).data.linkedOwnRequest.type, 'Browser change request');
+  assert.equal((await call(detail('browser-push'), 'hr')).data.linkedOwnRequest, null);
+}, (workspace, today) => {
+  const base = {staffId:'s', type:'Missed punch', status:'Approved', date:today, submittedOn:today};
+  workspace.requests = [{...base,id:'old-push',note:'Personal decision'},
+    ...Array.from({length:30}, (_,index)=>({...base,id:'recent-'+index}))];
+  workspace.browserRequestHistory = [{staffId:'s',requestId:'browser-push',status:'Approved',submittedOn:today}];
+}));
+
+test('employee leave history shows personal archives and source deductions without modifying the balance or storing requests', async () => fixture(async ({call, read}) => {
+  const before = read();
+  const {status, data} = await call('/api/employee/session', 's');
+  assert.equal(status, 200);
+  const ids = data.ownLeaveRequests.map(row => row.id);
+  assert.equal(ids.filter(id => id === 'annual-archive').length, 1);
+  assert.deepEqual(data.ownLeaveRequests.find(row => row.id === 'annual-archive'), {
+    id:'annual-archive', type:'Annual leave', date:'2026-05-01', end:'2026-05-03', status:'Approved', days:3, deductedDays:2,
+  });
+  assert.equal(data.ownLeaveRequests.find(row => row.id === 'exam-archive').deductedDays, 0);
+  assert.ok(!ids.includes('another-person'));
+  assert.equal(data.priorDocumentedLeaveDays, 5.25);
+  assert.equal(data.ownRequests.some(row => row.id === 'annual-archive'), false);
+  const otherSession = (await call('/api/employee/session', 'other')).data;
+  assert.equal(otherSession.ownLeaveRequests.some(row => row.id === 'annual-archive'), false);
+  assert.deepEqual(read().requests, before.requests);
+  assert.deepEqual(read().staff[0].historicalLeave, before.staff[0].historicalLeave);
+}, w => {
+  const person = w.staff.find(p => p.id === 's');
+  person.priorDocumentedLeaveDays = 5.25;
+  const annual = {id:'annual-archive', source:'jisr', type:'Annual leave', date:'2026-05-01', end:'2026-05-03', days:3, deductedDays:2};
+  person.historicalLeave = [annual, {...annual}, {id:'exam-archive', type:'Exam leave', status:'Approved', date:'2026-05-10', days:1, deductedDays:0}];
+  w.staff.find(p => p.id === 'other').historicalLeave = [{...annual, id:'another-person'}];
+}));
+
 test('HTTP document upload accepts 10 MiB and rejects even one byte above it',async()=>fixture(async({call,base,tokens})=>{
  const max=10*1024*1024;
  const bytes=Buffer.alloc(max+1);
@@ -1336,6 +1378,42 @@ test('HTTP recruitment persists candidate history and campaign stages behind exp
  workspace.rolePermissions['Recruitment viewer']={administrator:true,values:{recruitmentView:true}};
 }));
 
+test('HTTP previous-day buffered attendance keeps its workday, is idempotent, and retains the age and ordering limits',async()=>fixture(async({call,read,today,yesterday})=>{
+ const route='/api/employee/punch';
+ const midnight=Date.parse(today+'T00:00:00+03:00');
+ const capturedAt=midnight-1;
+ const originals=read().punches;
+ const event={punchId:'db9f7c40-05b5-4aac-8eb3-b71c1fff1051',kind:'in',capturedAt,queuedStaffId:'s'};
+ const send=async body=>(await call(route,'s',body)).data;
+ const first=await send(event);
+ assert.equal(first.receipt.status,'accepted',JSON.stringify(first));
+ const row=read().punches.find(p=>p.punchId===event.punchId);
+ assert.equal(row.date,yesterday);
+ assert.equal(Date.parse(row.time),capturedAt);
+ assert.deepEqual((await send(event)).receipt,first.receipt);
+ for(const [i,time] of [capturedAt-1,Date.now()+60000,Date.now()-86460000].entries()){
+   const result=await send({...event,punchId:'db9f7c40-05b5-4aac-8eb3-b71c1fff106'+i,capturedAt:time});
+   assert.equal(result.receipt.status,'rejected');
+ }
+ assert.deepEqual(read().punches,[...originals,row]);
+},workspace=>{
+ workspace.workPeriods=[];workspace.staff[0].periodIds=[];workspace.staff[0].attendanceMethods={anywhere:true};
+},{DAWAMAK_QUEUED_PUNCH_TEST_EMAIL:'s@example.com'}));
+
+test('HTTP home confirmed minutes match the calendar across breaks and split periods',async()=>fixture(async({call,today})=>{
+ const session=(await call('/api/employee/session','s')).data;
+ const calendar=(await call('/api/employee/calendar?month='+today.slice(0,7),'s')).data;
+ assert.deepEqual(session.attendanceWork,{date:today,completedMinutes:420});
+ assert.equal(calendar.days.find(day=>day.date===today).workedMinutes,session.attendanceWork.completedMinutes);
+},(workspace,{today})=>{
+ workspace.workPeriods=[{id:'a',name:'Morning',kind:'fixed',start:'08:00',end:'14:00'},
+   {id:'b',name:'Evening',kind:'fixed',start:'17:00',end:'19:00'}];
+ workspace.staff[0].periodIds=['a','b'];
+ workspace.punches=[['in','08:00'],['out','10:00'],['in','11:00'],['out','14:00'],['in','17:00'],['out','19:00']].map(([kind,time],i)=>({
+   kind,date:today,time:today+'T'+time+':00+03:00',staffId:'s',shiftStart:Date.parse(today+'T'+(i<4?'08:00':'17:00')+':00+03:00'),
+ }));
+}));
+
 test('HTTP buffered punch preserves the tap time and returns one durable receipt for concurrent retries',async()=>fixture(async({call,read,base,tokens,today})=>{
  const route='/api/employee/punch', capturedAt=Date.now()-20000;
  const punchId='ce9d6ae4-1e09-4e4b-a49c-a8475b974bd3';
@@ -1718,3 +1796,106 @@ test('mobile correction approvals finish without a connected client and replay e
        ...(id==='multi-stage'?{approvalIndex:0,approvalSteps:['m','hr']}: {})});
  });
 });
+
+test('mobile review decision persists intent, reversible offline undo and a single regular decision',async()=>fixture(async({call,read})=>{
+ const endpoint='/api/employee/review-decision';
+ const post=(data,actor=data.actor)=>call(endpoint,actor,data);
+ const make=id=>({id,key:crypto.randomUUID(),actor:'m',stage:0,operation:'enqueue',browser:false,status:'Declined',rejectionNote:'Fixture reason'});
+ const a=make('regular-review'),cancel=make('undo-review'),raced=make('race-review');
+ assert.equal((await post(a,'s')).status,403);
+ assert.equal((await post({...a,actor:'other'})).status,403);
+ assert.equal((await post({...a,actor:'s'})).status,403);
+ assert.equal((await post({...a,status:'Cancelled'})).status,400);
+ assert.equal((await post({...a,stage:1})).status,409);
+ assert.equal((await post({...a,id:'unknown'})).status,409);
+ assert.equal((await post({...raced,operation:'undo'})).data.state,'undone');
+ assert.equal((await post(raced)).data.state,'undone');
+ assert.equal((await post({...raced,id:'regular-review'})).status,409);
+ assert.equal((await post(cancel)).data.state,'queued');
+ const late={...cancel,key:crypto.randomUUID()};
+ assert.equal((await post({...late,operation:'undo'})).data.state,'undone');
+ assert.equal((await post({...cancel,operation:'undo'})).data.state,'undone');
+ assert.equal((await post(late)).data.state,'undone');
+ const [first,replay]=await Promise.all([post(a),post(a)]);
+ assert.equal(first.data.state,'queued',JSON.stringify(first.data));
+ assert.equal(replay.data.runAt,first.data.runAt);
+ assert.equal((await post({...a,status:'Approved'})).status,409);
+ assert.equal((await post({...a,rejectionNote:'changed'})).status,409);
+ assert.equal((await post({...a,key:crypto.randomUUID()})).status,409);
+ assert.equal((await call('/api/employee/correction-approval','m',{...a,operation:'undo'})).status,409);
+ assert.equal(read().pendingApprovals.length,1);
+ const until=Date.now()+15000;
+ while(read().pendingApprovals.length && Date.now()<until)await new Promise(r=>setTimeout(r,150));
+ const q=read().requests.find(row=>row.id===a.id);
+ assert.equal(q.status,'Declined');
+ assert.equal(q.rejectionNote,'Fixture reason');
+ assert.equal(q.approvalHistory.length,1);
+ assert.equal((await post({...a,operation:'status'})).data.state,'declined');
+ assert.equal((await post(a)).data.state,'declined');
+ assert.equal(read().requests.find(row=>row.id===raced.id).status,'Pending');
+ assert.equal(read().requests.find(row=>row.id===cancel.id).status,'Pending');
+},(w,{today})=>{
+ for(const id of ['regular-review','undo-review','race-review'])
+   w.requests.push({id,staffId:'s',type:'Attendance excuse',date:today,submittedOn:today,status:'Pending',approvalSteps:['m'],approvalIndex:0});
+}));
+
+test('mobile review decision rechecks current browser approver, commits only final step and preserves rejection history',async()=>fixture(async({call,read})=>{
+ const path='/api/employee/review-decision',id='browser-fixture',post=(data,actor=data.actor)=>call(path,actor,data);
+ const intent=(actor,stage,status)=>({id,actor,stage,status,key:crypto.randomUUID(),browser:true,staffId:'s',operation:'enqueue'});
+ const first=intent('m',0,'Approved');
+ assert.equal((await post({...first,actor:'other'})).status,403);
+ assert.equal((await post({...first,actor:'hr'})).status,403);
+ assert.equal((await post({...first,staffId:'else'})).status,409);
+ assert.equal((await post({...first,stage:1})).status,409);
+ assert.equal((await post(first)).data.state,'queued');
+ async function finish(){const until=Date.now()+15000;while(read().pendingApprovals.length && Date.now()<until)await new Promise(r=>setTimeout(r,150));}
+ await finish();
+ assert.equal((await post({...first,operation:'status'})).data.state,'forwarded');
+ const account=read().staff.find(p=>p.id==='s').account;
+ assert.equal(account.pendingApprovalIndex,1);
+ assert.equal(account.pendingBrowser,'fixture-new');
+ assert.notEqual(account.browser,'fixture-new');
+ const last={...intent('hr',1,'Declined'),rejectionNote:'Ticket declined'};
+ assert.equal((await post(last)).data.state,'queued');
+ await finish();
+ assert.equal((await post(last)).data.state,'declined');
+ const state=read(),staff=state.staff.find(p=>p.id==='s');
+ assert.equal(staff.account.pendingBrowser,undefined);
+ assert.equal(staff.account.browser,account.browser);
+ assert.equal(state.browserRequestHistory.length,1);
+ assert.equal(state.browserRequestHistory[0].rejectionNote,'Ticket declined');
+ assert.equal(state.browserRequestHistory[0].approvalHistory.length,2);
+},(w,{today})=>{
+ const subject=w.staff.find(p=>p.id==='s').account;
+ Object.assign(subject,{pendingBrowser:'fixture-new',requestedAt:'browser-fixture',requestedOn:today,pendingApprovalSteps:['m','hr'],pendingApprovalIndex:0});
+}));
+
+test('mobile review decision reevaluates revoked approval permissions before execution',async()=>fixture(async({call,read})=>{
+ const endpoint='/api/employee/review-decision',intent={operation:'enqueue',id:'revoked-review',actor:'hr',key:crypto.randomUUID(),stage:0,status:'Approved'};
+ assert.equal((await call(endpoint,'hr',intent)).data.state,'queued');
+ const values=Object.fromEntries(rolePermissionKeys.map(key=>[key,false]));
+ assert.equal((await call('/api/role-permissions','owner',{role:'HR',expectedVersion:0,administrator:true,values})).status,200);
+ const until=Date.now()+15000;while(read().pendingApprovals.length && Date.now()<until)await new Promise(r=>setTimeout(r,150));
+ assert.equal((await call(endpoint,'hr',{...intent,operation:'status'})).data.state,'failed');
+ assert.equal(read().requests.find(item=>item.id===intent.id).status,'Pending');
+ assert.equal(read().requests.find(item=>item.id===intent.id).approvalHistory,undefined);
+},(w,{today})=>{
+ w.requests.push({id:'revoked-review',staffId:'s',type:'Attendance excuse',date:today,submittedOn:today,status:'Pending',approvalSteps:['role:HR'],approvalIndex:0});
+}));
+
+test('mobile review decision binds an approved device once and keeps the prior device decision isolated',async()=>fixture(async({call,read})=>{
+ const endpoint='/api/employee/review-decision',intent={operation:'enqueue',id:'browser-approve-fixture',browser:true,staffId:'s',actor:'m',key:crypto.randomUUID(),stage:0,status:'Approved'};
+ assert.equal((await call(endpoint,'m',intent)).data.state,'queued');
+ const until=Date.now()+15000;while(read().pendingApprovals.length && Date.now()<until)await new Promise(r=>setTimeout(r,150));
+ assert.equal((await call(endpoint,'m',intent)).data.state,'approved');
+ const account=read().staff.find(p=>p.id==='s').account;
+ assert.equal(account.browser,'fixture-approved-browser');
+ assert.equal(account.pendingBrowser,undefined);
+ assert.equal(account.sessionHash,undefined);
+ assert.deepEqual(account.browserDevice,{label:'Fixture'});
+ assert.equal(read().browserRequestHistory.length,1);
+ assert.equal(read().browserRequestHistory[0].status,'Approved');
+ assert.equal((await call(endpoint,'other',{...intent,actor:'other',operation:'status'})).status,409);
+},(w,{today})=>{
+ Object.assign(w.staff.find(p=>p.id==='s').account,{pendingBrowser:'fixture-approved-browser',pendingDevice:{label:'Fixture'},requestedAt:'browser-approve-fixture',requestedOn:today,pendingApprovalSteps:['m'],pendingApprovalIndex:0});
+}));

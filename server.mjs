@@ -26,7 +26,7 @@ import { scheduleApprovedLoan } from './loans.mjs';
 import { mutatePayroll, syncDraftPayrollSalary, publicPayrollRuns, canApprovePayrollRun, payrollAlerts, canConfigurePayrollNotices } from './payroll.mjs';
 import { updatedCompanyCredentials } from './company-credentials.mjs';
 import { encouragementSettings, validateEncouragementPhrases, dailyGreetingDecision } from './public/employee-greetings.js';
-import { annualLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview, futureAnnualLeave } from './public/leave-balance.js';
+import { annualLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview, futureAnnualLeave, isAnnualLeaveType } from './public/leave-balance.js';
 import { attendanceReader } from './public/ux-model.js';
 import { createServer } from 'node:http';
 import { gzip, gzipSync } from 'node:zlib';
@@ -217,10 +217,50 @@ function mobileCorrectionReviewer(workspace, request, actor) {
   demand(request.approvalSteps || isDirectReport(subject, reviewer), 'الطلب مخصص للمدير المباشر.');
   return reviewer;
 }
+function reviewSubject(workspace, job) {
+  if (job.browser) {
+    const person = workspace.staff.find(item => item.id === job.staffId && item.status === 'Active' &&
+      item.account?.pendingBrowser && item.account.requestedAt === job.id);
+    return person && (person.account.pendingApprovalIndex ?? 0) === job.stage ? person : null;
+  }
+  const request = workspace.requests.find(item => item.id === job.id);
+  return request && requestStatus(request) === 'Pending' && (request.approvalIndex ?? 0) === job.stage ? request : null;
+}
+function mobileDecisionReviewer(workspace, subject, job) {
+  const reviewer = workspace.staff.find(item => item.id === job.actor && item.status === 'Active');
+  if (job.browser) {
+    demand(reviewer && subject.id !== job.actor && browserApprovalMembers(workspace,subject).includes(job.actor), 'هذا الطلب غير متاح لك.');
+  } else {
+    const person = workspace.staff.find(item => item.id === subject.staffId);
+    demand(person && person.id !== job.actor && reviewer && managesBranch(reviewer,person.branchId) &&
+      (subject.approvalSteps ? approvalStepMembers(workspace,subject).includes(job.actor) :
+        canReviewTeam(reviewer,workspace) && isDirectReport(person,reviewer)), 'هذا الطلب غير متاح لك.');
+    authorizeRoleAction(workspace,reviewer,'/api/decision',{id:job.id,status:job.status});
+  }
+  return reviewer;
+}
+function finishBrowserDecision(next,person,browserDecision,{id,status,rejectionNote},owner=false) {
+  if (status === 'Approved') {
+    person.account.browser = person.account.pendingBrowser;
+    person.account.browserDevice = person.account.pendingDevice;
+    delete person.account.sessionHash;
+  }
+  delete person.account.pendingBrowser;
+  delete person.account.pendingDevice;
+  (next.browserRequestHistory ??= []).push({ staffId: person.id, requestId: id,
+    approverId:browserDecision.approverId, approvalHistory:browserDecision.approvalHistory,
+    ...(owner ? { decidedByOwner: true } : {}),
+    name: person.nameAr || person.name, submittedOn: person.account.requestedOn,
+    status,
+    ...(status === 'Declined' ? { rejectionNote: string(rejectionNote) } : {}) });
+  for(const key of ['requestedOn','pendingApprovalSteps','pendingApprovalIndex','pendingApprovalHistory'])delete person.account[key];
+  person.account.lastDeviceDecision = { decision: status === 'Approved' ? 'approve' : 'reject', at: new Date().toISOString() };
+  if (status === 'Approved') delete person.account.pushSubscriptions;
+}
 function recordCorrectionReceipt(workspace, job, state, error) {
   if (!job.correctionKey) return;
   workspace.correctionReceipts = [...(workspace.correctionReceipts ?? []),
-    {key:job.correctionKey, actor:job.actor, id:job.id, state, ...(error ? {error} : {})}];
+    {key:job.correctionKey, actor:job.actor, id:job.id, ...(job.intent ? {intent:job.intent} : {}), state, ...(error ? {error} : {})}];
 }
 function approvalQueueSnapshot(workspace, actor) {
   return {
@@ -264,6 +304,25 @@ const requestTimestamp = (timestamp, fallbackDay) => Date.parse(timestamp ?? (fa
 function requestStatus(request, now = Date.now()) {
   const pendingSince = requestTimestamp(request.approvalStepStartedAt ?? request.submittedAt, request.submittedOn);
   return request.status === 'Pending' && now - pendingSince >= 3 * dayMilliseconds ? 'Cancelled' : request.status;
+}
+function employeeLeaveHistory(employee, ownRequests, leaveTypes, now) {
+  const dated = item => validDate(item.date) && validDate(item.end ?? item.date);
+  const row = (item, id, status) => ({
+    id, type:item.type, date:item.date, end:item.end ?? item.date, status,
+    ...(Number.isFinite(item.days) ? {days:item.days} : {}),
+    ...(Number.isFinite(item.deductedDays) ? {deductedDays:item.deductedDays} : {}),
+  });
+  const rows = ownRequests.filter(item => dated(item) && (leaveTypes.includes(item.type) || isAnnualLeaveType(item.type)))
+    .map(item => row(item, item.id, requestStatus(item, now)));
+  const ids = new Set(rows.map(item => item.id));
+  for (const [index, item] of (employee.historicalLeave ?? []).entries()) {
+    if (!dated(item) || (item.source !== 'jisr' && item.status !== 'Approved')) continue;
+    const id = item.id ?? 'archived-leave-' + index;
+    if (ids.has(id)) continue;
+    rows.push(row(item, id, item.status ?? 'Approved'));
+    ids.add(id);
+  }
+  return rows;
 }
 const requestSummary = ({ attachment, ...item },workspace) => ({
   ...item, status: requestStatus(item),
@@ -3066,6 +3125,10 @@ export async function handleRequest(req, res, punchBatch) {
       const pendingPunch = punchedIn && (!previousShift || Date.parse(lastPunch.time) >= previousShift.end) &&
         (lastPunch.date === today || (shift && shift.assignment.date === lastPunch.date && shift.end > now));
       const ownRequests = workspace.requests.filter(item => item.staffId === employee.id).reverse();
+      const linkedId = url.searchParams.get('ownRequestId');
+      const linkedRequest = linkedId && ownRequests.find(item => String(item.id) === linkedId);
+      const linkedBrowser = linkedId && !linkedRequest && workspace.browserRequestHistory?.find(item =>
+        item.staffId === employee.id && String(item.requestId) === linkedId);
       const staffById = new Map(workspace.staff.map(person => [person.id, person]));
       const approvalTrace = request => {
         const decisionName = {name:'قرار الطلب', nameEn:'Request decision'};
@@ -3155,8 +3218,8 @@ export async function handleRequest(req, res, punchBatch) {
           const cumulative = availableAnnualLeaveSinceHire(withPriorDocumentedLeave(employee), today, requests);
           return { ...balance, available:cumulative?.available ?? null };
         })(),
-        ownLeaveRequests: ownRequests.filter(item => workspace.leaveTypes.includes(item.type))
-          .map(item => ({ id: item.id, type: item.type, date: item.date, end: item.end ?? item.date, status: requestStatus(item, now) })),
+        ownLeaveRequests: employeeLeaveHistory(employee, ownRequests, workspace.leaveTypes, now),
+        priorDocumentedLeaveDays: withPriorDocumentedLeave(employee).priorDocumentedLeaveDays,
         cancellableLeaves: requestCancellableLeaves(workspace,employee,today,now),
         pushPublicKey,
         attendanceReminders: visibleAttendanceReminders(workspace,employee,now),
@@ -3172,6 +3235,7 @@ export async function handleRequest(req, res, punchBatch) {
         flexibleRequiredMinutes: scheduledPeriods.filter(period => period.flexible).reduce((total, period) => total + (period.duration ?? 0), 0),
         lastFlexiblePunch: openPunch?.flexible ? { kind: openPunch.kind, time: openPunch.time, shiftEnd: openPunch.shiftEnd, flexible: true } : null,
         todayPunchTimes: attendanceDayTimes(today, ownPunches),
+        attendanceWork: {date:today, completedMinutes:attendanceReader(workspace,employee,ownPunches)(today,now).workedMinutes},
         punchedInAt: pendingPunch ? lastPunch.time : null,
         punchedOutToday: lastPunch?.kind === 'out' && lastPunch.date === today && (!shift || Date.parse(lastPunch.time) >= shift.start),
         documentAlerts:documentAlerts(workspace,today,employee),
@@ -3196,6 +3260,8 @@ export async function handleRequest(req, res, punchBatch) {
         homeRequests, canReviewTeam: canReviewTeam(employee,workspace), canManageCompany,
         canSubmitForStaff:isAdministrator(employee,workspace), reviewerId: eligibleApprover(employee,workspace) ? employee.id : undefined, teamRequests, teamRequestHistory,
         ownRequests: ownRequests.slice(0, 30).map(request => displayRequest({ ...request, status: requestStatus(request, now) })),
+        ...(linkedId && {linkedOwnRequest: linkedRequest ? displayRequest({...linkedRequest, status: requestStatus(linkedRequest, now)}) :
+          linkedBrowser ? displayRequest({...linkedBrowser, id: linkedBrowser.requestId, type: 'Browser change request'}) : null}),
         canReviewDeviceRequests: canReviewTeam(employee,workspace),
         ...deviceRequestInbox(workspace, employee),
         punchFromAnywhere,
@@ -3485,17 +3551,30 @@ export async function handleRequest(req, res, punchBatch) {
       await saveWorkspace(next);
       return send(200,recruitmentPayload(next));
     }
-    if (path === '/api/employee/correction-approval' && req.method === 'POST') {
+    if (['/api/employee/correction-approval','/api/employee/review-decision'].includes(path) && req.method === 'POST') {
       if (!partner || !employee) return send(401,{error:'سجّل الدخول لإكمال الاعتماد.'});
       const {id, key, actor, stage, operation} = body;
       if (actor !== employee.id) return send(403,{error:'تغيّر الحساب. افتح الطلب من حسابك.'});
       if (typeof id !== 'string' || id.length > 100 || typeof key !== 'string' || !/^[a-f0-9-]{36}$/i.test(key) ||
           !Number.isInteger(stage) || stage < 0 || !['enqueue','status','undo'].includes(operation))
         return send(400,{error:'بيانات قرار الاعتماد غير صالحة.'});
-      const receipt = workspace.correctionReceipts?.find(item => item.key === key && item.id === id && item.actor === actor);
+      const review = path === '/api/employee/review-decision';
+      if (review && (!['Approved','Declined'].includes(body.status) ||
+          (body.browser !== undefined && typeof body.browser !== 'boolean') ||
+          (body.browser && (typeof body.staffId !== 'string' || !body.staffId || body.staffId.length > 100)) ||
+          (body.rejectionNote !== undefined && (typeof body.rejectionNote !== 'string' || body.rejectionNote.length > 2000))))
+        return send(400,{error:'بيانات قرار الاعتماد غير صالحة.'});
+      const decision = review ? {status:body.status, ...(body.browser ? {browser:true,staffId:body.staffId} : {}),
+        ...(body.status === 'Declined' && body.rejectionNote ? {rejectionNote:body.rejectionNote} : {})} : {};
+      const intent = review ? hash(JSON.stringify([id,stage,decision.status,Boolean(decision.browser),decision.staffId ?? '',decision.rejectionNote ?? ''])) : undefined;
+      const jobData = {id,actor,stage,correctionKey:key,...decision,...(intent ? {intent} : {})};
+      const conflict = () => send(409,{terminal:true,error:'تغيّرت بيانات القرار. افتح الطلب من جديد.'});
+      const receipt = workspace.correctionReceipts?.find(item => item.key === key && item.actor === actor);
+      if (receipt && (receipt.id !== id || receipt.intent !== intent)) return conflict();
       if (receipt) return send(200,{state:receipt.state,error:receipt.error});
       const jobs = [...(workspace.pendingApprovals ?? [])];
-      const index = jobs.findIndex(job => job.id === id && job.actor === actor && job.correctionKey === key);
+      const index = jobs.findIndex(job => job.actor === actor && job.correctionKey === key);
+      if (index >= 0 && (jobs[index].id !== id || jobs[index].intent !== intent)) return conflict();
       const now = Date.now();
       if (index >= 0) {
         const job = jobs[index];
@@ -3508,16 +3587,23 @@ export async function handleRequest(req, res, punchBatch) {
         await saveWorkspace(next);
         return send(200,{state:'undone'});
       }
-      if (operation !== 'enqueue')
+      if (operation !== 'enqueue' && !(review && operation === 'undo'))
         return send(409,{terminal:true,error:'افتح الطلب من جديد للتحقق من حالته.'});
-      const request = workspace.requests.find(item => item.id === id);
-      if (!request || requestStatus(request) !== 'Pending' || (request.approvalIndex ?? 0) !== stage || jobs.some(job => job.id === id))
+      const subject = reviewSubject(workspace,jobData);
+      if (!subject || (operation === 'enqueue' && jobs.some(job => job.id === id && Boolean(job.browser) === Boolean(decision.browser))))
         return send(409,{terminal:true,error:'تغيّرت حالة الطلب. راجع مسار الموافقة.'});
-      try { mobileCorrectionReviewer(workspace,request,actor); }
+      try { if (review) mobileDecisionReviewer(workspace,subject,jobData); else mobileCorrectionReviewer(workspace,subject,actor); }
       catch { return send(403,{error:'الطلب غير متاح لك للاعتماد.'}); }
+      if (review && operation === 'undo') {
+        // Cancellation can arrive first when the client reconnects or retries on two connections.
+        const next = {...workspace};
+        recordCorrectionReceipt(next,jobData,'undone');
+        await saveWorkspace(next);
+        return send(200,{state:'undone'});
+      }
       if (jobs.length >= 500) return send(503,{error:'حاول مجددًا بعد قليل.'});
       const runAt = jobs.length ? null : now + approvalQueueDelay;
-      jobs.push({id,actor,stage,correctionKey:key,runAt});
+      jobs.push({...jobData,runAt});
       await saveWorkspace({...workspace,pendingApprovals:jobs});
       return send(200,{state:'queued',now,runAt});
     }
@@ -3832,23 +3918,8 @@ export async function handleRequest(req, res, punchBatch) {
         if (body.rejectionNote !== undefined && (typeof body.rejectionNote !== 'string' || body.rejectionNote.length > 2000))
           return send(400, { error: 'Enter notes up to 2000 characters.' });
         if(browserDecision.forwarded){await saveWorkspace(next);return send(200,{saved:true,forwarded:true});}
-        if (body.decision === 'approve') {
-          person.account.browser = person.account.pendingBrowser;
-          person.account.browserDevice = person.account.pendingDevice;
-          delete person.account.sessionHash;
-        }
-        delete person.account.pendingBrowser;
-        delete person.account.pendingDevice;
-        (next.browserRequestHistory ??= []).push({ staffId: person.id, requestId: body.requestId,
-          approverId:browserDecision.approverId, approvalHistory:browserDecision.approvalHistory,
-          ...(signedIntoCompany ? { decidedByOwner: true } : {}),
-          name: person.nameAr || person.name, submittedOn: person.account.requestedOn,
-          status: body.decision === 'approve' ? 'Approved' : 'Declined',
-          ...(body.decision === 'reject' ? { rejectionNote: string(body.rejectionNote) } : {}) });
-        for(const key of ['requestedOn','pendingApprovalSteps','pendingApprovalIndex','pendingApprovalHistory'])delete person.account[key];
-        person.account.lastDeviceDecision = { decision: body.decision, at: new Date().toISOString() };
         const previousAccount = workspace.staff.find(item => item.id === person.id).account;
-        if (body.decision === 'approve') delete person.account.pushSubscriptions;
+        finishBrowserDecision(next,person,browserDecision,{id:body.requestId,status:body.decision === 'approve' ? 'Approved' : 'Declined',rejectionNote:body.rejectionNote},signedIntoCompany);
         await saveWorkspace(next);
         void notifyRequestDecision(previousAccount, companyPrefix, body.requestId, body.decision === 'approve' ? 'Approved' : 'Declined');
         return send(200, { saved: true });
@@ -3884,8 +3955,10 @@ export async function handleRequest(req, res, punchBatch) {
         if(existing)return send(200,{saved:true,punchTime:existing.time,receipt:{id,status:'accepted',receivedAt:existing.receivedAt}});
         const rejected=next.rejectedPunchAttempts?.find(p=>p.staffId===employee.id&&p.punchId===id);
         if(rejected)return send(200,{receipt:{id,status:'rejected',receivedAt:rejected.receivedAt,error:rejected.reason}});
+        // A captured event may sync after midnight. The mutation checks the shift and
+        // location at capture time; the age and ordering limits still apply to retries.
         if(!Number.isSafeInteger(capturedAt)||capturedAt<0||capturedAt>Date.now()+5000||Date.now()-capturedAt>86400000||
-           date(capturedAt)!==date()||next.punches.some(p=>p.staffId===employee.id&&Date.parse(p.time)>capturedAt))
+           next.punches.some(p=>p.staffId===employee.id&&Date.parse(p.time)>capturedAt))
           return send(200,{receipt:{id,status:'rejected',receivedAt,error:'Use an attendance correction for this punch.'}});
         queuedPunch={id,capturedAt,receivedAt};
       }
@@ -4273,7 +4346,7 @@ const server = createServer((req, res) => {
   const measure = req.method === 'POST' && path.endsWith('/api/request-preferences');
   const queuedAt = performance.now();
   requestQueue = requestQueue.then(async () => {
-    if (res.destroyed && !(req.method==='POST' && (path.endsWith('/api/approval-queue') || path.endsWith('/api/employee/correction-approval')))) return;
+    if (res.destroyed && !(req.method==='POST' && (path.endsWith('/api/approval-queue') || path.endsWith('/api/employee/correction-approval') || path.endsWith('/api/employee/review-decision')))) return;
     const started = performance.now();
     if (storage) applyStorage(await storage.read());
     const storageTime = performance.now() - started;
@@ -4311,18 +4384,29 @@ function runApprovalQueue() {
     let changed = false;
     for (const [index,company] of partners.entries()) {
       const [job,...rest] = company.workspace?.pendingApprovals ?? [];
-      if (!job || job.runAt > Date.now() || company.suspended || !company.account?.passwordHash) continue;
+      if (!job || !Number.isFinite(job.runAt) || job.runAt > Date.now() || company.suspended || !company.account?.passwordHash) continue;
       let workspace = structuredClone(company.workspace);
       try {
-        const request = workspace.requests.find(item=>item.id===job.id);
-        demand(request && requestStatus(request)==='Pending' && (request.approvalIndex??0)===job.stage,'This request cannot be updated.');
-        const reviewer = job.correctionKey ? mobileCorrectionReviewer(workspace,request,job.actor) : queuedDecisionReviewer(workspace,request,job.actor);
-        mutate(workspace,'/api/decision',{id:job.id,status:'Approved'},undefined,reviewer);
-        recordCorrectionReceipt(workspace,job,request.status === 'Approved' ? 'approved' : 'forwarded');
-        if (request.status === 'Approved') {
-          const recipient = workspace.staff.find(person=>person.id===request.staffId && person.status==='Active');
-          if (recipient?.account) notifications.push({account:recipient.account,prefix:'/company/'+company.id,id:request.id});
+        const subject = reviewSubject(workspace,job);
+        demand(subject,'This request cannot be updated.');
+        const reviewer = job.intent ? mobileDecisionReviewer(workspace,subject,job) :
+          job.correctionKey ? mobileCorrectionReviewer(workspace,subject,job.actor) : queuedDecisionReviewer(workspace,subject,job.actor);
+        const status = job.status ?? 'Approved';
+        let state, account;
+        if (job.browser) {
+          const result = decideBrowserApproval(workspace,subject,reviewer,status === 'Approved' ? 'approve' : 'reject');
+          state = result.forwarded ? 'forwarded' : status.toLowerCase();
+          if (!result.forwarded) {
+            account = company.workspace.staff.find(item => item.id === subject.id).account;
+            finishBrowserDecision(workspace,subject,result,job);
+          }
+        } else {
+          mutate(workspace,'/api/decision',{id:job.id,status,rejectionNote:job.rejectionNote},undefined,reviewer);
+          state = subject.status === 'Pending' ? 'forwarded' : subject.status.toLowerCase();
+          if (state !== 'forwarded') account = workspace.staff.find(person=>person.id===subject.staffId && person.status==='Active')?.account;
         }
+        recordCorrectionReceipt(workspace,job,state);
+        if (account) notifications.push({account,prefix:'/company/'+company.id,id:job.id,status});
       } catch (error) {
         workspace = {...company.workspace, approvalQueueFailures:[...(company.workspace.approvalQueueFailures ?? []).slice(-49),
           {id:job.id,actor:job.actor,error:error.message,at:Date.now()}]};
@@ -4335,7 +4419,7 @@ function runApprovalQueue() {
     }
     if (changed) {
       await persistPlatform(nextPartners,platformProfile);
-      for (const {account,prefix,id} of notifications) void notifyRequestDecision(account,prefix,id,'Approved');
+      for (const {account,prefix,id,status} of notifications) void notifyRequestDecision(account,prefix,id,status);
     }
   }).catch(error=>console.error('Approval queue unavailable:',error.name))
     .finally(()=>{processingApprovals=false;});

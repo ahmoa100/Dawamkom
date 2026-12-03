@@ -1535,7 +1535,7 @@ function renderEmployeeLeaveProfile() {
     badge.textContent = tr(state === 'upcoming' ? 'مستقبلية' : state === 'current' ? 'حالية' : 'السابقة');
     const dateFormat = dateFormatter(employeeLanguage, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
     const formatDate = date => dateFormat.format(new Date(date + 'T00:00:00Z'));
-    const days = Math.round((Date.parse(end + 'T00:00:00Z') - Date.parse(item.date + 'T00:00:00Z')) / 86400000) + 1;
+    const days = Number.isFinite(item.days) ? item.days : Math.round((Date.parse(end + 'T00:00:00Z') - Date.parse(item.date + 'T00:00:00Z')) / 86400000) + 1;
     for (const [label, content] of [['النوع', employeeRequestLabel(item.type)], ['الحالة', badge],
       ['المدة', formatDate(item.date) + ' — ' + formatDate(end)], ['عدد الأيام', number.format(days)]]) {
       const field = document.createElement('div'), term = document.createElement('dt'), definition = document.createElement('dd');
