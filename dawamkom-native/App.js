@@ -5,13 +5,14 @@ import {useFonts} from 'expo-font';
 import * as Location from 'expo-location';
 import * as Crypto from 'expo-crypto';
 import {createPunchQueue} from './src/punch-queue.mjs';
+import {createPunchAttemptJournal} from './src/punch-attempt-journal.mjs';
+import {recordNativePunch} from './src/native-punch.mjs';
 import {createReviewOutbox} from './src/review-outbox.mjs';
 import {homePunchDisplay} from './src/punch-display.mjs';
 import {clock, riyadhDay} from './src/format';
 import {employeeRequest, origin} from './api';
 import {captureHome, homeAccount, homeSnapshots, matchesHomeAccount, offlineHome} from './src/offline-home.mjs';
-import {punchTiming} from './punch-timing';
-import {offlinePositionError, offlinePunchPlan} from './src/offline-punch-eligibility.mjs';
+import {offlinePunchPlan} from './src/offline-punch-eligibility.mjs';
 import {createThemedStyles, fontFiles, t, ThemeProvider, useTheme} from './src/theme';
 import {Gradient, IconButton} from './src/ui';
 import {Bell, Icon} from './src/icons';
@@ -34,7 +35,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {confirmFace, faceIdRequired} from './src/faceid';
 import {onOpenNotification, pushToken, registerPush} from './src/push';
 import {employeeNotices} from './src/notices';
-import {punchMessages, queuedPunchRejection, submitPunch} from './src/punch-feedback';
+import {punchMessages, queuedPunchRejection} from './src/punch-feedback';
 
 const brandMark = require('./assets/brand-mark.png');
 const snapshots = homeSnapshots(AsyncStorage);
@@ -49,6 +50,8 @@ const tabs = [
 
 const pilotEnabled=process.env.EXPO_PUBLIC_DAWAMKOM_PUNCH_PILOT==='1';
 const productionPunchQueue=Platform.OS==='ios' && process.env.EXPO_PUBLIC_DAWAMKOM_PUNCH_QUEUE==='1';
+const punchPlatform = [Platform.OS,Platform.constants?.Model ?? Platform.constants?.interfaceIdiom,Platform.Version]
+  .filter(Boolean).join(' · ').slice(0,100);
 function AppEntry(){
   const {c} = useTheme();
   const [pilot,setPilot]=useState(false);
@@ -359,6 +362,28 @@ function EmployeeApp() {
   const queueAccount = (productionPunchQueue || pilotEnabled) && session?.queuedPunchEnabled && workspace && session.staffId
     ? workspace.prefix + ':' + session.staffId : null;
   const punchQueue = useMemo(() => queueAccount ? createPunchQueue(AsyncStorage, queueAccount) : null, [queueAccount]);
+  const staffId=session?.staffId, companyPath=workspace?.prefix;
+  const attemptJournal=useMemo(()=>companyPath && staffId
+    ? createPunchAttemptJournal(AsyncStorage,JSON.stringify([origin,companyPath]),staffId) : null,[companyPath,staffId]);
+  const flushAttempts=useCallback(async ()=>{
+    const account=currentAccount.current;
+    if (!attemptJournal || session.offlineSnapshot || AppState.currentState!=='active') return;
+    await attemptJournal.flush(async event=>{
+      if (!account || account.invalid || currentAccount.current!==account || account.prefix!==companyPath ||
+          account.staffId!==event.queuedStaffId || AppState.currentState!=='active') return;
+      const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),8000);
+      try { return await employeeRequest({prefix:companyPath},'punch-attempts',event,{signal:controller.signal}); }
+      finally { clearTimeout(timer); }
+    });
+  },[attemptJournal,session?.offlineSnapshot,companyPath]);
+  useEffect(()=>{
+    if (!attemptJournal || session.offlineSnapshot) return;
+    const sync=()=>{void flushAttempts().catch(()=>{});};
+    sync();
+    const timer=setInterval(sync,30000);
+    const sub=AppState.addEventListener('change',state=>{if(state==='active')sync();});
+    return ()=>{clearInterval(timer);sub.remove();};
+  },[attemptJournal,session?.offlineSnapshot,flushAttempts]);
   const [punchView, setPunchView] = useState(null);
   const activeQueue = useRef(null);
   const validatingQueue = useRef(null);
@@ -390,9 +415,13 @@ function EmployeeApp() {
     await punchQueue.flush(async item => {
       if (activeQueue.current !== punchQueue) return;
       const result = await employeeRequest(workspace, 'punch', {
-        punchId:item.id, capturedAt:item.capturedAt, kind:item.kind, queuedStaffId:session.staffId,
+        punchId:item.id, attemptId:item.id, capturedAt:item.capturedAt, kind:item.kind, queuedStaffId:session.staffId,
         latitude:item.latitude, longitude:item.longitude, accuracy:item.accuracy,
       });
+      if (result.receipt?.status==='rejected') {
+        await attemptJournal?.record({attemptId:item.id,capturedAt:item.capturedAt,kind:item.kind,platform:punchPlatform},
+          'failed',result.receipt.error,item).catch(()=>{});
+      }
       if (!result.receipt) return;
       processed = true;
       return {...result.receipt, punchTime: result.punchTime};
@@ -404,7 +433,7 @@ function EmployeeApp() {
       await refreshPunchView();
       await reload();
     }
-  }, [punchQueue,workspace,reload,translate,refreshPunchView,session?.staffId,session?.offlineSnapshot]);
+  }, [punchQueue,attemptJournal,workspace,reload,translate,refreshPunchView,session?.staffId,session?.offlineSnapshot]);
   useEffect(() => {
     if (!punchQueue) return;
     const sync = () => { void flushPunches().catch(() => {}); };
@@ -452,56 +481,28 @@ function EmployeeApp() {
           return await Promise.race([Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High}),timeout]);
         } finally {clearTimeout(timer);}
       };
-      if (punchQueue && (session.offlinePunchPolicy || session.offlineSnapshot)) {
-        const account = currentAccount.current;
-        const history = await punchQueue.snapshot();
-        const plan = offlinePunchPlan(session.offlinePunchPolicy, history, capturedAt, session.staffId);
-        if (!plan) {
-          feedback(['تحتاج إلى الاتصال لتحديث جدول الدوام ومواقع الحضور.', 'Reconnect to refresh your shift and attendance locations.', '请联网更新班次和考勤地点。'], 'error');
-          return;
-        }
-        if (plan.error) { feedback(plan.error, 'error'); return; }
-        let coords={};
-        if (!plan.rules.anywhere) {
-          feedback(punchMessages.locating,'pending');
-          try {({coords}=await locate());}
-          catch(error){
-            feedback(punchMessages[error?.code===1?'locationDenied':error?.code===3?'locationTimeout':'locationUnavailable'],'error');
-            return;
-          }
-          const locationError = offlinePositionError(plan.rules.sites, coords);
-          if (locationError) { feedback(locationError, 'error'); return; }
-        }
-        const {kind, shiftStart, shiftEnd, flexible} = plan.timing;
-        if (account !== currentAccount.current || account?.invalid || activeQueue.current !== punchQueue) return;
-        try {
-          await punchQueue.enqueue({id:Crypto.randomUUID(), capturedAt, kind, shiftStart, shiftEnd, flexible,
-            latitude:coords.latitude, longitude:coords.longitude, accuracy:coords.accuracy});
-        } catch {
-          feedback(['تعذّر حفظ البصمة على الجهاز. حاول مجددًا.','Could not save the punch on this device. Try again.','无法在本机保存打卡，请重试。'],'error');
-          return;
-        }
-        await refreshPunchView().catch(() => {});
-        if (account !== currentAccount.current || account?.invalid || activeQueue.current !== punchQueue) return;
-        feedback([translate('تم حفظ البصمة', 'Punch saved'), clock(capturedAt, session.timeFormat, language),
-          translate('بانتظار المزامنة', 'Pending sync')].join(' · '), 'pending');
-        void flushPunches().catch(()=>{});
-        return;
-      }
-      if (session.offlineSnapshot) { feedback(punchMessages.offline, 'error'); return; }
-      const timing = punchTiming(session.punchWindows ?? [], capturedAt, session.nextPunch, session.openShiftStart, session.lastFlexiblePunch);
-      const result = await submitPunch({
-        timing, nextPunch: session.nextPunch, hasLocations: session.hasLocations, anywhere: session.punchFromAnywhere, online: true,
-        locate,
-        send: async values => { const r = await employeeRequest(workspace, 'punch', values); return {...r, httpStatus: r.status}; },
-        feedback,
+      const account=currentAccount.current;
+      const isCurrent=()=>Boolean(account && !account.invalid && currentAccount.current===account && account.staffId===session.staffId);
+      const attempt={attemptId:Crypto.randomUUID(),capturedAt,kind:(visible.timingKind ?? session.nextPunch)==='out'?'out':'in',platform:punchPlatform};
+      await recordNativePunch({
+        session,attempt,queue:punchQueue,journal:attemptJournal,isCurrent,locate,
+        send:values=>employeeRequest(workspace,'punch',values),
+        feedback:(message,tone)=>{ if(isCurrent())feedback(message,tone); },
+        onQueued:async ()=>{
+          await refreshPunchView().catch(()=>{});
+          if (!isCurrent() || activeQueue.current!==punchQueue) return;
+          feedback([translate('تم حفظ البصمة', 'Punch saved'), clock(capturedAt, session.timeFormat, language),
+            translate('بانتظار المزامنة', 'Pending sync')].join(' · '), 'pending');
+          void flushPunches().catch(()=>{});
+        },
+        onSaved:()=>reload().catch(()=>{}),
       });
-      if (result?.saved) await reload().catch(() => {});
     } catch {
-      feedback(punchMessages.uncertain, 'error');
+      feedback(punchMessages.uncertain,'error');
     } finally {
       inFlight.current = false;
       setBusy(false);
+      void flushAttempts().catch(()=>{});
     }
   };
 
