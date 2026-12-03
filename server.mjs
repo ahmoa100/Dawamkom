@@ -625,6 +625,7 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
       for (const punch of shift.records) {
         const row = {...metadata,...times,kind:punch.kind,time:punch.time,shiftClosed:shift.closed,
           shiftStatus:shift.status};
+        if (shift.approvedDepartureAt !== undefined) row.approvedDepartureAt = shift.approvedDepartureAt;
         if (punch === shift.arrival && period && !shift.flexible &&
             Date.parse(punch.time) > shift.start+(period.arrival?.grace ?? 0)*60000) row.lateArrival = true;
         if (shift.closed && shift.shortfall && !shift.excused) row.shortfallMinutes = shift.shortfall;

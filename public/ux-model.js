@@ -23,20 +23,30 @@ export function approvedLeaveTypesOn(workspace, staffId, day) {
   return [...new Set(leaveOnDay(approvedAttendanceLeaves(workspace,person),day).map(request=>displayLeaveType(request.type)))];
 }
 
-export function approvedEarlyDepartureStarts(requests, staffId, day, ranges) {
-  const starts = new Set();
+function approvedDeparturesByShift(requests, staffId, day, ranges) {
+  const departures = new Map();
   for (const request of requests ?? []) {
     if (request.staffId !== staffId || request.date !== day || request.status !== 'Approved' ||
         request.type !== 'Attendance excuse' || request.excuseType !== 'Early departure') continue;
-    if (!ranges.length) { starts.add(null); continue; }
+    if (!ranges.length) { departures.set(null,null); continue; }
     // Older permissions without a time cover the last shift of the workday.
     const at = Date.parse(day + 'T' + request.excuseTime + ':00+03:00');
     const range = !request.excuseTime ? ranges.reduce((last, item) => item.end > last.end ? item : last) :
       ranges.find(({start,end}) => [at, at + 86400000].some(time => time > start && time <= end)) ??
       ranges.find(({start}) => at === start);
-    if (range) starts.add(range.start);
+    if (!range) continue;
+    if (!request.excuseTime) {
+      if (!departures.has(range.start)) departures.set(range.start,null);
+      continue;
+    }
+    const departureAt = at < range.start ? at + 86400000 : at;
+    departures.set(range.start,Math.min(departures.get(range.start) ?? Infinity,departureAt));
   }
-  return starts;
+  return departures;
+}
+
+export function approvedEarlyDepartureStarts(requests, staffId, day, ranges) {
+  return new Set(approvedDeparturesByShift(requests,staffId,day,ranges).keys());
 }
 
 const attendanceStatusOrder = new Map(['Present', 'Present with permission', 'Working', 'Incomplete record', 'Insufficient hours', 'Absent',
@@ -122,7 +132,7 @@ export function attendanceReader(workspace, person, staffPunches) {
     }
     const byTime = (a,b) => Date.parse(a.time)-Date.parse(b.time);
     records.sort(byTime);
-    const excused = approvedEarlyDepartureStarts(approved,person.id,day,ranges);
+    const excused = approvedDeparturesByShift(approved,person.id,day,ranges);
     const missingKinds = new Set();
     let elapsed = 0;
     for (const group of groups.values()) {
@@ -130,6 +140,7 @@ export function attendanceReader(workspace, person, staffPunches) {
       group.arrival = rows.find(r => r.kind === 'in');
       group.departure = rows.findLast(r => r.kind === 'out');
       group.excused = Boolean(group.arrival && excused.has(group.start));
+      if (group.excused && Number.isFinite(excused.get(group.start))) group.approvedDepartureAt = excused.get(group.start);
       let open = null, orphanExit = false;
       group.elapsed = 0;
       for (const row of rows) {

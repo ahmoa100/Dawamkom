@@ -689,6 +689,39 @@ test('HTTP team leave supplies only scoped approved types, including unscheduled
     ];
   });
 });
+test('HTTP team punches carry the earliest timed approval only for its matched shift, including overnight', async () => {
+  const day = '2025-05-14', nextDay = '2025-05-15';
+  const now = Date.parse(day + 'T23:30:00+03:00');
+  const regular = {id:'day',kind:'fixed',start:'09:00',end:'12:00'};
+  const overnight = {id:'night',kind:'fixed',start:'22:00',end:'06:00'};
+  const recorded = (staffId,kind,time,shift) => ({
+    staffId,kind,date:day,time:day+'T'+time+':00+03:00',shiftStart:Date.parse(day+'T'+shift.start+':00+03:00'),
+  });
+  const punches = [recorded('s','in','09:00',regular),recorded('s','out','12:00',regular),
+    recorded('s','in','22:00',overnight),recorded('hr','in','09:00',regular)];
+  await fixture(async ({call,read}) => {
+    const result = await call('/api/employee/team-attendance?date='+day,'m');
+    assert.equal(result.status,200);
+    const rows = result.data.punches;
+    const permitted = rows.find(row => row.staffId === 's' && row.shiftStart === punches[2].shiftStart);
+    assert.equal(permitted.approvedDepartureAt,Date.parse(nextDay+'T02:30:00+03:00'));
+    assert.equal(permitted.shiftStatus,'excused');
+    assert.equal(result.data.statusByStaff.s,'Present with permission');
+    assert.equal(result.data.workedMinutesByStaff.s,180);
+    for (const row of rows.filter(row => row !== permitted)) assert.ok(!('approvedDepartureAt' in row));
+    assert.equal(rows.find(row => row.staffId === 'hr').shiftStatus,'excused');
+    assert.deepEqual(read().punches,punches);
+  }, workspace => {
+    workspace.workPeriods = [regular,overnight];
+    workspace.staff.find(person => person.id === 's').periodIds = ['day','night'];
+    workspace.punches = punches;
+    const permission = {staffId:'s',type:'Attendance excuse',excuseType:'Early departure',date:day,status:'Approved'};
+    workspace.requests = [
+      {...permission,excuseTime:'03:30'}, {...permission,excuseTime:'02:30'},
+      {...permission,excuseTime:'01:00',status:'Pending'}, {...permission,staffId:'hr'},
+    ];
+  }, atTestTime(now));
+});
 test('HTTP team punches identify both managed branches and scope previous days',async()=>fixture(async({call,today,yesterday})=>{
  const {data}=await call('/api/employee/session','m');
  assert.deepEqual(data.teamSummary.branches,[{id:'a',name:'A'},{id:'b',name:'B'}]);
