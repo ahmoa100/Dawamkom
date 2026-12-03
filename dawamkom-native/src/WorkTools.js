@@ -268,7 +268,7 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
         {expanded.has(key) && group.items.map(item => <Pressable key={item.id} disabled={busy}
           accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{selected: selected.has(item.id), disabled: busy}}
           accessibilityHint={label('اضغط مطولًا لتحديد المستند', 'Hold to select the document', '长按以选择文档')}
-          delayLongPress={500} onLongPress={() => toggle(setSelected, item.id)}
+          delayLongPress={250} onLongPress={() => toggle(setSelected, item.id)}
           onPress={() => selected.size ? toggle(setSelected, item.id) : previewDocument(item)}
           style={[styles.document, row, selected.has(item.id) && styles.selectedDocument]}>
           <View style={{flex: 1, gap: 6}}>

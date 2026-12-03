@@ -235,13 +235,11 @@ function Team({session, api, scrollY, top, onShareAction}) {
     <View style={[st.datebar, row]}>
       <StepButton label={translate("السابق", "Previous", "上一天")} onPress={() => setDate(addDay(date, -1))}/>
       <View style={st.dateField}>
-        <Text style={t(14, 650, c.text, {lineHeight: 21})}>{dateLabel}</Text>
         <DateField value={date} max={today} label={dateLabel} onChange={setDate}/>
       </View>
       <StepButton label={translate("التالي", "Next", "下一天")} disabled={date >= today} onPress={() => setDate(addDay(date, 1))}/>
     </View>
-    {branches.length > 1 && <View style={{marginTop: 12, gap: 7}}>
-      <Text style={t(14, 650, c.text, {lineHeight: 21})}>{translate("الفرع", "Branch", "分支")}</Text>
+    {branches.length > 1 && <View style={{marginTop: 12}}>
       <Select label={translate("الفرع", "Branch", "分支")} value={branch} placeholder={translate("كل الفروع", "All branches", "所有分支")} options={branches.map(b => ({value: b.id, label: b.name}))} onChange={setBranch}/>
     </View>}
     <Animated.View onLayout={e => setChipsY(e.nativeEvent.layout.y)} style={[st.chips, row, pin]}>
@@ -304,14 +302,13 @@ function SelectableTeamCards({people, worked, timeFormat, onShareAction}) {
 
   return people.map(person => {
     const active = selected.has(person.id);
-    return <Pressable key={person.id} style={st.cardSpace} accessibilityRole="button"
+    return <Pressable key={person.id} style={[st.cardSpace, active && st.cardSelected]} accessibilityRole="button"
       accessibilityState={{selected: active}} accessibilityHint={selected.size ? undefined : selectHint}
       accessibilityActions={[{name: 'longpress', label: selectHint}]}
       onAccessibilityAction={({nativeEvent}) => { if (nativeEvent.actionName === 'longpress') toggle(person.id); }}
-      delayLongPress={500} onLongPress={() => toggle(person.id)} onPress={() => { if (selected.size) toggle(person.id); }}>
+      delayLongPress={250} onLongPress={() => toggle(person.id)} onPress={() => { if (selected.size) toggle(person.id); }}>
       <TeamCard person={person} worked={worked?.[person.id]} timeFormat={timeFormat}
         captureRef={node => { if (node) cardViews.current.set(person.id, node); else cardViews.current.delete(person.id); }}/>
-      {active && <View pointerEvents="none" style={st.cardSelected}/>}
     </Pressable>;
   });
 }
@@ -392,13 +389,14 @@ const st = StyleSheet.create({
   tile: {width: '48%', flexGrow: 1, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 5, paddingHorizontal: 7, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel},
   correction: {flexDirection: 'row-reverse', alignItems: 'center', gap: 6, minHeight: 44, marginTop: 4},
   datebar: {alignItems: 'flex-end', gap: 8},
-  dateField: {flex: 1, gap: 7},
+  dateField: {flex: 1},
   step: {width: 59, height: 44, borderRadius: 8, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
   chips: {flexDirection: 'row-reverse', gap: 4, marginTop: 12, marginBottom: 2, paddingVertical: 8, marginHorizontal: -12, paddingHorizontal: 12, backgroundColor: c.page, zIndex: 10, elevation: 10},
   chip: {flexGrow: 1, height: 44, paddingHorizontal: 4, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
   cardSpace: {marginTop: 10},
+  // Expand the pressable around the capture view so the border never shifts or appears in the shared card.
+  cardSelected: {borderRadius: 17, borderWidth: 2, borderColor: c.mint, marginHorizontal: -2, marginTop: 8, marginBottom: -2},
   card: {padding: 12, borderRadius: 15, borderWidth: 1},
-  cardSelected: {...StyleSheet.absoluteFillObject, borderRadius: 15, borderWidth: 2, borderColor: c.mint},
   cardTop: {flexDirection: 'row-reverse', alignItems: 'center', gap: 10},
   initial: {width: 34, height: 34, borderRadius: 17, backgroundColor: '#122329', alignItems: 'center', justifyContent: 'center'},
   pill: {borderRadius: 20, paddingVertical: 4, paddingHorizontal: 7},

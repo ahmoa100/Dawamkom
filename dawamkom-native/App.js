@@ -329,22 +329,24 @@ function EmployeeApp() {
         else if (item.ownRequest) setDetail({request: item.ownRequest});
         else if (item.task || item.documentAlert) openTab('more');
         else openTab('home'); }}/>
-    <Animated.ScrollView ref={scroller} style={{flex: 1}} contentContainerStyle={st.content} scrollEventThrottle={16}
-      onScroll={Animated.event([{nativeEvent: {contentOffset: {y: scrollY}}}], {useNativeDriver: true})}>
-      {/* body: linear-gradient(#142b30, #101c21 340px), starting under the 69 px top bar */}
-      <Gradient from="#13282d" to={c.page} style={st.pageGlow}/>
-      {tab === 'home' && <Home session={visible} shortcutAccount={workspace.prefix + ':' + visible.staffId} now={now} punches={punches} busy={busy}
-        onPunch={punch} onOpenTeamAttendance={() => openTab('attendance')} onOpenRequests={() => openTab('requests')}
-        onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? setHomeTool(type === 'document-wallet' ? 'documents' : 'follow-up') : setForm(type)}
-        onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
-      {tab === 'requests' && <Requests session={visible}
-        onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
-      {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)} onShareAction={setAttendanceShare}
-        onCorrection={date => setForm({kind: 'Missed punch', date})}/>}
-      {tab === 'more' && <More session={visible} workspace={workspace}
-        onNavigate={() => scroller.current?.scrollTo({y: 0, animated: false})} onChange={() => reload().catch(() => {})} onLogout={logout}/>}
-    </Animated.ScrollView>
-    {tab === 'attendance' && attendanceShare && <View pointerEvents="box-none" style={st.shareBar}><ShareButton {...attendanceShare}/></View>}
+    <View style={st.scrollArea}>
+      <Animated.ScrollView ref={scroller} style={st.scrollArea} contentContainerStyle={[st.content, tab === 'attendance' && attendanceShare && st.shareClearance]} scrollEventThrottle={16}
+        onScroll={Animated.event([{nativeEvent: {contentOffset: {y: scrollY}}}], {useNativeDriver: true})}>
+        {/* body: linear-gradient(#142b30, #101c21 340px), starting under the 69 px top bar */}
+        <Gradient from="#13282d" to={c.page} style={st.pageGlow}/>
+        {tab === 'home' && <Home session={visible} shortcutAccount={workspace.prefix + ':' + visible.staffId} now={now} punches={punches} busy={busy}
+          onPunch={punch} onOpenTeamAttendance={() => openTab('attendance')} onOpenRequests={() => openTab('requests')}
+          onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? setHomeTool(type === 'document-wallet' ? 'documents' : 'follow-up') : setForm(type)}
+          onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
+        {tab === 'requests' && <Requests session={visible}
+          onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
+        {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)} onShareAction={setAttendanceShare}
+          onCorrection={date => setForm({kind: 'Missed punch', date})}/>}
+        {tab === 'more' && <More session={visible} workspace={workspace}
+          onNavigate={() => scroller.current?.scrollTo({y: 0, animated: false})} onChange={() => reload().catch(() => {})} onLogout={logout}/>}
+      </Animated.ScrollView>
+      {tab === 'attendance' && attendanceShare && <ShareButton {...attendanceShare} style={st.floatingShare}/>}
+    </View>
     <BottomNav tab={tab} onTab={openTab}/>
     {(homeTool === 'documents' && visible.canViewDocuments || homeTool === 'follow-up' && visible.canManageFollowUp) &&
       <WorkTools key={homeTool} kind={homeTool} workspace={workspace} staffId={visible.staffId} onClose={() => setHomeTool(null)} onChange={() => reload().catch(() => {})}/>}
@@ -371,7 +373,9 @@ const st = StyleSheet.create({
   count: {position: 'absolute', top: 3, left: 3, minWidth: 15, height: 12, borderRadius: 12, backgroundColor: c.danger, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center'},
   countText: {fontFamily: 'Tajawal_800ExtraBold', fontSize: 10, lineHeight: 12, color: c.white, textAlign: 'center'},
   content: {paddingTop: 12, paddingHorizontal: 12, paddingBottom: 24},
-  shareBar: {alignItems: 'center', paddingVertical: 4},
+  scrollArea: {flex: 1},
+  shareClearance: {paddingBottom: 68},
+  floatingShare: {position: 'absolute', alignSelf: 'center', bottom: 8},
   pageGlow: {position: 'absolute', top: 0, left: 0, right: 0, height: 271},
   nav: {flexDirection: 'row-reverse', justifyContent: 'space-between', paddingTop: 8, paddingHorizontal: 12, backgroundColor: '#15262c',
     borderTopWidth: 1, borderTopColor: c.line},
