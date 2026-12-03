@@ -19,7 +19,7 @@ export function mysqlConnectionOptions(env = process.env) {
       rejectUnauthorized: true, verifyIdentity: true }};
 }
 
-export async function openMysqlStorage({initialize = false} = {}) {
+export async function openMysqlStorage({initialize = false, prepareAttendance = false} = {}) {
   if (initialize && (runtime.mode !== 'live' || process.env.DAWAMAK_MYSQL_IMPORT !== '1')) {
     throw new Error('Schema initialization requires explicit import mode.');
   }
@@ -27,11 +27,16 @@ export async function openMysqlStorage({initialize = false} = {}) {
   const pool = createPool(mysqlConnectionOptions());
   try {
     if (initialize) await initializeSchema(pool);
+    const store = mysqlSnapshotStore(pool, initialize);
+    if (prepareAttendance) {
+      await store.preparePunchAudit();
+      console.info('MySQL attendance attempt ledger ready.');
+    }
+    return store;
   } catch (error) {
     await pool.end();
     throw error;
   }
-  return mysqlSnapshotStore(pool, initialize);
 }
 
 export function mysqlSnapshotStore(pool, initialize = false) {
@@ -47,8 +52,20 @@ export function mysqlSnapshotStore(pool, initialize = false) {
       throw error;
     }
   }
+  async function preparePunchAudit() {
+    if (auditAvailable) return;
+    const columns = 'SELECT company_id,staff_id,attempt_id,row_id,branch_id,capture_date,received_date,captured_at,outcome,payload FROM attendance_punch_attempts LIMIT 0';
+    await readAudit(columns, []);
+    if (auditAvailable) return;
+    // MySQL DDL implicitly commits. Run first-install setup outside the attendance transaction.
+    assertRuntimeWrite();
+    await initializePunchAudit(pool);
+    await pool.execute(columns);
+    auditAvailable = true;
+  }
   return {
     close: () => pool.end(),
+    preparePunchAudit,
     async getPunchAttempt(companyId, staffId, attemptId) {
       const [entry] = await readAudit(`SELECT payload FROM attendance_punch_attempts
         WHERE company_id=? AND staff_id=? AND attempt_id=?`, [companyId, staffId, attemptId]);
@@ -93,14 +110,7 @@ export function mysqlSnapshotStore(pool, initialize = false) {
     },
     async write({partners,...platform}, {punchAttempts=[]} = {}) {
       assertRuntimeWrite();
-      if (punchAttempts.length && !auditAvailable) {
-        await readAudit('SELECT 1 FROM attendance_punch_attempts LIMIT 0', []);
-        if (!auditAvailable) {
-          // MySQL DDL implicitly commits. Complete first-install setup outside the attendance transaction.
-          await initializePunchAudit(pool);
-          auditAvailable = true;
-        }
-      }
+      if (punchAttempts.length) await preparePunchAudit();
       const db=await pool.getConnection();
       try {
         await db.beginTransaction();

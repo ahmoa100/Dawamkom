@@ -1,8 +1,8 @@
-import {assertRuntimeWrite} from './runtime-mode.mjs';
+import {assertRuntimeWrite,runtime} from './runtime-mode.mjs';
 export async function openStorage() {
   if (process.env.DAWAMAK_STATE_BACKEND === 'mysql') {
     const {openMysqlStorage} = await import('./mysql-storage.mjs');
-    return openMysqlStorage();
+    return openMysqlStorage({prepareAttendance:runtime.mode === 'live'});
   }
   if (process.env.DAWAMAK_STATE_BACKEND && process.env.DAWAMAK_STATE_BACKEND !== 's3') {
     throw new Error('Invalid Dawamkom state backend.');

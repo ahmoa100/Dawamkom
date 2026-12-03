@@ -27,6 +27,9 @@ test('MySQL retains scoped attempts and commits the punch, audit and revision to
   const query = {date:row.date,branchIds:null,limit:20,offset:0};
   assert.equal(await store.getPunchAttempt('a','staff1',id),null);
   assert.deepEqual(await store.listPunchAttempts('a',query),{attempts:[],total:0});
+  await store.preparePunchAudit();
+  assert.equal(Number((await pool.execute('SELECT COUNT(*) AS n FROM attendance_punch_attempts'))[0][0].n),0);
+  await mysqlSnapshotStore(pool).preparePunchAudit();
   await store.write(state, {punchAttempts:[{companyId:'a',row},{companyId:'b',row:{...row,kind:'in'}}]});
   const concurrent = mysqlSnapshotStore(pool);
   await concurrent.read();
