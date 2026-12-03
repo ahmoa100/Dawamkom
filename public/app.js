@@ -3731,14 +3731,14 @@ function attendanceReportSummary(staffIds, first, last, followUp = false, onAbse
     if (followUp) return [esc(person.employeeNumber ?? '—'), esc(staffName(person)),
       ...dailyStatuses.map(status => '<span class="' + (['Absence', 'Incomplete record', 'Hours shortfall'].includes(status) ? 'attendance-follow-up-issue' : '') + '">' + t(status) + '</span>')];
     return [esc(person.employeeNumber ?? '—'), esc(staffName(person)), hours(total),
-      hours(late), hours(excusedLate), hours(early), hours(excusedEarly), absent, missing, shortfallDays, onLeave, workedDays];
+      hours(late), hours(excusedLate), hours(early), hours(excusedEarly), absent, missing, onLeave, workedDays, shortfallDays];
   });
   if (followUp) return table([t('Employee number'), t('Staff member'), ...days.map(day => esc(dateLabel.format(Date.parse(day))))],
     days.length ? rows : [], t('No attendance records in this period.'), 'attendance-follow-up-table',
     [['Basic details', 2], ['Daily attendance', days.length]]);
   return table(['Employee number', 'Staff member', 'Total work hours', 'Unexcused late arrival',
     'Excused late arrival', 'Unexcused early departure', 'Excused early departure',
-    'Absent days', 'Days with missing punches', 'Days with insufficient hours', 'Approved leave days', 'Days worked'].map(t),
+    'Absent days', 'Days with missing punches', 'Approved leave days', 'Days worked', 'Days with insufficient hours'].map(t),
   days.length ? rows : [], t('No attendance records in this period.'), 'attendance-summary-table',
   [['Basic details', 2], ['Attendance summary columns', 10]]);
 }

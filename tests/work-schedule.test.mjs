@@ -58,11 +58,13 @@ function flexibleReport(sessions, followUp=false){
 test('report marks a flexible day short when four of eight required hours were completed',()=>{
  const sessions=[['09:00','11:00'],['13:00','14:00'],['19:00','20:00']];
  const summary=flexibleReport(sessions);assert.equal(summary[2],'<bdi>4:00</bdi>');assert.equal(summary[10],0);
+ assert.equal(summary[8],0);assert.equal(summary[11],1);
  assert.match(flexibleReport(sessions,true)[2],/Hours shortfall/);
 });
 test('report counts eight accumulated hours and caps late checkout at the window end',()=>{
  const sessions=[['09:00','11:00'],['13:00','16:00'],['19:00','23:00']];
  const summary=flexibleReport(sessions);assert.equal(summary[2],'<bdi>8:00</bdi>');assert.equal(summary[10],1);
+ assert.equal(summary[8],0);assert.equal(summary[11],0);
  assert.match(flexibleReport(sessions,true)[2],/>Present</);
 });
 
