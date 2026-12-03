@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Animated, AppState, Image, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View} from 'react-native';
 import {SafeAreaProvider, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useFonts} from 'expo-font';
@@ -109,6 +109,33 @@ function Toast({toast}) {
   </Animated.View>;
 }
 
+function useOwnCalendarScroll(scroller, active) {
+  const [viewport, setViewport] = useState(0);
+  const [body, setBody] = useState(null);
+  const offset = useRef(0);
+  const lastLimit = useRef(null);
+  const measured = active && body !== null && viewport > 0;
+  const freeSpace = measured ? viewport - body : 0;
+  // Keep normal spacing on long pages. On a page that fits, spend only its spare space on padding.
+  const fits = measured && freeSpace >= 0;
+  const paddingTop = Math.min(st.content.paddingTop, Math.max(0, freeSpace));
+  const padding = fits
+    ? {paddingTop, paddingBottom: Math.min(st.content.paddingBottom, freeSpace - paddingTop)}
+    : null;
+  const limit = !measured ? null : fits ? 0 : st.content.paddingTop + st.content.paddingBottom - freeSpace;
+  useLayoutEffect(() => {
+    const previous = lastLimit.current;
+    lastLimit.current = limit;
+    if (limit === null) return;
+    if (previous === null || (limit < previous && (limit === 0 || offset.current > limit))) {
+      offset.current = previous === null ? 0 : limit;
+      scroller.current?.scrollTo({y: offset.current, animated: false});
+    }
+  }, [limit, scroller]);
+  const recordOffset = useCallback(e => { offset.current = e.nativeEvent.contentOffset.y; }, []);
+  return {setBody, setViewport, padding, recordOffset: measured ? recordOffset : undefined};
+}
+
 function EmployeeApp() {
   const {language, label: translate} = useLanguage();
   const insetsBottom = useSafeAreaInsets().bottom;
@@ -131,6 +158,7 @@ function EmployeeApp() {
   const [detail, setDetail] = useState(null);
   const [form, setForm] = useState(null);
   const scroller = useRef(null);
+  const ownCalendar = useOwnCalendarScroll(scroller, tab === 'attendance');
   const scrollY = useRef(new Animated.Value(0)).current;
   const inFlight = useRef(false);
 
@@ -329,9 +357,9 @@ function EmployeeApp() {
         else if (item.ownRequest) setDetail({request: item.ownRequest});
         else if (item.task || item.documentAlert) openTab('more');
         else openTab('home'); }}/>
-    <View style={st.scrollArea}>
-      <Animated.ScrollView ref={scroller} style={st.scrollArea} contentContainerStyle={[st.content, tab === 'attendance' && attendanceShare && st.shareClearance]} scrollEventThrottle={16}
-        onScroll={Animated.event([{nativeEvent: {contentOffset: {y: scrollY}}}], {useNativeDriver: true})}>
+    <View style={st.scrollArea} onLayout={e => ownCalendar.setViewport(e.nativeEvent.layout.height)}>
+      <Animated.ScrollView ref={scroller} style={st.scrollArea} contentContainerStyle={[st.content, tab === 'attendance' && attendanceShare && st.shareClearance, ownCalendar.padding]} scrollEventThrottle={16}
+        onScroll={Animated.event([{nativeEvent: {contentOffset: {y: scrollY}}}], {useNativeDriver: true, listener: ownCalendar.recordOffset})}>
         {/* body: linear-gradient(#142b30, #101c21 340px), starting under the 69 px top bar */}
         <Gradient from="#13282d" to={c.page} style={st.pageGlow}/>
         {tab === 'home' && <Home session={visible} shortcutAccount={workspace.prefix + ':' + visible.staffId} now={now} punches={punches} busy={busy}
@@ -340,7 +368,7 @@ function EmployeeApp() {
           onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
         {tab === 'requests' && <Requests session={visible}
           onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
-        {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)} onShareAction={setAttendanceShare}
+        {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)} onShareAction={setAttendanceShare} onOwnHeight={ownCalendar.setBody}
           onCorrection={date => setForm({kind: 'Missed punch', date})}/>}
         {tab === 'more' && <More session={visible} workspace={workspace}
           onNavigate={() => scroller.current?.scrollTo({y: 0, animated: false})} onChange={() => reload().catch(() => {})} onLogout={logout}/>}

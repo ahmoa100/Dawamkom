@@ -38,7 +38,7 @@ const teamDuration = (minutes, language) => {
     language === 'zh-CN' ? h + ' 小时 ' + rest + ' 分钟' : h + ' h ' + rest + ' min';
 };
 
-export default function Attendance({session, api, onCorrection, scrollY, onShareAction}) {
+export default function Attendance({session, api, onCorrection, scrollY, onShareAction, onOwnHeight}) {
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
   const [top, setTop] = React.useState(0);
@@ -49,7 +49,14 @@ export default function Attendance({session, api, onCorrection, scrollY, onShare
     AsyncStorage.getItem(SCOPE_KEY).then(v => { if (v === 'own' || v === 'team') setScope(v); }).catch(() => {});
   }, [manager]);
   const choose = value => { setScope(value); AsyncStorage.setItem(SCOPE_KEY, value).catch(() => {}); };
-  return <View onLayout={e => setTop(e.nativeEvent.layout.y)}>
+  const own = !manager || scope === 'own';
+  React.useLayoutEffect(() => {
+    if (own) return () => onOwnHeight?.(null);
+  }, [own, onOwnHeight]);
+  return <View key={own ? 'own' : 'team'} onLayout={({nativeEvent: {layout}}) => {
+    setTop(layout.y);
+    if (own) onOwnHeight?.(layout.height);
+  }}>
     <View style={[st.heading, row]}>
       <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>{translate("الحضور", "Attendance", "考勤")}</Text>
       {manager && <View style={[st.tabs, row]} accessibilityRole="tablist">
@@ -63,7 +70,7 @@ export default function Attendance({session, api, onCorrection, scrollY, onShare
         })}
       </View>}
     </View>
-    {scope === 'team' && manager ? <Team session={session} api={api} scrollY={scrollY} top={top} onShareAction={onShareAction}/> : <Own session={session} api={api} onCorrection={onCorrection}/>}
+    {own ? <Own session={session} api={api} onCorrection={onCorrection}/> : <Team session={session} api={api} scrollY={scrollY} top={top} onShareAction={onShareAction}/>}
   </View>;
 }
 
