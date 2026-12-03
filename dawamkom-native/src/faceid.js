@@ -10,6 +10,9 @@ export async function faceIdAvailable() {
 export async function faceIdEnabled() {
   try { return await SecureStore.getItemAsync(KEY) === '1' && await faceIdAvailable(); } catch { return false; }
 }
+export async function faceIdRequired() {
+  return await SecureStore.getItemAsync(KEY) === '1';
+}
 export async function setFaceId(on) {
   try { await SecureStore.setItemAsync(KEY, on ? '1' : '0'); } catch {}
 }

@@ -5,8 +5,12 @@ import {useFonts} from 'expo-font';
 import * as Location from 'expo-location';
 import * as Crypto from 'expo-crypto';
 import {createPunchQueue} from './src/punch-queue.mjs';
-import {employeeRequest} from './api';
+import {homePunchDisplay} from './src/punch-display.mjs';
+import {clock, riyadhDay} from './src/format';
+import {employeeRequest, origin} from './api';
+import {captureHome, homeAccount, homeSnapshots, matchesHomeAccount, offlineHome} from './src/offline-home.mjs';
 import {punchTiming} from './punch-timing';
+import {offlinePositionError, offlinePunchPlan} from './src/offline-punch-eligibility.mjs';
 import {c, fontFiles, t} from './src/theme';
 import {Gradient, IconButton} from './src/ui';
 import {Bell, Icon} from './src/icons';
@@ -24,12 +28,14 @@ import WorkTools from './src/WorkTools';
 import {LanguageProvider, useLanguage} from './src/language';
 import BellSheet from './src/Bell';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {confirmFace, faceIdEnabled} from './src/faceid';
+import {confirmFace, faceIdRequired} from './src/faceid';
 import {onOpenNotification, pushToken, registerPush} from './src/push';
 import {employeeNotices} from './src/notices';
 import {punchMessages, queuedPunchRejection, submitPunch} from './src/punch-feedback';
 
 const brandMark = require('./assets/brand-mark.png');
+const snapshots = homeSnapshots(AsyncStorage);
+const emptyPunchJournal = {pending: [], receipts: []};
 // Tab order as it appears on the phone, right to left.
 const tabs = [
   ['home', 'home', ['الرئيسية', 'Home', '首页']],
@@ -161,40 +167,85 @@ function EmployeeApp() {
   const ownCalendar = useOwnCalendarScroll(scroller, tab === 'attendance');
   const scrollY = useRef(new Animated.Value(0)).current;
   const inFlight = useRef(false);
+  const currentAccount = useRef(null);
+  useEffect(() => () => { if (currentAccount.current) currentAccount.current.invalid = true; }, []);
 
   useEffect(() => { const timer = setInterval(() => setTick(Date.now()), 1000); return () => clearInterval(timer); }, []);
 
-  const reload = useCallback(async (space = workspace) => {
-    const result = await employeeRequest(space, 'session');
-    if (!result.ok) throw new Error(result.error || translate("تعذّر تحميل الحساب.", "Could not load the account.", "无法加载账户。"));
+  const closeAccount = useCallback(account => {
+    if (!account || currentAccount.current !== account) return Promise.resolve();
+    account.invalid = true;
+    setSession(null); setWorkspace(null); setPunches(null); setTab('home'); setForm(null); setHomeTool(null);
+    setDetail(null); setBell(false); setAttendanceShare(null);
+    return snapshots.clear(account);
+  }, []);
+
+  const reload = useCallback(async (space = workspace, account = currentAccount.current, signal) => {
+    const valid = () => account && !account.invalid && currentAccount.current === account && account.prefix === space?.prefix;
+    if (!valid()) throw new Error('Session changed');
+    const sequence = ++account.sequence;
+    let result;
+    try {
+      result = await employeeRequest(space, 'session', undefined, {signal});
+      if (!result.ok) throw Object.assign(new Error(result.error || 'Could not load the account.'), {status: result.status});
+    } catch (error) {
+      if (valid() && sequence === account.sequence && [401, 403, 404, 410].includes(error.status)) await closeAccount(account);
+      throw error;
+    }
+    if (!valid() || sequence !== account.sequence) throw new Error('Session changed');
+    if (!matchesHomeAccount(account, result)) {
+      await closeAccount(account);
+      throw new Error('Session identity changed');
+    }
+    account.staffId = result.staffId;
     const next = {...result, clockOffset: Number.isFinite(result.serverNow) ? result.serverNow - Date.now() : 0};
     setWorkspace(space);
     setSession(next);
-    const logs = await employeeRequest(space, 'punches?date=' + encodeURIComponent(next.today)).catch(() => null);
+    await snapshots.write(account, captureHome(next)).catch(() => {});
+    if (!valid() || sequence !== account.sequence) throw new Error('Session changed');
+    const logs = await employeeRequest(space, 'punches?date=' + encodeURIComponent(next.today), undefined, {signal}).catch(() => null);
+    if (!valid() || sequence !== account.sequence) throw new Error('Session changed');
     if (logs?.ok) setPunches({day: next.today, arrival: logs.arrival ?? null, departure: logs.departure ?? null});
     return next;
-  }, [workspace]);
+  }, [workspace, closeAccount]);
 
   // Reopen the last account: its cookie session first, then the saved password if the person kept it.
   const [restoring, setRestoring] = useState(true);
   useEffect(() => {
+    let live = true;
+    const controller = new AbortController();
     (async () => {
       const saved = await savedLogin();
       if (!saved?.workspace) return;
-      // With Face ID on, the account opens only after the face check, even when the old sign-in is still valid.
-      if (await faceIdEnabled()) {
-        if (!await confirmFace(undefined, language)) return;
-        const back = await reload(saved.workspace).then(() => true, () => false);
-        if (back) { setWorkspace(saved.workspace); return; }
-        const space = await autoLogin({face: false});
-        if (space && await reload(space).then(() => true, () => false)) setWorkspace(space);
-        return;
+      if (await faceIdRequired() && !await confirmFace(undefined, language)) return;
+      if (!live) return;
+      const account = homeAccount(origin, saved.workspace, saved.email);
+      currentAccount.current = account;
+      const cached = await snapshots.read(account);
+      if (!live || currentAccount.current !== account) return;
+      account.staffId = cached?.staffId ?? null;
+      const timer = cached ? setTimeout(() => controller.abort(), 5000) : null;
+      try {
+        await reload(saved.workspace, account, controller.signal);
+      } catch (error) {
+        if (!live || currentAccount.current !== account) return;
+        if (error.networkUnavailable && !account.invalid) {
+          const home = offlineHome(cached);
+          if (home) { setWorkspace(saved.workspace); setSession(home.session); setPunches(home.punches); }
+        } else if (error.status === 401 && saved.password) {
+          const space = await autoLogin({face: false, language});
+          if (space && live && currentAccount.current === account) {
+            const renewed = homeAccount(origin, space, saved.email);
+            renewed.staffId = account.staffId;
+            currentAccount.current = renewed;
+            await reload(space, renewed);
+          }
+        }
+      } finally {
+        clearTimeout(timer);
       }
-      const opened = await reload(saved.workspace).then(() => true, () => false);
-      if (opened) { setWorkspace(saved.workspace); return; }
-      const space = await autoLogin({language});
-      if (space && await reload(space).then(() => true, () => false)) setWorkspace(space);
-    })().catch(() => {}).finally(() => setRestoring(false));
+    })().catch(() => {}).finally(() => { if (live) setRestoring(false); });
+    return () => { live = false; controller.abort(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Once signed in: ask for notification permission and register this phone with the server.
@@ -205,51 +256,91 @@ function EmployeeApp() {
   // The website refreshes the visible session every 30 seconds.
   useEffect(() => {
     if (!workspace || !session) return;
-    const timer = setInterval(() => { reload().catch(() => {}); }, 30000);
-    return () => clearInterval(timer);
+    const refresh = () => { reload().catch(() => {}); };
+    const timer = setInterval(refresh, 30000);
+    const listener = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
+    return () => { clearInterval(timer); listener.remove(); };
   }, [workspace, session, reload]);
+  useEffect(() => {
+    if (!session?.offlineSnapshot || session.today === riyadhDay(tick + session.clockOffset)) return;
+    const home = offlineHome(session, tick);
+    if (home) { setSession(home.session); setPunches(home.punches); }
+  }, [session, tick]);
 
   const queueAccount = (productionPunchQueue || pilotEnabled) && session?.queuedPunchEnabled && workspace && session.staffId
     ? workspace.prefix + ':' + session.staffId : null;
   const punchQueue = useMemo(() => queueAccount ? createPunchQueue(AsyncStorage, queueAccount) : null, [queueAccount]);
-  const [pendingPunch,setPendingPunch] = useState(null);
+  const [punchView, setPunchView] = useState(null);
+  const activeQueue = useRef(null);
+  const validatingQueue = useRef(null);
+  useLayoutEffect(() => {
+    activeQueue.current = punchQueue;
+    return () => { activeQueue.current = null; };
+  }, [punchQueue]);
+  const refreshPunchView = useCallback(async () => {
+    if (!punchQueue) return;
+    const journal = await punchQueue.snapshot();
+    if (activeQueue.current === punchQueue) setPunchView({account: queueAccount, journal});
+  }, [punchQueue, queueAccount]);
   const flushPunches = useCallback(async () => {
-    if (!punchQueue || AppState.currentState !== 'active') return;
+    if (!punchQueue || activeQueue.current !== punchQueue || AppState.currentState !== 'active') return;
+    if (session.offlineSnapshot) {
+      const pending = await punchQueue.list();
+      if (!pending.length || activeQueue.current !== punchQueue || validatingQueue.current === punchQueue) return;
+      validatingQueue.current = punchQueue;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try { await reload(workspace, currentAccount.current, controller.signal); }
+      finally {
+        clearTimeout(timer);
+        if (validatingQueue.current === punchQueue) validatingQueue.current = null;
+      }
+      return;
+    }
     let processed = false;
     await punchQueue.flush(async item => {
+      if (activeQueue.current !== punchQueue) return;
       const result = await employeeRequest(workspace, 'punch', {
         punchId:item.id, capturedAt:item.capturedAt, kind:item.kind, queuedStaffId:session.staffId,
         latitude:item.latitude, longitude:item.longitude, accuracy:item.accuracy,
       });
-      if (result.receipt) processed = true;
-      return result.receipt;
-    }, receipt => setToast({message:translate(...queuedPunchRejection(receipt.error)),tone:'error',at:Date.now()}));
-    if (processed) {
-      const refreshed = await reload().then(() => true, () => false);
-      if (refreshed) {
-        const tail=await punchQueue.last();
-        setPendingPunch(tail?{account:queueAccount,kind:tail.kind}:null);
-      }
+      if (!result.receipt) return;
+      processed = true;
+      return {...result.receipt, punchTime: result.punchTime};
+    }, receipt => {
+      if (activeQueue.current === punchQueue)
+        setToast({message:translate(...queuedPunchRejection(receipt.error)),tone:'error',at:Date.now()});
+    });
+    if (processed && activeQueue.current === punchQueue) {
+      await refreshPunchView();
+      await reload();
     }
-  }, [punchQueue,workspace,reload,translate,queueAccount,session?.staffId]);
+  }, [punchQueue,workspace,reload,translate,refreshPunchView,session?.staffId,session?.offlineSnapshot]);
   useEffect(() => {
     if (!punchQueue) return;
     const sync = () => { void flushPunches().catch(() => {}); };
-    let active=true;
-    void punchQueue.last().then(tail=>{
-      if(active&&tail)setPendingPunch({account:queueAccount,kind:tail.kind});
-    }).catch(()=>{});
+    void refreshPunchView().catch(()=>{});
     sync();
     const timer = setInterval(sync, 5000);
     const sub = AppState.addEventListener('change', state => { if (state === 'active') sync(); });
-    return () => { active=false;clearInterval(timer); sub.remove(); };
-  }, [punchQueue,flushPunches,queueAccount]);
+    return () => { clearInterval(timer); sub.remove(); };
+  }, [punchQueue,flushPunches,refreshPunchView]);
 
-  if (!session || !workspace) return <Login restoring={restoring} onSignedIn={async space => { setWorkspace(space); await reload(space); }}/>;
+  if (!session || !workspace) return <Login restoring={restoring} onSignedIn={async space => {
+    const saved = await savedLogin();
+    const account = homeAccount(origin, space, saved?.workspace?.prefix === space.prefix ? saved.email : null);
+    currentAccount.current = account;
+    await reload(space, account);
+  }}/>;
 
   const now = tick + session.clockOffset;
   // Decisions being sent (or waiting out their 5-second undo) disappear from every list straight away.
-  const visible = {...session, ...(pendingPunch?.account===queueAccount&&pendingPunch ? {timingKind:pendingPunch.kind==='in'?'out':'in'} : {}), teamRequests: (session.teamRequests ?? []).filter(r => !hidden.has(r.id)),
+  const journal = punchView?.account === queueAccount ? punchView.journal : emptyPunchJournal;
+  const localPlan = punchQueue && offlinePunchPlan(session.offlinePunchPolicy, journal, now, session.staffId);
+  const day = riyadhDay(now);
+  const homePunches = homePunchDisplay(day, punches, session.offlinePunchPolicy, journal);
+  const visible = {...session, today: day, ...(session.today !== day ? {scheduledPeriods: [], punchedInAt: null, punchedOutToday: false, flexibleActiveSince: null, flexibleCompletedMilliseconds: 0} : {}),
+    ...(localPlan ? {timingKind: localPlan.timing.kind} : {}), teamRequests: (session.teamRequests ?? []).filter(r => !hidden.has(r.id)),
     deviceRequests: (session.deviceRequests ?? []).filter(r => !hidden.has(r.requestId)),
     teamRequestHistory: (session.teamRequestHistory ?? []).filter(r => !hidden.has(r.id))};
   const unread = employeeNotices(session, now, language).filter(item => !read.has(item.id));
@@ -261,8 +352,6 @@ function EmployeeApp() {
     setBusy(true);
     try {
       const capturedAt=Date.now()+session.clockOffset;
-      const nextKind=pendingPunch?.account===queueAccount ? (pendingPunch.kind==='in'?'out':'in') : session.nextPunch;
-      const timing = punchTiming(session.punchWindows ?? [], capturedAt, nextKind, session.openShiftStart, session.lastFlexiblePunch);
       const locate=async()=>{
         const permission=await Location.requestForegroundPermissionsAsync();
         if(!permission.granted)throw {code:1};
@@ -272,29 +361,44 @@ function EmployeeApp() {
           return await Promise.race([Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High}),timeout]);
         } finally {clearTimeout(timer);}
       };
-      if(punchQueue){
+      if (punchQueue && (session.offlinePunchPolicy || session.offlineSnapshot)) {
+        const account = currentAccount.current;
+        const history = await punchQueue.snapshot();
+        const plan = offlinePunchPlan(session.offlinePunchPolicy, history, capturedAt, session.staffId);
+        if (!plan) {
+          feedback(['تحتاج إلى الاتصال لتحديث جدول الدوام ومواقع الحضور.', 'Reconnect to refresh your shift and attendance locations.', '请联网更新班次和考勤地点。'], 'error');
+          return;
+        }
+        if (plan.error) { feedback(plan.error, 'error'); return; }
         let coords={};
-        if(!session.punchFromAnywhere){
-          if(!session.hasLocations){feedback(punchMessages.noLocation,'error');return;}
+        if (!plan.rules.anywhere) {
           feedback(punchMessages.locating,'pending');
           try {({coords}=await locate());}
           catch(error){
             feedback(punchMessages[error?.code===1?'locationDenied':error?.code===3?'locationTimeout':'locationUnavailable'],'error');
             return;
           }
+          const locationError = offlinePositionError(plan.rules.sites, coords);
+          if (locationError) { feedback(locationError, 'error'); return; }
         }
-        const kind=pendingPunch?.account===queueAccount?nextKind:timing.kind;
+        const {kind, shiftStart, shiftEnd, flexible} = plan.timing;
+        if (account !== currentAccount.current || account?.invalid || activeQueue.current !== punchQueue) return;
         try {
-          await punchQueue.enqueue({id:Crypto.randomUUID(),capturedAt,kind,latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy});
+          await punchQueue.enqueue({id:Crypto.randomUUID(), capturedAt, kind, shiftStart, shiftEnd, flexible,
+            latitude:coords.latitude, longitude:coords.longitude, accuracy:coords.accuracy});
         } catch {
           feedback(['تعذّر حفظ البصمة على الجهاز. حاول مجددًا.','Could not save the punch on this device. Try again.','无法在本机保存打卡，请重试。'],'error');
           return;
         }
-        setPendingPunch({account:queueAccount,kind});
-        feedback(['تم حفظ البصمة','Punch saved','打卡已保存'],'success');
+        await refreshPunchView().catch(() => {});
+        if (account !== currentAccount.current || account?.invalid || activeQueue.current !== punchQueue) return;
+        feedback([translate('تم حفظ البصمة', 'Punch saved'), clock(capturedAt, session.timeFormat, language),
+          translate('بانتظار المزامنة', 'Pending sync')].join(' · '), 'pending');
         void flushPunches().catch(()=>{});
         return;
       }
+      if (session.offlineSnapshot) { feedback(punchMessages.offline, 'error'); return; }
+      const timing = punchTiming(session.punchWindows ?? [], capturedAt, session.nextPunch, session.openShiftStart, session.lastFlexiblePunch);
       const result = await submitPunch({
         timing, nextPunch: session.nextPunch, hasLocations: session.hasLocations, anywhere: session.punchFromAnywhere, online: true,
         locate,
@@ -342,10 +446,15 @@ function EmployeeApp() {
   };
 
   const logout = async () => {
-    const result = await employeeRequest(workspace, 'logout', {nativePushToken: pushToken() ?? undefined}).catch(() => null);
-    if (result && result.ok === false) { feedback((language === 'ar' ? result.error : null) || translate("تعذّر تسجيل الخروج.", "Could not sign out.", "无法退出登录。"), 'error'); return; }
-    await forgetLogin();
-    setSession(null); setWorkspace(null); setPunches(null); setTab('home'); setForm(null); setHomeTool(null);
+    setRestoring(true);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      await Promise.all([
+        closeAccount(currentAccount.current), forgetLogin(),
+        employeeRequest(workspace, 'logout', {nativePushToken: pushToken() ?? undefined}, {signal: controller.signal}).catch(() => {}),
+      ]);
+    } finally { clearTimeout(timer); setRestoring(false); }
   };
   const openTab = key => { setTab(key); scroller.current?.scrollTo({y: 0, animated: false}); };
 
@@ -362,7 +471,7 @@ function EmployeeApp() {
         onScroll={Animated.event([{nativeEvent: {contentOffset: {y: scrollY}}}], {useNativeDriver: true, listener: ownCalendar.recordOffset})}>
         {/* body: linear-gradient(#142b30, #101c21 340px), starting under the 69 px top bar */}
         <Gradient from="#13282d" to={c.page} style={st.pageGlow}/>
-        {tab === 'home' && <Home session={visible} shortcutAccount={workspace.prefix + ':' + visible.staffId} now={now} punches={punches} busy={busy}
+        {tab === 'home' && <Home session={visible} shortcutAccount={workspace.prefix + ':' + visible.staffId} now={now} punches={homePunches} busy={busy}
           onPunch={punch} onOpenTeamAttendance={() => openTab('attendance')} onOpenRequests={() => openTab('requests')}
           onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? setHomeTool(type === 'document-wallet' ? 'documents' : 'follow-up') : setForm(type)}
           onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}

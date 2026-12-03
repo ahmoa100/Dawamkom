@@ -1,16 +1,20 @@
 export const origin = process.env.EXPO_PUBLIC_DAWAMKOM_ORIGIN || 'https://www.dawamkom.net';
 
-export async function request(path, data) {
-  const response = await fetch(new URL(path, origin).href, {
-    method: data === undefined ? 'GET' : 'POST',
-    credentials: 'include',
-    headers: data === undefined ? undefined : {'Content-Type': 'application/json'},
-    body: data === undefined ? undefined : JSON.stringify(data),
-  });
+export async function request(path, data, options = {}) {
+  let response;
+  try {
+    response = await fetch(new URL(path, origin).href, {
+      method: data === undefined ? 'GET' : 'POST', credentials: 'include', signal: options.signal,
+      headers: data === undefined ? options.headers : {'Content-Type': 'application/json', ...options.headers},
+      body: data === undefined ? undefined : JSON.stringify(data),
+    });
+  } catch (error) { throw Object.assign(new Error('تعذّر الاتصال بدوامكم. حاول مرة أخرى.'), {networkUnavailable: true, cause: error}); }
   if (!response.headers.get('content-type')?.includes('application/json')) {
-    throw new Error('تعذّر الاتصال بدوامكم. حاول مرة أخرى.');
+    throw Object.assign(new Error('تعذّر الاتصال بدوامكم. حاول مرة أخرى.'), {status: response.status});
   }
-  const result = await response.json();
+  let result;
+  try { result = await response.json(); }
+  catch (cause) { throw Object.assign(new Error('تعذّر الاتصال بدوامكم. حاول مرة أخرى.'), {status: response.status, cause}); }
   return {...result, ok: response.ok, status: response.status};
 }
 
@@ -23,4 +27,5 @@ export async function employeeWorkspaces(email) {
   });
 }
 
-export const employeeRequest = (workspace, action, data) => request(workspace.prefix + '/api/employee/' + action, data);
+export const employeeRequest = (workspace, action, data, options) => request(workspace.prefix + '/api/employee/' + action, data,
+  action === 'session' && data === undefined ? {...options, headers: {'X-Dawamkom-Offline-Attendance': '1'}} : options);

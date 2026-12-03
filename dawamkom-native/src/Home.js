@@ -9,6 +9,7 @@ import {Icon, requestIcon} from './icons';
 import {clock, clockRange, dateText, hhmm, requestDates, riyadhHour, weekdayOf} from './format';
 import {requestLabel, requestStatus} from './labels';
 import {ApprovalCard, Button} from './cards';
+import {queuedPunchRejection} from './punch-feedback';
 
 const fingerprint = require('../assets/fingerprint.png');
 
@@ -59,11 +60,14 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
   const firstName = ((rtl ? session.nameAr : session.nameEn) || session.name || '').trim().split(/\s+/u)[0];
   const greeting = (riyadhHour(now) < 12 ? label("صباح الخير،", "Good morning,", "早上好，") : label("مساء الخير،", "Good evening,", "晚上好，")) + (firstName ? ' ' + firstName : '');
   const {elapsed, logs, working} = attendanceState(session, now, punches);
-  const punchState = working ? label('في العمل', 'At work', '工作中') : logs?.departure ?
-    label('خارج وقت العمل', 'Off duty', '已下班') : logs ? label('لم تسجل بعد', 'No punch yet', '尚未打卡') : '—';
+  const latest = Object.values(logs?.notices ?? {}).sort((a, b) => b.capturedAt - a.capturedAt)[0];
+  const punchState = latest?.status === 'pending' ? label('بانتظار المزامنة', 'Pending sync') : working ? label('في العمل', 'At work', '工作中') : logs?.departure ?
+    label('خارج وقت العمل', 'Off duty', '已下班') : logs?.arrival ? label('تم تسجيل الحضور', 'Clock-in recorded') :
+    logs ? label('لم تسجل بعد', 'No punch yet', '尚未打卡') : '—';
   const display = value => value?.time ? clock(Date.parse(value.time), session.timeFormat, language) : '—';
   const manager = Boolean(session.canReviewTeam);
   const pending = pendingTeamRequests(session);
+  const approvalCount = session.offlineSnapshot ? session.offlinePendingApprovals : pending.length;
   const summary = session.teamSummary;
   const flexibleOrWindows = (session.punchWindows ?? []).length || session.lastFlexiblePunch;
   const kind = session.timingKind ?? session.nextPunch;
@@ -117,12 +121,22 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
         <Text style={t(14, 400, c.muted, {lineHeight: 19})}>{clockRange(period.start, period.end, session.timeFormat, language)}</Text>
       </View>)}
       <View style={[st.totals, row]}>
-        {[[label("الحضور", "Clock-in", "上班"), display(logs?.arrival)], [label("الانصراف", "Clock-out", "下班"), display(logs?.departure)], [label("ساعات العمل", "Hours worked", "工作时长"), hhmm(elapsed)]].map(([name, value]) =>
+        {[[label("الحضور", "Clock-in", "上班"), display(logs?.arrival), logs?.notices?.arrival], [label("الانصراف", "Clock-out", "下班"), display(logs?.departure), logs?.notices?.departure], [label("ساعات العمل", "Hours worked", "工作时长"), hhmm(elapsed)]].map(([name, value, notice]) =>
           <View key={name} style={st.total}>
             <Text style={t(10, 400, c.soft, {lineHeight: 14})}>{name}</Text>
             <Text style={[t(16, 700, c.text, {lineHeight: 24}), {marginTop: 3}]}>{value}</Text>
+            {notice?.status === 'pending' && <Text style={t(11, 400, c.soft)}>
+              {label('بانتظار المزامنة', 'Pending sync')}{clock(notice.capturedAt, session.timeFormat, language) !== value ? ' · ' + clock(notice.capturedAt, session.timeFormat, language) : ''}
+            </Text>}
+            {notice?.status === 'corrected' && <Text style={t(11, 400, c.soft)}>
+              {label('عدّل النظام الوقت من ', 'Time adjusted from ') + clock(notice.capturedAt, session.timeFormat, language) + label(' إلى ', ' to ') + clock(notice.time, session.timeFormat, language)}
+            </Text>}
           </View>)}
       </View>
+      {Object.entries(logs?.notices ?? {}).filter(([, notice]) => notice.status === 'rejected').map(([key, notice]) =>
+        <Text key={key} accessibilityLiveRegion="polite" style={t(13, 650, '#ffd2cf')}>
+          {(key === 'arrival' ? label('حضور', 'Clock-in') : label('انصراف', 'Clock-out')) + ' · ' + dateText(notice.capturedAt) + ' · ' + clock(notice.capturedAt, session.timeFormat, language) + ' — ' + label(...queuedPunchRejection(notice.error))}
+        </Text>)}
       <Pressable accessibilityRole="button" disabled={busy} onPress={onPunch} style={({pressed}) => [st.punch, row, (pressed || busy) && {opacity: 0.75}]}>
         <View style={st.punchHighlight}/>
         <Image source={fingerprint} style={st.fingerprint}/>
@@ -131,7 +145,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
     </Gradient>
 
     {manager && <View style={[st.metrics, row]}>
-      {[[summary?.staff, label("موظفًا", "Employees", "员工")], [summary?.present, label("سجّلوا حضورًا", "Clocked in", "已打卡"), onOpenTeamAttendance], [pending.length, label("بانتظارك", "Awaiting you", "待您处理")]].map(([value, caption, open]) => {
+      {[[summary?.staff, label("موظفًا", "Employees", "员工")], [summary?.present, label("سجّلوا حضورًا", "Clocked in", "已打卡"), onOpenTeamAttendance], [approvalCount, label("بانتظارك", "Awaiting you", "待您处理")]].map(([value, caption, open]) => {
         const body = <>
           <Text style={t(13, 700, c.muted, {lineHeight: 19, textAlign: 'center', textDecorationLine: open ? 'underline' : 'none'})}>{caption}</Text>
           <Text style={t(24, 700, c.text, {lineHeight: 24, textAlign: 'center'})}>{Number.isFinite(value) ? String(value) : '—'}</Text>
@@ -144,7 +158,9 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
       <SectionHeading title={label("بانتظار اعتمادك", "Awaiting your approval", "待您审批")} action={label("عرض الكل", "View all", "查看全部")} onAction={onOpenRequests}/>
       <View style={{marginTop: 24, gap: 10}}>
         {pending.length ? pending.map(request => <ApprovalCard key={request.id} request={request} onOpen={() => onOpenRequest(request, true)} onDecide={onDecide}/>) :
-          <View style={st.empty}><Text style={t(14, 400, c.muted, {textAlign: 'center', lineHeight: 21})}>{label("لا توجد طلبات بانتظار اعتمادك.", "No requests awaiting your approval.", "暂无待您审批的申请。")}</Text></View>}
+          <View style={st.empty}><Text style={t(14, 400, c.muted, {textAlign: 'center', lineHeight: 21})}>{session.offlineSnapshot && approvalCount !== 0
+            ? label("اتصل بالإنترنت لعرض طلبات الموافقة.", "Reconnect to view approval requests.", "请联网查看待审批的申请。")
+            : label("لا توجد طلبات بانتظار اعتمادك.", "No requests awaiting your approval.", "暂无待您审批的申请。")}</Text></View>}
       </View>
     </View>}
 
@@ -191,7 +207,9 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
       </View>
       <View style={{marginTop: 12, gap: 10}}>
         {(session.homeRequests ?? []).slice(0, 3).map(request => <RequestRow key={request.id} request={request} onPress={() => onOpenRequest(request)}/>)}
-        {!(session.homeRequests ?? []).length && <View style={st.empty}><Text style={t(14, 400, c.muted, {textAlign: 'center'})}>{label("لا توجد طلبات حالية.", "No current requests.", "暂无申请。")}</Text></View>}
+        {!(session.homeRequests ?? []).length && <View style={st.empty}><Text style={t(14, 400, c.muted, {textAlign: 'center'})}>{session.offlineSnapshot && session.offlineHomeRequestCount !== 0
+          ? label("اتصل بالإنترنت لعرض طلباتك.", "Reconnect to view your requests.", "请联网查看您的申请。")
+          : label("لا توجد طلبات حالية.", "No current requests.", "暂无申请。")}</Text></View>}
       </View>
     </View>
   </View>;
