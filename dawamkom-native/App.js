@@ -166,6 +166,7 @@ function EmployeeApp() {
   const [session, setSession] = useState(null);
   const [punches, setPunches] = useState(null);
   const [tab, setTab] = useState('home');
+  const [initialRequestScope, setInitialRequestScope] = useState('team');
   const [moreRootKey, setMoreRootKey] = useState(0);
   const [attendanceShare, setAttendanceShare] = useState(null);
   const [homeTool, setHomeTool] = useState(null);
@@ -474,7 +475,8 @@ function EmployeeApp() {
       ]);
     } finally { clearTimeout(timer); setRestoring(false); }
   };
-  const openTab = key => {
+  const openTab = (key, requestScope = 'team') => {
+    if (key === 'requests') setInitialRequestScope(requestScope);
     if (key === 'more' && tab === 'more') setMoreRootKey(previous => previous + 1);
     setTab(key);
     scroller.current?.scrollTo({y: 0, animated: false});
@@ -497,10 +499,10 @@ function EmployeeApp() {
         {/* body: linear-gradient(#142b30, #101c21 340px), starting under the 69 px top bar */}
         <Gradient from={c.glow} to={c.page} style={st.pageGlow}/>
         {tab === 'home' && <Home session={visible} shortcutAccount={workspace.prefix + ':' + visible.staffId} now={now} punches={homePunches} busy={busy}
-          onPunch={punch} onOpenTeamAttendance={() => openTab('attendance')} onOpenRequests={() => openTab('requests')}
+          onPunch={punch} onOpenTeamAttendance={() => openTab('attendance')} onOpenRequests={scope => openTab('requests', scope)}
           onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? setHomeTool({kind: type === 'document-wallet' ? 'documents' : 'follow-up'}) : setForm(type)}
           onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
-        {tab === 'requests' && <Requests session={visible}
+        {tab === 'requests' && <Requests session={visible} initialScope={initialRequestScope}
           onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
         {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)} onShareAction={setAttendanceShare} onOwnHeight={ownCalendar.setBody}
           onCorrection={date => setForm({kind: 'Missed punch', date})}/>}

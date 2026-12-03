@@ -10,6 +10,7 @@ import {clock, clockRange, dateText, hhmm, requestDates, riyadhHour, weekdayOf} 
 import {requestLabel, requestStatus} from './labels';
 import {ApprovalCard, Button} from './cards';
 import {queuedPunchRejection} from './punch-feedback';
+import {pendingTeamRequests} from './request-list.mjs';
 
 const fingerprint = require('../assets/fingerprint.png');
 const attendanceColors = {
@@ -18,12 +19,6 @@ const attendanceColors = {
   light: {from: '#E5F4EB', to: '#CFE9DA', status: '#174E3B', pill: '#BFE2CD', clock: '#163E36',
     total: 'rgba(255,255,255,0.68)', button: '#116655', shortcutEdge: '#A6CAB7'},
 };
-
-export function pendingTeamRequests(session) {
-  return (session.teamRequests ?? []).filter(r => r.status === 'Pending').concat((session.deviceRequests ?? []).map(r => ({
-    id: r.requestId, staffId: r.staffId, employee: r.name, type: 'Browser change request', status: 'Pending', submittedOn: r.submittedOn,
-    browser: true, approvalSteps: r.approvalSteps, approvalIndex: r.approvalIndex, approvalCount: r.approvalCount})));
-}
 
 // Same rules as updateTime() in the website's employee.js.
 export function attendanceState(session, now, punches) {
@@ -165,7 +160,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
     </View>}
 
     {manager && <View style={{marginTop: 16}}>
-      <SectionHeading title={label("بانتظار اعتمادك", "Awaiting your approval", "待您审批")} action={label("عرض الكل", "View all", "查看全部")} onAction={onOpenRequests}/>
+      <SectionHeading title={label("بانتظار اعتمادك", "Awaiting your approval", "待您审批")} action={label("عرض الكل", "View all", "查看全部")} onAction={() => onOpenRequests('team')}/>
       <View style={{marginTop: 24, gap: 10}}>
         {pending.length ? pending.map(request => <ApprovalCard key={request.id} request={request} onOpen={() => onOpenRequest(request, true)} onDecide={onDecide}/>) :
           <View style={st.empty}><Text style={t(14, 400, c.muted, {textAlign: 'center', lineHeight: 21})}>{session.offlineSnapshot && approvalCount !== 0
@@ -213,7 +208,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
     <View style={{marginTop: 22}}>
       <View style={[st.headRow, row, {alignItems: 'flex-start'}]}>
         <Text accessibilityRole="header" style={[t(20, 700, c.text, {lineHeight: 29}), {marginTop: 2}]}>{label("طلباتي", "My requests", "我的申请")}</Text>
-        <Pressable accessibilityRole="button" onPress={onOpenRequests} style={[st.link, {width: 70}]}><Text style={t(12, 400, c.mint, {textAlign: 'center'})}>{label("عرض الكل ‹", "View all ›", "查看全部 ›")}</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => onOpenRequests('own')} style={[st.link, {width: 70}]}><Text style={t(12, 400, c.mint, {textAlign: 'center'})}>{label("عرض الكل ‹", "View all ›", "查看全部 ›")}</Text></Pressable>
       </View>
       <View style={{marginTop: 12, gap: 10}}>
         {(session.homeRequests ?? []).slice(0, 3).map(request => <RequestRow key={request.id} request={request} onPress={() => onOpenRequest(request)}/>)}

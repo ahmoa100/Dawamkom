@@ -4,49 +4,62 @@ import {Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import {createThemedStyles, face, useLayout, useTheme} from './theme';
 import {Gradient} from './ui';
 import {ApprovalCard, Button, HistoryCard} from './cards';
-import {pendingTeamRequests} from './Home';
+import {RequestRow} from './Home';
+import {requestListForScope} from './request-list.mjs';
 import {requestLabel} from './labels';
 
-// renderTeamRequestPage() in manager-preview mode: team requests with three filters and a search box.
-export default function Requests({session, onAdd, onOpenRequest, onDecide}) {
+export default function Requests({session, initialScope = 'team', onAdd, onOpenRequest, onDecide}) {
   const {c, mode} = useTheme();
   const st = useStyles();
   const {label, language} = useLanguage();
   const {type: t, row, text} = useLayout();
   const [query, setQuery] = React.useState('');
   const [filter, setFilter] = React.useState('pending');
-  const history = session.teamRequestHistory ?? [];
-  const pending = pendingTeamRequests(session);
-  const actionable = new Set(pending.map(r => r.id));
-  const all = [...new Map([...pending, ...history.filter(r => !actionable.has(r.id))].map(r => [r.id, r])).values()];
-  const counts = {pending: pending.length, approved: history.filter(r => r.status === 'Approved').length, declined: history.filter(r => r.status === 'Declined').length};
-  const rows = filter === 'approved' ? all.filter(r => r.status === 'Approved') : filter === 'declined' ? all.filter(r => r.status === 'Declined') : pending;
+  const [scope, setScope] = React.useState(initialScope);
+  const list = requestListForScope(session, scope);
   const q = query.trim().toLocaleLowerCase();
-  const shown = rows.filter(r => !q || [r.employee, requestLabel(r.type, language)].some(v => String(v ?? '').toLocaleLowerCase().includes(q)));
+  const shown = list[filter].filter(request => {
+    const type = requestLabel(request.type, language) ?? '';
+    return type.toLocaleLowerCase().includes(q) || (list.team && (request.employee ?? '').toLocaleLowerCase().includes(q));
+  });
+  const searchLabel = list.team ? label('ابحث باسم الموظف أو نوع الطلب', 'Search by employee or request type', '按员工或申请类型搜索')
+    : label('ابحث عن نوع الطلب', 'Search by request type', '按申请类型搜索');
   return <View>
     <View style={[st.heading, row]}>
       <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>{label('الطلبات', 'Requests', '申请')}</Text>
       <Button tone="teal" label={label('＋ إضافة طلب', '＋ New request', '＋ 新建申请')} onPress={onAdd} style={st.add} textStyle={t(12, 650, c.onAccent, {lineHeight: 18, textAlign: 'center'})}/>
     </View>
-    <View style={[st.filters, row]}>
-      {[['pending', label('بانتظار الاعتماد · ', 'Pending · ', '待审批 · ') + counts.pending], ['approved', label('معتمد ', 'Approved ', '已批准 ') + counts.approved], ['declined', label('مرفوض ', 'Declined ', '已拒绝 ') + counts.declined]].map(([key, label]) => {
-        const on = key === filter;
-        return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
-          style={({pressed}) => [st.filter, on && st.filterOn, pressed && {opacity: 0.85}]}>
-          {!on && mode === 'dark' && <Gradient from="rgba(255,255,255,0.08)" to="rgba(255,255,255,0.02)" angle={165} radius={9} style={StyleSheet.absoluteFill}/>}
-          <View style={st.highlight}/>
-          <Text style={t(16, 650, on ? c.onAccent : c.text, {textAlign: 'center', lineHeight: 24})}>{label}</Text>
-        </Pressable>;
-      })}
-    </View>
-    <TextInput value={query} onChangeText={setQuery} placeholder={label('ابحث باسم الموظف أو نوع الطلب', 'Search by employee or request type', '按员工或申请类型搜索')} placeholderTextColor={mode === 'light' ? c.muted : '#a9c2c9'}
-      accessibilityLabel={label('ابحث باسم الموظف أو نوع الطلب', 'Search by employee or request type', '按员工或申请类型搜索')} returnKeyType="search" style={[st.search, text]}/>
-    <View style={{gap: 10}}>
-      {shown.map(r => actionable.has(r.id) ?
-        <ApprovalCard key={r.id} request={r} onOpen={() => onOpenRequest(r, true)} onDecide={onDecide}/> :
-        <HistoryCard key={r.id} request={r} onOpen={() => onOpenRequest(r)}/>)}
-      {!shown.length && <Text style={[t(13, 400, c.muted, {lineHeight: 19.5}), {paddingVertical: 12}]}>{label('لا توجد طلبات لعرضها.', 'No requests to show.', '暂无申请。')}</Text>}
-    </View>
+    {list.canViewTeam && <View style={[st.filters, row]}>
+      {[[false, label('طلباتي', 'My requests', '我的申请')], [true, label('طلبات الفريق', 'Team requests', '团队申请')]].map(([team, title]) =>
+        <Pressable key={title} accessibilityRole="button" accessibilityState={{selected: list.team === team}} onPress={() => {
+          setScope(team ? 'team' : 'own'); setFilter('pending'); setQuery('');
+        }} style={[st.filter, list.team === team && st.filterOn]}>
+          <Text style={t(14, 650, list.team === team ? c.onAccent : c.text)}>{title}</Text>
+        </Pressable>)}
+    </View>}
+    {session.offlineSnapshot ? <Text style={t(14, 400, c.muted)}>{label('اتصل بالإنترنت لعرض الطلبات.', 'Reconnect to view requests.', '请联网查看申请。')}</Text> : <>
+      <View style={[st.filters, row]}>
+        {[['pending', label('بانتظار الاعتماد · ', 'Pending · ', '待审批 · ') + list.pending.length], ['approved', label('معتمد ', 'Approved ', '已批准 ') + list.approved.length], ['declined', label('مرفوض ', 'Declined ', '已拒绝 ') + list.declined.length]].map(([key, label]) => {
+          const on = key === filter;
+          return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
+            style={({pressed}) => [st.filter, on && st.filterOn, pressed && {opacity: 0.85}]}>
+            {!on && mode === 'dark' && <Gradient from="rgba(255,255,255,0.08)" to="rgba(255,255,255,0.02)" angle={165} radius={9} style={StyleSheet.absoluteFill}/>}
+            <View style={st.highlight}/>
+            <Text style={t(16, 650, on ? c.onAccent : c.text, {textAlign: 'center', lineHeight: 24})}>{label}</Text>
+          </Pressable>;
+        })}
+      </View>
+      <TextInput value={query} onChangeText={setQuery} placeholder={searchLabel} placeholderTextColor={mode === 'light' ? c.muted : '#a9c2c9'}
+        accessibilityLabel={searchLabel} returnKeyType="search" style={[st.search, text]}/>
+      <View style={{gap: 10}}>
+        {shown.map(request => {
+          if (!list.team) return <RequestRow key={request.id} request={request} onPress={() => onOpenRequest(request)}/>;
+          if (filter === 'pending') return <ApprovalCard key={request.id} request={request} onOpen={() => onOpenRequest(request, true)} onDecide={onDecide}/>;
+          return <HistoryCard key={request.id} request={request} onOpen={() => onOpenRequest(request)}/>;
+        })}
+        {!shown.length && <Text style={[t(13, 400, c.muted, {lineHeight: 19.5}), {paddingVertical: 12}]}>{label('لا توجد طلبات لعرضها.', 'No requests to show.', '暂无申请。')}</Text>}
+      </View>
+    </>}
   </View>;
 }
 

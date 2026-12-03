@@ -1,6 +1,6 @@
 // Same list the website's employeeNotices() builds for the bell (employee.js).
 import {requestLabel, requestStatus} from './labels';
-import {pendingTeamRequests} from './Home';
+import {pendingTeamRequests} from './request-list.mjs';
 
 export function employeeNotices(latest, now = Date.now(), language = 'ar') {
   const translate = (ar,en,zh) => language === 'ar' ? ar : language === 'zh-CN' ? zh : en;
