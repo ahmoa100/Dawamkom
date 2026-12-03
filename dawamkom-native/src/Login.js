@@ -7,7 +7,7 @@ import {LinearGradient} from 'expo-linear-gradient';
 import * as SecureStore from 'expo-secure-store';
 import Svg, {Path} from 'react-native-svg';
 import {employeeRequest, employeeWorkspaces, origin} from '../api';
-import {c, face, t} from './theme';
+import {createThemedStyles, face, t, useTheme} from './theme';
 import {Button} from './cards';
 import {confirmFace, faceIdAsked, faceIdAvailable, faceIdEnabled, setFaceId} from './faceid';
 
@@ -52,6 +52,8 @@ export async function autoLogin({face = true, language = 'ar'} = {}) {
 const Tick = () => <Svg width={16} height={16} viewBox="0 0 16 16"><Path d="M3 8.4 6.4 11.6 13 4.6" stroke="#fff" strokeWidth={2.2} fill="none" strokeLinecap="round" strokeLinejoin="round"/></Svg>;
 
 export default function Login({onSignedIn, restoring}) {
+  const {c, mode, badge} = useTheme();
+  const st = useStyles();
   const insets = useSafeAreaInsets();
   const {language: lang, rtl} = useLanguage();
   const [email, setEmail] = React.useState('');
@@ -106,9 +108,9 @@ export default function Login({onSignedIn, restoring}) {
   });
   const open = path => Linking.openURL(new URL(path, origin).href);
 
-  return <View style={{flex: 1, backgroundColor: '#101c21'}}>
+  return <View style={{flex: 1, backgroundColor: c.page}}>
     {/* radial-gradient(ellipse at 85% 10%, #183b3b, transparent 65%) over #101c21 */}
-    <LinearGradient colors={['#1a3d3d', '#152c30', '#101c21']} locations={[0, 0.4, 0.75]} start={{x: 0.9, y: 0}} end={{x: 0.35, y: 0.7}} style={StyleSheet.absoluteFill}/>
+    <LinearGradient colors={mode === 'light' ? [c.subtle, c.page, c.page] : ['#1a3d3d', '#152c30', c.page]} locations={[0, 0.4, 0.75]} start={{x: 0.9, y: 0}} end={{x: 0.35, y: 0.7}} style={StyleSheet.absoluteFill}/>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{flex: 1}}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow: 1, paddingTop: insets.top, paddingBottom: 32 + insets.bottom}}>
         <View style={st.header}>
@@ -128,19 +130,19 @@ export default function Login({onSignedIn, restoring}) {
               <TextInput value={email} onChangeText={value => { setEmail(value); setMatches(null); setMessage(''); }} editable={!busy}
                 autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" keyboardType="email-address"
                 returnKeyType="next" onSubmitEditing={() => email.trim() && lookup()} maxLength={254}
-                placeholder="name@company.sa" placeholderTextColor="#a9c2c9" accessibilityLabel={text.email}
+                placeholder="name@company.sa" placeholderTextColor={mode === 'light' ? c.muted : '#a9c2c9'} accessibilityLabel={text.email}
                 style={[st.input, {textAlign: 'left', writingDirection: 'ltr', fontFamily: 'Inter_700Bold', fontSize: 15}]}/>
               <Button tone="teal" label={busy ? '…' : text.submit} disabled={busy || !email.trim()} onPress={lookup} style={{marginTop: 16}}/>
               {matches?.length ? <>
                 <Text style={[t(16, 400, c.text, {lineHeight: 24}), align, {marginTop: 16, marginBottom: 8}]}>{text.select}</Text>
                 <View style={{gap: 8}}>
                   {matches.map(item => <Button key={item.prefix} label={item.name} onPress={() => { setWorkspace(item); setMessage(''); }}
-                    style={{backgroundColor: '#192b32'}} textStyle={t(16, 700, c.text, {textAlign: 'center', lineHeight: 24})}/>)}
+                    style={{backgroundColor: c.panel}} textStyle={t(16, 700, c.text, {textAlign: 'center', lineHeight: 24})}/>)}
                 </View>
               </> : null}
             </> : <>
               <View style={{flexDirection: row}}>
-                <Button label={text.change} onPress={() => { setWorkspace(null); setPassword(''); setMessage(''); }} style={{borderRadius: 8, backgroundColor: '#192b32', paddingHorizontal: 13}}/>
+                <Button label={text.change} onPress={() => { setWorkspace(null); setPassword(''); setMessage(''); }} style={{borderRadius: 8, backgroundColor: c.panel, paddingHorizontal: 13}}/>
               </View>
               <Text accessibilityRole="header" style={[t(20, 700, c.text, {lineHeight: 30}), align, {marginTop: 14, marginBottom: 14}]}>{workspace.name}</Text>
               <Text style={[t(14, 700, c.text, {lineHeight: 21}), align, {marginBottom: 0}]}>{text.password}</Text>
@@ -156,7 +158,7 @@ export default function Login({onSignedIn, restoring}) {
                 <Button tone="teal" label={busy ? '…' : text.login} disabled={busy || !password} onPress={login} style={{paddingHorizontal: 16}}/>
               </View>
             </>}
-            {!!message && <Text accessibilityLiveRegion="polite" style={[t(15, 400, '#ffb4ad', {lineHeight: 22}), align, {marginTop: 16}]}>{message}</Text>}
+            {!!message && <Text accessibilityLiveRegion="polite" style={[t(15, 400, mode === 'light' ? badge.Declined[1] : '#ffb4ad', {lineHeight: 22}), align, {marginTop: 16}]}>{message}</Text>}
             {!restoring && <>
               <Pressable accessibilityRole="link" onPress={() => open('/forgot-password')} style={{marginTop: 2}}>
                 <Text style={[t(16, 400, c.text, {lineHeight: 24}), align]}>{text.forgot}</Text>
@@ -173,15 +175,15 @@ export default function Login({onSignedIn, restoring}) {
   </View>;
 }
 
-const st = StyleSheet.create({
+const useStyles = createThemedStyles((c, mode) => ({
   header: {direction: 'ltr', flexDirection: 'row', justifyContent: 'flex-start', paddingVertical: 20, paddingHorizontal: 28},
   center: {flex: 1, justifyContent: 'center', paddingHorizontal: 18},
-  card: {padding: 22, borderWidth: 1, borderColor: '#39545c', borderRadius: 18, backgroundColor: '#192b32',
-    shadowColor: '#071418', shadowOpacity: 0.4, shadowRadius: 22, shadowOffset: {width: 0, height: 18}, elevation: 10},
+  card: {padding: 22, borderWidth: 1, borderColor: c.line, borderRadius: 18, backgroundColor: c.panel,
+    shadowColor: '#071418', shadowOpacity: mode === 'light' ? 0.10 : 0.4, shadowRadius: 22, shadowOffset: {width: 0, height: 18}, elevation: 10},
   brand: {alignItems: 'center', gap: 12, marginBottom: 26},
   mark: {width: 40, height: 40, borderRadius: 11},
-  input: {height: 44, marginTop: 8, borderWidth: 1, borderColor: '#39545c', borderRadius: 8, backgroundColor: '#122329', paddingHorizontal: 10, paddingVertical: 0, color: c.text},
+  input: {height: 44, marginTop: 8, borderWidth: 1, borderColor: c.line, borderRadius: 8, backgroundColor: c.inset, paddingHorizontal: 10, paddingVertical: 0, color: c.text},
   keep: {alignItems: 'center', gap: 10, marginTop: 20, marginBottom: 20},
   box: {width: 20, height: 20, borderRadius: 5, borderWidth: 1.5, borderColor: '#8a8f93', alignItems: 'center', justifyContent: 'center'},
-  boxOn: {backgroundColor: '#4cc2df', borderColor: '#4cc2df'},
-});
+  boxOn: {backgroundColor: mode === 'light' ? c.teal : '#4cc2df', borderColor: mode === 'light' ? c.teal : '#4cc2df'},
+}));

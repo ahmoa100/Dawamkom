@@ -1,5 +1,5 @@
 import React from 'react';
-import {Linking, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Linking, Pressable, ScrollView, Share, Text, TextInput, View} from 'react-native';
 import {Directory, File, Paths} from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import {randomUUID} from 'expo-crypto';
@@ -8,7 +8,7 @@ import {Button} from './cards';
 import {BottomSheet, DateField, Field, Select, TextArea} from './fields';
 import {Icon} from './icons';
 import {dateText} from './format';
-import {c, useLayout} from './theme';
+import {createThemedStyles, useLayout, useTheme} from './theme';
 import {useLanguage} from './language';
 import {shareDocumentFiles} from './native-share';
 import ShareButton from './ShareButton';
@@ -61,6 +61,9 @@ async function downloadDocument(workspace, item, shareFolder) {
 const errorLabel = 'Could not complete the action.';
 
 export default function WorkTools({kind, workspace, staffId, onChange, onClose}) {
+  const {c, mode} = useTheme();
+  const styles = useStyles();
+  const warning = mode === 'light' ? c.danger : '#edaba2';
   const {label, language} = useLanguage();
   const {type: t, row, text} = useLayout();
   const documents = kind === 'documents';
@@ -251,7 +254,7 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
           tone={filter === option.value ? 'teal' : 'secondary'} onPress={() => setFilter(option.value)}
           textStyle={{fontSize: 12}}/>)}
       </View>
-      <TextInput value={search} onChangeText={setSearch} style={[styles.input, text]}
+      <TextInput value={search} onChangeText={setSearch} style={[styles.input, text]} keyboardAppearance={mode}
         accessibilityLabel={label('بحث باسم المستند', 'Search by document name')}
         placeholder={label('بحث باسم المستند', 'Search by document name')} placeholderTextColor={c.muted}/>
       <View style={[row, styles.actions]}>
@@ -274,7 +277,7 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
           <View style={{flex: 1, gap: 6}}>
             <Text style={t(14, 700)}>{item.name}</Text>
             <Text style={t(12, 400, c.muted)}>{label('تاريخ الانتهاء', 'Expiry date') + ' · ' + (dateText(item.expiresOn) || '—')}</Text>
-            <Text style={t(12, 650, item.expiry === 'expired' ? '#edaba2' : c.mint)}>{item.expiry === 'expired' ? label('منتهية', 'Expired') :
+            <Text style={t(12, 650, item.expiry === 'expired' ? warning : c.mint)}>{item.expiry === 'expired' ? label('منتهية', 'Expired') :
               matchDocument(item, 'soon') ? label('قريبة الانتهاء', 'Expiring soon') : item.expiresOn ? label('ساري', 'Valid') : label('لا يوجد تاريخ انتهاء', 'No expiry date')}</Text>
           </View>
           <Icon name="filePreview" size={21} color={c.mint}/>
@@ -296,7 +299,7 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
       {error && !items && <Button label={label('إعادة المحاولة', 'Retry')} onPress={() => run(load)}/>}
       {!items && !error ? <Text style={t(14, 400)}>{label("جارٍ التحميل…", "Loading…", "加载中…")}</Text> : null}
       {documents ? items && showWallet() : draft ? <View style={styles.list}>
-        <Field label={label('الموضوع', 'Subject')}><TextInput style={[styles.input, text]} value={draft.name} maxLength={180} onChangeText={name => setDraft({...draft, name})}/></Field>
+        <Field label={label('الموضوع', 'Subject')}><TextInput style={[styles.input, text]} keyboardAppearance={mode} value={draft.name} maxLength={180} onChangeText={name => setDraft({...draft, name})}/></Field>
         <Field label={label('الفرع', 'Branch')}><Select label={label('الفرع', 'Branch')} value={draft.branchId} options={options(eligibleBranches)}
           onChange={branchId => setDraft({...draft, branchId, assigneeId: ''})}/></Field>
         <Field label={label('إسناد إلى', 'Assign to')}><Select label={label('إسناد إلى', 'Assign to')} value={draft.assigneeId}
@@ -315,7 +318,7 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
           <Text style={t(12, 400, c.muted)}>{dateText(item.at)}</Text>
         </View>)}
         {thread.canReply ? <>
-          <TextInput value={comment} onChangeText={setComment} maxLength={2000} multiline style={[styles.input, text]}
+          <TextInput value={comment} onChangeText={setComment} maxLength={2000} multiline style={[styles.input, text]} keyboardAppearance={mode}
             accessibilityLabel={label('اكتب تعليقًا', 'Write a comment', '撰写评论')}/>
           <Button label={label('إرسال', 'Send', '发送')} disabled={busy || !comment.trim()} onPress={sendComment}/>
         </> : null}
@@ -346,7 +349,7 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
         {(shown ?? []).map(item => <View key={item.id} style={styles.ticket}>
           <View style={[row, {justifyContent: 'space-between', alignItems: 'center'}]}>
             <Text style={t(14, 400, c.text, {writingDirection: 'ltr'})}>{item.number}</Text>
-            <Text style={[styles.status, t(12, 700, item.overdue ? '#edaba2' : c.muted)]}>
+            <Text style={[styles.status, t(12, 700, item.overdue ? warning : c.muted)]}>
               {item.overdue ? label('متأخرة', 'Overdue') : statusLabels[item.status]}
             </Text>
           </View>
@@ -366,7 +369,7 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
   </BottomSheet>;
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles(c => ({
   list: {gap: 10, paddingBottom: 10},
   input: {padding: 10, marginTop: 8, borderWidth: 1, borderColor: c.line, borderRadius: 8, color: c.text},
   actions: {alignItems: 'center', gap: 6},
@@ -379,4 +382,4 @@ const styles = StyleSheet.create({
   ticketTools: {alignItems: 'flex-end', gap: 8},
   ticket: {padding: 15, marginTop: 8, gap: 8, borderRadius: 14, borderWidth: 1, borderColor: c.line},
   status: {backgroundColor: c.inset, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 12},
-});
+}));

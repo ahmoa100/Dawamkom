@@ -1,12 +1,13 @@
 import React from 'react';
-import {ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
+import {ActivityIndicator, Image, Linking, Pressable, ScrollView, Switch, Text, View} from 'react-native';
 import {origin, request} from '../api';
 import {assignedScrumTasks} from './scrum-tasks.mjs';
-import {c, useLayout} from './theme';
+import {createThemedStyles, useLayout, useTheme} from './theme';
 import {Icon} from './icons';
 import {BottomSheet} from './fields';
 import {Button} from './cards';
 import {useLanguage} from './language';
+import AppearanceSwitch from './AppearanceSwitch';
 import LanguageSwitch from './LanguageSwitch';
 import {dateText} from './format';
 import {confirmFace, faceIdAvailable, faceIdEnabled, setFaceId} from './faceid';
@@ -20,6 +21,8 @@ const days = (n, language) => Number.isFinite(n) ? new Intl.NumberFormat(languag
 const open = path => Linking.openURL(new URL(path, origin).href);
 
 export default function More({session, workspace, onLogout, onChange, onNavigate}) {
+  const {c} = useTheme();
+  const st = useStyles();
   const {label, rtl} = useLanguage();
   const {type: t, row} = useLayout();
   const [view, setView] = React.useState('grid');
@@ -49,6 +52,8 @@ export default function More({session, workspace, onLogout, onChange, onNavigate
 }
 
 function AssignedTasks({prefix, staffId, onClose}) {
+  const {c} = useTheme();
+  const st = useStyles();
   const {label} = useLanguage();
   const {type: t} = useLayout();
   const [tasks, setTasks] = React.useState(null);
@@ -82,12 +87,14 @@ function AssignedTasks({prefix, staffId, onClose}) {
 }
 
 function Row({icon, title, subtitle, onPress, accessibilityLabel, children, last, danger}) {
+  const {c, mode} = useTheme();
+  const st = useStyles();
   const {rtl} = useLanguage();
   const {type: t, row} = useLayout();
   const body = <>
     {icon ? <View style={st.rowIcon}><Icon name={icon} size={20} color={c.mint}/></View> : null}
     <View style={{flex: 1}}>
-      <Text style={t(14, 700, danger ? 'rgb(237,171,162)' : c.text, {lineHeight: 21})}>{title}</Text>
+      <Text style={t(14, 700, danger ? (mode === 'light' ? '#922e33' : 'rgb(237,171,162)') : c.text, {lineHeight: 21})}>{title}</Text>
       {subtitle ? <Text style={t(11, 400, c.muted, {lineHeight: 16})}>{subtitle}</Text> : null}
     </View>
     {children ? <View style={st.rowControl}>{children}</View> : onPress ? <Text style={{fontSize: 20, color: c.muted}}>{rtl ? '‹' : '›'}</Text> : null}
@@ -98,6 +105,8 @@ function Row({icon, title, subtitle, onPress, accessibilityLabel, children, last
 }
 
 function Settings({session, onBack, onLogout, onNavigate}) {
+  const {c, mode} = useTheme();
+  const st = useStyles();
   const {language, label, rtl} = useLanguage();
   const {type: t, row, text} = useLayout();
   const [languageError, setLanguageError] = React.useState(false);
@@ -149,13 +158,14 @@ function Settings({session, onBack, onLogout, onNavigate}) {
     </View>
     <Text style={[st.section, text]}>{label('تفضيلاتي', 'Preferences', '偏好设置')}</Text>
     <View style={st.menu}>
+      <AppearanceSwitch/>
       <LanguageSwitch title={label('اللغة', 'Language')} onBegin={() => setLanguageError(false)} onError={() => setLanguageError(true)}/>
       <Row icon="profile" title={label('الدخول ببصمة الوجه', 'Sign in with Face ID', '使用面容 ID 登录')} subtitle={face.available ? label('افتح حسابك ببصمة وجهك بدل كلمة المرور', 'Open your account with Face ID', '使用面容 ID 打开账户') : label('غير متاحة على هذا الجهاز', 'Unavailable on this device', '此设备不支持')} last>
-        <Switch value={face.on} disabled={!face.available} onValueChange={toggleFace} trackColor={{true: c.mint, false: '#39545c'}} thumbColor="#fff" ios_backgroundColor="#39545c"/>
+        <Switch value={face.on} disabled={!face.available} onValueChange={toggleFace} trackColor={{true: c.mint, false: mode === 'light' ? '#aabdb3' : c.line}} thumbColor="#fff" ios_backgroundColor={mode === 'light' ? '#aabdb3' : c.line}/>
       </Row>
     </View>
     {languageError ? <Text accessibilityLiveRegion="polite" style={t(13, 400)}>{label('تعذّر حفظ اللغة.', 'Could not save the language.', '无法保存语言设置。')}</Text> : null}
-    {showFaceHint ? <Text style={[t(13, 400, '#ffe0a1', {lineHeight: 20}), {marginTop: 8}]}>{label('فعّل «حفظ كلمة المرور على هذا الجهاز» عند تسجيل الدخول أولًا، ثم شغّل بصمة الوجه.', 'Enable Save password on this device when signing in, then enable Face ID.', '请登录时先在此设备上保存密码，然后启用面容 ID。')}</Text> : null}
+    {showFaceHint ? <Text style={[t(13, 400, mode === 'light' ? '#775319' : '#ffe0a1', {lineHeight: 20}), {marginTop: 8}]}>{label('فعّل «حفظ كلمة المرور على هذا الجهاز» عند تسجيل الدخول أولًا، ثم شغّل بصمة الوجه.', 'Enable Save password on this device when signing in, then enable Face ID.', '请登录时先在此设备上保存密码，然后启用面容 ID。')}</Text> : null}
     <Text style={[st.section, text]}>{label('الأمان والمساعدة', 'Security and help', '安全与帮助')}</Text>
     <View style={st.menu}>
       <Row icon="cardCorrection" title={label('تغيير كلمة المرور', 'Change password', '修改密码')} onPress={() => open('/forgot-password')}/>
@@ -164,12 +174,14 @@ function Settings({session, onBack, onLogout, onNavigate}) {
     </View>
     <Pressable accessibilityRole="button" disabled={busy} onPress={async () => { setBusy(true); try { await onLogout(); } finally { setBusy(false); } }}
       style={({pressed}) => [st.logout, (pressed || busy) && {opacity: 0.7}]}>
-      <Text style={t(16, 700, 'rgb(237,171,162)', {textAlign: 'center', lineHeight: 24})}>{busy ? '…' : label('تسجيل الخروج', 'Sign out', '退出登录')}</Text>
+      <Text style={t(16, 700, mode === 'light' ? '#922e33' : 'rgb(237,171,162)', {textAlign: 'center', lineHeight: 24})}>{busy ? '…' : label('تسجيل الخروج', 'Sign out', '退出登录')}</Text>
     </Pressable>
   </View>;
 }
 
 function PersonalDetails({session, name, jobTitle, onBack}) {
+  const {c} = useTheme();
+  const st = useStyles();
   const {label, language} = useLanguage();
   const {type: t, row} = useLayout();
   const profile = session.profile ?? {};
@@ -203,26 +215,26 @@ function PersonalDetails({session, name, jobTitle, onBack}) {
   </View>;
 }
 
-const st = StyleSheet.create({
+const useStyles = createThemedStyles((c, mode) => ({
   layout: {direction: 'ltr'},
   grid: {flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 10},
-  card: {width: '48.5%', flexGrow: 1, height: 100, borderRadius: 16, backgroundColor: c.panel, borderWidth: 1, borderColor: 'rgb(79,128,120)',
+  card: {width: '48.5%', flexGrow: 1, height: 100, borderRadius: 16, backgroundColor: c.panel, borderWidth: 1, borderColor: mode === 'light' ? c.line : 'rgb(79,128,120)',
     padding: 14, justifyContent: 'space-between', alignItems: 'flex-end', overflow: 'hidden'},
-  cardHighlight: {position: 'absolute', top: 0, left: 0, right: 0, height: 2, backgroundColor: 'rgba(115,201,166,0.34)'},
+  cardHighlight: {position: 'absolute', top: 0, left: 0, right: 0, height: 2, backgroundColor: mode === 'light' ? c.subtle : 'rgba(115,201,166,0.34)'},
   taskRow: {paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: c.line, gap: 3},
   profile: {flexDirection: 'row-reverse', alignItems: 'center', gap: 14, marginBottom: 14},
   avatar: {width: 56, height: 60, borderRadius: 14},
-  avatarEmpty: {backgroundColor: c.inset, alignItems: 'center', justifyContent: 'center'},
+  avatarEmpty: {backgroundColor: c.subtle, alignItems: 'center', justifyContent: 'center'},
   leave: {flexDirection: 'row-reverse', alignItems: 'center', gap: 14, height: 94, paddingHorizontal: 16, borderRadius: 15, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel},
   section: {fontFamily: 'Tajawal_500Medium', fontSize: 12, lineHeight: 18, color: c.muted, textAlign: 'right', marginTop: 18, marginBottom: 8},
   menu: {borderRadius: 14, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, paddingHorizontal: 12},
   row: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 8},
   rowControl: {alignSelf: 'stretch', justifyContent: 'center'},
   rowLine: {borderBottomWidth: 1, borderBottomColor: c.line},
-  rowIcon: {width: 34, height: 34, borderRadius: 10, backgroundColor: c.inset, alignItems: 'center', justifyContent: 'center'},
+  rowIcon: {width: 34, height: 34, borderRadius: 10, backgroundColor: c.subtle, alignItems: 'center', justifyContent: 'center'},
   logout: {minHeight: 52, marginTop: 18, borderRadius: 14, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
   infoCard: {borderRadius: 14, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, padding: 20, marginBottom: 14, gap: 9},
   infoRow: {alignItems: 'flex-start', gap: 10},
   infoLabel: {width: '40%'},
   infoValue: {flex: 1, minWidth: 0},
-});
+}));

@@ -4,7 +4,7 @@
     "slug": "dawamkom-native-preview",
     "version": "1.0.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "net.dawamkom.app.nativepreview",

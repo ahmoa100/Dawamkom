@@ -1,8 +1,8 @@
 import React from 'react';
-import {Modal, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Modal, Pressable, ScrollView, Text, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
-import {c, useLayout} from './theme';
+import {createThemedStyles, useLayout, useTheme} from './theme';
 import {Button} from './cards';
 import {Checkbox, DateField, Field, NumberInput, Select, TextArea, TimeField} from './fields';
 import {clock, dateText} from './format';
@@ -20,6 +20,8 @@ const overlaps = (a, b) => {
 // The website's openRequest() form (طلب جديد), field for field.
 export default function RequestForm({kind, date, session, api, onClose, onSent}) {
   const {label: translate, language} = useLanguage();
+  const {c, mode, badge} = useTheme();
+  const st = useStyles();
   const {type: t, row} = useLayout();
   const optionLabels = {
     'Late arrival': translate("تأخر عن بداية الدوام", "Late arrival", "迟到"), 'Early departure': translate("انصراف مبكر", "Early departure", "早退"), 'During work': translate("خلال الدوام", "During work", "工作期间"),
@@ -164,7 +166,7 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
     type === 'Annual leave from future balance' ? translate("بعد الموافقة، تُخصم أيام الإجازة من الرصيد السنوي. إذا أصبح الرصيد المستحق سالبًا، يغطيه الاستحقاق اليومي تدريجيًا.", "After approval, leave is deducted from the annual balance. Daily accrual gradually covers any negative balance.", "批准后将从年假余额中扣除。负余额将通过每日累积逐步抵扣。") : null;
   const branchStaff = applicant.branches.find(b => b.id === applicant.branch)?.staff ?? [];
   const invalid = name => status.field === name;
-  const message = status.text ? <Text accessibilityLiveRegion="polite" style={t(14, 400, '#ffaaa3', {lineHeight: 21})}>{status.text}</Text> : null;
+  const message = status.text ? <Text accessibilityLiveRegion="polite" style={t(14, 400, mode === 'light' ? badge.red[1] : '#ffaaa3', {lineHeight: 21})}>{status.text}</Text> : null;
 
   return <Modal visible animationType="slide" onRequestClose={onClose} statusBarTranslucent>
     <ScrollView style={{flex: 1, backgroundColor: c.panel}} keyboardShouldPersistTaps="handled"
@@ -175,7 +177,7 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
         <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>{kind === 'all' ? translate("طلب جديد", "New request", "新建申请") : requestLabel(kind, language)}</Text>
       </View>
       <View style={{gap: 14}}>
-        {dirty ? <Text style={[t(13.6, 400, '#f6cc83', {lineHeight: 20}), {marginVertical: -6}]}>{translate("تغييرات غير محفوظة", "Unsaved changes", "有未保存的更改")}</Text> : null}
+        {dirty ? <Text style={[t(13.6, 400, mode === 'light' ? badge.amber[1] : '#f6cc83', {lineHeight: 20}), {marginVertical: -6}]}>{translate("تغييرات غير محفوظة", "Unsaved changes", "有未保存的更改")}</Text> : null}
         {kind === 'all' && session.canSubmitForStaff ? <View style={{gap: 14}}>
           <Field label={translate("الموظف", "Employee", "员工")}><Select label={translate("الموظف", "Employee", "员工")} value={applicant.mode} onChange={chooseMode} options={[{value: '', label: translate("أنا", "Me", "本人")}, {value: 'other', label: translate("موظف آخر", "Another employee", "其他员工")}]}/></Field>
           {applicant.mode && applicant.branches.length ? <Field label={translate("الفرع", "Branch", "分支")}><Select label={translate("الفرع", "Branch", "分支")} value={applicant.branch} placeholder={applicant.branches.length > 1 ? translate("اختر الفرع", "Choose a branch", "选择分支") : undefined}
@@ -260,7 +262,7 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
   </Modal>;
 }
 
-const st = StyleSheet.create({
+const useStyles = createThemedStyles((c, mode) => ({
   header: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, marginBottom: 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: c.line},
   period: {borderWidth: 1, borderColor: c.line, borderRadius: 12, padding: 10, paddingTop: 20, gap: 8, marginTop: 11},
   legend: {position: 'absolute', top: -12, right: 10, paddingHorizontal: 6, backgroundColor: c.panel},
@@ -269,5 +271,5 @@ const st = StyleSheet.create({
   optionLabel: {flexDirection: 'row-reverse', alignItems: 'center', gap: 8, flexShrink: 1},
   summary: {flexDirection: 'row-reverse', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: 16, rowGap: 4},
   upload: {padding: 12, borderWidth: 1, borderStyle: 'dashed', borderColor: c.line, borderRadius: 10},
-  preview: {padding: 12, marginVertical: -2, backgroundColor: '#233f47', borderRadius: 12},
-});
+  preview: {padding: 12, marginVertical: -2, backgroundColor: mode === 'light' ? c.subtle : '#233f47', borderRadius: 12},
+}));

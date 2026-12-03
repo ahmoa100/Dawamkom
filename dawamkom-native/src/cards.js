@@ -1,7 +1,7 @@
 import {useLanguage} from './language';
 import React from 'react';
-import {Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
-import {c, useLayout} from './theme';
+import {Pressable, Text, TextInput, View} from 'react-native';
+import {createThemedStyles, useLayout, useTheme} from './theme';
 import {Badge} from './ui';
 import {requestDates} from './format';
 import {requestLabel, requestStatus} from './labels';
@@ -13,12 +13,15 @@ export function shortName(value) {
 }
 
 // .button (primary / secondary) as the website draws it: 44 px tall, 12 px corners, 16 px semibold label.
-export function Button({label, onPress, tone = 'secondary', style, textStyle, disabled}) {
+export function Button({label, onPress, tone = 'secondary', style, textStyle, disabled, accessibilityLabel}) {
+  const {c, mode} = useTheme();
+  const st = useStyles();
   const {type: t} = useLayout();
-  const look = tone === 'primary' ? {backgroundColor: '#80c8a9', borderColor: '#80c8a9'} :
+  const primary = mode === 'light' ? c.mint : '#80c8a9';
+  const look = tone === 'primary' ? {backgroundColor: primary, borderColor: primary} :
     tone === 'teal' ? {backgroundColor: c.teal, borderColor: 'transparent'} : {backgroundColor: c.panel, borderColor: c.line};
-  const color = tone === 'primary' ? '#102b26' : tone === 'teal' ? '#092b26' : c.text;
-  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
+  const color = tone === 'primary' ? (mode === 'light' ? c.onAccent : '#102b26') : tone === 'teal' ? c.onAccent : c.text;
+  return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} disabled={disabled} onPress={onPress}
     style={({pressed}) => [st.button, look, (pressed || disabled) && {opacity: 0.8}, style]}>
     <View style={st.highlight}/>
     <Text style={[t(16, 650, color, {textAlign: 'center', lineHeight: 24}), textStyle]}>{label}</Text>
@@ -27,6 +30,8 @@ export function Button({label, onPress, tone = 'secondary', style, textStyle, di
 
 // managerApprovalCard(): a pending request with اعتماد / رفض underneath.
 export function ApprovalCard({request, onOpen, onDecide, ownName}) {
+  const {c} = useTheme();
+  const st = useStyles();
   const {label: translate, language} = useLanguage();
   const {type: t, row, text} = useLayout();
   const own = Boolean(ownName);
@@ -55,6 +60,7 @@ export function ApprovalCard({request, onOpen, onDecide, ownName}) {
 
 // teamApprovalActions(): approve, or reject with an optional comment for the employee.
 export function ApprovalActions({request, onDecide, approveLabel, style}) {
+  const st = useStyles();
   const {label: translate} = useLanguage();
   const {type: t, row, text} = useLayout();
   const [rejecting, setRejecting] = React.useState(false);
@@ -77,6 +83,8 @@ export function ApprovalActions({request, onDecide, approveLabel, style}) {
 
 // A decided team request: name, type badge, "date · status", and the note.
 export function HistoryCard({request, onOpen}) {
+  const {c} = useTheme();
+  const st = useStyles();
   const {language} = useLanguage();
   const {type: t, row, text} = useLayout();
   return <View style={st.card}>
@@ -91,7 +99,7 @@ export function HistoryCard({request, onOpen}) {
   </View>;
 }
 
-const st = StyleSheet.create({
+const useStyles = createThemedStyles((c) => ({
   button: {minHeight: 44, borderRadius: 12, borderWidth: 1, paddingVertical: 8, paddingHorizontal: 13, alignItems: 'center', justifyContent: 'center', overflow: 'hidden'},
   highlight: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 11, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.14)'},
   card: {backgroundColor: c.panel, borderWidth: 1, borderColor: c.line, borderRadius: 15, padding: 12},
@@ -106,4 +114,4 @@ const st = StyleSheet.create({
     fontFamily: 'Tajawal_400Regular', fontSize: 16, textAlign: 'right', writingDirection: 'rtl', textAlignVertical: 'top'},
   compact: {paddingVertical: 8, paddingHorizontal: 10, minHeight: 65},
   compactTop: {flexDirection: 'row-reverse', alignItems: 'center', gap: 7, height: 27},
-});
+}));

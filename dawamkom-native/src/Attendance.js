@@ -2,7 +2,7 @@ import React from 'react';
 import {useLanguage} from './language';
 import {ActivityIndicator, Alert, Animated, Pressable, StyleSheet, Text, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {c, t, useLayout} from './theme';
+import {createThemedStyles, useLayout, useTheme} from './theme';
 import {Gradient} from './ui';
 import {Icon} from './icons';
 import {DateField, Select} from './fields';
@@ -39,6 +39,8 @@ const teamDuration = (minutes, language) => {
 };
 
 export default function Attendance({session, api, onCorrection, scrollY, onShareAction, onOwnHeight}) {
+  const {c} = useTheme();
+  const st = useStyles();
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
   const [top, setTop] = React.useState(0);
@@ -65,7 +67,7 @@ export default function Attendance({session, api, onCorrection, scrollY, onShare
           return <Pressable key={key} accessibilityRole="tab" accessibilityState={{selected: on}} onPress={() => choose(key)}
             style={({pressed}) => [st.tab, on && st.tabOn, pressed && {opacity: 0.85}]}>
             {!on && <Gradient from="rgba(255,255,255,0.08)" to="rgba(255,255,255,0.02)" angle={165} radius={9} style={StyleSheet.absoluteFill}/>}
-            <Text style={t(16, 650, on ? '#092b26' : c.text, {textAlign: 'center', lineHeight: 24})}>{label}</Text>
+            <Text style={t(16, 650, on ? c.onAccent : c.text, {textAlign: 'center', lineHeight: 24})}>{label}</Text>
           </Pressable>;
         })}
       </View>}
@@ -75,6 +77,9 @@ export default function Attendance({session, api, onCorrection, scrollY, onShare
 }
 
 function Own({session, api, onCorrection}) {
+  const {c, mode} = useTheme();
+  const st = useStyles();
+  const light = mode === 'light';
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
   const today = session.today;
@@ -117,28 +122,33 @@ function Own({session, api, onCorrection}) {
         return <Pressable key={date} accessibilityRole="button" accessibilityState={{selected: on}} accessibilityLabel={dateText(date)}
           onPress={() => setSelected(date)} style={[st.dayWrap, {width: cell}]}>
           {on && <View pointerEvents="none" style={st.dayOn}/>}
-          <Gradient from={mix(g, 0.38, '#172c34')} to="#20313c" angle={0} radius={11} style={[st.day, {borderColor: mix(g, 0.6, '#31454e')}]}>
+          <Gradient from={light ? mix(g, 0.19, c.panel) : mix(g, 0.38, '#172c34')} to={light ? c.panel : '#20313c'} angle={0} radius={11}
+            style={[st.day, {borderColor: light ? mix(g, 0.36, c.line) : mix(g, 0.6, '#31454e')}]}>
             <Gradient from="rgba(255,255,255,0.094)" to="rgba(255,255,255,0)" angle={165} radius={10} style={StyleSheet.absoluteFill}/>
-            <Text style={{fontFamily: 'Tajawal_500Medium', fontSize: 16, lineHeight: 22, color: '#f5fcfa', textAlign: 'center'}}>{i + 1}</Text>
+            <Text style={{fontFamily: 'Tajawal_500Medium', fontSize: 16, lineHeight: 22, color: light ? c.text : '#f5fcfa', textAlign: 'center'}}>{i + 1}</Text>
             {status === 'missing' && <View style={st.flag}><Text style={st.flagText}>!</Text></View>}
           </Gradient>
         </Pressable>;
       })}
     </View>
     {!days && !error && <ActivityIndicator color={c.mint} style={{marginTop: 20}}/>}
-    {error ? <Text style={[t(14, 400, '#ffb4ad'), {marginTop: 16}]}>{translate("تعذّر تحميل التقويم.", "Could not load the calendar.", "无法加载日历。")}</Text> : null}
+    {error ? <Text style={[t(14, 400, light ? c.danger : '#ffb4ad'), {marginTop: 16}]}>{translate("تعذّر تحميل التقويم.", "Could not load the calendar.", "无法加载日历。")}</Text> : null}
     {day && <DaySummary day={day} today={today} timeFormat={session.timeFormat}
       canCorrect={day.date <= today && (session.attendanceTypes ?? []).includes('Missed punch')} onCorrection={onCorrection}/>}
   </View>;
 }
 
 function MonthButton({label, a11y, onPress}) {
+  const {c} = useTheme();
+  const st = useStyles();
   return <Pressable accessibilityRole="button" accessibilityLabel={a11y} onPress={onPress} style={({pressed}) => [st.monthButton, pressed && {opacity: 0.8}]}>
     <Text style={{fontSize: 25, lineHeight: 30, color: c.text, textAlign: 'center'}}>{label}</Text>
   </Pressable>;
 }
 
 function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
+  const {c, badge, mode} = useTheme();
+  const st = useStyles();
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
   const punches = day.punches ?? [];
@@ -147,7 +157,7 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
   const missing = day.missingPunchKinds?.length > 0;
   const label = holiday?.name ?? (typeof holiday === 'string' ? holiday : null) ?? (day.date > today ? translate("مستقبلية", "Future date", "未来日期") : day.leave ? translate("إجازة معتمدة", "Approved leave", "已批准休假") :
     missing ? translate("بصمة ناقصة", "Missing punch", "缺卡") : day.status === 'issue' && !punches.length ? translate("غائب", "Absent", "缺勤") : attendanceLabels(translate)[day.status] ?? '');
-  const tone = missing ? ['#51401f', '#ffe0a1'] : day.status === 'complete' ? ['#204b3d', '#b6f1d1'] : day.status === 'issue' ? ['#553136', '#ffd2cf'] : ['#122329', c.muted];
+  const tone = missing ? badge.amber : day.status === 'complete' ? badge.green : day.status === 'issue' ? badge.red : badge.neutral;
   const periods = day.periods ?? [];
   const required = periods.reduce((sum, p) => sum + periodDuration(p), 0);
   const worked = day.workedMinutes ?? 0;
@@ -172,7 +182,7 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
     <View style={[st.tiles, row]}>
       {tiles.map(([name, value, deficit]) => <View key={name} style={[st.tile, row]}>
         <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{name}</Text>
-        <Text style={t(12, 700, deficit ? 'rgb(239,120,131)' : c.text, {lineHeight: 18})}>{value}</Text>
+        <Text style={t(12, 700, deficit ? (mode === 'light' ? c.danger : 'rgb(239,120,131)') : c.text, {lineHeight: 18})}>{value}</Text>
       </View>)}
     </View>
     {canCorrect && <Pressable accessibilityRole="button" onPress={() => onCorrection(day.date)} style={({pressed}) => [st.correction, row, pressed && {opacity: 0.8}]}>
@@ -186,6 +196,8 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
 const tones = {present: '#71c998', late: '#e6af51', incomplete: '#e48e67', absent: '#e17279'};
 const pills = {present: ['rgb(36,72,56)', 'rgb(166,230,191)'], absent: ['rgb(84,46,40)', 'rgb(255,192,171)'],
   incomplete: ['rgb(99,63,50)', 'rgb(255,208,180)'], late: ['rgb(80,59,31)', 'rgb(255,210,147)']};
+const lightPills = {present: ['#DEF1E6', '#155F44'], absent: ['#F5E3E4', '#833D46'],
+  incomplete: ['#F9E9DF', '#87462A'], late: ['#FFF0D2', '#784808']};
 const statusNames = translate => ({
   present: translate('حاضر', 'Present', '出勤'), late: translate('متأخر', 'Late', '迟到'),
   incomplete: translate('غير مكتمل', 'Incomplete', '未完成'), absent: translate('لم يسجل بعد', 'No punch yet', '尚未打卡'),
@@ -200,6 +212,8 @@ function personStatus(rows) {
 }
 
 function Team({session, api, scrollY, top, onShareAction}) {
+  const {c, mode} = useTheme();
+  const st = useStyles();
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
   const [teamY, setTeamY] = React.useState(0);
@@ -255,12 +269,12 @@ function Team({session, api, scrollY, top, onShareAction}) {
         const n = key === 'all' ? people.length : counts[key];
         return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
           style={({pressed}) => [st.chip, on && st.tabOn, pressed && {opacity: 0.85}]}>
-          <Text numberOfLines={1} style={t(12, 650, on ? '#092b26' : c.text, {textAlign: 'center', lineHeight: 18})}>{data ? label + ' ' + n : label}</Text>
+          <Text numberOfLines={1} style={t(12, 650, on ? c.onAccent : c.text, {textAlign: 'center', lineHeight: 18})}>{data ? label + ' ' + n : label}</Text>
         </Pressable>;
       })}
     </Animated.View>
     {!data && !error && <ActivityIndicator color={c.mint} style={{marginTop: 20}}/>}
-    {error ? <Text style={[t(14, 400, '#ffb4ad'), {marginTop: 12}]}>{translate("تعذّر تحميل الحضور لهذا اليوم.", "Could not load attendance for this day.", "无法加载当天的考勤。")}</Text> : null}
+    {error ? <Text style={[t(14, 400, mode === 'light' ? c.danger : '#ffb4ad'), {marginTop: 12}]}>{translate("تعذّر تحميل الحضور لهذا اليوم.", "Could not load attendance for this day.", "无法加载当天的考勤。")}</Text> : null}
     {data && !shown.length && <Text style={[t(13, 400, c.muted), {paddingVertical: 12}]}>{translate("لا توجد سجلات بهذا الاختيار.", "No records match these filters.", "没有符合筛选条件的记录。")}</Text>}
     {shown.length > 0 && <SelectableTeamCards key={JSON.stringify([session.staffId, date, branch, filter])}
       people={shown} worked={data.workedMinutesByStaff} timeFormat={session.timeFormat} onShareAction={onShareAction}/>}
@@ -268,6 +282,7 @@ function Team({session, api, scrollY, top, onShareAction}) {
 }
 
 function SelectableTeamCards({people, worked, timeFormat, onShareAction}) {
+  const st = useStyles();
   const {label: translate} = useLanguage();
   const [selected, setSelected] = React.useState(() => new Set());
   const [busy, setBusy] = React.useState(false);
@@ -321,16 +336,22 @@ function SelectableTeamCards({people, worked, timeFormat, onShareAction}) {
 }
 
 function StepButton({label, onPress, disabled}) {
+  const {c} = useTheme();
+  const {type: t} = useLayout();
+  const st = useStyles();
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={({pressed}) => [st.step, (pressed || disabled) && {opacity: disabled ? 0.5 : 0.8}]}>
     <Text style={t(12, 650, c.text, {textAlign: 'center', lineHeight: 18})}>{label}</Text>
   </Pressable>;
 }
 
 function TeamCard({person, worked, timeFormat, captureRef}) {
+  const {c, mode} = useTheme();
+  const st = useStyles();
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
   const tone = tones[person.status];
-  const [pillBg, pillFg] = pills[person.status] ?? pills.late;
+  const colors = mode === 'light' ? lightPills : pills;
+  const [pillBg, pillFg] = colors[person.status] ?? colors.late;
   const rows = person.rows;
   // One block per shift (like the live card): split by scheduled start, ordered by start time.
   const shifts = [...rows.reduce((map, r) => {
@@ -353,7 +374,7 @@ function TeamCard({person, worked, timeFormat, captureRef}) {
     <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{dt}</Text>
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[t(12, 700, c.text, {lineHeight: 18}), {flexShrink: 1}]}>{dd}</Text>
   </View>;
-  return <View ref={captureRef} collapsable={false} style={[st.card, {backgroundColor: mix(tone, 0.13, '#192b32'), borderColor: mix(tone, 0.36, '#39545c')}]}>
+  return <View ref={captureRef} collapsable={false} style={[st.card, mode === 'dark' && {backgroundColor: mix(tone, 0.13, c.panel), borderColor: mix(tone, 0.36, c.line)}]}>
     <View style={[st.cardTop, row]}>
       <View style={st.initial}><Text style={t(15, 400, c.text, {textAlign: 'center', lineHeight: 22})}>{Array.from(person.name.trim())[0] ?? '•'}</Text></View>
       <View style={{flex: 1}}>
@@ -374,16 +395,16 @@ function TeamCard({person, worked, timeFormat, captureRef}) {
   </View>;
 }
 
-const st = StyleSheet.create({
+const useStyles = createThemedStyles((c, mode) => ({
   heading: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, marginBottom: 12},
   tabs: {flexDirection: 'row-reverse', gap: 4},
-  tab: {width: 88, height: 44, borderRadius: 10, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden'},
+  tab: {width: 88, height: 44, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: mode === 'light' ? c.panel : 'transparent', alignItems: 'center', justifyContent: 'center', overflow: 'hidden'},
   tabOn: {backgroundColor: c.mint, borderColor: c.mint},
   calHeader: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8},
   monthButton: {width: 44, height: 44, borderRadius: 8, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
   grid: {flexDirection: 'row-reverse', flexWrap: 'wrap', columnGap: 5, rowGap: 5},
   dayWrap: {height: 44, borderRadius: 13},
-  dayOn: {position: 'absolute', top: -4, left: -4, right: -4, bottom: -4, borderWidth: 2, borderColor: 'rgb(175,242,220)', borderRadius: 15},
+  dayOn: {position: 'absolute', top: -4, left: -4, right: -4, bottom: -4, borderWidth: 2, borderColor: mode === 'light' ? c.mint : 'rgb(175,242,220)', borderRadius: 15},
   day: {flex: 1, borderWidth: 1, alignItems: 'center', justifyContent: 'center'},
   flag: {position: 'absolute', top: 3, left: 4, width: 14, height: 14, borderRadius: 7, backgroundColor: '#edbb60', alignItems: 'center', justifyContent: 'center'},
   flagText: {fontFamily: 'Tajawal_800ExtraBold', fontSize: 11, lineHeight: 14, color: '#34280e', textAlign: 'center'},
@@ -403,12 +424,12 @@ const st = StyleSheet.create({
   cardSpace: {marginTop: 10},
   // Expand the pressable around the capture view so the border never shifts or appears in the shared card.
   cardSelected: {borderRadius: 17, borderWidth: 2, borderColor: c.mint, marginHorizontal: -2, marginTop: 8, marginBottom: -2},
-  card: {padding: 12, borderRadius: 15, borderWidth: 1},
+  card: {padding: 12, borderRadius: 15, borderWidth: 1, backgroundColor: c.panel, borderColor: c.line},
   cardTop: {flexDirection: 'row-reverse', alignItems: 'center', gap: 10},
-  initial: {width: 34, height: 34, borderRadius: 17, backgroundColor: '#122329', alignItems: 'center', justifyContent: 'center'},
+  initial: {width: 34, height: 34, borderRadius: 17, backgroundColor: c.subtle, alignItems: 'center', justifyContent: 'center'},
   pill: {borderRadius: 20, paddingVertical: 4, paddingHorizontal: 7},
   dl: {flexDirection: 'row-reverse', gap: 7, marginTop: 10},
-  dd: {flex: 1, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 4, backgroundColor: '#101c21', borderRadius: 10, paddingVertical: 5, paddingHorizontal: 7},
+  dd: {flex: 1, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 4, backgroundColor: mode === 'light' ? '#F1F5F0' : c.page, borderRadius: 10, paddingVertical: 5, paddingHorizontal: 7},
   ddWide: {flex: 0, width: '40%'},
-  shiftSplit: {marginTop: 12, borderTopWidth: 1, borderTopColor: 'rgba(120,160,170,0.25)'},
-});
+  shiftSplit: {marginTop: 12, borderTopWidth: 1, borderTopColor: mode === 'light' ? c.line : 'rgba(120,160,170,0.25)'},
+}));

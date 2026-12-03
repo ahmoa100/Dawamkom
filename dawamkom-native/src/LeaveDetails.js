@@ -1,7 +1,7 @@
 import React from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
 import Svg, {Path} from 'react-native-svg';
-import {c, useLayout} from './theme';
+import {createThemedStyles, useLayout, useTheme} from './theme';
 import {useLanguage} from './language';
 import {IconButton} from './ui';
 import {dateText} from './format';
@@ -11,6 +11,8 @@ export const availableLeave = balance => Number.isFinite(balance?.available) ? b
   Number.isFinite(balance?.current) && Number.isFinite(balance?.opening) ? balance.current + balance.opening : null;
 
 export function AccountPageHeader({title, onBack}) {
+  const {c} = useTheme();
+  const styles = useStyles();
   const {label, rtl} = useLanguage();
   const {type: t, row} = useLayout();
   return <View style={[styles.header, row]}>
@@ -21,8 +23,6 @@ export function AccountPageHeader({title, onBack}) {
   </View>;
 }
 
-const earnedColor = '#7bd6a2';
-const openingColor = '#91a9fa';
 const arc = (start, end) => {
   const point = fraction => {
     const angle = fraction * Math.PI;
@@ -32,6 +32,10 @@ const arc = (start, end) => {
 };
 
 export default function LeaveDetails({session, onBack}) {
+  const {c, mode} = useTheme();
+  const styles = useStyles();
+  const earnedColor = mode === 'light' ? c.mint : '#7bd6a2';
+  const openingColor = mode === 'light' ? '#48619a' : '#91a9fa';
   const {label, language} = useLanguage();
   const {type: t, row} = useLayout();
   const [filter, setFilter] = React.useState('all');
@@ -68,7 +72,7 @@ export default function LeaveDetails({session, onBack}) {
       <View accessibilityRole="tablist" style={[styles.filters, row]}>
         {filters.map(([key, caption]) => <Pressable key={key} accessibilityRole="tab" accessibilityState={{selected: key === filter}}
           onPress={() => setFilter(key)} style={[styles.filter, key === filter && styles.selected]}>
-          <Text style={t(12, 500, key === filter ? '#092b26' : c.muted, {textAlign: 'center'})}>{caption}</Text>
+          <Text style={t(12, 500, key === filter ? c.onAccent : c.muted, {textAlign: 'center'})}>{caption}</Text>
         </Pressable>)}
       </View>
       {filter === 'all' && <>
@@ -108,7 +112,7 @@ export default function LeaveDetails({session, onBack}) {
   </View>;
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles(c => ({
   header: {alignItems: 'center', gap: 12, paddingBottom: 12, marginBottom: 16, borderBottomWidth: 1, borderColor: c.line},
   card: {padding: 20, borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.panel},
   filters: {gap: 8, marginTop: 18, marginBottom: 18},
@@ -119,4 +123,4 @@ const styles = StyleSheet.create({
   detail: {alignItems: 'center', gap: 8, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.line},
   dot: {width: 9, height: 9, borderRadius: 3},
   leave: {marginTop: 12, paddingBottom: 8, gap: 4},
-});
+}));

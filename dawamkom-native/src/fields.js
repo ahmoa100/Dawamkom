@@ -6,7 +6,7 @@ import Svg, {Circle, Path, Rect} from 'react-native-svg';
 import {Picker} from '@react-native-picker/picker';
 import {MenuView} from '@react-native-menu/menu';
 import DateTimePicker, {DateTimePickerAndroid} from '@react-native-community/datetimepicker';
-import {c, face, t, useLayout} from './theme';
+import {createThemedStyles, face, useLayout, useTheme} from './theme';
 import {Button} from './cards';
 import {dateText} from './format';
 
@@ -15,19 +15,21 @@ export function Field({label, children, hidden, style}) {
   const {type: t} = useLayout();
   if (hidden) return null;
   return <View style={[{gap: 7}, style]}>
-    {label ? <Text style={t(14, 650, c.text, {lineHeight: 21})}>{label}</Text> : null}
+    {label ? <Text style={t(14, 650, undefined, {lineHeight: 21})}>{label}</Text> : null}
     {children}
   </View>;
 }
 
-const Chevron = () => <Svg width={12} height={12} viewBox="0 0 12 12"><Path d="M2.5 4.5 6 8l3.5-3.5" stroke={c.text} strokeWidth={1.8} fill="none" strokeLinecap="round" strokeLinejoin="round"/></Svg>;
-const CalendarIcon = () => <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
-  <Rect x={4} y={5} width={16} height={16} rx={2} stroke={c.text} strokeWidth={1.6}/>
-  <Path d="M8 3v4m8-4v4M4 11h16" stroke={c.text} strokeWidth={1.6}/>
+const Chevron = ({color}) => <Svg width={12} height={12} viewBox="0 0 12 12"><Path d="M2.5 4.5 6 8l3.5-3.5" stroke={color} strokeWidth={1.8} fill="none" strokeLinecap="round" strokeLinejoin="round"/></Svg>;
+const CalendarIcon = ({color}) => <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
+  <Rect x={4} y={5} width={16} height={16} rx={2} stroke={color} strokeWidth={1.6}/>
+  <Path d="M8 3v4m8-4v4M4 11h16" stroke={color} strokeWidth={1.6}/>
 </Svg>;
 
 // <select>: a 46 px box; tapping it opens the phone's own picker, as the WebView did.
 export function Select({value, options, onChange, placeholder, label, disabled, invalid}) {
+  const {c, mode} = useTheme();
+  const st = useStyles();
   const {label: translate, rtl} = useLanguage();
   const {type: t} = useLayout();
   const [open, setOpen] = React.useState(false);
@@ -36,11 +38,11 @@ export function Select({value, options, onChange, placeholder, label, disabled, 
   const all = placeholder != null ? [{value: '', label: placeholder}, ...options] : options;
   const box = (press) => <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={press}
     style={[st.box, {height: 46, direction: 'ltr', flexDirection: rtl ? 'row' : 'row-reverse', alignItems: 'center', gap: 4}, invalid && st.invalid, disabled && {opacity: 0.6}]}>
-    <Chevron/>
+    <Chevron color={c.text}/>
     <Text numberOfLines={1} style={[t(16, 650), {flex: 1}]}>{current?.label ?? placeholder ?? ''}</Text>
   </Pressable>;
   // iPhone: the system pop-up menu, the same one Safari shows for a <select>.
-  if (Platform.OS === 'ios') return <MenuView title={label} shouldOpenOnLongPress={false} isAnchoredToRight={rtl}
+  if (Platform.OS === 'ios') return <MenuView title={label} shouldOpenOnLongPress={false} isAnchoredToRight={rtl} themeVariant={mode}
     onPressAction={({nativeEvent}) => { const next = all[Number(nativeEvent.event)]; if (next && next.value !== value) onChange(next.value); }}
     actions={all.map((option, i) => ({id: String(i), title: option.label, state: option.value === value ? 'on' : 'off',
       attributes: option.disabled ? {disabled: true} : undefined}))}>
@@ -50,7 +52,7 @@ export function Select({value, options, onChange, placeholder, label, disabled, 
     <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled}
       onPress={() => { setDraft(value || all.find(o => !o.disabled)?.value || ''); setOpen(true); }}
       style={[st.box, {height: 46, direction: 'ltr', flexDirection: rtl ? 'row' : 'row-reverse', alignItems: 'center', gap: 4}, invalid && st.invalid, disabled && {opacity: 0.6}]}>
-      <Chevron/>
+      <Chevron color={c.text}/>
       <Text numberOfLines={1} style={[t(16, 650), {flex: 1}]}>{current?.label ?? placeholder ?? ''}</Text>
     </Pressable>
     <BottomSheet visible={open} onClose={() => setOpen(false)}>
@@ -78,12 +80,13 @@ const localPickerDate = day => {
 };
 const pickerDay = date => [date.getFullYear(), padPickerValue(date.getMonth() + 1), padPickerValue(date.getDate())].join('-');
 
-const ClockIcon = () => <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
-  <Circle cx={12} cy={12} r={8} stroke={c.text} strokeWidth={1.8}/>
-  <Path d="M12 8v4l3 2" stroke={c.text} strokeWidth={1.8} strokeLinecap="round"/>
+const ClockIcon = ({color}) => <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
+  <Circle cx={12} cy={12} r={8} stroke={color} strokeWidth={1.8}/>
+  <Path d="M12 8v4l3 2" stroke={color} strokeWidth={1.8} strokeLinecap="round"/>
 </Svg>;
 
 function PickerButton({label, value, icon, onPress, disabled, invalid}) {
+  const st = useStyles();
   const {rtl} = useLanguage();
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityValue={{text: value || '—'}} disabled={disabled} onPress={onPress}
     style={[st.box, st.pickerButton, invalid && st.invalid, disabled && {opacity: 0.6}]}>
@@ -93,6 +96,7 @@ function PickerButton({label, value, icon, onPress, disabled, invalid}) {
 }
 
 export function DateField({value, onChange, min, max, label, disabled, invalid}) {
+  const {c, mode} = useTheme();
   const {label: translate, language} = useLanguage();
   const [draft, setDraft] = React.useState(null);
   const initial = localPickerDate(value);
@@ -106,9 +110,9 @@ export function DateField({value, onChange, min, max, label, disabled, invalid})
     }
   };
   return <>
-    <PickerButton label={label} value={dateText(value)} disabled={disabled} invalid={invalid} onPress={press} icon={<CalendarIcon/>}/>
+    <PickerButton label={label} value={dateText(value)} disabled={disabled} invalid={invalid} onPress={press} icon={<CalendarIcon color={c.text}/>}/>
     {Platform.OS === 'ios' && draft && <BottomSheet visible onClose={() => setDraft(null)} title={label || translate('التاريخ', 'Date')} centered>
-      <DateTimePicker value={draft} mode="date" display="spinner" locale={language === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB'} themeVariant="dark" {...limits}
+      <DateTimePicker value={draft} mode="date" display="spinner" locale={language === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB'} themeVariant={mode} {...limits}
         onValueChange={(_, selected) => setDraft(selected)}/>
       <Button tone="teal" label={translate('تم', 'Done')} onPress={() => { onChange(pickerDay(draft)); setDraft(null); }}/>
     </BottomSheet>}
@@ -116,26 +120,34 @@ export function DateField({value, onChange, min, max, label, disabled, invalid})
 }
 
 export function TextArea({value, onChangeText, placeholder, invalid}) {
+  const {c, mode} = useTheme();
+  const st = useStyles();
   const {text} = useLayout();
-  return <TextInput multiline value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor="#a9c2c9" maxLength={1000}
+  return <TextInput multiline value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={mode === 'light' ? c.muted : '#a9c2c9'} keyboardAppearance={mode} maxLength={1000}
     style={[st.box, {height: 92, paddingVertical: 9, paddingHorizontal: 10, color: c.text, fontFamily: face(650), fontSize: 16,
       textAlignVertical: 'top'}, text, invalid && st.invalid]}/>;
 }
 
 export function NumberInput({value, onChangeText, invalid}) {
+  const {c, mode} = useTheme();
+  const st = useStyles();
   const {text} = useLayout();
-  return <TextInput value={value} onChangeText={onChangeText} keyboardType="decimal-pad"
+  return <TextInput value={value} onChangeText={onChangeText} keyboardType="decimal-pad" keyboardAppearance={mode}
     style={[st.box, {height: 44, paddingHorizontal: 10, color: c.text, fontFamily: face(650), fontSize: 16}, text, invalid && st.invalid]}/>;
 }
 
 export function Checkbox({checked, onChange, label}) {
+  const {c, mode} = useTheme();
+  const st = useStyles();
   return <Pressable accessibilityRole="checkbox" accessibilityState={{checked}} onPress={() => onChange(!checked)} hitSlop={8}
     style={[st.check, checked && st.checked]}>
-    {checked ? <Svg width={13} height={13} viewBox="0 0 13 13"><Path d="M2 6.8 5.2 10 11 3" stroke="#0b2a4a" strokeWidth={2} fill="none" strokeLinecap="round" strokeLinejoin="round"/></Svg> : null}
+    {checked ? <Svg width={13} height={13} viewBox="0 0 13 13"><Path d="M2 6.8 5.2 10 11 3" stroke={mode === 'light' ? c.onAccent : '#0b2a4a'} strokeWidth={2} fill="none" strokeLinecap="round" strokeLinejoin="round"/></Svg> : null}
   </Pressable>;
 }
 
 export function BottomSheet({visible, onClose, title, children, centered = false, expanded = false}) {
+  const {c} = useTheme();
+  const st = useStyles();
   const {label: translate} = useLanguage();
   const {type: t, row} = useLayout();
   const insets = useSafeAreaInsets();
@@ -156,6 +168,7 @@ export function BottomSheet({visible, onClose, title, children, centered = false
 
 const ITEM = 44;
 function Wheel({items, index, onIndex}) {
+  const {c} = useTheme();
   const ref = React.useRef(null);
   React.useEffect(() => { ref.current?.scrollTo({y: index * ITEM, animated: false}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const settle = y => { const i = Math.max(0, Math.min(items.length - 1, Math.round(y / ITEM))); if (i !== index) onIndex(i); };
@@ -178,6 +191,7 @@ export function TimeField({value, onChange, label}) {
 }
 
 function NativeTimeField({value, onChange, label}) {
+  const {c, mode} = useTheme();
   const {label: translate, language} = useLanguage();
   const [draft, setDraft] = React.useState(null);
   const open = () => {
@@ -189,10 +203,10 @@ function NativeTimeField({value, onChange, label}) {
     setDraft(current);
   };
   return <>
-    <PickerButton label={label} value={value} icon={<ClockIcon/>} onPress={open}/>
+    <PickerButton label={label} value={value} icon={<ClockIcon color={c.text}/>} onPress={open}/>
     {draft && <BottomSheet visible onClose={() => setDraft(null)} title={label} centered>
       <DateTimePicker value={draft} mode="time" display="spinner" locale={language === 'ar' ? 'ar-SA-u-nu-latn' : 'en-GB'}
-        themeVariant="dark" onValueChange={(_, selected) => setDraft(selected)}/>
+        themeVariant={mode} onValueChange={(_, selected) => setDraft(selected)}/>
       <Button tone="teal" label={translate('تم', 'Done')} onPress={() => {
         onChange([draft.getHours(), draft.getMinutes()].map(padPickerValue).join(':'));
         setDraft(null);
@@ -202,13 +216,15 @@ function NativeTimeField({value, onChange, label}) {
 }
 
 function WheelTimeField({value, onChange, label}) {
+  const {c} = useTheme();
+  const st = useStyles();
   const {label: translate} = useLanguage();
   const [open, setOpen] = React.useState(false);
   const parse = v => { const [h, m] = /^\d{2}:\d{2}$/.test(v ?? '') ? v.split(':').map(Number) : [0, 0]; return {h: (h % 12 || 12) - 1, m, pm: h >= 12 ? 1 : 0}; };
   const [pick, setPick] = React.useState(parse(value));
   const choose = () => { const h24 = (pick.h + 1) % 12 + (pick.pm ? 12 : 0); onChange(String(h24).padStart(2, '0') + ':' + minutes[pick.m]); setOpen(false); };
   return <>
-    <PickerButton label={label} value={value} icon={<ClockIcon/>} onPress={() => { setPick(parse(value)); setOpen(true); }}/>
+    <PickerButton label={label} value={value} icon={<ClockIcon color={c.text}/>} onPress={() => { setPick(parse(value)); setOpen(true); }}/>
     <BottomSheet visible={open} onClose={() => setOpen(false)} title={label}>
       <View style={st.wheels}>
         <View style={st.band}/>
@@ -221,21 +237,21 @@ function WheelTimeField({value, onChange, label}) {
   </>;
 }
 
-const st = StyleSheet.create({
+const useStyles = createThemedStyles((c, mode) => ({
   pickerButton: {direction: 'ltr', minHeight: 44, paddingHorizontal: 32, justifyContent: 'center'},
   pickerValue: {fontFamily: 'Inter_700Bold', fontSize: 16, lineHeight: 24, color: c.text, textAlign: 'center', writingDirection: 'ltr'},
   box: {borderWidth: 1, borderColor: c.line, borderRadius: 8, backgroundColor: c.panel, paddingHorizontal: 10},
-  invalid: {borderColor: '#ff8b81'},
+  invalid: {borderColor: mode === 'light' ? c.danger : '#ff8b81'},
   pickerIcon: {position: 'absolute', top: 0, bottom: 0, justifyContent: 'center'},
   option: {minHeight: 48, paddingHorizontal: 18, justifyContent: 'center', borderBottomWidth: 1, borderBottomColor: c.line},
-  check: {width: 19, height: 19, borderRadius: 3, borderWidth: 1, borderColor: '#8a8f93', backgroundColor: '#3b3b3b', alignItems: 'center', justifyContent: 'center'},
-  checked: {backgroundColor: '#a8c7fa', borderColor: '#a8c7fa'},
+  check: {width: 19, height: 19, borderRadius: 3, borderWidth: 1, borderColor: mode === 'light' ? c.muted : '#8a8f93', backgroundColor: mode === 'light' ? c.panel : '#3b3b3b', alignItems: 'center', justifyContent: 'center'},
+  checked: {backgroundColor: mode === 'light' ? c.mint : '#a8c7fa', borderColor: mode === 'light' ? c.mint : '#a8c7fa'},
   overlay: {flex: 1, justifyContent: 'flex-end'},
   centeredOverlay: {justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12},
   centeredSheet: {width: '100%', maxWidth: 380, borderRadius: 20, paddingBottom: 18},
-  backdrop: {...StyleSheet.absoluteFill, backgroundColor: 'rgba(8,18,22,0.72)'},
+  backdrop: {...StyleSheet.absoluteFill, backgroundColor: mode === 'light' ? 'rgba(23,47,50,0.36)' : 'rgba(8,18,22,0.72)'},
   sheet: {backgroundColor: c.panel, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 18, paddingTop: 18, gap: 0},
   sheetHead: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: c.line, marginBottom: 4},
   wheels: {flexDirection: 'row', marginVertical: 12},
   band: {position: 'absolute', left: 0, right: 0, top: 66, height: 44, borderRadius: 22, backgroundColor: c.inset},
-});
+}));

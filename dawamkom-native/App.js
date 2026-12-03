@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {Animated, AppState, Image, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View} from 'react-native';
+import {Animated, AppState, Image, Platform, Pressable, ScrollView, StatusBar, Text, View} from 'react-native';
 import {SafeAreaProvider, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useFonts} from 'expo-font';
 import * as Location from 'expo-location';
@@ -11,7 +11,7 @@ import {employeeRequest, origin} from './api';
 import {captureHome, homeAccount, homeSnapshots, matchesHomeAccount, offlineHome} from './src/offline-home.mjs';
 import {punchTiming} from './punch-timing';
 import {offlinePositionError, offlinePunchPlan} from './src/offline-punch-eligibility.mjs';
-import {c, fontFiles, t} from './src/theme';
+import {createThemedStyles, fontFiles, t, ThemeProvider, useTheme} from './src/theme';
 import {Gradient, IconButton} from './src/ui';
 import {Bell, Icon} from './src/icons';
 import Home from './src/Home';
@@ -47,6 +47,7 @@ const tabs = [
 const pilotEnabled=process.env.EXPO_PUBLIC_DAWAMKOM_PUNCH_PILOT==='1';
 const productionPunchQueue=Platform.OS==='ios' && process.env.EXPO_PUBLIC_DAWAMKOM_PUNCH_QUEUE==='1';
 function AppEntry(){
+  const {c} = useTheme();
   const [pilot,setPilot]=useState(false);
   const {label}=useLanguage();
   if(pilot)return <PunchPilot onClose={()=>setPilot(false)}/>;
@@ -54,15 +55,22 @@ function AppEntry(){
 }
 
 export default function App() {
+  return <SafeAreaProvider><ThemeProvider><AppContent/></ThemeProvider></SafeAreaProvider>;
+}
+
+function AppContent() {
   const [fontsLoaded] = useFonts(fontFiles);
-  return <SafeAreaProvider>
-    <StatusBar barStyle="light-content" backgroundColor={c.statusBar}/>
+  const {c, mode} = useTheme();
+  return <>
+    <StatusBar barStyle={mode === 'light' ? 'dark-content' : 'light-content'} backgroundColor={c.statusBar}/>
     {fontsLoaded ? <LanguageProvider><AppEntry/></LanguageProvider> : <View style={{flex: 1, backgroundColor: c.page}}/>}
-  </SafeAreaProvider>;
+  </>;
 }
 
 // .employee-topbar: 69 px, brand on the right, bell button on the left.
 function TopBar({count, onBell}) {
+  const {c} = useTheme();
+  const st = useStyles();
   const {label, rtl} = useLanguage();
   const insets = useSafeAreaInsets();
   return <View style={{backgroundColor: c.statusBar, paddingTop: insets.top}}>
@@ -80,6 +88,8 @@ function TopBar({count, onBell}) {
 }
 
 function BottomNav({tab, onTab}) {
+  const {c} = useTheme();
+  const st = useStyles();
   const {label: translate, rtl} = useLanguage();
   const insets = useSafeAreaInsets();
   return <View style={[st.nav, {paddingBottom: 8 + insets.bottom, flexDirection: rtl ? 'row-reverse' : 'row'}]} accessibilityRole="tablist">
@@ -88,8 +98,8 @@ function BottomNav({tab, onTab}) {
       const selected = tab === key;
       return <Pressable key={key} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{selected}}
         onPress={() => onTab(key)} style={[st.navItem, selected && st.navSelected]}>
-        <Icon name={icon} size={26} color={selected ? c.mint : c.text}/>
-        <Text style={t(13, 400, selected ? c.mint : c.text, {lineHeight: 18, textAlign: 'center', marginTop: 3})}>{label}</Text>
+        <Icon name={icon} size={26} color={selected ? c.mint : c.navInactive}/>
+        <Text style={t(13, 400, selected ? c.mint : c.navInactive, {lineHeight: 18, textAlign: 'center', marginTop: 3})}>{label}</Text>
       </Pressable>;
     })}
   </View>;
@@ -97,6 +107,8 @@ function BottomNav({tab, onTab}) {
 
 // #employee-toast: drops in from the top for 4.2 seconds.
 function Toast({toast}) {
+  const {c, badge, mode} = useTheme();
+  const st = useStyles();
   const insets = useSafeAreaInsets();
   const y = useRef(new Animated.Value(-120)).current;
   const [shown, setShown] = useState(null);
@@ -108,14 +120,17 @@ function Toast({toast}) {
     return () => clearTimeout(timer);
   }, [toast, y]);
   if (!shown) return null;
-  const tone = shown.tone === 'error' ? {backgroundColor: '#7b302c', color: '#fff2ef'} :
-    shown.tone === 'pending' ? {backgroundColor: c.panel, color: c.text, borderWidth: 1, borderColor: c.line} : {backgroundColor: '#245341', color: '#d7fae7'};
+  const [backgroundColor, color] = shown.tone === 'error'
+    ? (mode === 'dark' ? ['#7b302c', '#fff2ef'] : badge.Declined)
+    : shown.tone === 'pending' ? [c.panel, c.text] : badge.Approved;
+  const tone = {backgroundColor, color, ...(shown.tone === 'pending' && {borderWidth: 1, borderColor: c.line})};
   return <Animated.View pointerEvents="none" accessibilityLiveRegion="polite" style={[st.toastWrap, {top: Math.max(10, insets.top), transform: [{translateY: y}]}]}>
     <View style={[st.toast, tone]}><Text style={t(16, 400, tone.color, {textAlign: 'center'})}>{shown.message}</Text></View>
   </Animated.View>;
 }
 
 function useOwnCalendarScroll(scroller, active) {
+  const st = useStyles();
   const [viewport, setViewport] = useState(0);
   const [body, setBody] = useState(null);
   const offset = useRef(0);
@@ -143,6 +158,8 @@ function useOwnCalendarScroll(scroller, active) {
 }
 
 function EmployeeApp() {
+  const {c} = useTheme();
+  const st = useStyles();
   const {language, label: translate} = useLanguage();
   const insetsBottom = useSafeAreaInsets().bottom;
   const [workspace, setWorkspace] = useState(null);
@@ -475,7 +492,7 @@ function EmployeeApp() {
       <Animated.ScrollView ref={scroller} style={st.scrollArea} contentContainerStyle={[st.content, tab === 'attendance' && attendanceShare && st.shareClearance, ownCalendar.padding]} scrollEventThrottle={16}
         onScroll={Animated.event([{nativeEvent: {contentOffset: {y: scrollY}}}], {useNativeDriver: true, listener: ownCalendar.recordOffset})}>
         {/* body: linear-gradient(#142b30, #101c21 340px), starting under the 69 px top bar */}
-        <Gradient from="#13282d" to={c.page} style={st.pageGlow}/>
+        <Gradient from={c.glow} to={c.page} style={st.pageGlow}/>
         {tab === 'home' && <Home session={visible} shortcutAccount={workspace.prefix + ':' + visible.staffId} now={now} punches={homePunches} busy={busy}
           onPunch={punch} onOpenTeamAttendance={() => openTab('attendance')} onOpenRequests={() => openTab('requests')}
           onShortcut={type => type === 'document-wallet' || type === 'follow-up' ? setHomeTool(type === 'document-wallet' ? 'documents' : 'follow-up') : setForm(type)}
@@ -507,9 +524,9 @@ function EmployeeApp() {
   </View>;
 }
 
-const st = StyleSheet.create({
+const useStyles = createThemedStyles(c => ({
   topbar: {height: 69, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between',
-    backgroundColor: '#1a3238', borderBottomWidth: 1, borderBottomColor: c.line},
+    backgroundColor: c.topbar, borderBottomWidth: 1, borderBottomColor: c.line},
   brand: {flexDirection: 'row-reverse', alignItems: 'center', gap: 11},
   mark: {width: 40, height: 40, borderRadius: 11},
   count: {position: 'absolute', top: 3, left: 3, minWidth: 15, height: 12, borderRadius: 12, backgroundColor: c.danger, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center'},
@@ -519,7 +536,7 @@ const st = StyleSheet.create({
   shareClearance: {paddingBottom: 68},
   floatingShare: {position: 'absolute', alignSelf: 'center', bottom: 8},
   pageGlow: {position: 'absolute', top: 0, left: 0, right: 0, height: 271},
-  nav: {flexDirection: 'row-reverse', justifyContent: 'space-between', paddingTop: 8, paddingHorizontal: 12, backgroundColor: '#15262c',
+  nav: {flexDirection: 'row-reverse', justifyContent: 'space-between', paddingTop: 8, paddingHorizontal: 12, backgroundColor: c.bottomBar,
     borderTopWidth: 1, borderTopColor: c.line},
   navItem: {width: 84, height: 56, padding: 3, borderRadius: 12, alignItems: 'center', justifyContent: 'center', borderTopWidth: 3, borderTopColor: 'transparent'},
   navSelected: {borderRadius: 0, borderTopColor: c.mint},
@@ -528,4 +545,4 @@ const st = StyleSheet.create({
   queue: {position: 'absolute', left: 12, right: 12, alignItems: 'center', gap: 6},
   countdown: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: c.panel,
     borderWidth: 1, borderColor: c.line, borderRadius: 12, shadowColor: '#000', shadowOpacity: 0.27, shadowRadius: 7, shadowOffset: {width: 0, height: 4}, elevation: 6},
-});
+}));

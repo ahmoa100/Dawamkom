@@ -2,8 +2,8 @@ import React from 'react';
 import {useLanguage} from './language';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {BottomSheet} from './fields';
-import {Image, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {c, useLayout} from './theme';
+import {Image, Pressable, ScrollView, Text, View} from 'react-native';
+import {createThemedStyles, useLayout, useTheme} from './theme';
 import {Badge, Gradient, IconButton, SectionHeading} from './ui';
 import {Icon, requestIcon} from './icons';
 import {clock, clockRange, dateText, hhmm, requestDates, riyadhHour, weekdayOf} from './format';
@@ -12,11 +12,17 @@ import {ApprovalCard, Button} from './cards';
 import {queuedPunchRejection} from './punch-feedback';
 
 const fingerprint = require('../assets/fingerprint.png');
+const attendanceColors = {
+  dark: {from: '#1c4145', to: '#315f60', status: '#eef7f4', pill: 'rgba(255,255,255,0.12)', clock: '#eef7f4',
+    total: 'rgba(255,255,255,0.098)', button: '#2d6775', shortcutEdge: 'rgba(115,201,166,0.34)'},
+  light: {from: '#E5F4EB', to: '#CFE9DA', status: '#174E3B', pill: '#BFE2CD', clock: '#163E36',
+    total: 'rgba(255,255,255,0.68)', button: '#116655', shortcutEdge: '#A6CAB7'},
+};
 
 export function pendingTeamRequests(session) {
   return (session.teamRequests ?? []).filter(r => r.status === 'Pending').concat((session.deviceRequests ?? []).map(r => ({
     id: r.requestId, staffId: r.staffId, employee: r.name, type: 'Browser change request', status: 'Pending', submittedOn: r.submittedOn,
-    browser: true, approvalIndex: r.approvalIndex, approvalCount: r.approvalCount})));
+    browser: true, approvalSteps: r.approvalSteps, approvalIndex: r.approvalIndex, approvalCount: r.approvalCount})));
 }
 
 // Same rules as updateTime() in the website's employee.js.
@@ -55,6 +61,10 @@ function shortcutDetails(type, language, label) {
 }
 
 export default function Home({session, shortcutAccount, now, punches, busy, onPunch, onOpenTeamAttendance, onOpenRequests, onShortcut, onOpenRequest, onDecide}) {
+  const {c, mode, badge} = useTheme();
+  const hero = attendanceColors[mode];
+  const shortcutInk = mode === 'light' ? c.mint : c.text;
+  const st = useStyles();
   const {language, label, rtl} = useLanguage();
   const {type: t, row} = useLayout();
   const firstName = ((rtl ? session.nameAr : session.nameEn) || session.name || '').trim().split(/\s+/u)[0];
@@ -110,10 +120,10 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
     <Text accessibilityRole="header" style={t(21, 700, c.text, {lineHeight: 27.3})}>{greeting}</Text>
     <Text style={[t(13, 400, c.muted, {lineHeight: 19.5}), {marginTop: 2}]}>{weekdayOf(session.today, language) + ' ' + dateText(session.today)}</Text>
 
-    <Gradient from="#1c4145" to="#315f60" angle={135} radius={20} style={st.card}>
+    <Gradient from={hero.from} to={hero.to} angle={135} radius={20} style={st.card}>
       <View style={[st.cardHead, row]}>
         <Text style={t(16, 700)}>{label("حضوري اليوم", "My attendance today", "今日考勤")}</Text>
-        <View style={st.pill}><Text style={t(11, 700, '#eef7f4', {lineHeight: 16.5})}>{punchState}</Text></View>
+        <View style={st.pill}><Text style={t(11, 700, hero.status, {lineHeight: 16.5})}>{punchState}</Text></View>
       </View>
       <Text style={[st.timer, {textAlign: rtl ? "right" : "left"}]}>{hhmm(Math.floor((now + 3 * 3600000) / 60000) % 1440)}</Text>
       {(session.scheduledPeriods ?? []).map((period, i) => <View key={i} style={[st.period, row]}>
@@ -134,7 +144,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
           </View>)}
       </View>
       {Object.entries(logs?.notices ?? {}).filter(([, notice]) => notice.status === 'rejected').map(([key, notice]) =>
-        <Text key={key} accessibilityLiveRegion="polite" style={t(13, 650, '#ffd2cf')}>
+        <Text key={key} accessibilityLiveRegion="polite" style={t(13, 650, mode === 'light' ? badge.red[1] : '#ffd2cf')}>
           {(key === 'arrival' ? label('حضور', 'Clock-in') : label('انصراف', 'Clock-out')) + ' · ' + dateText(notice.capturedAt) + ' · ' + clock(notice.capturedAt, session.timeFormat, language) + ' — ' + label(...queuedPunchRejection(notice.error))}
         </Text>)}
       <Pressable accessibilityRole="button" disabled={busy} onPress={onPunch} style={({pressed}) => [st.punch, row, (pressed || busy) && {opacity: 0.75}]}>
@@ -183,7 +193,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
     <View style={{marginTop: 22}}>
       <View style={[st.headRow, row]}>
         <Text accessibilityRole="header" style={t(19, 700)}>{label("عمليات سريعة", "Quick actions", "快捷操作")}</Text>
-        {choices.length > 0 && saved?.storageKey === storageKey && <IconButton label={label("إضافة اختصارات", "Add shortcuts", "添加快捷方式")} onPress={() => { setSaveError(''); setDraft(quick); }}><Text style={{fontFamily: 'Tajawal_700Bold', fontSize: 25, lineHeight: 25, color: c.text}}>+</Text></IconButton>}
+        {choices.length > 0 && saved?.storageKey === storageKey && <IconButton label={label("إضافة اختصارات", "Add shortcuts", "添加快捷方式")} onPress={() => { setSaveError(''); setDraft(quick); }}><Text style={{fontFamily: 'Tajawal_700Bold', fontSize: 25, lineHeight: 25, color: shortcutInk}}>+</Text></IconButton>}
       </View>
       <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} style={{marginTop: 12}}
         onLayout={event => setShortcutViewportWidth(event.nativeEvent.layout.width)}
@@ -193,7 +203,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
           const [name, icon] = shortcutDetails(type, language, label);
           return <Pressable key={type} accessibilityRole="button" onPress={() => onShortcut(type)} style={({pressed}) => [st.quick, pressed && {opacity: 0.8}]}>
             <View style={st.quickHighlight}/>
-            {icon ? <Icon name={icon} size={30}/> : <View style={st.iconBox}><Icon name="cardRequest" size={24} color={c.mint} width={2.4}/></View>}
+            {icon ? <Icon name={icon} size={30} color={shortcutInk}/> : <View style={st.iconBox}><Icon name="cardRequest" size={24} color={c.mint} width={2.4}/></View>}
             <Text style={t(13.3, 700, c.text, {textAlign: 'center', lineHeight: 20})}>{name}</Text>
           </Pressable>;
         })}
@@ -216,6 +226,8 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
 }
 
 export function RequestRow({request, onPress}) {
+  const {c} = useTheme();
+  const st = useStyles();
   const {language} = useLanguage();
   const {type: t, row} = useLayout();
   return <Pressable accessibilityRole="button" onPress={onPress} style={({pressed}) => [st.row, row, pressed && {opacity: 0.85}]}>
@@ -228,16 +240,16 @@ export function RequestRow({request, onPress}) {
   </Pressable>;
 }
 
-const st = StyleSheet.create({
+const useStyles = createThemedStyles((c, mode) => ({
   shortcutOption: {minHeight: 44, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8},
   card: {marginTop: 16, padding: 16, gap: 10},
   cardHead: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', height: 25},
-  pill: {backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 16, paddingHorizontal: 9, paddingVertical: 4},
-  timer: {fontFamily: 'Inter_700Bold', fontSize: 34, lineHeight: 34, color: '#eef7f4', textAlign: 'right', writingDirection: 'ltr'},
+  pill: {backgroundColor: attendanceColors[mode].pill, borderRadius: 16, paddingHorizontal: 9, paddingVertical: 4},
+  timer: {fontFamily: 'Inter_700Bold', fontSize: 34, lineHeight: 34, color: attendanceColors[mode].clock, textAlign: 'right', writingDirection: 'ltr'},
   period: {flexDirection: 'row-reverse', alignItems: 'center', gap: 5},
   totals: {flexDirection: 'row-reverse', gap: 7},
-  total: {flex: 1, backgroundColor: 'rgba(255,255,255,0.098)', borderRadius: 11, paddingVertical: 6, paddingHorizontal: 8},
-  punch: {height: 54, borderRadius: 13, backgroundColor: '#2d6775', flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 10, overflow: 'hidden'},
+  total: {flex: 1, backgroundColor: attendanceColors[mode].total, borderRadius: 11, paddingVertical: 6, paddingHorizontal: 8},
+  punch: {height: 54, borderRadius: 13, backgroundColor: attendanceColors[mode].button, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 10, overflow: 'hidden'},
   punchHighlight: {position: 'absolute', top: 0, left: 0, right: 0, height: 1, backgroundColor: 'rgba(255,255,255,0.14)'},
   fingerprint: {width: 30, height: 30, tintColor: '#ffffff'},
   metrics: {marginTop: 16, flexDirection: 'row-reverse', gap: 10},
@@ -248,7 +260,7 @@ const st = StyleSheet.create({
   link: {minHeight: 44, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center'},
   quick: {width: 112, height: 94, backgroundColor: c.panel, borderWidth: 1, borderColor: c.quickBorder, borderRadius: 13,
     paddingVertical: 8, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', gap: 8, overflow: 'hidden'},
-  quickHighlight: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 12, borderTopWidth: 2, borderTopColor: 'rgba(115,201,166,0.34)'},
+  quickHighlight: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 12, borderTopWidth: 2, borderTopColor: attendanceColors[mode].shortcutEdge},
   iconBox: {width: 34, height: 34, borderRadius: 10, backgroundColor: c.inset, alignItems: 'center', justifyContent: 'center'},
   row: {flexDirection: 'row-reverse', alignItems: 'center', backgroundColor: c.panel, borderWidth: 1, borderColor: c.line, borderRadius: 15, padding: 12},
-});
+}));

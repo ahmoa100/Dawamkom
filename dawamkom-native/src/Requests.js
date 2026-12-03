@@ -1,7 +1,7 @@
 import {useLanguage} from './language';
 import React from 'react';
 import {Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
-import {c, face, useLayout} from './theme';
+import {createThemedStyles, face, useLayout, useTheme} from './theme';
 import {Gradient} from './ui';
 import {ApprovalCard, Button, HistoryCard} from './cards';
 import {pendingTeamRequests} from './Home';
@@ -9,6 +9,8 @@ import {requestLabel} from './labels';
 
 // renderTeamRequestPage() in manager-preview mode: team requests with three filters and a search box.
 export default function Requests({session, onAdd, onOpenRequest, onDecide}) {
+  const {c, mode} = useTheme();
+  const st = useStyles();
   const {label, language} = useLanguage();
   const {type: t, row, text} = useLayout();
   const [query, setQuery] = React.useState('');
@@ -24,20 +26,20 @@ export default function Requests({session, onAdd, onOpenRequest, onDecide}) {
   return <View>
     <View style={[st.heading, row]}>
       <Text accessibilityRole="header" style={t(19, 700, c.text, {lineHeight: 28})}>{label('الطلبات', 'Requests', '申请')}</Text>
-      <Button tone="teal" label={label('＋ إضافة طلب', '＋ New request', '＋ 新建申请')} onPress={onAdd} style={st.add} textStyle={t(12, 650, '#092b26', {lineHeight: 18, textAlign: 'center'})}/>
+      <Button tone="teal" label={label('＋ إضافة طلب', '＋ New request', '＋ 新建申请')} onPress={onAdd} style={st.add} textStyle={t(12, 650, c.onAccent, {lineHeight: 18, textAlign: 'center'})}/>
     </View>
     <View style={[st.filters, row]}>
       {[['pending', label('بانتظار الاعتماد · ', 'Pending · ', '待审批 · ') + counts.pending], ['approved', label('معتمد ', 'Approved ', '已批准 ') + counts.approved], ['declined', label('مرفوض ', 'Declined ', '已拒绝 ') + counts.declined]].map(([key, label]) => {
         const on = key === filter;
         return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
           style={({pressed}) => [st.filter, on && st.filterOn, pressed && {opacity: 0.85}]}>
-          {!on && <Gradient from="rgba(255,255,255,0.08)" to="rgba(255,255,255,0.02)" angle={165} radius={9} style={StyleSheet.absoluteFill}/>}
+          {!on && mode === 'dark' && <Gradient from="rgba(255,255,255,0.08)" to="rgba(255,255,255,0.02)" angle={165} radius={9} style={StyleSheet.absoluteFill}/>}
           <View style={st.highlight}/>
-          <Text style={t(16, 650, on ? '#092b26' : c.text, {textAlign: 'center', lineHeight: 24})}>{label}</Text>
+          <Text style={t(16, 650, on ? c.onAccent : c.text, {textAlign: 'center', lineHeight: 24})}>{label}</Text>
         </Pressable>;
       })}
     </View>
-    <TextInput value={query} onChangeText={setQuery} placeholder={label('ابحث باسم الموظف أو نوع الطلب', 'Search by employee or request type', '按员工或申请类型搜索')} placeholderTextColor="#a9c2c9"
+    <TextInput value={query} onChangeText={setQuery} placeholder={label('ابحث باسم الموظف أو نوع الطلب', 'Search by employee or request type', '按员工或申请类型搜索')} placeholderTextColor={mode === 'light' ? c.muted : '#a9c2c9'}
       accessibilityLabel={label('ابحث باسم الموظف أو نوع الطلب', 'Search by employee or request type', '按员工或申请类型搜索')} returnKeyType="search" style={[st.search, text]}/>
     <View style={{gap: 10}}>
       {shown.map(r => actionable.has(r.id) ?
@@ -48,13 +50,13 @@ export default function Requests({session, onAdd, onOpenRequest, onDecide}) {
   </View>;
 }
 
-const st = StyleSheet.create({
+const useStyles = createThemedStyles((c, mode) => ({
   heading: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 8, height: 44, marginBottom: 12},
   add: {minHeight: 44, height: 44, borderRadius: 8, paddingVertical: 4, paddingHorizontal: 10},
   filters: {flexDirection: 'row-reverse', gap: 4, marginBottom: 12},
-  filter: {height: 44, paddingHorizontal: 8, borderRadius: 10, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden'},
+  filter: {backgroundColor: mode === 'light' ? c.panel : 'transparent', height: 44, paddingHorizontal: 8, borderRadius: 10, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden'},
   filterOn: {backgroundColor: c.mint, borderColor: c.mint},
   highlight: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 9, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.14)'},
   search: {height: 44, marginTop: 0, marginBottom: 14, borderWidth: 1, borderColor: c.line, borderRadius: 8, backgroundColor: c.panel,
     paddingVertical: 0, paddingHorizontal: 10, color: c.text, fontFamily: face(650), fontSize: 16, textAlign: 'right', writingDirection: 'rtl'},
-});
+}));

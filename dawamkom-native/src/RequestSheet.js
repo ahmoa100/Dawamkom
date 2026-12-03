@@ -1,20 +1,25 @@
 import React from 'react';
-import {Modal, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Modal, ScrollView, Text, View} from 'react-native';
+import Svg, {Path} from 'react-native-svg';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {c, t} from './theme';
+import {createThemedStyles, useLayout, useTheme} from './theme';
 import {Button} from './cards';
-import {clock, dateText, requestDates} from './format';
+import {clock, requestDates} from './format';
 import {requestLabel, requestStatus} from './labels';
 import {useLanguage} from './language';
+import {requestApprovalTrace} from './request-approval-trace.mjs';
 
 // .employee-sheet on a phone: full screen, 18 px padding, title + إغلاق on top.
 export function Sheet({visible, title, onClose, children}) {
-  const {label: translate, rtl} = useLanguage();
+  const {c} = useTheme();
+  const st = useStyles();
+  const {type: t, row} = useLayout();
+  const {label: translate} = useLanguage();
   const insets = useSafeAreaInsets();
   return <Modal visible={visible} animationType="none" transparent={false} onRequestClose={onClose} statusBarTranslucent>
     <ScrollView style={{flex: 1, backgroundColor: c.panel}}
       contentContainerStyle={{paddingHorizontal: 18, paddingTop: Math.max(18, insets.top), paddingBottom: Math.max(18, insets.bottom)}}>
-      <View style={[st.header, {flexDirection: rtl ? 'row-reverse' : 'row'}]}>
+      <View style={[st.header, row]}>
         <Text accessibilityRole="header" style={[t(19, 700, c.text, {lineHeight: 28}), {flex: 1}]}>{title}</Text>
         <Button label={translate("إغلاق", "Close", "关闭")} onPress={onClose} style={{borderRadius: 8}}/>
       </View>
@@ -23,14 +28,14 @@ export function Sheet({visible, title, onClose, children}) {
   </Modal>;
 }
 
-const line = (label, value) => value ? <Text key={label} style={[t(16, 400, c.text, {lineHeight: 24}), {marginBottom: 16}]}>{label + ': ' + value}</Text> : null;
-
 // openRequestDetails(): status, dates, reason, corrected periods and the approval path.
 export function RequestDetails({request, onClose, children}) {
+  const {c} = useTheme();
+  const st = useStyles();
+  const {type: t} = useLayout();
   const {label: translate, language} = useLanguage();
-  const steps = request?.autoApproved ? [{name: translate("النظام", "System", "系统"), status: 'Approved', at: request.decidedAt}] : (request?.approvalSteps ?? []);
-  const rows = steps.map(step => step.name + ' · ' + (step.status === 'Waiting' ? translate("خطوة لاحقة", "Upcoming step", "后续步骤") : requestStatus(step.status, language)) + (step.at ? ' · ' + dateText(step.at) : ''));
-  if (request && !rows.length) rows.push(request.browser ? translate("مرحلة الموافقة ", "Approval step ", "审批步骤 ") + ((request.approvalIndex ?? 0) + 1) + translate(" من ", " of ", " / ") + (request.approvalCount ?? 1) : translate("تتبع الموافقة غير متاح لهذا الطلب القديم.", "Approval history is unavailable for this older request.", "此旧申请的审批记录不可用。"));
+  const line = (label, value) => value ? <Text key={label} style={[t(16, 400, c.text, {lineHeight: 24}), {marginBottom: 16}]}>{label + ': ' + value}</Text> : null;
+  const {rows, summary} = requestApprovalTrace(request, language, translate);
   return <Sheet visible={Boolean(request)} title={request ? requestLabel(request.type, language) : ''} onClose={onClose}>
     {request && <>
       {line(translate("الحالة", "Status", "状态"), requestStatus(request.status, language))}
@@ -46,23 +51,80 @@ export function RequestDetails({request, onClose, children}) {
           <Text key={label} style={t(16, 400, c.text, {lineHeight: 22})}>{label + ' · ' + (original ? clock(Date.parse(original), undefined, language) : translate("لا توجد بصمة مسجلة", "No punch recorded", "暂无打卡记录")) + ' ⟶ ' + proposed}</Text>)}
       </View>)}
       {request.loanAmount ? <Text style={[t(16), {marginBottom: 16}]}>{request.loanAmount + ' SAR · ' + request.repaymentInstallments + translate(" دفعات", " installments", " 期")}</Text> : null}
-      <Text accessibilityRole="header" style={[t(18.72, 700, c.text, {lineHeight: 28}), {marginVertical: 18.72}]}>{translate("مسار الموافقة", "Approval history", "审批流程")}</Text>
-      <View style={{marginBottom: 16}}>
-        {rows.map((row, i) => <View key={i} style={st.step}>
-          <Text style={[t(16, 400, c.text, {lineHeight: 22}), st.number]}>{(i + 1) + '.'}</Text>
-          <View style={st.stepBody}><Text style={t(16, 400, c.text, {lineHeight: 22})}>{row}</Text></View>
-        </View>)}
-      </View>
+      <ApprovalTimeline rows={rows} summary={summary}/>
       {children}
     </>}
   </Sheet>;
 }
 
-const st = StyleSheet.create({
+function ApprovalTimeline({rows, summary}) {
+  const {c, badge} = useTheme();
+  const {label, rtl} = useLanguage();
+  const {type: t, row} = useLayout();
+  const st = useStyles();
+  const scroll = React.useRef(null);
+  const [viewport, setViewport] = React.useState(0);
+  const [contentWidth, setContentWidth] = React.useState(0);
+  const current = rows.findIndex(step => step.status === 'Pending');
+  const count = rows.length;
+  const stageWidth = viewport && count <= 2 ? viewport / Math.max(1, count) : Math.max(146, viewport / 2.3);
+  React.useEffect(() => {
+    if (!viewport || !contentWidth || !count) return;
+    const index = current >= 0 ? current : 0;
+    const physicalIndex = rtl ? count - 1 - index : index;
+    const destination = (physicalIndex + 0.5) * stageWidth - viewport / 2;
+    scroll.current?.scrollTo({x: Math.max(0, Math.min(contentWidth - viewport, destination)), animated: false});
+  }, [viewport, contentWidth, count, current, rtl, stageWidth]);
+  const numeral = number => rtl ? String(number).replace(/\d/g, digit => '٠١٢٣٤٥٦٧٨٩'[Number(digit)]) : String(number);
+  return <View style={st.timeline}>
+    <Text accessibilityRole="header" style={t(18, 700, c.text)}>{label('مسار الموافقة', 'Approval history')}</Text>
+    {summary ? <Text style={[t(15, 400, c.muted), st.summary]}>{summary}</Text> : null}
+    {count > 0 && <ScrollView horizontal ref={scroll} style={st.stageScroll} showsHorizontalScrollIndicator={count > 2}
+      onLayout={event => setViewport(event.nativeEvent.layout.width)} onContentSizeChange={width => setContentWidth(width)}>
+      <View style={row}>{rows.map((step, index) => {
+        const done = step.status === 'Approved', declined = step.status === 'Declined', active = step.status === 'Pending';
+        const color = done ? c.mint : declined ? badge.red[1] : active ? badge.amber[1] : c.muted;
+        const stageLabel = label('المرحلة ', 'Step ') + numeral(index + 1);
+        const centered = {textAlign: 'center'};
+        return <View key={index} accessible accessibilityLabel={[stageLabel, step.name, step.statusLabel, step.actor, step.date].filter(Boolean).join(rtl ? '، ' : ', ')}
+          style={{width: stageWidth, alignItems: 'center'}}>
+          <View style={st.track}>
+            {index > 0 && <View style={[st.connector, rtl ? st.right : st.left,
+              rows[index - 1].status === 'Approved' && {backgroundColor: c.mint}]}/>}
+            {index < count - 1 && <View style={[st.connector, rtl ? st.left : st.right, done && {backgroundColor: c.mint}]}/>}
+            <View style={[st.marker, {borderColor: color, backgroundColor: done ? c.mint : declined ? badge.red[0] : active ? badge.amber[0] : c.panel}]}>
+              {(done || declined) && <Svg width={15} height={15} viewBox="0 0 18 18" fill="none">
+                <Path d={done ? 'M3 9l4 4 8-8' : 'M5 5l8 8m0-8-8 8'} stroke={done ? c.onAccent : color}
+                  strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"/>
+              </Svg>}
+              {active && <View style={[st.currentDot, {backgroundColor: color}]}/>}
+            </View>
+          </View>
+          <View style={st.stepText}>
+            <Text style={t(11, 700, c.muted, centered)}>{stageLabel}</Text>
+            {step.name ? <Text style={t(16, 700, c.text, centered)}>{step.name}</Text> : null}
+            <Text style={t(13, 700, color, centered)}>{step.statusLabel}</Text>
+            {step.actor ? <Text style={t(13, 500, c.text, centered)}>{step.actor}</Text> : null}
+            {step.date ? <Text style={t(12, 400, c.muted, centered)}>{step.date}</Text> : null}
+          </View>
+        </View>;
+      })}</View>
+    </ScrollView>}
+  </View>;
+}
+
+const useStyles = createThemedStyles((c) => ({
   header: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, marginBottom: 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: c.line},
   period: {borderWidth: 1, borderColor: c.line, borderRadius: 12, paddingHorizontal: 10, paddingBottom: 10, paddingTop: 20, gap: 8, marginTop: 11, marginBottom: 0},
   legend: {position: 'absolute', top: -12, right: 10, paddingHorizontal: 6, backgroundColor: c.panel},
-  step: {flexDirection: 'row-reverse', alignItems: 'stretch'},
-  number: {width: 24, paddingTop: 10, textAlign: 'right'},
-  stepBody: {flex: 1, borderRightWidth: 2, borderRightColor: c.line, padding: 10},
-});
+  timeline: {marginTop: 8, marginBottom: 16, padding: 14, borderWidth: 1, borderRadius: 16, borderColor: c.line, backgroundColor: c.panel},
+  summary: {marginTop: 8},
+  stageScroll: {direction: 'ltr', marginTop: 13},
+  track: {width: '100%', height: 32, alignItems: 'center', justifyContent: 'center'},
+  connector: {position: 'absolute', top: 15, height: 2, width: '50%', backgroundColor: c.line},
+  left: {left: 0},
+  right: {right: 0},
+  marker: {height: 26, width: 26, borderRadius: 13, borderWidth: 2, alignItems: 'center', justifyContent: 'center'},
+  currentDot: {width: 8, height: 8, borderRadius: 4},
+  stepText: {width: '100%', paddingHorizontal: 6, alignItems: 'center', gap: 2, paddingTop: 5},
+}));
