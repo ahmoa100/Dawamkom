@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+test('WebView offline journal survives restart, isolates tenants, and acknowledges individual stages', async t => {
+  const dir = await mkdtemp(join(tmpdir(),'offline-attempts-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const url = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+  const adapter = url(`import * as fs from 'node:fs/promises';
+    export const documentDirectory=${JSON.stringify(dir + '/')};
+    export const makeDirectoryAsync=dir=>fs.mkdir(dir,{recursive:true});
+    export const getInfoAsync=async name=>({exists:await fs.stat(name).then(()=>true,()=>false)});
+    export const writeAsStringAsync=(name,data)=>fs.writeFile(name,data);
+    export const readAsStringAsync=name=>fs.readFile(name,'utf8');
+    export const moveAsync=({from,to})=>fs.rename(from,to);
+    export const readDirectoryAsync=fs.readdir;
+    export const deleteAsync=name=>fs.rm(name,{force:true});`);
+  const source = (await readFile(new URL('../dawamkom-ios/offline-storage.js',import.meta.url),'utf8')).replace('expo-file-system/legacy',adapter);
+  const storage = await import(url(source));
+  const entry = {companyId:randomUUID(),staffId:'staff-one',attemptId:randomUUID(),stage:'captured',kind:'in',capturedAt:1000};
+  const save = value => storage.attendanceStorage(() => storage.saveAttempt(value));
+  await save(entry);
+  await save({...entry,stage:'blocked',reason:'outside location',latitude:28.5,longitude:36.5});
+  await save(entry);
+  const restarted = await import(url(source)+'#restart');
+  const read = () => restarted.readAttempts(entry.companyId,entry.staffId);
+  assert.equal((await read()).length,2);
+  assert.deepEqual(await restarted.readAttempts(randomUUID(),entry.staffId),[]);
+  assert.deepEqual(await restarted.readAttempts(entry.companyId,'staff-two'),[]);
+  await restarted.acknowledgeAttempts(entry.companyId,entry.staffId,[entry]);
+  assert.equal((await read())[0].stage,'blocked');
+
+  const interrupted = {...entry,attemptId:randomUUID()};
+  await writeFile(join(dir,'offline-attendance-v1','attempts',entry.companyId,entry.staffId,interrupted.attemptId+'.captured.json.tmp'), JSON.stringify(interrupted));
+  assert.ok((await read()).some(item => item.attemptId === interrupted.attemptId));
+  await restarted.acknowledgeAttempts(entry.companyId,entry.staffId,[interrupted]);
+
+  const old = {...entry,companyId:'unscoped',attemptId:randomUUID(),scopePunchId:randomUUID()};
+  await save(old);
+  await restarted.bindLegacyAttempts(entry.companyId,entry.staffId,[{punchId:randomUUID()}]);
+  assert.equal((await read()).length,1);
+  await restarted.bindLegacyAttempts(entry.companyId,entry.staffId,[{punchId:old.scopePunchId}]);
+  assert.equal((await read()).length,2);
+  for(let index=0; index<45; index++) await save({...entry,attemptId:randomUUID()});
+  await writeFile(join(dir,'offline-attendance-v1','attempts',entry.companyId,entry.staffId,'0.json'),'{');
+  const first = await read();
+  assert.equal(first.length,40);
+  await restarted.acknowledgeAttempts(entry.companyId,entry.staffId,first);
+  assert.equal((await read()).length,7);
+});

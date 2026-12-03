@@ -51,3 +51,72 @@ export async function removePunches(staffId, ids) {
   await Promise.all(ids.filter(validId).map(id => Files.deleteAsync(root + staffId + '.' + id + '.json', {idempotent:true})));
 }
 
+const auditStages = new Set(['captured','queued','blocked','failed']);
+function auditDirectory(companyId, staffId) {
+  if (!validStaff(staffId) || !(validId(companyId) || companyId === 'unscoped')) throw Error('Invalid attempt scope');
+  return root + 'attempts/' + companyId + '/' + staffId + '/';
+}
+function auditFilename({attemptId,stage}) {
+  if (!validId(attemptId) || !auditStages.has(stage)) throw Error('Invalid attempt stage');
+  return attemptId + '.' + stage + '.json';
+}
+
+// Separate immutable stage files keep an acknowledgement from deleting a later outcome.
+export async function saveAttempt(entry) {
+  const dir = auditDirectory(entry.companyId, entry.staffId);
+  const file = dir + auditFilename(entry);
+  await Files.makeDirectoryAsync(dir, {intermediates:true});
+  if ((await Files.getInfoAsync(file)).exists) return;
+  await Files.writeAsStringAsync(file + '.tmp', JSON.stringify(entry));
+  await Files.moveAsync({from:file + '.tmp',to:file});
+}
+
+async function* storedAttempts(companyId, staffId) {
+  const dir = auditDirectory(companyId,staffId);
+  if (!(await Files.getInfoAsync(dir)).exists) return;
+  const files = (await Files.readDirectoryAsync(dir)).filter(name => name.endsWith('.json') || name.endsWith('.json.tmp')).sort();
+  for (const name of files) {
+    let entry;
+    try {
+      entry = JSON.parse(await Files.readAsStringAsync(dir + name));
+      const finalName = auditFilename(entry);
+      if (entry.companyId !== companyId || entry.staffId !== staffId) continue;
+      if (name === finalName + '.tmp') {
+        if ((await Files.getInfoAsync(dir + finalName)).exists) continue;
+        await Files.moveAsync({from:dir + name,to:dir + finalName});
+      } else if (name !== finalName) continue;
+    } catch { continue; }
+    yield entry;
+  }
+}
+
+// Legacy offline snapshots have no tenant ID. A UUID in both punch histories proves the tenant before transfer.
+export async function bindLegacyAttempts(companyId, staffId, punches) {
+  if (!validId(companyId)) return;
+  const confirmed = new Set(punches.map(punch => punch.punchId).filter(validId));
+  if (!confirmed.size) return;
+  for await (const entry of storedAttempts('unscoped',staffId)) {
+    const {scopePunchId,...rest} = entry;
+    if (!confirmed.has(scopePunchId) && !confirmed.has(entry.attemptId)) continue;
+    await saveAttempt({...rest,companyId});
+    await Files.deleteAsync(auditDirectory('unscoped',staffId) + auditFilename(entry), {idempotent:true});
+  }
+}
+
+export async function readAttempts(companyId, staffId) {
+  if (!validId(companyId)) return [];
+  const entries = [];
+  for await (const entry of storedAttempts(companyId,staffId)) {
+    entries.push(entry);
+    if (entries.length === 40) break;
+  }
+  return entries;
+}
+
+export async function acknowledgeAttempts(companyId, staffId, entries) {
+  if (!validId(companyId) || !Array.isArray(entries)) return;
+  const dir = auditDirectory(companyId,staffId);
+  const files = entries.slice(0,40).map(entry => dir + auditFilename(entry));
+  await Promise.all(files.map(file => Files.deleteAsync(file,{idempotent:true})));
+}
+

@@ -31,9 +31,49 @@ export async function openMysqlStorage({initialize = false} = {}) {
     await pool.end();
     throw error;
   }
+  return mysqlSnapshotStore(pool, initialize);
+}
+
+export function mysqlSnapshotStore(pool, initialize = false) {
   let revision, previousCompanies = new Map();
+  let auditAvailable = false;
+  async function readAudit(sql, parameters) {
+    try {
+      const [rows] = await pool.execute(sql, parameters);
+      auditAvailable = true;
+      return rows;
+    } catch (error) {
+      if (error.code === 'ER_NO_SUCH_TABLE' && !auditAvailable) return [];
+      throw error;
+    }
+  }
   return {
     close: () => pool.end(),
+    async getPunchAttempt(companyId, staffId, attemptId) {
+      const [entry] = await readAudit(`SELECT payload FROM attendance_punch_attempts
+        WHERE company_id=? AND staff_id=? AND attempt_id=?`, [companyId, staffId, attemptId]);
+      return entry ? JSON.parse(entry.payload) : null;
+    },
+    async listPunchAttempts(companyId, {date,branchIds,staffId,outcome,limit,offset,dateField}) {
+      if (branchIds && !branchIds.length) return {attempts:[],total:0};
+      if (!Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid audit pagination.');
+      const dayColumn = dateField === 'received' ? 'received_date' : 'capture_date';
+      const clauses = ['company_id=?', `${dayColumn}=?`];
+      const params = [companyId, date];
+      if (branchIds) {
+        clauses.push(`branch_id IN (${branchIds.map(() => '?').join(',')})`);
+        params.push(...branchIds);
+      }
+      if (staffId) { clauses.push('staff_id=?'); params.push(staffId); }
+      if (outcome) { clauses.push('outcome=?'); params.push(outcome); }
+      const where = clauses.join(' AND ');
+      const counts = await readAudit(`SELECT COUNT(*) AS total FROM attendance_punch_attempts WHERE ${where}`, params);
+      const total = Number(counts[0]?.total ?? 0);
+      if (total <= offset) return {attempts:[],total};
+      const rows = await readAudit(`SELECT payload FROM attendance_punch_attempts WHERE ${where}
+        ORDER BY captured_at DESC,row_id DESC LIMIT ${limit} OFFSET ${offset}`, params);
+      return {attempts:rows.map(entry => JSON.parse(entry.payload)),total};
+    },
     async read({bootstrap=false}={}) {
       const db=await pool.getConnection();
       try {
@@ -51,8 +91,16 @@ export async function openMysqlStorage({initialize = false} = {}) {
       } catch (error) { await db.rollback(); throw error; }
       finally { db.release(); }
     },
-    async write({partners,...platform}) {
+    async write({partners,...platform}, {punchAttempts=[]} = {}) {
       assertRuntimeWrite();
+      if (punchAttempts.length && !auditAvailable) {
+        await readAudit('SELECT 1 FROM attendance_punch_attempts LIMIT 0', []);
+        if (!auditAvailable) {
+          // MySQL DDL implicitly commits. Complete first-install setup outside the attendance transaction.
+          await initializePunchAudit(pool);
+          auditAvailable = true;
+        }
+      }
       const db=await pool.getConnection();
       try {
         await db.beginTransaction();
@@ -66,6 +114,14 @@ export async function openMysqlStorage({initialize = false} = {}) {
           await db.execute(`INSERT INTO company_snapshots(company_id,position,payload) VALUES (?,?,?) AS updated
             ON DUPLICATE KEY UPDATE position=updated.position,payload=updated.payload`,[id,entry.position,entry.payload]);
         }
+        for (const {companyId,row} of punchAttempts) {
+          await db.execute(`INSERT INTO attendance_punch_attempts
+            (company_id,staff_id,attempt_id,row_id,branch_id,capture_date,received_date,captured_at,outcome,payload)
+            VALUES (?,?,?,?,?,?,?,?,?,?) AS incoming ON DUPLICATE KEY UPDATE
+            row_id=incoming.row_id,branch_id=incoming.branch_id,capture_date=incoming.capture_date,
+            received_date=incoming.received_date,captured_at=incoming.captured_at,outcome=incoming.outcome,payload=incoming.payload`,
+            [companyId,row.staffId,row.attemptId,row.id,row.branchId??null,row.date,row.receivedDate,row.capturedAt,row.outcome,JSON.stringify(row)]);
+        }
         const nextRevision=String(BigInt(revision??0)+1n), serialized=JSON.stringify({version:1,...platform});
         if(meta)await db.execute('UPDATE snapshot_meta SET revision=?,platform=? WHERE id=1',[nextRevision,serialized]);
         else await db.execute('INSERT INTO snapshot_meta(id,revision,platform) VALUES (1,?,?)',[nextRevision,serialized]);
@@ -76,6 +132,17 @@ export async function openMysqlStorage({initialize = false} = {}) {
       finally{db.release();}
     },
   };
+}
+
+async function initializePunchAudit(pool) {
+  await pool.execute(`CREATE TABLE IF NOT EXISTS attendance_punch_attempts (
+    company_id VARCHAR(64) NOT NULL, staff_id VARCHAR(128) NOT NULL, attempt_id CHAR(36) NOT NULL,
+    row_id CHAR(36) NOT NULL, branch_id VARCHAR(128), capture_date DATE NOT NULL, received_date DATE NOT NULL,
+    captured_at BIGINT NOT NULL, outcome VARCHAR(16) NOT NULL, payload MEDIUMTEXT NOT NULL,
+    PRIMARY KEY (company_id,staff_id,attempt_id),
+    INDEX by_capture (company_id,capture_date,captured_at,row_id),
+    INDEX by_receipt (company_id,received_date,captured_at,row_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin`);
 }
 
 async function initializeSchema(pool) {

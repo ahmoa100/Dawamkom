@@ -2,9 +2,19 @@ import {canReviewBrowserRequest} from '../public/browser-approval.js';
 import {rolePermissionKeys} from '../public/role-permissions.js';
 import {attendanceState} from '../public/ux-model.js';
 import {monthlyEmployeeSummary} from '../monthly-employee-mail.mjs';
-import {createServer} from 'node:http';
+import {createServer, request as httpRequest} from 'node:http';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {spawn} from 'node:child_process';import {createHash,scryptSync} from 'node:crypto';
 const atTestTime = timestamp => ({NODE_OPTIONS:'--import=data:text/javascript,Date.now%3D()%3D%3E'+timestamp});
+const observedRoute = '/api/employee/punch-attempts', registerRoute = '/api/employee/punch';
+const attemptId = index => 'f34b5798-96cb-4ed9-9736-'+String(index).padStart(12,'0');
+function auditFixture(workspace) {
+ workspace.workPeriods=[];
+ workspace.punches=[];
+ for (const person of workspace.staff) {
+   person.periodIds=[];
+   person.attendanceMethods={anywhere:true};
+ }
+}
 async function fixture(run,configure,extraEnv={}){
  const root=path.resolve(import.meta.dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'dawamkom-approved-ux-'));
  for(const f of fs.readdirSync(root).filter(f=>f.endsWith('.mjs')))fs.copyFileSync(path.join(root,f),path.join(dir,f));fs.cpSync(path.join(root,'public'),path.join(dir,'public'),{recursive:true});
@@ -24,6 +34,133 @@ async function fixture(run,configure,extraEnv={}){
  await run({call,read:()=>JSON.parse(fs.readFileSync(file)).partners[0].workspace,edit:fn=>{const state=JSON.parse(fs.readFileSync(file));fn(state.partners[0].workspace);fs.writeFileSync(file,JSON.stringify(state));},hash,tokens,today,yesterday,base,dir});
  }finally{child.kill();await new Promise(resolve=>child.once('close',resolve));assert.equal(path.dirname(path.resolve(dir)),path.resolve(os.tmpdir()));assert.match(path.basename(dir),/^dawamkom-approved-ux-/);fs.rmSync(dir,{recursive:true,force:true});}
 }
+test('punch audit separates device stages from the authoritative decision and updates attendance once across concurrent retries',async()=>fixture(async({call,read,today})=>{
+ const id=attemptId(1),capturedAt=Date.now(),body={attemptId:id,kind:'in',staffId:'s',capturedAt};
+ const observed={...body,stage:'blocked',reason:'GPS unavailable',latitude:24.7,longitude:46.2,accuracy:40,platform:'iOS · iPhone'};
+ assert.equal((await call(observedRoute,'s',{...observed,outcome:'accepted',server:{code:200,body:{saved:true}}})).status,200);
+ assert.deepEqual(read().punches,[]);
+ const get=async who=>(await call('/api/attendance/punch-attempts?date='+today,who)).data.attempts;
+ let [row]=await get('owner');
+ assert.equal(row.outcome,'observed');assert.equal(row.reason,'GPS unavailable');
+ const later={...body,stage:'captured',observedAt:capturedAt+10000};
+ await Promise.all([call(observedRoute,'s',later),call(observedRoute,'s',{...observed,reason:'overwritten'})]);
+ [row]=await get('m');
+ assert.equal(row.reason,'GPS unavailable');assert.equal(row.observations.length,2);
+ const replies=await Promise.all([call(registerRoute,'s',body),call(registerRoute,'s',body),
+   call(observedRoute,'s',{...body,stage:'queued'})]);
+ assert.ok(replies.every(r=>r.status===200));assert.equal(replies[0].data.punchTime,replies[1].data.punchTime);
+ const receipt=await call(registerRoute,'s',{...body,punchId:id,queuedStaffId:'s'});
+ assert.equal(receipt.data.receipt.status,'accepted');
+ [row]=await get('owner');assert.equal(row.outcome,'accepted');assert.equal(row.reason,'');
+ assert.ok(row.receivedAt>=capturedAt);assert.equal(row.staffId,'s');assert.equal(row.branchId,'a');
+ assert.equal(row.punchTime,replies[0].data.punchTime);assert.equal(row.observations.length,3);assert.equal(row.server,undefined);
+ assert.equal(row.observations.find(v=>v.stage==='blocked').accuracy,40);assert.equal(read().punches.length,1);
+ assert.equal(read().punchAttempts.filter(r=>r.attemptId===id).length,1);
+ assert.equal((await call(registerRoute,'s',{...body,kind:'out'})).status,409);assert.equal(read().punches.length,1);
+ assert.equal((await call(registerRoute,'s',{...body,kind:'out'})).status,409);
+ assert.equal(read().punchAttempts[0].outcome,'accepted');assert.equal(read().punchAttempts[0].otherDecisions.length,1);
+ assert.equal(read().punchAttempts[0].otherDecisions[0].kind,'out');
+ assert.equal((await call('/api/state','owner')).data.punchAttempts,undefined);
+ assert.equal((await call('/api/employee/session','s')).data.punchAttempts,undefined);
+},auditFixture));
+
+test('punch audit limits untrusted input and scope, filters and pages after branch authorization',async()=>fixture(async({call,read,today,yesterday})=>{
+ const base={attemptId:attemptId(2),kind:'out',capturedAt:Date.parse(yesterday+'T12:00:00+03:00'),stage:'failed',reason:'Network unavailable'};
+ for (const bad of [{attemptId:'x'},{kind:'wrong'},{stage:'accepted'},{reason:'x'.repeat(321)},
+     {latitude:91,longitude:0},{accuracy:10},{latitude:0,longitude:0,accuracy:-1},{capturedAt:'9999-12-31T23:59:59Z'}])
+   assert.equal((await call(observedRoute,'s',{...base,...bad})).status,400);
+ assert.equal((await call(observedRoute,null,base)).status,401);
+ assert.equal((await call(observedRoute,'s',{...base,queuedStaffId:'other'})).status,403);
+ assert.equal((await call(observedRoute,'s',{...base,companyId:'different-company'})).status,403);
+ assert.equal(read().punchAttempts,undefined);
+ for (const [index,who] of ['s','s','other'].entries()) {
+   const observation={...base,attemptId:attemptId(index+10),staffId:who,branchId:'spoof',staffName:'spoof'};
+   assert.equal((await call(observedRoute,who,observation)).status,200);
+ }
+ const query='/api/attendance/punch-attempts?date='+yesterday;
+ assert.equal((await call(query,'s')).status,401);
+ assert.equal((await call(query,'hr')).status,403);
+ const owned=(await call(query+'&limit=1','owner')).data, more=(await call(query+'&limit=1&offset=1','owner')).data;
+ assert.equal(owned.total,3);assert.equal(more.total,3);assert.notEqual(owned.attempts[0].id,more.attempts[0].id);
+ const manager=(await call(query+'&staffId=s&outcome=observed','m')).data;
+ assert.equal(manager.total,2);assert.ok(manager.attempts.every(r=>r.branchId==='a'&&r.staffName==='s'));
+ assert.equal((await call(query+'&staffId=other','m')).data.total,0);
+ assert.equal((await call(query+'&branchId=b','m')).status,403);
+ assert.equal((await call('/api/attendance/punch-attempts?date='+today+'&dateField=received','owner')).data.total,3);
+ assert.equal((await call(query+'&limit=500','owner')).status,400);
+ const originals=read().punches, attempts=read().punchAttempts;
+ assert.equal((await call(registerRoute,'s',{...base,kind:'in',staffId:'other',latitude:23,longitude:45})).status,403);
+ assert.deepEqual(read().punchAttempts,attempts);
+ assert.deepEqual(read().punches,originals);
+},auditFixture));
+
+test('punch audit reconciles late device evidence across midnight while retaining immutable authoritative attendance and receipt time',async()=>fixture(async({call,read,today,yesterday})=>{
+ const id=attemptId(50),capturedAt=Date.parse(yesterday+'T23:59:59+03:00');
+ const result=await call(registerRoute,'s',{attemptId:id,kind:'in'});
+ assert.equal(result.status,200);
+ const initial=read().punchAttempts[0];
+ assert.equal(initial.captureSource,'server');
+ const reported={attemptId:id,kind:'in',capturedAt,stage:'captured',platform:'native iOS'};
+ await call(observedRoute,'s',reported);
+ await call(observedRoute,'s',{...reported,stage:'failed',reason:'Response timeout',latitude:24.5,longitude:46.5,accuracy:8});
+ const [row]=read().punchAttempts;
+ assert.equal(row.receivedAt,initial.receivedAt);assert.equal(row.date,yesterday);assert.equal(row.receivedDate,today);
+ assert.equal(row.captureSource,'device');assert.equal(row.capturedAt,capturedAt);
+ assert.equal(row.outcome,'accepted');assert.equal(row.reason,'');assert.equal(row.platform,'native iOS');
+ assert.equal(row.latitude,24.5);assert.equal(row.accuracy,8);
+ assert.equal(row.punchTime,result.data.punchTime);assert.equal(read().punches[0].time,result.data.punchTime);
+ assert.equal((await call('/api/attendance/punch-attempts?date='+yesterday,'owner')).data.total,1);
+},auditFixture));
+
+test('punch audit records accepted, server-refused, malformed and buffered-gate results without crediting refused time',async()=>fixture(async({call,read,base,tokens})=>{
+ const time=Date.now();
+ const post=(who,payload)=>call(registerRoute,who,payload);
+ const invalid=await post('s',{kind:'mistyped',attemptId:attemptId(20)});
+ assert.equal(invalid.status,400);assert.match(invalid.data.error,/punch type/);
+ const expired={kind:'in',capturedAt:time-86500000,punchId:attemptId(21)};
+ assert.equal((await post('s',expired)).data.receipt.status,'rejected');
+ assert.equal((await post('s',expired)).data.receipt.status,'rejected');
+ const disabled=await post('m',{kind:'in',capturedAt:time,punchId:attemptId(22)});
+ assert.equal(disabled.status,403);
+ assert.equal((await post('s',{kind:'in',capturedAt:time,punchId:'invalid'})).status,400);
+ for (const [type,raw,expected] of [['application/json','null',400],['application/json','{',400],
+     ['application/json','x'.repeat(16384),413],['text/plain','invalid',415]]) {
+   const invalidJson=await fetch(base+registerRoute,{method:'POST',headers:{'Content-Type':type,
+     Cookie:'dawamkom_employee='+tokens.s+'; dawamkom_employee_session='+tokens.s},body:raw});
+   assert.equal(invalidJson.status,expected);
+ }
+ assert.equal((await post('s',{kind:'in',attemptId:attemptId(23)})).status,200);
+ const duplicate=await post('s',{kind:'in',attemptId:attemptId(24)});
+ assert.equal(duplicate.data.attemptRecorded,true);
+ const rows=read().punchAttempts;
+ assert.equal(rows.length,10);assert.equal(rows.filter(row=>row.outcome==='accepted').length,1);
+ assert.ok(rows.filter(row=>row.outcome==='rejected').every(row=>row.reason));
+ assert.equal(rows.find(row=>row.attemptId===attemptId(20)).kind,'unknown');
+ assert.equal(rows.find(row=>row.attemptId===attemptId(21)).reason,'Use an attendance correction for this punch.');
+ assert.equal(read().punches.length,1);
+ const allowedOnline=await post('m',{kind:'in',capturedAt:time,attemptId:attemptId(22)});
+ assert.equal(allowedOnline.status,200);
+ const recovered=read().punchAttempts.find(row=>row.attemptId===attemptId(22));
+ assert.equal(recovered.outcome,'accepted');assert.equal(recovered.otherDecisions.length,1);
+ assert.equal(recovered.otherDecisions[0].reason,disabled.data.error);
+ assert.equal(read().punchAttempts.length,10);assert.equal(read().punches.length,2);
+},auditFixture,{DAWAMAK_QUEUED_PUNCH_TEST_EMAIL:'s@example.com'}));
+
+test('punch audit commits a fully received punch after disconnect and a retry obtains exactly one result',async()=>fixture(async({base,tokens,read,call})=>{
+ const body={kind:'in',attemptId:attemptId(34),capturedAt:Date.now()};
+ await new Promise((resolve,reject)=>{
+   const req=httpRequest(base+registerRoute,{method:'POST',headers:{'Content-Type':'application/json',
+     Cookie:'dawamkom_employee='+tokens.s+'; dawamkom_employee_session='+tokens.s}},()=>reject(Error('Expected client disconnect')));
+   req.on('error',err=>{if(err.code==='ECONNRESET')resolve();else reject(err);});
+   req.end(JSON.stringify(body),()=>setTimeout(()=>req.destroy(),20));
+ });
+ const deadline=Date.now()+3000;
+ while(!read().punchAttempts?.length&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,20));
+ assert.equal(read().punchAttempts?.[0]?.outcome,'accepted');
+ assert.equal((await call(registerRoute,'s',body)).data.saved,true);
+ assert.equal(read().punchAttempts.length,1);assert.equal(read().punches.length,1);
+},auditFixture));
+
 test('HTTP contract creation and termination email only the selected active administrators',async()=>{
  const received=[];
  const webhook=createServer(async(req,res)=>{

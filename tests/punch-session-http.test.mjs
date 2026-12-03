@@ -31,7 +31,13 @@ for (const checkoutOnly of [false,true]) test(checkoutOnly ? 'HTTP checkout with
  const updated=await(await fetch(base+'/api/employee/session',{headers})).json();assert.equal(updated.nextPunch,checkoutOnly?'in':'out');if(checkoutOnly)assert.equal(updated.punchedInAt,null);else assert.ok(updated.punchedInAt);
  const savedWorkspace=JSON.parse(fs.readFileSync(path.join(dir,'.dawamkom-partners.json'),'utf8')).partners[0].workspace;
  assert.equal(savedWorkspace.rejectedPunchAttempts.length,checkoutOnly?1:3);
+ const journal=savedWorkspace.punchAttempts;
+ assert.equal(journal.length,checkoutOnly?2:4);
+ assert.equal(journal.filter(row=>row.outcome==='accepted').length,1);
+ assert.equal(journal.find(row=>row.outcome==='accepted').site,'Test workplace');
  if(!checkoutOnly) {
+   assert.equal(journal[0].outcome,'rejected');assert.equal(journal[0].latitude,29);
+   assert.equal(journal[1].outcome,'rejected');assert.equal(journal[1].awaitingShiftReview,true);
    assert.equal(savedWorkspace.rejectedPunchAttempts[0].awaitingShiftReview,undefined);
    assert.equal(savedWorkspace.rejectedPunchAttempts[1].site,'Test workplace');
    assert.equal(savedWorkspace.rejectedPunchAttempts[1].awaitingShiftReview,true);

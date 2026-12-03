@@ -2456,6 +2456,17 @@ html[data-theme="light"] { --follow-up-incoming:#e2eae5; --follow-up-outgoing:#c
 .daily-attendance-card { container-type:inline-size; }
 .daily-attendance-header,.daily-attendance-day { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; }
 .daily-attendance-header { justify-content:space-between; padding-block-end:12px; border-block-end:1px solid var(--line); }
+.attendance-audit-actions,.punch-attempt-audit header,.punch-attempt-audit footer,.punch-audit-filters{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.punch-attempt-audit{width:min(640px,calc(100vw - 32px))}
+.punch-attempt-audit header{justify-content:space-between}
+.punch-audit-filters label{flex:1 1 130px;min-width:0}
+.punch-audit-filters label:has(input[type=search]){flex-grow:2}
+.punch-audit-filters :is(input,select){width:100%}
+.punch-audit-list{list-style:none;margin:0;padding:0;max-height:45dvh;overflow:auto}
+.punch-audit-list>li{padding-block:10px;border-block-start:1px solid var(--line)}
+.punch-audit-list summary{cursor:pointer}
+.punch-audit-list p{margin-block:6px;overflow-wrap:anywhere}
+.punch-attempt-audit footer{margin-block-start:12px}
 .daily-attendance-day h2 { margin:0; }
 .daily-attendance-day .attendance-date-controls { direction:inherit; gap:0; border:1px solid var(--line); border-radius:8px; }
 .daily-attendance-day .attendance-calendar { width:142px; flex-basis:142px; }

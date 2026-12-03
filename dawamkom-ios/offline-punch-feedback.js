@@ -68,11 +68,12 @@ export function punchPositionError(sites, coords) {
     punchMessages.outsideLocation;
 }
 
-export async function submitPunch({timing, nextPunch, hasLocations, anywhere, sites, alreadyQueued, online, locate, send, enqueue, capturedAt, feedback}) {
+export async function submitPunch({timing, nextPunch, hasLocations, anywhere, sites, alreadyQueued, online, locate, send, enqueue, capturedAt, feedback, observe}) {
   const report = (key, tone='error', punchedAt) => feedback(punchMessages[key] ?? key, key === 'cooldown' ? 'notice' : tone, punchedAt);
-  if (!online && !enqueue) { report('offline'); return; }
-  if (enqueue && timing.allowed === false) { report('outside'); return; }
-  if (enqueue && timing.cooldown) { report('cooldown'); return; }
+  const blocked=(key,tone,coords)=>{observe?.('blocked',(punchMessages[key]??key)[1],coords);report(key,tone);};
+  if (!online && !enqueue) { blocked('offline'); return; }
+  if (enqueue && timing.allowed === false) { blocked('outside'); return; }
+  if (enqueue && timing.cooldown) { blocked('cooldown'); return; }
   let coords = {};
   let locationIssue = !anywhere && !hasLocations ? 'noLocation' : undefined;
   if (!anywhere && hasLocations) {
@@ -83,24 +84,27 @@ export async function submitPunch({timing, nextPunch, hasLocations, anywhere, si
   const values = {latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy,kind:timing.kind};
   if (!anywhere && !locationIssue) {
     const error = punchPositionError(sites, coords);
-    if (error) { report(error); return; }
+    if (error) { blocked(error,'error',coords); return; }
   }
   if (enqueue) {
-    if (locationIssue) { report(locationIssue); return; }
-    if (alreadyQueued) { report('alreadyQueued','notice'); return; }
+    if (locationIssue) { blocked(locationIssue); return; }
+    if (alreadyQueued) { blocked('alreadyQueued','notice',coords); return; }
     try { enqueue({...values, capturedAt}); }
     catch {
+      observe?.('failed','Could not save the punch on this device.',coords);
       report(['تعذّر حفظ البصمة على هذا الجهاز. حاول مجددًا.', 'Could not save the punch on this device. Try again.']);
       return;
     }
+    observe?.('queued',undefined,coords);
     report('savedOnDevice', 'success', capturedAt);
     return {queued:true};
   }
   report('sending','pending');
   let result;
   try { result = await send(values); }
-  catch { report('uncertain'); return; }
+  catch { observe?.('failed','The server response could not be confirmed.',coords);report('uncertain'); return; }
   if (!result.ok) {
+    observe?.('failed',locationIssue ? punchMessages[locationIssue][1] : result.error || 'The server response could not be confirmed.',coords);
     if (result.httpStatus >= 500) report('uncertain');
     else if (result.attemptRecorded) {
       const reason = rejectionMessages[result.error] ?? locationIssue;
@@ -117,7 +121,7 @@ export async function submitPunch({timing, nextPunch, hasLocations, anywhere, si
     ]);
     return;
   }
-  if (result.saved !== true) { report('uncertain'); return; }
+  if (result.saved !== true) { observe?.('failed','The server response could not be confirmed.',coords);report('uncertain'); return; }
   const punchedAt = Date.parse(result.punchTime);
   if (result.outsideTimeWindow) {
     report('savedOutside', 'notice', punchedAt);

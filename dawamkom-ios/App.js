@@ -11,7 +11,8 @@ import { randomUUID } from 'expo-crypto';
 import { offlinePunchPlan, offlinePositionError } from './offline-attendance';
 import { attendanceDayTimes } from './offline-schedule';
 import { attendanceClock, punchFeedbackText, punchMessages } from './offline-punch-feedback';
-import { attendanceStorage, readPolicy, writePolicy, readPunches, savePunch, removePunches } from './offline-storage';
+import { attendanceStorage, readPolicy, writePolicy, readPunches, savePunch, removePunches,
+  saveAttempt, readAttempts, acknowledgeAttempts, bindLegacyAttempts } from './offline-storage';
 
 Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }) });
 
@@ -92,6 +93,8 @@ function Dawamkom() {
   },[notice]);
   const captureLock = useRef(false);
   const liveSnapshot = useRef(null);
+  const auditRefill = useRef(null);
+  useEffect(() => () => clearTimeout(auditRefill.current), []);
   const setPolicy = value => {
     liveSnapshot.current = value;
     setSnapshot(value);
@@ -127,15 +130,31 @@ function Dawamkom() {
     if (captureLock.current) return;
     captureLock.current = true;
     setBusy(true);
+    let attempt;
+    let coords = {};
+    const recordStage = async (stage,reason) => {
+      if (!attempt) return;
+      const entry = {...attempt,...coords,stage,observedAt:Date.now(),reason};
+      try { await attendanceStorage(() => saveAttempt(entry)); }
+      catch { console.warn('Could not persist an offline punch observation'); }
+    };
     try {
       const active = liveSnapshot.current;
       if (!active) return;
       const capturedAt = Date.now() + active.clockOffset;
+      attempt = {attemptId:randomUUID(),companyId:active.companyId || 'unscoped',staffId:active.policy.staffId,
+        kind:plan?.timing.kind ?? 'in',capturedAt,platform:Platform.OS};
+      if (!active.companyId) attempt.scopePunchId = active.policy.punches.filter(punch => punch.punchId).at(-1)?.punchId;
+      await recordStage('captured');
       const queued = await attendanceStorage(() => readPunches(active.policy.staffId));
       const check = offlinePunchPlan(active.policy,queued,capturedAt);
-      if (!check) return;
-      if (check.error) { report(check.error); return; }
-      let coords = {};
+      if (!check) {
+        await recordStage('blocked','Shift settings unavailable');
+        report(['اتصل بالإنترنت لتحديث إعدادات الحضور.','Reconnect to refresh attendance settings.']);
+        return;
+      }
+      attempt.kind = check.timing.kind;
+      if (check.error) { await recordStage('blocked',check.error[1]); report(check.error); return; }
       if (!check.rules.anywhere) {
         report(punchMessages.locating,'pending');
         let timer;
@@ -151,23 +170,27 @@ function Dawamkom() {
           clearTimeout(timer);
         }
         if (result.error) {
-          report(result.error.code === 1 ? punchMessages.locationDenied :
-            result.error.code === 3 ? punchMessages.locationTimeout : punchMessages.locationUnavailable);
+          const message = result.error.code === 1 ? punchMessages.locationDenied :
+            result.error.code === 3 ? punchMessages.locationTimeout : punchMessages.locationUnavailable;
+          await recordStage('blocked',message[1]);
+          report(message);
           return;
         }
-        const issue = offlinePositionError(check.rules.sites,result.coords);
-        if (issue) { report(issue); return; }
         coords = {latitude:result.coords.latitude,longitude:result.coords.longitude,accuracy:result.coords.accuracy};
+        const issue = offlinePositionError(check.rules.sites,result.coords);
+        if (issue) { await recordStage('blocked',issue[1]); report(issue); return; }
       }
       const {kind,shiftStart,shiftEnd,flexible} = check.timing;
       await attendanceStorage(async () => {
         if (liveSnapshot.current?.policy !== active.policy) throw new Error('Attendance policy changed');
         await savePunch({...coords,kind,shiftStart,shiftEnd,flexible,capturedAt,
-          punchId:randomUUID(),queuedStaffId:active.policy.staffId});
+          punchId:attempt.attemptId,queuedStaffId:active.policy.staffId});
         setPending(await readPunches(active.policy.staffId));
       });
+      await recordStage('queued');
       report(punchMessages.savedOnDevice,'success',capturedAt);
     } catch {
+      await recordStage('failed','Local capture could not finish');
       report(['تعذّر حفظ البصمة على هذا الجهاز. حاول مجددًا.','Could not save your punch on this device. Try again.']);
     } finally {
       captureLock.current = false;
@@ -178,6 +201,14 @@ function Dawamkom() {
   const appearance = nativeAppearance[showOfflineHome?snapshot.home.theme:theme];
   const frameStyle = {backgroundColor:appearance.background};
 
+  async function restoreAttemptStages(url, companyId, staffId) {
+    const entries = await readAttempts(companyId,staffId);
+    if (!entries.length || liveSnapshot.current?.policy.staffId !== staffId || liveSnapshot.current.companyId !== companyId) return;
+    web.current?.injectJavaScript(
+      'if(location.href.split(/[?#]/)[0] === ' + JSON.stringify(url.split(/[?#]/)[0]) +
+      ')window.dawamkomRestoreOfflineAttempts?.(' + JSON.stringify(entries) + '); true;');
+  }
+
   async function handleMessage({ nativeEvent }) {
     let message;
     try { message = JSON.parse(nativeEvent.data); }
@@ -185,10 +216,23 @@ function Dawamkom() {
     const nextTheme = nativeThemeMessage(nativeEvent.url, message);
     if (nextTheme) { setTheme(nextTheme); return; }
     if (!isEmployeePage(nativeEvent.url)) return;
+    const companyId = nativeEvent.url.slice(origin.length).split('/')[2];
+    if (message.type === 'offline-attendance-audit-ack') {
+      void attendanceStorage(async () => {
+        if (message.companyId !== companyId || liveSnapshot.current?.companyId !== companyId ||
+            liveSnapshot.current?.policy.staffId !== message.staffId || !message.entries?.length) return;
+        await acknowledgeAttempts(companyId,message.staffId,message.entries);
+        clearTimeout(auditRefill.current);
+        auditRefill.current = setTimeout(() => {
+          void attendanceStorage(() => restoreAttemptStages(nativeEvent.url,companyId,message.staffId)).catch(() => {});
+        }, 200);
+      }).catch(() => {});
+      return;
+    }
     if (message.type === 'offline-home-template' && validOfflineHome(message)) {
       void attendanceStorage(async () => {
         const active=liveSnapshot.current;
-        if (!active||active.policy.staffId!==message.staffId) return;
+        if (!active || active.companyId !== companyId || active.policy.staffId !== message.staffId) return;
         const {type,staffId,...home}=message;
         const value={...active,home};
         await writePolicy(value);
@@ -203,7 +247,7 @@ function Dawamkom() {
     }
     if (message.type === 'offline-attendance-policy') {
       void attendanceStorage(async () => {
-        const policy = message.policy ?? (liveSnapshot.current?.policy.staffId === message.staffId ?
+        const policy = message.policy ?? (liveSnapshot.current?.companyId === companyId && liveSnapshot.current?.policy.staffId === message.staffId ?
           liveSnapshot.current.policy : null);
         if (!policy || policy.staffId !== message.staffId) {
           setPolicy(null);
@@ -213,8 +257,8 @@ function Dawamkom() {
         }
         const clockOffset = message.policy ? policy.serverNow - Date.now() : liveSnapshot.current.clockOffset;
         const previous=liveSnapshot.current;
-        const value = {policy,clockOffset,language:message.language,timeFormat:message.timeFormat,
-          home:previous?.policy.staffId===policy.staffId?previous.home:undefined};
+        const value = {companyId,policy,clockOffset,language:message.language,timeFormat:message.timeFormat,
+          home:previous?.companyId===companyId && previous.policy.staffId===policy.staffId?previous.home:undefined};
         await writePolicy(value);
         setPolicy(value);
         setFailed(false);
@@ -230,6 +274,8 @@ function Dawamkom() {
           'if(location.href.split(/[?#]/)[0] === ' + JSON.stringify(nativeEvent.url.split(/[?#]/)[0]) +
           ')window.dawamkomRestoreOfflinePunches?.(' + JSON.stringify(queued) + '); true;'
         );
+        if (message.policy) await bindLegacyAttempts(companyId,policy.staffId,policy.punches);
+        await restoreAttemptStages(nativeEvent.url,companyId,policy.staffId);
       }).catch(() => {});
       return;
     }

@@ -28,6 +28,7 @@ import { updatedCompanyCredentials } from './company-credentials.mjs';
 import { encouragementSettings, validateEncouragementPhrases, dailyGreetingDecision } from './public/employee-greetings.js';
 import { annualLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview, futureAnnualLeave, isAnnualLeaveType } from './public/leave-balance.js';
 import { attendanceReader } from './public/ux-model.js';
+import {validAttemptId, matchesAttemptActor, validateObservation, recordObservation, recordServerAttempt, noteRefusedReplay, listLocalPunchAttempts, visibleAttempt} from './attendance-attempts.mjs';
 import { createServer } from 'node:http';
 import { gzip, gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync, writeFileSync, renameSync } from 'node:fs';
@@ -45,7 +46,7 @@ import {shapes,connectorKinds} from './public/board-shapes.js';
 import { boardStickers, boardTemplates, captureTemplate, libraryLayout, boardGrid, validBoardColor } from './public/board-library.js';
 
 const releaseDigest = createHash('sha256');
-for (const file of ['attendance-summary-mail.mjs', 'document-suggestions.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'company-credentials.mjs', ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
+for (const file of ['attendance-attempts.mjs', 'attendance-summary-mail.mjs', 'document-suggestions.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'mysql-storage.mjs', 'company-credentials.mjs', ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
   releaseDigest.update(file).update(readFileSync(new URL(file, import.meta.url)));
 }
 const releaseVersion = releaseDigest.digest('hex').slice(0,16);
@@ -114,6 +115,7 @@ const files = new Map([
   ['/employee-follow-up.js', ['employee-follow-up.js', 'text/javascript']],
   ['/ticket-mentions.js', ['ticket-mentions.js', 'text/javascript']],
   ['/punch-feedback.js', ['punch-feedback.js', 'text/javascript']],
+  ['/punch-audit.js', ['punch-audit.js', 'text/javascript']],
   ['/employee-greetings.js', ['employee-greetings.js', 'text/javascript']],
   ['/employee-notifications-sw.js', ['employee-notifications-sw.js', 'text/javascript']],
   ['/company-auth.js', ['company-auth.js', 'text/javascript']],
@@ -385,10 +387,10 @@ try {
   demoCompanyStatus = saved.demoCompanyStatus ?? 'active';
 }
 catch (error) { if (error.code !== 'ENOENT') throw error; }
-async function persistPlatform(nextPartners, profile, nextDemoStatus = demoCompanyStatus) {
+async function persistPlatform(nextPartners, profile, nextDemoStatus = demoCompanyStatus, punchAttempts = []) {
   assertRuntimeWrite();
   if (storage) {
-    await storage.write({ state, partners: nextPartners, profile, demoCompanyStatus: nextDemoStatus });
+    await storage.write({ state, partners: nextPartners, profile, demoCompanyStatus: nextDemoStatus }, {punchAttempts});
   } else {
     writeFileSync(partnersTemp, JSON.stringify({ partners: nextPartners, profile, demoCompanyStatus: nextDemoStatus }, null, 2));
     renameSync(partnersTemp, partnersFile);
@@ -2175,6 +2177,7 @@ const publicState = workspace => ({
   approvalQueueFailures: undefined,
   correctionReceipts: undefined,
   rejectedPunchAttempts: undefined,
+  punchAttempts: undefined,
   officialHolidayCalendar:holidayCalendarSnapshot(Number(date().slice(0,4))),
   payrollRuns: publicPayrollRuns(workspace.payrollRuns),
   followUpAssignments:publicFollowUpRecords(workspace.followUpAssignments),
@@ -2914,16 +2917,32 @@ export async function handleRequest(req, res, punchBatch) {
     const branchManager = partner && !signedIntoCompany && canManageCompany ? { ...employee,
       branchId: managesBranch(employee, employee.branchId) ? employee.branchId : roleBranches(employee)[0] ?? null } : null;
     const visibleWorkspace = source => ({...(branchManager ? branchWorkspace(source, branchManager) : source),branchAdministratorChoices:branchManager&&canDistributePermissions(source,employee)?source.staff.filter(p=>p.status==='Active'&&isAdministrator(p,source)).map(p=>({id:p.id,name:p.name,nameAr:p.nameAr,nameEn:p.nameEn,role:p.role,status:p.status,roleBranchIds:{[p.role]:roleBranches(p).filter(id=>managesBranch(branchManager,id))}})):undefined,canManageRolePermissions:Boolean(signedIntoCompany||canDistributePermissions(source,employee)),canEditApprovalChains:Boolean(signedIntoCompany||!partner||hasRolePermission(source,employee,'approvalChains'))});
-    const saveWorkspace = async next => {
+    const indexedAttempts = Boolean(partner && storage?.getPunchAttempt);
+    const getAttempt = async (staffId, attemptId) => {
+      if (!indexedAttempts) return workspace.punchAttempts?.find(row => row.staffId === staffId && row.attemptId === attemptId);
+      const staged = punchBatch?.attempts?.findLast(change => change.companyId === partner.id &&
+        change.row.staffId === staffId && change.row.attemptId === attemptId);
+      return staged?.row ?? await storage.getPunchAttempt(partner.id,staffId,attemptId);
+    };
+    const saveWorkspace = async (next, attempt) => {
+      const changes = attempt && indexedAttempts ? [{companyId:partner.id,row:attempt}] : [];
+      if (attempt && !indexedAttempts) {
+        const rows = [...(next.punchAttempts ?? [])];
+        const index = rows.findIndex(row => row.staffId === attempt.staffId && row.attemptId === attempt.attemptId);
+        if (index < 0) rows.push(attempt);
+        else rows[index] = attempt;
+        next.punchAttempts = rows;
+      }
       if (demo) { demo.state = next; return; }
       if (!partner) return persist(next);
       if (punchBatch) {
         const index = punchBatch.partners.indexOf(partner);
         punchBatch.partners[index] = { ...partner, workspace: next };
+        punchBatch.attempts.push(...changes);
         punchBatch.changed = true;
         return;
       }
-      await persistPlatform(partners.map(item => item.id === partner.id ? { ...item, ...(path==='/api/organization/name'?{name:next.company}:{}), workspace: next } : item), platformProfile);
+      await persistPlatform(partners.map(item => item.id === partner.id ? { ...item, ...(path==='/api/organization/name'?{name:next.company}:{}), workspace: next } : item), platformProfile, demoCompanyStatus, changes);
     };
     const boardActor = path==='/api/team-boards' && partner && (signedIntoCompany && url.searchParams.get('audience')!=='employee'
       ? {id:'account-owner',name:partner.contactName||partner.name}
@@ -3017,6 +3036,23 @@ export async function handleRequest(req, res, punchBatch) {
       const settlement = person.leaveSettlement;
       return send(200, {adjustments, settlement: settlement && {date:settlement.date, balance:settlement.balance,
         at:settlement.at, note:settlement.note, actor:settlement.actor === 'account-owner' ? null : names.get(settlement.actor) ?? ''}});
+    }
+    if (req.method === 'GET' && path === '/api/attendance/punch-attempts') {
+      if (!partner || (!signedIntoCompany && !(branchManager && hasRolePermission(workspace,employee,'reports'))))
+        return send(403,{error:'Attendance reports access required.'});
+      const q = url.searchParams, day = q.get('date') ?? date(), branchId = q.get('branchId'), staffId = q.get('staffId');
+      const outcome = q.get('outcome'), dateField = q.get('dateField') ?? 'captured';
+      const offset = Number(q.get('offset') ?? 0), limit = Number(q.get('limit') ?? 50);
+      if (!validDate(day) || (outcome && !['accepted','rejected','observed'].includes(outcome)) ||
+          !['captured','received'].includes(dateField) || !Number.isSafeInteger(offset) || offset < 0 ||
+          !Number.isInteger(limit) || limit < 1 || limit > 200 || (staffId?.length??0)>100 || (branchId?.length??0)>100)
+        return send(400,{error:'Invalid attendance filters.'});
+      if (branchManager && branchId && !managesBranch(branchManager,branchId)) return send(403,{error:'Branch access required.'});
+      const branchIds = branchId ? [branchId] : branchManager ? roleBranches(branchManager) : null;
+      const filters = {date:day,dateField,branchIds,staffId,outcome,offset,limit};
+      const result = indexedAttempts ? await storage.listPunchAttempts(partner.id,filters) :
+        listLocalPunchAttempts(workspace.punchAttempts ?? [],filters);
+      return send(200,{attempts:result.attempts.map(visibleAttempt),total:result.total,offset,limit});
     }
     if (req.method === 'GET' && path === '/api/attendance/rejected-attempts') {
       if (!partner || (!signedIntoCompany && !branchManager)) return send(403, {error:'Attendance access required.'});
@@ -3368,7 +3404,7 @@ export async function handleRequest(req, res, punchBatch) {
         correctionLimitReached: reachedCorrectionMonthlyLimit(workspace,person,day) });
     }
     if (req.method !== 'POST' || !path.startsWith('/api/')) return send(404, { error: 'Page not found.' });
-    if (!req.headers['content-type']?.startsWith('application/json')) return send(415, { error: 'Expected JSON.' });
+    if (!punchBatch?.inputError && !req.headers['content-type']?.startsWith('application/json')) return send(415, { error: 'Expected JSON.' });
     let body = punchBatch?.body;
     if (!punchBatch) {
       let size = 0;
@@ -3721,6 +3757,16 @@ export async function handleRequest(req, res, punchBatch) {
           ? send(200, { email: person.email, company: person.account.company ?? workspace.company })
           : send(400, { error: invalidInvitation });
       }
+      if (path === '/api/employee/punch-attempts') {
+        if (!employee) return send(401,{error:'Employee sign-in required.'});
+        if (!matchesAttemptActor(body,employee.id,partner?.id)) return send(403,{error:'This observation belongs to a different employee.'});
+        const error = validateObservation(body);
+        if (error) return send(400,{error});
+        const previous = await getAttempt(employee.id,body.attemptId);
+        const row = recordObservation(previous,employee,body,deviceLabel(req),Date.now());
+        if (row !== previous) await saveWorkspace({...workspace},row);
+        return send(200,{ok:true,attemptId:body.attemptId,stage:body.stage});
+      }
       const next = punchBatch ? { ...workspace, punches: [...workspace.punches],
         rejectedPunchAttempts: [...(workspace.rejectedPunchAttempts ?? [])] } : structuredClone(workspace);
       if (path === '/api/employee/team-decision') {
@@ -3977,34 +4023,78 @@ export async function handleRequest(req, res, punchBatch) {
       if (!employee && !(signedIntoCompany&&delegated)) return send(401, { error: 'يلزم استخدام المتصفح المعتمد.' });
       const applicant=delegated?delegatedApplicant(body.onBehalfOf):employee;
       if(!applicant)return send(403,{error:'This action is outside your branch permissions.'});
+      const punch = action === '/api/punch';
+      if (punch && !matchesAttemptActor(body,employee.id,partner?.id))
+        return send(403,{error:'This punch belongs to a different employee.'});
+      const candidateId = body.punchId ?? body.attemptId;
+      const attemptId = punch && validAttemptId(candidateId) ? candidateId : punch ? randomUUID() : null;
+      const previous = punch && validAttemptId(candidateId) ? await getAttempt(employee.id,attemptId) : null;
+      const at = punchBatch?.receivedAt ?? Date.now();
+      const device = deviceLabel(req);
+      const finishPunch = async (code, response, outcome, reason = '', replayable = true, attendanceRecord) => {
+        if (previous?.server && !previous.server.retryable) {
+          const annotated = noteRefusedReplay(previous,body,device,at,code,reason);
+          if (annotated !== previous) await saveWorkspace(next,annotated);
+          return send(code,response);
+        }
+        const row = recordServerAttempt(previous,employee,body,attemptId,device,at,code,response,outcome,reason);
+        if (!replayable) row.server.retryable = true;
+        if (response.outsideTimeWindow || attendanceRecord?.awaitingShiftReview) row.awaitingShiftReview = true;
+        if (attendanceRecord?.site) row.site = attendanceRecord.site;
+        row.deviceDetails = punchDeviceDetails(req);
+        if (outcome === 'accepted') row.punchTime = response.punchTime;
+        await saveWorkspace(next,row);
+        return send(code,response);
+      };
+      if (punch && punchBatch?.inputError) {
+        const {code,error} = punchBatch.inputError;
+        return await finishPunch(code,{error},'rejected',error,false);
+      }
       let queuedPunch = null;
-      if(action==='/api/punch'&&Object.hasOwn(body,'punchId')){
-        if(!queuedPunchEnabled(employee))return send(403,{error:'Buffered punches are not enabled for this account.'});
-        if(Object.hasOwn(body,'queuedStaffId') && body.queuedStaffId!==employee.id)
-          return send(403,{error:'This punch belongs to a different employee.'});
-        const id=body.punchId, capturedAt=body.capturedAt, receivedAt=new Date().toISOString();
-        if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))
-          return send(400,{error:'Invalid punch identifier.'});
+      const buffered = punch && Object.hasOwn(body,'punchId');
+      if (buffered && !queuedPunchEnabled(employee)) {
+        const error = 'Buffered punches are not enabled for this account.';
+        return await finishPunch(403,{error},'rejected',error,false);
+      }
+      if (buffered && (typeof body.punchId !== 'string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.punchId))) {
+        const error = 'Invalid punch identifier.';
+        return await finishPunch(400,{error},'rejected',error,false);
+      }
+      if (previous?.server && !previous.server.retryable) {
+        if (previous.kind !== body.kind) {
+          const error = 'Punch identifier was already used for a different punch.';
+          return await finishPunch(409,{error},'rejected',error);
+        }
+        const {code,body:reply} = previous.server;
+        if (buffered && !reply.receipt) {
+          const receipt = {id:attemptId,status:previous.outcome,receivedAt:new Date(previous.receivedAt).toISOString()};
+          return send(200,previous.outcome === 'accepted' ? {saved:true,punchTime:previous.punchTime,receipt} :
+            {receipt:{...receipt,error:previous.reason}});
+        }
+        return send(code,reply);
+      }
+      if(buffered){
+        const id=body.punchId, capturedAt=body.capturedAt, receivedAt=new Date(at).toISOString();
         const existing=next.punches.find(p=>p.staffId===employee.id&&p.punchId===id);
-        if(existing)return send(200,{saved:true,punchTime:existing.time,receipt:{id,status:'accepted',receivedAt:existing.receivedAt}});
+        if(existing)return await finishPunch(200,{saved:true,punchTime:existing.time,receipt:{id,status:'accepted',receivedAt:existing.receivedAt}},'accepted','',true,existing);
         const rejected=next.rejectedPunchAttempts?.find(p=>p.staffId===employee.id&&p.punchId===id);
-        if(rejected)return send(200,{receipt:{id,status:'rejected',receivedAt:rejected.receivedAt,error:rejected.reason}});
+        if(rejected)return await finishPunch(200,{receipt:{id,status:'rejected',receivedAt:rejected.receivedAt,error:rejected.reason}},'rejected',rejected.reason,true,rejected);
         // A captured event may sync after midnight. The mutation checks the shift and
         // location at capture time; the age and ordering limits still apply to retries.
         if(!Number.isSafeInteger(capturedAt)||capturedAt<0||capturedAt>Date.now()+5000||Date.now()-capturedAt>86400000||
            next.punches.some(p=>p.staffId===employee.id&&Date.parse(p.time)>capturedAt))
-          return send(200,{receipt:{id,status:'rejected',receivedAt,error:'Use an attendance correction for this punch.'}});
+          return await finishPunch(200,{receipt:{id,status:'rejected',receivedAt,error:'Use an attendance correction for this punch.'}},'rejected','Use an attendance correction for this punch.');
         queuedPunch={id,capturedAt,receivedAt};
       }
-      try { mutate(next, action, { ...body, device: deviceLabel(req), deviceDetails:punchDeviceDetails(req) }, applicant.id,
+      try { mutate(next, action, { ...body, device, deviceDetails:punchDeviceDetails(req) }, applicant.id,
         applicant.id===employee?.id||(!employee&&applicant.email?.toLowerCase()===partner?.email?.toLowerCase())?undefined:employee??{id:'account-owner'},false,queuedPunch); }
       catch (error) {
-        if (!(error instanceof PunchRejected)) return send(400, { error: error.message });
+        if (!(error instanceof PunchRejected)) return punch ? await finishPunch(400,{error:error.message},'rejected',error.message) :
+          send(400, { error: error.message });
         (next.rejectedPunchAttempts ??= []).push(error.attempt);
-        await saveWorkspace(next);
-        if(queuedPunch)return send(200,{receipt:{id:queuedPunch.id,status:'rejected',receivedAt:queuedPunch.receivedAt,error:error.message}});
-        if (error.attempt.awaitingShiftReview) return send(200, {saved:true, punchTime:error.attempt.time, outsideTimeWindow:true});
-        return send(400, { error: error.message, attemptRecorded: true });
+        if(queuedPunch)return await finishPunch(200,{receipt:{id:queuedPunch.id,status:'rejected',receivedAt:queuedPunch.receivedAt,error:error.message}},'rejected',error.message,true,error.attempt);
+        if (error.attempt.awaitingShiftReview) return await finishPunch(200,{saved:true, punchTime:error.attempt.time, outsideTimeWindow:true},'rejected',error.message,true,error.attempt);
+        return await finishPunch(400,{error:error.message,attemptRecorded:true},'rejected',error.message,true,error.attempt);
       }
       let showEncouragement = false;
       if (action === '/api/punch' && encouragementSettings(next, employee.branchId).enabled) {
@@ -4017,14 +4107,14 @@ export async function handleRequest(req, res, punchBatch) {
         account.encouragementShownOn = decision.shownOn;
         showEncouragement = decision.show;
       }
-      await saveWorkspace(next);
       if (action === '/api/requests') {
+        await saveWorkspace(next);
         const submitted = next.requests.at(-1);
         if (submitted?.autoApproved) void notifyRequestDecision(applicant.account, companyPrefix, submitted.id, submitted.status);
         return send(200, { saved:true });
       }
-      return send(200, { saved:true, punchTime:next.punches.at(-1).time, showEncouragement,
-        ...(queuedPunch ? {receipt:{id:queuedPunch.id,status:'accepted',receivedAt:queuedPunch.receivedAt}} : {}) });
+      return await finishPunch(200, { saved:true, punchTime:next.punches.at(-1).time, showEncouragement,
+        ...(queuedPunch ? {receipt:{id:queuedPunch.id,status:'accepted',receivedAt:queuedPunch.receivedAt}} : {}) },'accepted','',true,next.punches.at(-1));
     }
     const source = demo?.state ?? workspace;
     const compactPreference = path === '/api/request-preferences' && body.compact === true;
@@ -4289,6 +4379,7 @@ function failWorkspaceRequest(res, error) {
 }
 const pendingPunches = [];
 const maxPunchBatch = 64;
+let readingPunches = 0;
 let scheduledPunchFlush;
 let punchFlushQueued = false;
 function punchReply(res, status, body) {
@@ -4304,21 +4395,25 @@ function schedulePunchFlush() {
     punchFlushQueued = true;
     let entries = [];
     requestQueue = requestQueue.then(async () => {
-      entries = pendingPunches.splice(0, maxPunchBatch).filter(({res}) => !res.destroyed);
+      // A fully received mobile POST can lose its response socket when the user backgrounds the app.
+      // Commit its punch and audit together; retrying the same ID obtains the original decision.
+      entries = pendingPunches.splice(0, maxPunchBatch);
       if (!entries.length) return;
       const started = performance.now();
       if (storage) applyStorage(await storage.read());
       const readTime = performance.now() - started;
-      const batch = { partners: [...partners], changed: false };
+      const batch = { partners: [...partners], changed: false, attempts:[] };
       const replies = [];
       for (const entry of entries) {
         batch.body = entry.body;
+        batch.receivedAt = entry.receivedAt;
+        batch.inputError = entry.inputError;
         batch.reply = undefined;
         await handleRequest(entry.req, entry.res, batch);
         replies.push(batch.reply);
       }
       const beforeSave = performance.now();
-      if (batch.changed) await persistPlatform(batch.partners, platformProfile);
+      if (batch.changed) await persistPlatform(batch.partners, platformProfile, demoCompanyStatus, batch.attempts);
       const saveTime = performance.now() - beforeSave;
       for (const [index, entry] of entries.entries()) {
         if (entry.res.destroyed) continue;
@@ -4337,24 +4432,28 @@ function schedulePunchFlush() {
   }, 75);
 }
 async function receivePunch(req, res) {
-  if (!req.headers['content-type']?.startsWith('application/json')) {
+  // Apply admission control before parsing any body. Every admitted, fully received request gets a commit slot.
+  if (readingPunches + pendingPunches.length >= maxPunchBatch * 4) {
     req.resume();
-    return punchReply(res, 415, { error: 'Expected JSON.' });
+    return punchReply(res,503,{error:'تعذّر حفظ البصمة. تحقق من السجل قبل إعادة المحاولة.'});
   }
+  let inputError = req.headers['content-type']?.startsWith('application/json') ? undefined : {code:415,error:'Expected JSON.'};
   const chunks = [];
   let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > 8192) return punchReply(res, 413, { error: 'Request too large.' });
-    chunks.push(chunk);
+  readingPunches++;
+  try {
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > 8192) inputError ??= {code:413,error:'Request too large.'};
+      if (!inputError) chunks.push(chunk);
+    }
+  } finally { readingPunches--; }
+  let body = {};
+  if (!inputError) {
+    try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { body = null; }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) { body={}; inputError={code:400,error:'Invalid request.'}; }
   }
-  let body;
-  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-  catch { return punchReply(res, 400, { error: 'Invalid request.' }); }
-  if (pendingPunches.length >= maxPunchBatch * 4) {
-    return punchReply(res, 503, { error: 'تعذّر حفظ البصمة. تحقق من السجل قبل إعادة المحاولة.' });
-  }
-  pendingPunches.push({ req, res, body, queuedAt: performance.now() });
+  pendingPunches.push({ req, res, body, inputError, receivedAt:Date.now(), queuedAt: performance.now() });
   schedulePunchFlush();
 }
 const server = createServer((req, res) => {

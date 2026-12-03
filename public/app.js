@@ -1,4 +1,5 @@
 import {attachTicketMentions} from './ticket-mentions.js';
+import {punchMessages} from './punch-feedback.js';
 import {enableCommentDismiss} from './employee-experience.js';
 import {beginSaveControl, saveInBackground, ticketClosureDialog} from './background-save.js';
 import {approvalRequestTypes,canReviewBrowserRequest,browserRequestAlerts} from './browser-approval.js';
@@ -1735,8 +1736,10 @@ function attendance() {
       '<span class="attendance-calendar"><input id="attendance-date" type="date" aria-label="' +
       t('Date') + '" value="' + esc(day) + '"></span>' +
       '<button type="button" data-attendance-step="1" aria-label="' + t('Next day') + '">' + (language === 'ar' ? '←' : '→') + '</button></div></div>' +
-      (companyPrefix ? '<button type="button" class="button secondary compact" data-rejected-punches>' +
-        L('محاولات البصمة غير المعتمدة', 'Rejected punch attempts') + '</button>' : '') + '</header>' +
+      (companyPrefix ? '<div class="attendance-audit-actions"><button type="button" class="button secondary compact" data-rejected-punches>' +
+        L('محاولات البصمة غير المعتمدة', 'Rejected punch attempts') + '</button>' +
+        (canViewPunchAudit()?'<button type="button" class="button secondary compact" data-all-punch-attempts>'+
+        L('سجل محاولات البصمة','Punch attempt history')+'</button>':'')+'</div>' : '') + '</header>' +
       '<div class="attendance-toolbar"><div class="attendance-toolbar-filters"><label class="daily-attendance-search">'+
       '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>'+
       '<input id="attendance-search" type="search" aria-label="'+t('Search by employee name')+'" placeholder="'+
@@ -1848,6 +1851,101 @@ async function openRejectedPunches() {
   } catch {
     content.textContent = L('تعذّر تحميل المحاولات. حاول مرة أخرى.', 'Could not load attempts. Try again.');
   }
+}
+function canViewPunchAudit(){
+  const viewer=state.staff.find(person=>person.id===accountIdentity?.id);
+  return state.isCompanyOwner || Boolean(viewer && permissionsFor(state,viewer.role).reports);
+}
+function openPunchAudit(){
+  if(!canViewPunchAudit())return;
+  const dialog=document.createElement('dialog');
+  dialog.className='catalog-dialog punch-attempt-audit';
+  dialog.setAttribute('aria-labelledby','punch-audit-title');
+  const label=L('سجل محاولات البصمة','Punch attempt history');
+  const outcomes={accepted:L('معتمدة','Accepted'),rejected:L('مرفوضة','Rejected'),observed:L('محاولة على الجهاز','Device observation')};
+  const stages={captured:L('ضُغط زر البصمة','Punch button pressed'),queued:L('بانتظار المزامنة','Queued on device'),
+    blocked:L('أوقفتها شروط التسجيل','Stopped by a local check'),failed:L('تعذّر إتمام المحاولة','Attempt could not be confirmed')};
+  dialog.innerHTML='<header><h2 id="punch-audit-title">'+label+'</h2><form method="dialog"><button class="button secondary compact" aria-label="'+esc(t('Close'))+'">×</button></form></header>'+
+    '<div class="punch-audit-filters"><label>'+t('Date')+'<input type="date" name="date"></label><label>'+L('تاريخ البحث','Search date by')+
+    '<select name="dateField"><option value="captured">'+L('وقت المحاولة','Attempt time')+'</option><option value="received">'+L('وقت الوصول','Server receipt')+'</option></select></label><label>'+t('Search')+
+    '<input type="search" name="query" list="punch-audit-people" placeholder="'+esc(t('Search by employee name'))+'"><datalist id="punch-audit-people"></datalist></label><label>'+t('Status')+
+    '<select name="outcome"><option value="">'+t('All')+'</option>'+Object.entries(outcomes).map(([value,title])=>'<option value="'+value+'">'+title+'</option>').join('')+'</select></label></div>'+
+    '<p role="status"></p><div data-attempt-results></div><footer><button type="button" class="button secondary compact" data-previous>'+L('السابق','Previous')+
+    '</button><button type="button" class="button secondary compact" data-next>'+L('التالي','Next')+'</button></footer>';
+  const date=dialog.querySelector('[name=date]'),dateField=dialog.querySelector('[name=dateField]'),query=dialog.querySelector('[name=query]'),outcome=dialog.querySelector('[name=outcome]');
+  const next=dialog.querySelector('[data-next]'),previous=dialog.querySelector('[data-previous]');
+  const result=dialog.querySelector('[data-attempt-results]'),status=dialog.querySelector('[role=status]');
+  const branch=attendanceListBranch,limit=25;
+  let offset=0,timer,controller;
+  date.value=attendanceDate||state.today;
+  const people=state.staff.map(person=>({
+    id:person.id,name:staffName(person),number:person.employeeNumber,
+    search:[person.id,person.name,person.nameAr,person.nameEn,person.employeeNumber].filter(Boolean).map(value=>normalizeSearch(String(value))),
+  }));
+  const options=new Map(),nameCounts=new Map(),datalist=dialog.querySelector('datalist');
+  for(const person of people)nameCounts.set(person.name,(nameCounts.get(person.name)??0)+1);
+  for(const person of people){
+    const label=person.name+(person.number?' · '+person.number:nameCounts.get(person.name)>1?' · '+person.id:'');
+    options.set(label,person.id);
+    datalist.append(new Option(label));
+  }
+  const clock=new Intl.DateTimeFormat(language,{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Riyadh',hourCycle:'h23'});
+  const dateTime=new Intl.DateTimeFormat(language,{dateStyle:'short',timeStyle:'medium',timeZone:'Asia/Riyadh',calendar:'gregory'});
+  const at=value=>Number.isFinite(value)?clock.format(value):'—';
+  const timestamp=value=>Number.isFinite(value)?dateTime.format(value):'—';
+  const reason=text=>{const pair=Object.values(punchMessages).find(messages=>messages[1]===text);return pair?L(...pair):t(text||'');};
+  const point=row=>Number.isFinite(row.latitude)&&Number.isFinite(row.longitude)?
+    [row.latitude.toFixed(5)+', '+row.longitude.toFixed(5),Number.isFinite(row.accuracy)?'±'+Math.round(row.accuracy)+' '+L('م','m'):''].filter(Boolean).join(' · '):'';
+  function rowMarkup(row){
+    const observations=row.observations??[];
+    const stage=observations.at(-1);
+    const outcomeLabel=outcomes[row.outcome]??row.outcome;
+    const entries=observations.map(item=>'<li>'+esc([timestamp(item.observedAt),stages[item.stage],reason(item.reason),point(item)].filter(Boolean).join(' · '))+'</li>').join('');
+    const detail=[row.device,row.site,row.platform,point(row),reason(row.reason)].filter(Boolean).join(' · ');
+    const kind=row.kind==='in'?L('حضور','Clock in'):row.kind==='out'?L('انصراف','Clock out'):'—';
+    return '<li><details><summary><strong>'+esc(row.staffName||row.staffId)+'</strong> · '+esc(at(row.capturedAt))+' · '+kind+' · '+
+      esc(row.outcome==='observed'&&stage ? stages[stage.stage]??outcomeLabel : outcomeLabel)+'</summary><p>'+
+      esc(L('وقت المحاولة','Attempt time')+' · '+timestamp(row.capturedAt))+'</p><p>'+
+      esc(L('الوصول إلى الخادم','Received by server')+' · '+timestamp(row.receivedAt))+'</p>'+(detail?'<p dir="auto">'+esc(detail)+'</p>':'')+
+      (entries?'<ol>'+entries+'</ol>':'')+'</details></li>';
+  }
+  async function load(){
+    controller?.abort();
+    if(!date.value){result.replaceChildren();status.textContent=L('اختر تاريخًا.','Choose a date.');previous.disabled=next.disabled=true;return;}
+    const current=controller=new AbortController();
+    const params=new URLSearchParams({date:date.value,dateField:dateField.value,limit,offset});
+    if(branch)params.set('branchId',branch);
+    if(outcome.value)params.set('outcome',outcome.value);
+    const text=query.value.trim();
+    if(text){
+      const matches=people.filter(person=>person.search.some(value=>value.includes(normalizeSearch(text))));
+      const id=options.get(text)??(matches.length===1?matches[0].id:null);
+      if(!id){
+        result.replaceChildren();
+        status.textContent=matches.length?L('اختر الموظف من القائمة.','Select an employee from the list.'):L('لا يوجد موظف مطابق.','No matching employee.');
+        next.disabled=previous.disabled=true;return;
+      }
+      params.set('staffId',id);
+    }
+    previous.disabled=next.disabled=true;
+    result.replaceChildren();status.textContent=L('جارٍ التحميل…','Loading…');
+    try{
+      const response=await fetch(companyPrefix+'/api/attendance/punch-attempts?'+params,{cache:'no-store',signal:current.signal});
+      if(!response.ok)throw Error();
+      const {attempts,total}=await response.json();
+      if(current.signal.aborted)return;
+      status.textContent=total ? L('المحاولات','Attempts')+' '+(offset+1)+'–'+(offset+attempts.length)+' / '+total : L('لا توجد محاولات مطابقة.','No matching attempts.');
+      if(attempts.length)result.innerHTML='<ul class="punch-audit-list">'+attempts.map(rowMarkup).join('')+'</ul>';
+      previous.disabled=offset===0;next.disabled=offset+attempts.length>=total;
+    }catch{if(!current.signal.aborted)status.textContent=L('تعذّر تحميل المحاولات.','Could not load punch attempts.');}
+  }
+  const reset=()=>{offset=0;void load();};
+  date.onchange=dateField.onchange=outcome.onchange=reset;
+  query.oninput=()=>{clearTimeout(timer);timer=setTimeout(reset,200);};
+  previous.onclick=()=>{offset=Math.max(0,offset-limit);void load();};
+  next.onclick=()=>{offset+=limit;void load();};
+  dialog.addEventListener('close',()=>{clearTimeout(timer);controller?.abort();dialog.remove();},{once:true});
+  document.body.append(dialog);dialog.showModal();void load();
 }
 function leaves() {
   return title(t('Leave balances'), '') + annualLeaveBalances();
@@ -5089,6 +5187,7 @@ $('#main').addEventListener('click', (event) => {
   const leaveAdjustment = event.target.closest('[data-adjust-leave-balance]');
   if (leaveAdjustment) { openLeaveBalanceAdjustment(leaveAdjustment.dataset.adjustLeaveBalance); return; }
   if (event.target.closest('[data-rejected-punches]')) { void openRejectedPunches(); return; }
+  if (event.target.closest('[data-all-punch-attempts]')) { openPunchAudit(); return; }
   const staffRow = event.target.closest('.staff-directory tbody tr');
   if (staffRow) {
     const control = event.target.closest('summary, a, button, input, select, textarea, label, [role="button"], [contenteditable="true"]');

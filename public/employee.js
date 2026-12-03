@@ -10,6 +10,7 @@ import {documentAlertPresenter} from './document-alert-popup.js';
 import {dateText,dateFormatter,notificationDateText} from './date-format.js';
 import {createPickerWheel} from './date-controls.js';
 import {submitPunch,punchMessages,punchLocationRulesFor,punchPositionError,queuedPunchRejection,attendanceClock,punchFeedbackText} from './punch-feedback.js';
+import {createPunchAudit} from './punch-audit.js';
 import './ux.js';
 import { displayProfileAvatar } from './profile-avatar.js';
 document.addEventListener('profile-avatar-updated',event=>{if(session)session.photo=event.detail;});
@@ -2364,7 +2365,7 @@ const documentNotices=documentAlertPresenter(()=>employeeLanguage);
 let punchInFlight = false;
 
 async function api(action, body, timeout) {
-  const write = body && !['login', 'logout', 'activate', 'punch', 'punch-area', 'native-push-token', 'notification-language'].includes(action);
+  const write = body && !['login', 'logout', 'activate', 'punch', 'punch-area', 'punch-attempts', 'native-push-token', 'notification-language'].includes(action);
   const response = await (write ? saveInBackground : fetch)(location.pathname.replace(/\/employee\/?$/, '') + '/api/employee/' + action, body ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     ...(timeout ? {signal: AbortSignal.timeout(timeout)} : {}),
@@ -2486,6 +2487,7 @@ async function show(forceLogin = false) {
   if(!session?.ok)documentNotices.update([],null);
   if (load !== invitationLoad) return;
   correctionOutbox.bind(session?.ok ? session.staffId : null);
+  if(session?.ok) void flushPunchAudit();
   publishOfflineAttendance(session);
   if (!activating && !session?.ok && !session?.pending) {
     try { localStorage.removeItem('dawamkom-remembered-workspace'); } catch {}
@@ -2874,6 +2876,25 @@ window.dawamkomRestoreOfflinePunches = entries => {
   void syncWebPunches();
 };
 let syncingWebPunches = false;
+const reportedQueueFailures=new Set();
+const punchAudit=createPunchAudit({
+  storage:()=>localStorage,
+  getScope:()=>{
+    const companyId=location.pathname.match(/^\/company\/([^/]+)\/employee\/?$/)?.[1];
+    return session?.ok && companyId && session.staffId ? {companyId,staffId:session.staffId,platform:'web'} : null;
+  },
+  send:entry=>api('punch-attempts',entry,10000),
+  acknowledge:(scope,entries)=>window.ReactNativeWebView?.postMessage(JSON.stringify({
+    type:'offline-attendance-audit-ack',companyId:scope.companyId,staffId:scope.staffId,entries,
+  })),
+});
+function flushPunchAudit(){
+  if(navigator.onLine!==false)return punchAudit.flush();
+}
+window.dawamkomRestoreOfflineAttempts=entries=>{
+  punchAudit.restore(entries);
+  void flushPunchAudit();
+};
 async function syncWebPunches() {
   const employee = session;
   if (syncingWebPunches || navigator.onLine === false || !employee?.queuedPunchEnabled) return;
@@ -2881,14 +2902,29 @@ async function syncWebPunches() {
   if (!pending.length) return;
   syncingWebPunches = true;
   let accepted = false;
+  const unconfirmed=(punch,reason)=>{
+    if(!reportedQueueFailures.has(punch.punchId)){
+      punchAudit.unconfirmedQueued(punch,reason);
+      reportedQueueFailures.add(punch.punchId);
+    }
+  };
   try {
     for (const {key,punch} of pending) {
       if (session !== employee) break;
-      const result = await api('punch', punch, 20000);
+      let result;
+      try { result=await api('punch',punch,20000); }
+      catch {
+        if(session===employee)unconfirmed(punch,'The server response could not be confirmed.');
+        break;
+      }
       const receipt = result.receipt;
-      if (!result.ok || receipt?.id !== punch.punchId || !['accepted','rejected'].includes(receipt.status)) break;
+      if (!result.ok || receipt?.id !== punch.punchId || !['accepted','rejected'].includes(receipt.status)) {
+        if(session===employee)unconfirmed(punch,result.error||'The server response could not be confirmed.');
+        break;
+      }
       if (session !== employee) break;
       localStorage.removeItem(key);
+      reportedQueueFailures.delete(punch.punchId);
       if (window.dawamkomOfflineAttendance && receipt.status === 'rejected') {
         window.ReactNativeWebView.postMessage(JSON.stringify({
           type:'offline-attendance-ack',staffId:employee.staffId,ids:[punch.punchId],
@@ -2908,30 +2944,37 @@ async function syncWebPunches() {
     finally { syncingWebPunches = false; }
   }
 }
-window.addEventListener('online', () => void syncWebPunches());
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void syncWebPunches(); });
-window.setInterval(() => { if (!document.hidden) void syncWebPunches(); }, 5000);
+function syncPunchData(){
+  void syncWebPunches();
+  void flushPunchAudit();
+}
+window.addEventListener('online',syncPunchData);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncPunchData(); });
+window.setInterval(() => { if (!document.hidden) syncPunchData(); }, 5000);
 punch.onclick = async () => {
   if (punchInFlight) return;
   punchInFlight = true;
   punch.disabled = true;
   punch.setAttribute('aria-busy', 'true');
+  let attempt,recorded=false;
   try {
     const employee = session;
+    attempt=punchAudit.begin(currentPunchTiming().kind);
+    void flushPunchAudit();
     const now = () => Date.now() + (employee.clockOffset ?? 0);
     if (!punchLocationRulesFor(employee, currentPunchTiming(), now()) && navigator.onLine !== false)
       await refreshVisibleSession(true);
-    if (session !== employee) return;
+    if (session !== employee) { attempt?.observe('blocked','The employee session changed.');return; }
     const timing = currentPunchTiming();
     const capturedAt = Date.now() + (employee.clockOffset ?? 0);
     const rules = punchLocationRulesFor(employee, timing, capturedAt);
-    if (!rules) { showPunchFeedback(punchMessages.locationRulesUnavailable, 'error'); return; }
+    if (!rules) { attempt?.observe('blocked',punchMessages.locationRulesUnavailable[1]);showPunchFeedback(punchMessages.locationRulesUnavailable, 'error'); return; }
     const queued = employee.queuedPunchEnabled && employee.staffId;
     const previous = pendingWebPunches(employee).at(-1)?.punch;
     const alreadyQueued = previous?.kind === timing.kind && previous.shiftStart === timing.shiftStart &&
       previous.capturedAt >= Date.parse(employee.today + 'T00:00:00+03:00');
     const result = await submitPunch({
-      timing, nextPunch: session.nextPunch, capturedAt,
+      timing, nextPunch: session.nextPunch, capturedAt, observe:attempt?.observe,
       hasLocations: rules.sites.length > 0, anywhere: rules.anywhere, sites: rules.sites, alreadyQueued,
       online: navigator.onLine !== false,
       locate: () => new Promise((resolve, reject) => {
@@ -2944,14 +2987,15 @@ punch.onclick = async () => {
       }),
       enqueue: queued ? values => {
         if (session !== employee) throw new Error('Employee session changed');
-        const punchId = crypto.randomUUID();
+        const punchId = attempt?.attemptId ?? crypto.randomUUID();
         localStorage.setItem(webPunchKey(employee) + punchId, JSON.stringify({
           ...values, punchId, queuedStaffId:employee.staffId,
           shiftStart:timing.shiftStart,shiftEnd:timing.shiftEnd,flexible:timing.flexible,
         }));
       } : undefined,
-      send: values => api('punch', values, 20000), feedback: showPunchFeedback,
+      send: values => api('punch', {...values,...(attempt ? {attemptId:attempt.attemptId,capturedAt:attempt.capturedAt,staffId:employee.staffId} : {})}, 20000), feedback: showPunchFeedback,
     });
+    recorded=Boolean(result?.queued || result?.saved);
     if (result?.queued) {
       publishOfflineAttendance(employee);
       updateTime();
@@ -2966,8 +3010,12 @@ punch.onclick = async () => {
       if (result.showEncouragement === true) showPunchGreeting(timing.kind);
     }
   } catch {
-    showPunchFeedback(punchMessages.uncertain, 'error');
+    if(!recorded){
+      attempt?.observe('failed','The punch could not be confirmed.');
+      showPunchFeedback(punchMessages.uncertain, 'error');
+    }
   } finally {
+    void flushPunchAudit();
     punchInFlight = false;
     punch.disabled = false;
     punch.removeAttribute('aria-busy');
