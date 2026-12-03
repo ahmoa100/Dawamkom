@@ -1,12 +1,13 @@
 import React from 'react';
-import {AccessibilityInfo, ActivityIndicator, Animated, Easing, Image, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View} from 'react-native';
+import {ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View} from 'react-native';
 import {origin, request} from '../api';
 import {assignedScrumTasks} from './scrum-tasks.mjs';
 import {c, useLayout} from './theme';
 import {Icon} from './icons';
 import {BottomSheet} from './fields';
 import {Button} from './cards';
-import {languages, languageNames, useLanguage} from './language';
+import {useLanguage} from './language';
+import LanguageSwitch from './LanguageSwitch';
 import {dateText} from './format';
 import {confirmFace, faceIdAvailable, faceIdEnabled, setFaceId} from './faceid';
 import {savedLogin} from './Login';
@@ -96,64 +97,6 @@ function Row({icon, title, subtitle, onPress, accessibilityLabel, children, last
     <View style={style}>{body}</View>;
 }
 
-function LanguagePreference({onError}) {
-  const {language, label, change} = useLanguage();
-  const {type: t} = useLayout();
-  const {fontScale} = useWindowDimensions();
-  const width = Math.ceil(56 * Math.max(1, fontScale));
-  const [position] = React.useState(() => new Animated.Value(language === 'ar' ? 1 : 0));
-  const translateX = React.useMemo(() => position.interpolate({inputRange: [0, 1], outputRange: [0, width]}), [position, width]);
-  const colors = React.useMemo(() => ({
-    ar: position.interpolate({inputRange: [0, 1], outputRange: [c.text, '#092b26']}),
-    en: position.interpolate({inputRange: [0, 1], outputRange: ['#092b26', c.text]}),
-  }), [position]);
-  const moving = React.useRef(false);
-  const mounted = React.useRef(false);
-  React.useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; position.stopAnimation(); };
-  }, [position]);
-
-  const toggle = async () => {
-    if (moving.current) return;
-    moving.current = true;
-    onError(false);
-    const next = language === 'ar' ? 'en' : 'ar';
-    const toValue = next === 'ar' ? 1 : 0;
-    const reduced = await AccessibilityInfo.isReduceMotionEnabled().catch(() => false);
-    if (!mounted.current) return;
-    const finish = async ({finished}) => {
-      try {
-        if (finished && mounted.current) await change(next);
-      } catch {
-        if (mounted.current) onError(true);
-      } finally {
-        moving.current = false;
-      }
-    };
-    if (reduced) {
-      position.setValue(toValue);
-      await finish({finished: true});
-    } else {
-      Animated.timing(position, {toValue, duration: 240, easing: Easing.inOut(Easing.cubic), useNativeDriver: true}).start(finish);
-    }
-  };
-
-  return <Row icon="globe" title={label('اللغة', 'Language')} onPress={toggle}
-    accessibilityLabel={label('اللغة الحالية العربية، التبديل إلى الإنجليزية', 'Current language English, switch to Arabic')}>
-    <View pointerEvents="none" style={st.languageSwitch}>
-      <View style={st.languageTrack}>
-        <Animated.View style={[st.languageIndicator, {width, transform: [{translateX}]}]}/>
-        {languages.map(value => <View key={value} style={[st.languageOption, {width}]}>
-          <Animated.Text style={t(13, 700, colors[value], {textAlign: 'center', writingDirection: value === 'ar' ? 'rtl' : 'ltr'})}>
-            {languageNames[value]}
-          </Animated.Text>
-        </View>)}
-      </View>
-    </View>
-  </Row>;
-}
-
 function Settings({session, onBack, onLogout, onNavigate}) {
   const {language, label, rtl} = useLanguage();
   const {type: t, row, text} = useLayout();
@@ -206,7 +149,7 @@ function Settings({session, onBack, onLogout, onNavigate}) {
     </View>
     <Text style={[st.section, text]}>{label('تفضيلاتي', 'Preferences', '偏好设置')}</Text>
     <View style={st.menu}>
-      <LanguagePreference onError={setLanguageError}/>
+      <LanguageSwitch title={label('اللغة', 'Language')} onBegin={() => setLanguageError(false)} onError={() => setLanguageError(true)}/>
       <Row icon="profile" title={label('الدخول ببصمة الوجه', 'Sign in with Face ID', '使用面容 ID 登录')} subtitle={face.available ? label('افتح حسابك ببصمة وجهك بدل كلمة المرور', 'Open your account with Face ID', '使用面容 ID 打开账户') : label('غير متاحة على هذا الجهاز', 'Unavailable on this device', '此设备不支持')} last>
         <Switch value={face.on} disabled={!face.available} onValueChange={toggleFace} trackColor={{true: c.mint, false: '#39545c'}} thumbColor="#fff" ios_backgroundColor="#39545c"/>
       </Row>
@@ -275,10 +218,6 @@ const st = StyleSheet.create({
   menu: {borderRadius: 14, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, paddingHorizontal: 12},
   row: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 8},
   rowControl: {alignSelf: 'stretch', justifyContent: 'center'},
-  languageSwitch: {direction: 'ltr', padding: 2, borderWidth: 1, borderColor: c.line, borderRadius: 12, backgroundColor: c.inset},
-  languageTrack: {direction: 'ltr', flexDirection: 'row-reverse'},
-  languageOption: {minHeight: 44, paddingHorizontal: 6, justifyContent: 'center'},
-  languageIndicator: {position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 9, backgroundColor: c.mint},
   rowLine: {borderBottomWidth: 1, borderBottomColor: c.line},
   rowIcon: {width: 34, height: 34, borderRadius: 10, backgroundColor: c.inset, alignItems: 'center', justifyContent: 'center'},
   logout: {minHeight: 52, marginTop: 18, borderRadius: 14, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},

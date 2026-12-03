@@ -1,5 +1,6 @@
 import React from 'react';
-import {languages, languageNames, useLanguage} from './language';
+import {useLanguage} from './language';
+import LanguageSwitch from './LanguageSwitch';
 import {ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {LinearGradient} from 'expo-linear-gradient';
@@ -48,12 +49,11 @@ export async function autoLogin({face = true, language = 'ar'} = {}) {
   return result?.approved ? saved.workspace : null;
 }
 
-const Globe = ({color}) => <Svg width={18} height={18} viewBox="0 0 18 18"><Path d="M9 1.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15Zm0 3a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9Z" fill="none" stroke={color} strokeWidth={1.4}/></Svg>;
 const Tick = () => <Svg width={16} height={16} viewBox="0 0 16 16"><Path d="M3 8.4 6.4 11.6 13 4.6" stroke="#fff" strokeWidth={2.2} fill="none" strokeLinecap="round" strokeLinejoin="round"/></Svg>;
 
 export default function Login({onSignedIn, restoring}) {
   const insets = useSafeAreaInsets();
-  const {language: lang, rtl, change} = useLanguage();
+  const {language: lang, rtl} = useLanguage();
   const [email, setEmail] = React.useState('');
   const [password, setPassword] = React.useState('');
   const [keep, setKeep] = React.useState(true);
@@ -62,11 +62,6 @@ export default function Login({onSignedIn, restoring}) {
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState('');
   const text = copy[lang];
-  const nextLang = languages[(languages.indexOf(lang) + 1) % languages.length];
-  const changeLanguage = () => {
-    setMessage('');
-    change(nextLang).catch(() => {});
-  };
   const align = {textAlign: rtl ? 'right' : 'left', writingDirection: rtl ? 'rtl' : 'ltr'};
   const row = rtl ? 'row-reverse' : 'row';
 
@@ -116,11 +111,8 @@ export default function Login({onSignedIn, restoring}) {
     <LinearGradient colors={['#1a3d3d', '#152c30', '#101c21']} locations={[0, 0.4, 0.75]} start={{x: 0.9, y: 0}} end={{x: 0.35, y: 0.7}} style={StyleSheet.absoluteFill}/>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{flex: 1}}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow: 1, paddingTop: insets.top, paddingBottom: 32 + insets.bottom}}>
-        <View style={[st.header, {flexDirection: rtl ? 'row' : 'row-reverse'}]}>
-          <Pressable accessibilityRole="button" disabled={busy} onPress={changeLanguage} style={({pressed}) => [st.lang, pressed && {opacity: 0.7}]}>
-            <Text style={{fontFamily: rtl ? undefined : face(400), fontSize: 17, color: '#fff'}}>{languageNames[nextLang]}</Text>
-            <Globe color="#fff"/>
-          </Pressable>
+        <View style={st.header}>
+          <LanguageSwitch disabled={busy} onBegin={() => setMessage('')} onError={setMessage}/>
         </View>
         <View style={st.center}>
           <View style={st.card}>
@@ -182,8 +174,7 @@ export default function Login({onSignedIn, restoring}) {
 }
 
 const st = StyleSheet.create({
-  header: {paddingVertical: 20, paddingHorizontal: 28},
-  lang: {flexDirection: 'row', alignItems: 'center', gap: 6, height: 38, paddingHorizontal: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.4)', borderRadius: 8},
+  header: {direction: 'ltr', flexDirection: 'row', justifyContent: 'flex-start', paddingVertical: 20, paddingHorizontal: 28},
   center: {flex: 1, justifyContent: 'center', paddingHorizontal: 18},
   card: {padding: 22, borderWidth: 1, borderColor: '#39545c', borderRadius: 18, backgroundColor: '#192b32',
     shadowColor: '#071418', shadowOpacity: 0.4, shadowRadius: 22, shadowOffset: {width: 0, height: 18}, elevation: 10},
