@@ -57,6 +57,25 @@
   .access-button[aria-pressed=true]{outline:none;color:var(--focus)}
   .access-button[aria-pressed=false]{color:var(--muted)}
   .item :is(textarea,input,[contenteditable]):focus{outline:0}
+  .section > input{display:block;margin-inline:auto;text-align:center}
+  .item.note,.item.note.is-dragging:not(.section){border-color:transparent;box-shadow:none}
+  .note-paper{
+    --fold:16px;position:absolute;inset:-1px;z-index:-1;pointer-events:none;
+    filter:drop-shadow(0 2px 3px rgb(24 57 45 / 14%));
+  }
+  .note-paper::before{
+    content:'';position:absolute;inset:0;border-radius:0 8px 8px 8px;background:var(--note-paper);
+    box-shadow:inset 0 0 0 1px rgb(35 49 43 / 18%);
+    clip-path:polygon(var(--fold) 0,100% 0,100% 100%,0 100%,0 var(--fold));
+  }
+  .note-paper::after{
+    content:'';position:absolute;left:0;top:0;width:var(--fold);height:var(--fold);
+    border-bottom-right-radius:3px;
+    background:linear-gradient(135deg,transparent 48%,
+      color-mix(in srgb,var(--note-paper) 68%,#4c554f) 51%,
+      color-mix(in srgb,var(--note-paper) 88%,white) 84%,var(--note-paper));
+    filter:drop-shadow(1px 1.5px 1px rgb(30 46 39 / 26%));
+  }
   .note:focus-within{outline:2px solid var(--focus);outline-offset:2px}
   .mention-popup{position:fixed;z-index:30;min-width:190px;max-width:min(300px,calc(100vw - 16px));max-height:240px;overflow:auto;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--fg);box-shadow:0 6px 14px #0003}
   .mention-popup button{width:100%;display:block;background:transparent;border:0;text-align:start}
@@ -124,7 +143,7 @@
  .item .link-port{width:calc(40px * var(--port-scale,1));height:calc(40px * var(--port-scale,1))}
 }
 .placement-ghost{position:absolute;z-index:5;pointer-events:none;opacity:.48;border-radius:8px}
-.placement-ghost.note{border:1px dashed var(--fg)}
+.placement-ghost.note{border:1px solid transparent;box-shadow:none}
 .canvas.placing,.canvas.placing .item *{cursor:crosshair}
 .swatches{display:flex;direction:ltr;gap:2px}
 .swatches button{width:27px;height:30px;padding:0;border:0;background:transparent;display:grid;place-items:center}
@@ -199,7 +218,7 @@
 #templateMenu hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
 #boardOverview{position:absolute;left:12px;bottom:55px;z-index:8;width:clamp(130px,18vw,208px);border:1px solid var(--line);border-radius:10px;padding:7px 9px 5px;background:var(--panel);box-shadow:0 3px 14px #0002;pointer-events:none}
 #boardOverview span{display:block;font-size:11px;font-weight:600;color:var(--muted)}
-#boardOverview svg{display:block;width:100%;aspect-ratio:5/3}
+#boardOverview svg{display:block;width:100%;aspect-ratio:5/3;pointer-events:auto;cursor:crosshair;touch-action:manipulation}
 .overview-viewport{fill:color-mix(in srgb,var(--focus) 12%,transparent);stroke:var(--focus);stroke-width:2}
 .item[data-locked]::after{content:'🔒';position:absolute;inset-block-start:4px;inset-inline-start:5px;font-size:11px;pointer-events:none}
 .item[data-locked] :is(input,textarea,[contenteditable]){cursor:default}
@@ -240,7 +259,7 @@ html:not(.desktop-board-tools) .shape-tool{display:none}
 <main><div class="sidehead"><h1>لوحات</h1><a id="back" hidden>العودة إلى حسابي</a></div><div class="layout" id="boardLayout"><aside id="boardSidebar"><div class="sidehead"><strong>اللوحات</strong><button id="newBoard">+ لوحة</button></div><div class="boards" id="boards"></div></aside>
 <section class="workspace"><div class="boardhead"><div class="board-title"><button id="toggleBoards" type="button" aria-expanded="true" aria-controls="boardSidebar" aria-label="اللوحات" title="اللوحات">☰</button><div><h2 id="title"></h2><p class="muted" id="meta"></p></div></div><div class="people" id="people"></div></div>
 <section id="taskFlow" hidden></section>
-<div class="canvas" id="canvas" tabindex="-1"><div class="surface" id="surface"></div><div id="boardOverview" hidden><span>نظرة عامة على اللوحة</span><svg viewBox="0 0 200 120" aria-hidden="true"></svg></div><p id="status" role="status" class="muted"></p><div class="zoom-controls" role="group" aria-label="تكبير اللوحة"><button id="zoomOut" type="button" aria-label="تصغير">−</button><button id="zoomLevel" type="button" title="عرض كل المحتوى" aria-label="عرض كل المحتوى">100%</button><button id="zoomIn" type="button" aria-label="تكبير">+</button></div></div>
+<div class="canvas" id="canvas" tabindex="-1"><div class="surface" id="surface"></div><div id="boardOverview" hidden><span>نظرة عامة على اللوحة</span><svg viewBox="0 0 200 120" tabindex="0" role="button" aria-label="نظرة عامة على اللوحة. اضغط على موقع أو استخدم الأسهم للتنقل."></svg></div><p id="status" role="status" class="muted"></p><div class="zoom-controls" role="group" aria-label="تكبير اللوحة"><button id="zoomOut" type="button" aria-label="تصغير">−</button><button id="zoomLevel" type="button" title="عرض كل المحتوى" aria-label="عرض كل المحتوى">100%</button><button id="zoomIn" type="button" aria-label="تكبير">+</button></div></div>
 <div class="toolbar" aria-label="أدوات اللوحة">
  <div class="board-library-tools">
   <span class="tool"><button id="newTemplates" type="button" aria-label="قوالب" aria-expanded="false" aria-controls="templatePanel" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M10 10v10"/></svg></button><span class="tooltip" aria-hidden="true">قوالب</span></span>

@@ -2,13 +2,14 @@
 export function boardHistory(limit = 40) {
   const revisions = new Map();
   function reset(id, items) {
-    revisions.set(id, { latest: JSON.stringify(items), steps: [], edit: null });
+    revisions.set(id, { latest: JSON.stringify(items), steps: [], undone: [], edit: null });
   }
   function record(id, items, edit = null) {
     const entry = revisions.get(id);
     if (!entry) return reset(id, items);
     const latest = JSON.stringify(items);
     if (latest === entry.latest) return;
+    entry.undone.length = 0;
     if (!edit || edit !== entry.edit) {
       entry.steps.push(entry.latest);
       if (entry.steps.length > limit) entry.steps.shift();
@@ -16,14 +17,16 @@ export function boardHistory(limit = 40) {
     entry.latest = latest;
     entry.edit = edit;
   }
-  function undo(id) {
+  function restore(id, from, to) {
     const entry = revisions.get(id);
-    if (!entry?.steps.length) return;
-    entry.latest = entry.steps.pop();
+    if (!entry?.[from].length) return;
+    entry[to].push(entry.latest);
+    entry.latest = entry[from].pop();
     entry.edit = null;
     return JSON.parse(entry.latest);
   }
-  return { reset, record, undo, available: id => !!revisions.get(id)?.steps.length,
+  return { reset, record, undo: id => restore(id, 'steps', 'undone'), redo: id => restore(id, 'undone', 'steps'),
+    available: id => !!revisions.get(id)?.steps.length,
     endEdit(id) { const entry = revisions.get(id); if (entry) entry.edit = null; },
     forget: id => revisions.delete(id) };
 }
@@ -63,8 +66,8 @@ export function reorder(items, ids, command) {
 }
 
 // Fit the occupied board and current view together, even when panning outside the grid.
-export function boardOverview(svg, canvas, surface, camera) {
-  let timer, frame, dismissEvents, held = false;
+export function boardOverview(svg, canvas, surface, camera, centerOn) {
+  let timer, frame, dismissEvents, boundary, held = false;
   const ns = 'http://www.w3.org/2000/svg';
   function rect(x,y,width,height,attributes) {
     const node = document.createElementNS(ns,'rect');
@@ -85,24 +88,57 @@ export function boardOverview(svg, canvas, surface, camera) {
     const tiles = items.sort((a,b)=>Number(a.style.zIndex)-Number(b.style.zIndex)).map(i=>{
       const section = i.classList.contains('section');
       return rect(ox+i.offsetLeft*factor,oy+i.offsetTop*factor,Math.max(2,i.offsetWidth*factor),Math.max(2,i.offsetHeight*factor),
-        {rx:1,fill:section?'none':i.style.backgroundColor||'var(--dots)',stroke:section?'var(--dots)':'none'});
+        {rx:1,fill:section?'none':i.style.getPropertyValue('--note-paper')||i.style.backgroundColor||'var(--dots)',stroke:section?'var(--dots)':'none'});
     });
     const viewport = rect(ox+view.x*factor,oy+view.y*factor,view.w*factor,view.h*factor,
       {class:'overview-viewport',rx:2});
-    const boundary=rect(ox,oy,surface.clientWidth*factor,surface.clientHeight*factor,{rx:2,fill:'var(--control)',stroke:'var(--line)'});
+    boundary=rect(ox,oy,surface.clientWidth*factor,surface.clientHeight*factor,{rx:2,fill:'var(--control)',stroke:'var(--line)'});
     svg.replaceChildren(boundary,...tiles,viewport);
   }
+  svg.addEventListener('click',event=>{
+    const bounds=boundary?.getBoundingClientRect();
+    if(!bounds?.width||!bounds.height)return;
+    event.stopPropagation();
+    const fx=event.detail?(event.clientX-bounds.left)/bounds.width:0.5;
+    const fy=event.detail?(event.clientY-bounds.top)/bounds.height:0.5;
+    centerOn(fx*surface.clientWidth,fy*surface.clientHeight);
+    hide();
+  });
+  svg.addEventListener('keydown',event=>{
+    const view=camera();
+    const dx=canvas.clientWidth/view.scale, dy=canvas.clientHeight/view.scale;
+    const offsets={ArrowLeft:[-dx,0],ArrowRight:[dx,0],ArrowUp:[0,-dy],ArrowDown:[0,dy]};
+    if(!offsets[event.key]&&event.key!=='Enter'&&event.key!==' ')return;
+    event.preventDefault();event.stopPropagation();
+    if(offsets[event.key]){
+      const [x,y]=offsets[event.key];
+      centerOn(-view.x/view.scale+dx/2+x,-view.y/view.scale+dy/2+y);
+      show();
+    }else{
+      centerOn(surface.clientWidth/2,surface.clientHeight/2);
+      hide();
+    }
+  });
+  svg.addEventListener('pointerenter',()=>clearTimeout(timer));
+  svg.addEventListener('pointerleave',()=>{if(!svg.parentElement.hidden)show();});
+  svg.addEventListener('focus',()=>clearTimeout(timer));
+  svg.addEventListener('blur',hide);
   function listenForDismissal() {
     dismissEvents = new AbortController();
     const options = {capture:true, passive:true, signal:dismissEvents.signal};
     // The desktop sidebar and header live outside the board's iframe.
     for (const doc of [document, window.frameElement?.ownerDocument].filter(Boolean)) {
-      for (const type of ['pointerdown','keydown','contextmenu']) doc.addEventListener(type,hide,options);
+      doc.addEventListener('pointerdown',event=>{if(!svg.contains(event.target))hide();},options);
+      doc.addEventListener('keydown',event=>{
+        if(!['Tab','Shift','Control','Alt','Meta'].includes(event.key)&&(!svg.contains(event.target)||event.key==='Escape'))hide();
+      },options);
+      doc.addEventListener('focusin',event=>{if(!svg.contains(event.target))hide();},options);
+      doc.addEventListener('contextmenu',hide,options);
       doc.addEventListener('wheel',event => { if (!canvas.contains(event.target)) hide(); },options);
       // Keyboard and assistive activations can dispatch click without pointerdown.
-      doc.addEventListener('click',event => { if (event.detail === 0) hide(); },options);
+      doc.addEventListener('click',event => { if (event.detail === 0&&!svg.contains(event.target)) hide(); },options);
     }
-    window.addEventListener('blur',hide,options);
+    window.addEventListener('blur',hide,{signal:dismissEvents.signal});
     window.addEventListener('pagehide',hide,options);
   }
   function show(hold = held) {
@@ -111,7 +147,7 @@ export function boardOverview(svg, canvas, surface, camera) {
     clearTimeout(timer);
     svg.parentElement.hidden = false;
     if (!frame) frame = requestAnimationFrame(draw);
-    if (!held) timer = setTimeout(hide,1800);
+    if (!held&&!svg.matches(':hover,:focus')) timer = setTimeout(hide,1800);
   }
   function hide() {
     dismissEvents?.abort();

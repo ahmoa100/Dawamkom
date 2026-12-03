@@ -916,7 +916,8 @@ function managementAlertMarkup(alerts, manual) {
     (language === 'ar' ? 'تعليم الكل كمقروء' : 'Mark all as read') + '</button>' : '';
   return toolbar + (unread.length ? unread.map(alert =>
     '<div class="management-alert-row">' + (alert.page
-      ? '<a class="management-alert" data-management-alert="' + esc(alert.id) + '" href="' + (alert.boardId ? esc(companyPrefix+'/team-boards?board='+encodeURIComponent(alert.boardId)) : '#'+esc(alert.page)) + '">'
+      ? '<a class="management-alert" data-management-alert="' + esc(alert.id) + '"'+(alert.boardId?' target="_blank" rel="noopener"':'')+
+        ' href="' + (alert.boardId ? esc(companyPrefix+'/team-boards?board='+encodeURIComponent(alert.boardId)) : '#'+esc(alert.page)) + '">'
       : '<div class="management-alert">') + '<strong>' + esc(alert.label) + '</strong><small>' + esc(alert.detail) + '</small>' +
     (notificationDateText(alert.at) ? '<small><bdi>'+esc(notificationDateText(alert.at))+'</bdi></small>' : '') +
     (alert.page ? '</a>' : '</div>') +
@@ -4305,19 +4306,16 @@ document.addEventListener('click',event=>{
  const trigger=event.target.closest('[data-follow-up-open]');if(trigger)openFollowUp(trigger.dataset.followUpOpen);
 });
 document.addEventListener('change',event=>{if(event.target.matches('[data-follow-up-kind]')){followUpKind=event.target.value;render();}});
-function workspaceBoards(space) {
-  const name = t(space === 'workflow' ? 'Task flow' : 'Boards');
-  return '<iframe class="team-board-frame" title="'+esc(name)+'" src="'+esc(companyPrefix+'/team-boards?space='+space)+'" style="display:block;width:100%;height:100%;min-height:0;border:0"></iframe>';
-}
+const workspaceSpaces = {tasks:'boards','tasks/workflow':'workflow'};
+const workspaceUrl = page => companyPrefix+'/team-boards?space='+workspaceSpaces[page];
 let workspaceNavExpanded = false;
-function workspaceNav(page) {
-  const routes = ['tasks','tasks/workflow'];
-  const children = routes.map(key => '<a href="#'+key+'"'+(page === key ? ' aria-current="page"' : '')+'>'+t(pages[key][0])+'</a>').join('');
-  return '<div class="workspace-nav"><div class="workspace-nav-row"><a href="#tasks" data-workspace-home><span aria-hidden="true">'+icon('tasks')+'</span>'+t('Workspaces')+'</a>'+
+function workspaceNav() {
+  const children = Object.keys(workspaceSpaces).map(page => '<a href="'+esc(workspaceUrl(page))+'" target="_blank" rel="noopener">'+t(pages[page][0])+'</a>').join('');
+  return '<div class="workspace-nav"><div class="workspace-nav-row"><a href="'+esc(workspaceUrl('tasks'))+'" target="_blank" rel="noopener" data-workspace-home><span aria-hidden="true">'+icon('tasks')+'</span>'+t('Workspaces')+'</a>'+
     '<button type="button" class="workspace-nav-toggle" aria-label="'+t('Workspace options')+'" aria-controls="workspace-nav-links" aria-expanded="'+workspaceNavExpanded+'"><i aria-hidden="true"></i></button></div>'+
     '<div id="workspace-nav-links"'+(workspaceNavExpanded?'':' hidden')+'>'+children+'</div></div>';
 }
-const views = { recruitment: recruitmentMarkup, followup, tasks:()=>workspaceBoards('boards'), 'tasks/workflow':()=>workspaceBoards('workflow'), payroll, account: accountPage, home, requests, staff, 'staff-profile': staffProfile, attendance, leaves, reports, documents, settings, mobile };
+const views = { recruitment: recruitmentMarkup, followup, payroll, account: accountPage, home, requests, staff, 'staff-profile': staffProfile, attendance, leaves, reports, documents, settings, mobile };
 function partnersPage() {
   return '<h1>' + t('Partners') + '</h1><section class="card partners-card">' +
     '<div class="catalog-toolbar"><button type="button" class="button primary compact" data-create-catalog="partner">+ ' +
@@ -4357,7 +4355,7 @@ const route = () => {
   if (/^payroll\/\d{4}-(0[1-9]|1[0-2])$/.test(hash)) return 'payroll';
   if (hash === 'account' || hash === 'account/password') return 'account';
   if (/^staff\/[^/]+\/(overview|attendance|leaves|personal)$/.test(hash)) return 'staff-profile';
-  return Object.hasOwn(views, hash) || Object.hasOwn(settingsSections, hash) ||
+  return Object.hasOwn(workspaceSpaces, hash) || Object.hasOwn(views, hash) || Object.hasOwn(settingsSections, hash) ||
     Object.hasOwn(reportSections, hash) || Object.hasOwn(reportTypes, hash) ? hash : 'home';
 };
 function applyLanguage() {
@@ -4377,31 +4375,20 @@ function applyLanguage() {
     $('#local-appearance select').value = window.dawamkomTheme.get();
   }
 }
-let departingBoardFrame;
 function render() {
-  const frame=$('iframe.team-board-frame');
-  if(frame&&!frame.dataset.finishedEdits){
-    if(departingBoardFrame===frame)return;
-    const saved=frame.contentWindow?.dawamkomFinishBoardEdits?.();
-    if(saved){
-      departingBoardFrame=frame;
-      frame.inert=true;
-      void saved.finally(()=>{
-        departingBoardFrame=null;
-        if(frame.isConnected){frame.dataset.finishedEdits='true';render();}
-      });
-      return;
-    }
+  const page = route();
+  if (Object.hasOwn(workspaceSpaces,page)) {
+    location.replace(workspaceUrl(page));
+    return;
   }
   clearTimeout(activationExpiryTimer);
   staffActivationObserver?.disconnect();
   locationMap?.remove();
   locationMap = null;
-  if (companyPrefix && route() !== 'documents' && (state.canManageCompany || !state.isCompanyOwner) && isMobileDevice()) {
+  if (companyPrefix && page !== 'documents' && (state.canManageCompany || !state.isCompanyOwner) && isMobileDevice()) {
     location.replace(companyPrefix + '/employee');
     return;
   }
-  const page = route();
   applySettingsEntry(page);
   const logout = $('#logout-form');
   logout.hidden = !(superAdmin || state.admin);
@@ -4466,7 +4453,7 @@ function render() {
   const followUpBadge=pendingFollowUps?'<span class="nav-follow-up-badge" role="img" aria-label="'+esc((language==='ar'?'مهام متابعة غير مكتملة: ':'Pending follow-ups: ')+new Intl.NumberFormat(language).format(pendingFollowUps))+'"><bdi>'+esc(pendingFollowUps>99?'99+':new Intl.NumberFormat(language).format(pendingFollowUps))+'</bdi></span>':'';
   $('#nav').innerHTML = sidebarGroups.map((group,index) => {
     const links = group.filter(key => key !== 'payroll' || state.canViewPayroll !== false).map(key => {
-    if (key === 'tasks') return workspaceNav(page);
+    if (key === 'tasks') return workspaceNav();
     const [name, mark] = pages[key];
     return '<a href="#' + key + '"' + (navPage === key ? ' aria-current="page"' : '') + '><span aria-hidden="true">' +
     (localDesign ? icon(key==='mobile'?'user':key) : mark) + '</span>' + t(name) + (key === 'documents' ? documentAlert : key==='followup'?followUpBadge:'') + '</a>';
@@ -5010,13 +4997,6 @@ $('#management-notifications').onclick = async () => {
   await refreshManagementAlerts();
 };
 $('#close-management-notifications').onclick = closeManagementPopup;
-window.addEventListener('message', event => {
-  const boardFrame = $('iframe.team-board-frame');
-  if (event.origin !== location.origin || !boardFrame || event.source !== boardFrame.contentWindow ||
-      event.data?.type !== 'dawamkom-board-interaction') return;
-  $('#account-menu').open = false;
-  closeManagementPopup();
-});
 const notificationPanel=$('#management-notification-dialog');
 const pausePopup=()=>clearTimeout(managementPopupTimer);
 const resumePopup=()=>{if(notificationPanel.dataset.manual!=='true'&&!notificationPanel.matches(':hover')&&!notificationPanel.contains(document.activeElement))managementPopupTimer=setTimeout(closeManagementPopup,notificationDisplay(state.notificationSettings?.display).seconds*1000);};
@@ -5056,7 +5036,7 @@ $('#management-notification-list').onclick = async event => {
   drawManagementAlerts();
   if (!control.hasAttribute('data-management-alert')) return;
   const opened=managementAlerts.find(alert=>alert.id===control.dataset.managementAlert);
-  if(opened?.boardId){event.preventDefault();closeManagementPopup();location.assign(control.href);return;}
+  if(opened?.boardId){closeManagementPopup();return;}
   const comment=opened?.comment;
   if(comment){
     event.preventDefault();

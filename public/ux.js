@@ -516,7 +516,7 @@ export function mountManagerUX(options) {
       const observer=new ResizeObserver(position);observer.observe(first);tableObservers.push(observer);position();
     }
   }
-  for (const link of all('#nav a')) { const name = link.hash.slice(1); const span = q('span[aria-hidden]',link); if (span) span.innerHTML = icon(name); }
+  for (const link of all('#nav a[href^="#"]')) { const name = link.hash.slice(1); const span = q('span[aria-hidden]',link); if (span) span.innerHTML = icon(name); }
   for (const link of all('.settings-tile')) { const span = q('.settings-icon',link); if (span) span.innerHTML = icon(link.hash.split('/').at(-1)); }
   for (const button of all('button[aria-label]')) if (!button.title && !q('input',button)) button.title = button.getAttribute('aria-label');
   for(const button of all('button')){
