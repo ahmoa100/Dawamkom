@@ -2,6 +2,8 @@
 
 Dawamkom manages employee attendance, schedules, leave requests, and partner companies.
 
+See the [product rulebook | سجل قواعد دوامكم](docs/product-rules.md) for attendance and leave decisions, examples, regression tests, and known differences between clients.
+
 ## Run locally
 
 With Node.js 24 installed, run `node server.mjs`, then open [the app](http://127.0.0.1:4173) or [Super Admin → Partners](http://127.0.0.1:4173/super-admin#partners).
@@ -36,6 +38,8 @@ Before replacing a container that holds user data, preserve its company records 
 For the AWS test deployment, `DAWAMAK_SAMPLE_COMPANY` can bootstrap a fixed demonstration workspace on a fresh container. Supply a stable company `id`, its `name`, `email`, `phone` and `contactName`, and a `snapshot` containing `workspace` and the company `account`. `workspace.slug` must match the company ID. The workspace includes employee records, and each active employee must include an `account`. The account objects contain the application's scrypt `salt` and `passwordHash`. Session and device tokens are not restored. Existing records take precedence over the snapshot. Keep the configuration private and outside Git.
 
 ## قاعدة رصيد الإجازة السنوية المعتمدة
+
+**تنبيه توثيقي:** يصف هذا القسم تصميمًا سابقًا للاستحقاق الشهري. الحسبة الحالية في الكود يومية. الفرق موثق بمثال واختبار في [سجل القواعد](docs/product-rules.md#leave-accrual). يلزم حسم أي تغيير في طريقة الاحتساب بقرار مستقل.
 
 حالة التنفيذ: نُفّذت الحسابات محليًا، وتشمل إعدادات إتاحة الرصيد والترحيل. يتطلب نشرها إصدارًا جديدًا.
 

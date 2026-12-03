@@ -697,6 +697,33 @@ test('HTTP active or ended shifts agree across team, calendar, correction and mo
   w.requests=[{id:'excuse',staffId:'m',type:'Attendance excuse',excuseType:'Early departure',excuseTime:'15:00',status:'Approved',date:day}];
  },atTestTime(now));
 });
+test('HTTP team attendance exempts approved full-day leave from absence and still reports a missed shift for pending leave', async () => {
+  const first = '2025-05-13', last = '2025-05-14';
+  const now = Date.parse(last + 'T14:00:00+03:00');
+  await fixture(async ({call}) => {
+    for (const [day, pendingStatus] of [[first, 'Absent'], [last, 'Awaiting clock-in']]) {
+      const {status, data} = await call('/api/employee/team-attendance?date=' + day, 'm');
+      assert.equal(status, 200);
+      assert.deepEqual(data.punches, []);
+      for (const staffId of ['s', 'hr']) {
+        assert.ok(data.scheduledShifts.some(row => row.staffId === staffId));
+      }
+      assert.equal(data.statusByStaff.s, 'Approved leave');
+      assert.ok(!data.absentShifts.some(row => row.staffId === 's'));
+      assert.equal(data.statusByStaff.hr, pendingStatus);
+      if (day === first) {
+        assert.ok(data.absentShifts.some(row => row.staffId === 'hr' && row.shiftStatus === 'absent'));
+      }
+    }
+  }, workspace => {
+    workspace.punches = [];
+    const leave = {type:'Annual leave', date:first, end:last};
+    workspace.requests = [
+      {...leave, id:'approved-leave', staffId:'s', status:'Approved'},
+      {...leave, id:'pending-leave', staffId:'hr', status:'Pending'},
+    ];
+  }, atTestTime(now));
+});
 test('HTTP team attendance applies an approved early departure to the attended shift without creating a punch', async () => fixture(async ({call,read,yesterday}) => {
  const before=read().punches;
  const {status,data}=await call('/api/employee/team-attendance?date='+yesterday,'m');
