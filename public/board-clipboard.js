@@ -1,4 +1,4 @@
-import {captureTemplate,boardStickers} from './board-library.js';
+import {captureTemplate,boardStickers,validBoardColor} from './board-library.js';
 import {shapes,connectorKinds} from './board-shapes.js';
 const header='Dawamkom Board/1\n';
 const number=(n,max)=>Number.isFinite(n)&&n>=0&&n<=max;
@@ -22,7 +22,7 @@ export function readBoardItems(value){
     (item.type==='stamp'&&!['good','heart','bad','star','question'].includes(item.stamp))||
     (item.text!==undefined&&(typeof item.text!=='string'||item.text.length>4000))||
     (item.width!==undefined&&!number(item.width,3000))||(item.height!==undefined&&!number(item.height,['stamp','sticker','shape'].includes(item.type)?3000:200000))||
-    [item.ink,item.paper].some(c=>c!==undefined&&!/^#[a-f0-9]{6}$/i.test(c))||
+    [item.ink,item.paper].some(c=>c!==undefined&&!validBoardColor(c))||
     (item.font!==undefined&&!['Segoe UI','Arial','Tahoma'].includes(item.font))||
     (item.cells!==undefined&&(item.type!=='table'||!Array.isArray(item.cells)||item.cells.length>20||!item.cells.every(r=>Array.isArray(r)&&r.length<=10&&r.every(c=>typeof c==='string'&&c.length<=500))))||
     (item.links!==undefined&&(!Array.isArray(item.links)||item.links.length>100||!item.links.every(l=>byId.has(l.target)&&l.target!==item.id&&['n','s','e','w'].includes(l.from)&&['n','s','e','w'].includes(l.to)&&(!l.kind||connectorKinds.includes(l.kind))))))return;

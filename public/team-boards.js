@@ -1,4 +1,4 @@
-import {boardStickers,boardTemplates,boardGrid as grid,libraryLayout,instantiateTemplate,withSectionContents} from './board-library.js';
+import {boardStickers,boardTemplates,boardPaperColors,validBoardColor,boardGrid as grid,libraryLayout,instantiateTemplate,withSectionContents} from './board-library.js';
 import {boardConnectors} from '/board-connectors.js';
 import {shapeGroups,shapes,connectorKinds,shapeIcon} from './board-shapes.js';
 import {copyBoardItems,readBoardItems} from './board-clipboard.js';
@@ -253,6 +253,7 @@ function pick(item,element){
  if(item.groupId)for(const id of expandGroups(board().items,[item.id]))selection.add(id);
  element.classList.add('selected');showSelection();
  get('font').value=item.font||'Segoe UI';get('ink').value=item.ink||'#173a32';
+ showSectionPaint();
 }
 const clamp=(value,min,max)=>Math.min(Math.max(value,min),Math.max(min,max));
 const elementFor=id=>get('surface').querySelector('[data-id="'+id+'"]');
@@ -362,7 +363,7 @@ function attachBoardGesture(el,item,ownerBoard){
    if(!selection.size&&selected)selection.add(selected.id);
    if(selection.has(item.id))selection.delete(item.id);else selection.add(item.id);
    selected=null;el.parentElement.querySelector('.selected')?.classList.remove('selected');
-   showSelection();start=null;return;
+   showSelection();showSectionPaint();start=null;return;
   }
   if(!resizing&&(selection.has(item.id)||item.groupId)){
    const group=withSectionContents(ownerBoard.items,expandGroups(ownerBoard.items,selection.has(item.id)?selection:[item.id]));
@@ -454,6 +455,10 @@ function notePaper(){
  paper.className='note-paper';paper.setAttribute('aria-hidden','true');
  return paper;
 }
+function applySectionPaper(element,paper){
+ if(validBoardColor(paper))element.style.setProperty('--section-paper',paper);
+ else element.style.removeProperty('--section-paper');
+}
 function makeItem(item){
  const ownerBoard=board();
  const el=document.createElement('article');el.className='item '+({table:'tableitem'}[item.type]||item.type);el.dataset.id=item.id;
@@ -464,7 +469,7 @@ function makeItem(item){
  if(item.type==='note'){
   el.style.setProperty('--note-paper',item.paper||'#ffedaa');
   el.append(notePaper());
- }
+ }else if(item.type==='section')applySectionPaper(el,item.paper);
  el.addEventListener('focusin',()=>pick(item,el));
  el.addEventListener('focusout',()=>history.endEdit(ownerBoard.id));
  el.addEventListener('click',event=>{if(!event.shiftKey&&!event.target.closest('.link-port'))pick(item,el);});
@@ -733,8 +738,11 @@ get('newBoard').onclick=()=>{
   current=id;selected=null;
  });
 };
-for(const [id,type] of [['newComment','comment'],['newTable','table'],['newSection','section']])get(id).onclick=()=>add(type);
-get('hand').onclick=()=>{hand=!hand;get('hand').setAttribute('aria-pressed',String(hand));get('surface').classList.toggle('moving',hand)};
+for(const [id,type] of [['newComment','comment'],['newTable','table']])get(id).onclick=()=>add(type);
+get('hand').onclick=()=>{
+ hand=!hand;get('hand').setAttribute('aria-pressed',String(hand));get('surface').classList.toggle('moving',hand);
+ if(hand)closeToolPanels();
+};
 for(const [control,prop,css] of [['font','font','fontFamily'],['ink','ink','color']])get(control).oninput=e=>{
  if(!canEdit()||!selected||selected.locked)return;selected[prop]=e.target.value;
  const el=elementFor(selected.id);el.style[css]=e.target.value;fitWriting(selected,el,board().items);changed(board());
@@ -910,7 +918,7 @@ for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.add
  if(!marquee||marquee.pointer!==pointer.pointerId)return;
  marquee.box.remove();marquee=null;
  if(event==='pointercancel')clearSelection();
- else if(selection.size){for(const id of expandGroups(board().items,selection))selection.add(id);showSelection();canvas.focus({preventScroll:true});}
+ else if(selection.size){for(const id of expandGroups(board().items,selection))selection.add(id);showSelection();showSectionPaint();canvas.focus({preventScroll:true});}
 });
 function paintOrder(){
  stackOrder(board()?.items??[]).forEach((item,index)=>{
@@ -924,12 +932,14 @@ function updateActions(){
  removeSelection.disabled=!canEdit()||!items.some(i=>ids.has(i.id)&&!i.locked);
  get('undoBoard').disabled=!canEdit()||!history.available(current);
  get('redoBoard').disabled=!canEdit()||!history.canRedo(current);
+ if(!get('sectionPaint').hidden&&!editablePaintSection())closeToolPanels();
 }
-function selectObjects(ids){
+function selectObjects(ids,showPalette=true){
  selected=null;selection.clear();
  for(const id of ids)selection.add(id);
  surface.querySelector('.selected')?.classList.remove('selected');
  arrows.deselect();showSelection();
+ if(showPalette)showSectionPaint();
 }
 function restoreBoardRevision(action){
  if(!canEdit())return;
@@ -1090,7 +1100,8 @@ document.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&surface.contains(target)){event.preventDefault();canvas.focus({preventScroll:true});}
   return;
  }
- if(!board()||target.closest?.('aside,.people,.tool-panel'))return;
+ if(!board()||target.closest?.('aside,.people'))return;
+ if(target.closest?.('.tool-panel')&&!(historyAction&&target.closest('#sectionPaint')))return;
  if(historyAction){
   event.preventDefault();restoreBoardRevision(historyAction);return;
  }
@@ -1238,7 +1249,9 @@ function templateDiagram(layout){
   const tile=document.createElement('i');
   tile.dataset.kind=note.type;
   Object.assign(tile.style,{left:100*note.x/layout.width+'%',top:100*note.y/layout.height+'%',
-    width:100*(note.width??68)/layout.width+'%',height:100*(note.height??68)/layout.height+'%',backgroundColor:note.paper??''});
+    width:100*(note.width??68)/layout.width+'%',height:100*(note.height??68)/layout.height+'%'});
+  if(note.type==='section')applySectionPaper(tile,note.paper);
+  else if(note.paper)tile.style.backgroundColor=note.paper;
   diagram.append(tile);
  }
  return diagram;
@@ -1306,7 +1319,7 @@ for(const [ar,en,entries] of Object.values(shapeGroups)){
  category.append(summary,grid);get('moreShapeGroups').append(category);
 }
 const toolPanels = [['newShape','shapePanel'],['newNote','notePanel'],['newStamp','stampPanel'],['pen','inkPanel'],
- ['newStickers','stickerPanel']];
+ ['newStickers','stickerPanel'],['newSection','sectionPaint']];
 const toolbar=document.querySelector('.toolbar');
 function positionToolPanel(){
  const panel=toolbar.querySelector('.tool-panel:not([hidden])');
@@ -1341,6 +1354,11 @@ function closeToolPanels(restoreFocus = false) {
 for(const [id,panel] of toolPanels)get(id).onclick=()=>{
  const open=get(panel).hidden;
  stopPlacement();closeToolPanels();
+ if(id==='newSection'){
+  if(hand)get('hand').click();
+  add('section');
+  return;
+ }
  if(!open)return;
  if(id==='newShape'){
   get('moreShapeGroups').hidden=true;moreShapes.setAttribute('aria-expanded','false');
@@ -1447,7 +1465,7 @@ canvas.addEventListener('contextmenu',e=>{
  if(!ids.length&&!desktopTools())return;
  const bounds=surface.getBoundingClientRect();contextPoint={x:(e.clientX-bounds.left)/camera().scale,y:(e.clientY-bounds.top)/camera().scale};
  e.preventDefault();stopPlacement();closeToolPanels();
- selectObjects(expandGroups(board().items,ids));
+ selectObjects(expandGroups(board().items,ids),false);
  contextSelection=sourceSelection(selectedIds());contextMenu.hidden=false;
  const picked=board().items.filter(i=>selection.has(i.id));
  for(const [cmd,control] of contextButtons)control.disabled=!commandEnabled(cmd,picked);
@@ -1480,10 +1498,43 @@ get('recolorNote').onclick=event=>{
  if(recoloring)stopPlacement();else startPlacement('note');
  get('swatches').firstElementChild.focus();
 };
-for(const [name,paper] of [
- ['أصفر','#ffedaa'],['مشمشي','#ffd7aa'],['وردي','#ffcce2'],['بنفسجي','#e3d5ff'],
- ['أزرق','#cce8ff'],['فيروزي','#bdeee9'],['أخضر','#d2efbb'],['رمادي فاتح','#e6eaef'],
-]){
+function editablePaintSection(){
+ const ids=selectedIds();
+ if(!canEdit()||ids.length!==1)return;
+ return board().items.find(item=>item.id===ids[0]&&item.type==='section'&&!item.locked);
+}
+function showSectionPaint(){
+ const section=editablePaintSection();
+ if(!section||hand||placing)return;
+ closeToolPanels();
+ get('sectionPaint').hidden=false;
+ get('newSection').setAttribute('aria-expanded','true');
+ syncSectionSwatches(section);positionToolPanel();
+}
+function syncSectionSwatches(section){
+ const paper=validBoardColor(section.paper)?section.paper.toLowerCase():'';
+ for(const swatch of get('sectionSwatches').children)swatch.setAttribute('aria-pressed',String(swatch.dataset.paper===paper));
+}
+get('sectionPaintTitle').textContent=label('لون القسم','Section color');
+get('sectionPaintOpacity').textContent=label('تعبئة ٢٠٪','20% fill');
+get('sectionSwatches').setAttribute('aria-label',label('ألوان القسم','Section colors'));
+for(const [ar,paper,en] of [['بدون لون','','No fill'],...boardPaperColors]){
+ const swatch=button('',()=>{
+  const section=editablePaintSection();
+  if(get('sectionPaint').hidden||!section||(section.paper||'').toLowerCase()===paper)return;
+  if(paper)section.paper=paper;
+  else delete section.paper;
+  applySectionPaper(elementFor(section.id),paper);
+  syncSectionSwatches(section);changed(board());
+ });
+ swatch.dataset.paper=paper;
+ swatch.toggleAttribute('data-clear',!paper);
+ swatch.style.setProperty('--swatch',paper||'transparent');
+ swatch.title=label(ar,en);
+ swatch.setAttribute('aria-label',swatch.title);
+ get('sectionSwatches').append(swatch);
+}
+for(const [ar,paper,en] of boardPaperColors){
  const swatch=button('',()=>{
   const recolor=get('recolorNote').getAttribute('aria-pressed')==='true'&&selected?.type==='note';
   closeToolPanels();
@@ -1498,8 +1549,8 @@ for(const [name,paper] of [
   get('newNote').focus();
  });
  swatch.style.setProperty('--swatch',paper);
- swatch.dataset.paper=paper;swatch.title=name;
- swatch.setAttribute('aria-label',name);
+ swatch.dataset.paper=paper;swatch.title=label(ar,en);
+ swatch.setAttribute('aria-label',swatch.title);
  get('swatches').append(swatch);
 }
 document.addEventListener('pointerdown',event=>{

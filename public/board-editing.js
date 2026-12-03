@@ -88,8 +88,11 @@ export function boardOverview(svg, canvas, surface, camera, centerOn) {
     const ox = (200-(right-left)*factor)/2-left*factor, oy = (120-(bottom-top)*factor)/2-top*factor;
     const tiles = items.sort((a,b)=>Number(a.style.zIndex)-Number(b.style.zIndex)).map(i=>{
       const section = i.classList.contains('section');
+      const appearance = section
+        ? {fill:i.style.getPropertyValue('--section-paper') || 'none', 'fill-opacity':0.2, stroke:'var(--dots)'}
+        : {fill:i.style.getPropertyValue('--note-paper') || i.style.backgroundColor || 'var(--dots)', stroke:'none'};
       return rect(ox+i.offsetLeft*factor,oy+i.offsetTop*factor,Math.max(2,i.offsetWidth*factor),Math.max(2,i.offsetHeight*factor),
-        {rx:1,fill:section?'none':i.style.getPropertyValue('--note-paper')||i.style.backgroundColor||'var(--dots)',stroke:section?'var(--dots)':'none'});
+        {rx:1,...appearance});
     });
     const viewport = rect(ox+view.x*factor,oy+view.y*factor,view.w*factor,view.h*factor,
       {class:'overview-viewport',rx:2});

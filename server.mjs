@@ -42,7 +42,7 @@ import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nati
 import { staffRoles, terminationReasons, endOfServiceAward, settlementItems, employmentSettlement } from './public/staff-options.js';
 
 import {shapes,connectorKinds} from './public/board-shapes.js';
-import { boardStickers, boardTemplates, captureTemplate, libraryLayout, boardGrid } from './public/board-library.js';
+import { boardStickers, boardTemplates, captureTemplate, libraryLayout, boardGrid, validBoardColor } from './public/board-library.js';
 
 const releaseDigest = createHash('sha256');
 for (const file of ['attendance-summary-mail.mjs', 'document-suggestions.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'company-credentials.mjs', ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
@@ -3499,13 +3499,12 @@ export async function handleRequest(req, res, punchBatch) {
           if(body.version!==board.version)return send(409,{error:'حدّث زميلك اللوحة. احتفظنا بمسودتك.'});
           const items=body.items;
           const validText=(value,max)=>typeof value==='string'&&value.length<=max;
-          const validColor=value=>/^#[a-f0-9]{6}$/i.test(value);
           if(!Array.isArray(items)||items.length>200||new Set(items.map(item=>item?.id)).size!==items.length||
             !items.every(item=>item&&Number.isSafeInteger(item.id)&&item.id>0&&
               ['note','section','table','comment','stamp','sticker','shape'].includes(item.type)&&
               (item.type==='shape'?typeof item.shape==='string'&&Object.hasOwn(shapes,item.shape):item.shape===undefined)&&
               (item.type==='sticker'?typeof item.sticker==='string'&&Object.hasOwn(boardStickers,item.sticker):item.sticker===undefined)&&(item.type==='stamp'?['good','heart','bad','star','question'].includes(item.stamp):item.stamp===undefined)&&['x','y'].every(key=>Number.isFinite(item[key])&&item[key]>=0&&item[key]<=10000)&&
-              validText(item.text??'',4000)&&[item.ink,item.paper].every(color=>color===undefined||validColor(color))&&
+              validText(item.text??'',4000)&&[item.ink,item.paper].every(color=>color===undefined||validBoardColor(color))&&
               (item.font===undefined||['Segoe UI','Tahoma','Arial'].includes(item.font))&&
               ['width','height'].every(key=>item[key]===undefined||(Number.isFinite(item[key])&&item[key]>=0&&item[key]<=(key==='height'&&['note','table','section','comment'].includes(item.type)?200000:3000)))&&
               (item.cells===undefined||(item.type==='table'&&Array.isArray(item.cells)&&item.cells.length<=20&&

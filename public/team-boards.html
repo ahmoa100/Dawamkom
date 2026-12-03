@@ -57,6 +57,7 @@
   .access-button[aria-pressed=false]{color:var(--muted)}
   .item :is(textarea,input,[contenteditable]):focus{outline:0}
   .section > input{display:block;margin-inline:auto;text-align:center}
+  .section,.template-diagram i[data-kind=section]{--section-fill:color-mix(in srgb,var(--section-paper,transparent) 20%,transparent);background-color:var(--section-fill)}
   .item.note,.item.note.is-dragging:not(.section){border-color:transparent;box-shadow:none}
   .note-paper{
     --fold:16px;position:absolute;inset:-1px;z-index:-1;pointer-events:none;
@@ -149,6 +150,11 @@
 .swatches button::before{content:"";width:17px;height:17px;border-radius:50%;background:var(--swatch);border:1px solid #0003}
 .swatches button[aria-pressed=true]{outline:none}.swatches button[aria-pressed=true]::before{outline:2px solid var(--focus);outline-offset:2px}
 .swatches button:focus-visible{outline:2px solid var(--focus)}
+#sectionPaint .paint-label{display:flex;align-items:baseline;justify-content:space-between;color:var(--fg);font-size:13px;padding:0 4px 5px;font-weight:600}
+#sectionPaint .paint-label small{font-size:12px;font-weight:400;color:var(--muted)}
+#sectionPaint [data-clear]::before{background:linear-gradient(135deg,transparent 45%,var(--muted) 47%,var(--muted) 53%,transparent 55%);border-color:var(--muted)}
+#sectionPaint[hidden]{display:none}
+.toolbar #newSection[aria-expanded=true]{background:#354847;color:var(--dock-accent,#96dec4)}
 .stamp.item,.stamp.placement-ghost{width:51px;height:51px;min-width:34px;min-height:34px;padding:2px;border:0;background:transparent}
 .stamp-glyph{display:block;width:100%;height:100%;pointer-events:none;filter:drop-shadow(0 1px 1px #0004)}
 #stampPanel{width:182px;height:auto;aspect-ratio:1;border-radius:50%;padding:0;background:var(--line);overflow:hidden}
@@ -228,7 +234,7 @@
  #templatePanel .retry-templates{margin-block:4px}
  #templateMenu{position:fixed;margin:0;z-index:30;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--panel);box-shadow:0 5px 18px #0003}
  #templateMenu button{border:none;background:var(--control);color:var(--fg)}
- .template-diagram i[data-kind=section]{border:1px dashed var(--dots);background:transparent}
+ .template-diagram i[data-kind=section]{border:1px dashed var(--dots);background-color:var(--section-fill)}
  .template-diagram i[data-kind=table]{border:1px solid var(--dots);background:repeating-linear-gradient(0deg,var(--control) 0 28%,var(--dots) 29% 33%)}
  .template-diagram i[data-kind=sticker],.template-diagram i[data-kind=stamp]{border-radius:50%;background:var(--focus)}
 .board-actions button:disabled{opacity:.42;cursor:default}
@@ -347,7 +353,7 @@ html:not(.desktop-board-tools) .shape-tool{display:none}
   <span class="tool"><button id="hand" type="button" aria-label="تحريك العناصر" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 13V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6a7 7 0 0 1-7 7h-1a6 6 0 0 1-4.7-2.3l-3.7-4.6A1.8 1.8 0 0 1 7 11.6l2 1.4z"/></svg></button><span class="tooltip" aria-hidden="true">تحريك العناصر</span></span>
   <span class="tool"><button id="pen" type="button" aria-label="لون الخط" aria-expanded="false" aria-controls="inkPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.5-6L16 3.5l4.5 4.5L10 18.5 4 20zm1.5-6 4.5 4.5m-4.9-1.1 2.3 2.3M14.5 5l4.5 4.5"/></svg></button><span class="tooltip" aria-hidden="true">لون الخط</span><div id="inkPanel" class="tool-panel" hidden><label>لون الخط <input id="ink" type="color" value="#173a32"></label><label>الخط <select id="font"><option value="Segoe UI">الأساسي</option><option value="Tahoma">Tahoma</option><option value="Arial">Arial</option></select></label></div></span>
   <span class="tool"><button id="newNote" type="button" aria-label="ملاحظة لاصقة" aria-expanded="false" aria-controls="notePanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="paper-face" d="M8 2.5H20a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 20V8Z"/><path class="paper-flap" d="M8 2.5V7a1 1 0 0 1-1 1H2.5Z"/></svg></button><span class="tooltip" aria-hidden="true">ملاحظة لاصقة</span><div id="notePanel" class="tool-panel" hidden><div class="swatches" id="swatches" aria-label="ألوان الملاحظة"></div><button id="recolorNote" type="button" aria-pressed="false" hidden>تغيير لون الملاحظة المحددة</button></div></span>
-  <span class="tool"><button id="newSection" type="button" aria-label="إضافة قسم" ><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2" stroke-dasharray="3 2"/><path d="M8 8h6"/></svg></button><span class="tooltip" aria-hidden="true">إضافة قسم</span></span>
+  <span class="tool"><button id="newSection" type="button" aria-label="إضافة قسم" aria-expanded="false" aria-controls="sectionPaint"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2" stroke-dasharray="3 2"/><path d="M8 8h6"/></svg></button><span class="tooltip" aria-hidden="true">إضافة قسم</span><div id="sectionPaint" class="tool-panel" hidden><div class="paint-label"><span id="sectionPaintTitle">لون القسم</span><small id="sectionPaintOpacity">تعبئة ٢٠٪</small></div><div id="sectionSwatches" class="swatches" role="group" aria-label="ألوان القسم"></div></div></span>
   <span class="tool shape-tool"><button id="newShape" type="button" aria-label="أشكال" aria-expanded="false" aria-controls="shapePanel"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="12" height="12" rx="1"/><circle cx="16" cy="16" r="6"/></svg></button><span class="tooltip">أشكال</span><div id="shapePanel" class="tool-panel" hidden><div id="quickShapes"></div><div id="moreShapeGroups" hidden></div></div></span>
  <span class="tool"><button id="newTable" type="button" aria-label="إضافة جدول" ><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17m-17 5h17M9 9.5v10m6-10v10"/></svg></button><span class="tooltip" aria-hidden="true">إضافة جدول</span></span>
   <span class="tool"><button id="newComment" type="button" aria-label="إضافة تعليق" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13.5a3 3 0 0 1-3 3H11l-5 4v-4H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h13.5a2 2 0 0 1 2 2v7zM7 9h9m-9 4h6"/></svg></button><span class="tooltip" aria-hidden="true">إضافة تعليق</span></span>

@@ -1,6 +1,38 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {boardHistory} from '../public/board-editing.js';
+import {boardPaperColors,instantiateTemplate,validBoardColor} from '../public/board-library.js';
+import {copyBoardItems,readBoardItems} from '../public/board-clipboard.js';
+
+test('section fills survive undo, redo and copying a grouped section with its notes', () => {
+  const palette = boardPaperColors.map(([, color]) => color);
+  assert.equal(new Set(palette).size, 8);
+  assert.ok(palette.every(validBoardColor));
+  const groupId = crypto.randomUUID();
+  const section = {id:1,type:'section',x:34,y:51,groupId};
+  const note = {id:2,type:'note',x:51,y:102,sectionId:1,paper:'#ffedaa',groupId};
+  const colored = {...section,paper:'#bdeee9'};
+  const history = boardHistory();
+  history.reset('board', [section,note]);
+  history.record('board', [colored,note]);
+  assert.deepEqual(history.undo('board'), [section,note]);
+  assert.deepEqual(history.redo('board'), [colored,note]);
+  for (const fill of [...palette,'#a1B2c3',undefined]) {
+    const item = fill ? {...section,paper:fill} : section;
+    const text = copyBoardItems({id:'source',items:[item,note]}, [section.id]);
+    const copied = readBoardItems(text);
+    let id = 10;
+    const [newSection,newNote] = instantiateTemplate(copied.items, {x:17,y:34}, () => ++id);
+    assert.equal(newSection.paper,fill);
+    assert.equal(newNote.paper,note.paper);
+    assert.equal(newNote.sectionId,newSection.id);
+    assert.equal(newNote.groupId,newSection.groupId);
+    assert.notEqual(newSection.groupId,groupId);
+  }
+  for (const paper of ['#fff', '#ffedaa33', 'transparent', ['#ffedaa'], null]) {
+    assert.equal(readBoardItems(copyBoardItems({id:'source',items:[{...section,paper}]}, [section.id])),undefined);
+  }
+});
 
 test('board undo and redo restore complete revisions and group uninterrupted text input', () => {
   const history = boardHistory();

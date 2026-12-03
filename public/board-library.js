@@ -1,5 +1,12 @@
 // Library templates expand into ordinary, editable board sections and notes.
 export const boardGrid = 17;
+export const boardPaperColors = [
+  ['أصفر', '#ffedaa', 'Yellow'], ['مشمشي', '#ffd7aa', 'Apricot'],
+  ['وردي', '#ffcce2', 'Pink'], ['بنفسجي', '#e3d5ff', 'Purple'],
+  ['أزرق', '#cce8ff', 'Blue'], ['فيروزي', '#bdeee9', 'Turquoise'],
+  ['أخضر', '#d2efbb', 'Green'], ['رمادي فاتح', '#e6eaef', 'Light gray'],
+];
+export const validBoardColor = value => typeof value === 'string' && /^#[a-f0-9]{6}$/i.test(value);
 export const boardTemplates = [
   { id: 'scrum', name: ['مسار المهام', 'Task flow'], stages: [
     {name: ['قائمة المهام', 'Backlog'], paper: '#e3d5ff', notes: [

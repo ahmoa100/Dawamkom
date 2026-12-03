@@ -1807,6 +1807,30 @@ test('board sections keep every component, nested templates and tall written con
  assert.equal((await save(1,items.map(i=>i.id===4?{...i,sectionId:6}:i))).status,400);
 }));
 
+test('board section fills persist on reopen and in named templates, and clearing them restores transparency',async()=>fixture(async({call})=>{
+ const route='/api/team-boards', id=crypto.randomUUID(), templateId=crypto.randomUUID();
+ await call(route,'owner',{operation:'create',id,name:'Section colors'});
+ const section={id:1,type:'section',x:0,y:0,text:'Ideas'};
+ const note={id:2,type:'note',sectionId:1,x:17,y:51,text:'Next steps',paper:'#ffedaa'};
+ const custom={...section,id:3,x:170,paper:'#a1B2c3'};
+ const write=(version,first)=>call(route,'owner',{operation:'save',id,version,editingVersion:1,items:[first,note,custom]});
+ const readItems=async()=> (await call(route,'owner')).data.boards.find(board=>board.id===id).items;
+ assert.equal((await write(0,section)).status,200);
+ assert.deepEqual(await readItems(),[section,note,custom]);
+ const tinted={...section,paper:'#e3d5ff'};
+ assert.equal((await write(1,tinted)).status,200);
+ assert.deepEqual(await readItems(),[tinted,note,custom]);
+ for(const paper of ['#fff','#ffcce233','transparent',['#ffedaa'],null])
+   assert.equal((await write(2,{...section,paper})).status,400);
+ assert.deepEqual(await readItems(),[tinted,note,custom]);
+ const saveTemplate=await call(route,'owner',{operation:'save-template',id,version:2,name:'Tinted sections',templateId,itemIds:[1,3]});
+ assert.equal(saveTemplate.status,200,JSON.stringify(saveTemplate.data));
+ assert.equal((await write(2,section)).status,200);
+ assert.deepEqual(await readItems(),[section,note,custom]);
+ const library=(await call(route+'?library=templates','owner')).data.templates;
+ assert.deepEqual(library.find(t=>t.id===templateId).items,[tinted,note,custom]);
+}));
+
 test('named board templates privately capture the exact saved selection and survive changes to its board',async()=>fixture(async({call})=>{
  const route='/api/team-boards',id='56f88510-b0d2-477f-bcb1-c335bf38bd11';
  const templateId='69aa868d-eed1-4d4c-b263-15218e5c8ede';
