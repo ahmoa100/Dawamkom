@@ -51,3 +51,22 @@ test('team shift totals follow the server and pair only observed intervals on ol
   assert.deepEqual(teamShiftBlocks(rows, {[at('08:00')]: 295}).map(b => b.minutes), [295, null]);
   assert.deepEqual(teamShiftBlocks(rows).map(b => b.minutes), [300, 120]);
 });
+
+test('team cards follow the current shift while preserving a previous shift’s missing checkout', () => {
+  const first = {staffId:'s', kind:'in', scheduledStart:at('08:00'), scheduledEnd:at('12:00'),
+    time:new Date(at('08:02')).toISOString(), shiftStatus:'incomplete', shiftClosed:true};
+  const second = {...first, scheduledStart:at('16:00'), scheduledEnd:at('20:00'),
+    time:new Date(at('16:07')).toISOString(), shiftStatus:'working', shiftClosed:false, lateArrival:true};
+  const status = (punches, dayStatus) => teamPeople({punches, statusByStaff:{s:dayStatus}}, '', 'ar')[0].status;
+  assert.equal(status([second], 'Working'), 'working');
+  assert.equal(status([first, second], 'Incomplete record'), 'working');
+  assert.deepEqual(teamShiftBlocks([first, second]).map(b => b.status), ['incomplete', 'working']);
+  assert.equal(status([{...second, shiftStatus:'incomplete', shiftClosed:true}], 'Incomplete record'), 'incomplete');
+  assert.equal(status([{...second, shiftStatus:'excused'}], 'Present with permission'), 'present');
+  assert.equal(status([{...second, kind:'out', shiftStatus:'pending'}], 'Awaiting clock-in'), 'pending');
+  const short = [{...second, shiftClosed:true, shiftStatus:'shortfall', shortfallMinutes:30},
+    {...second, kind:'out', shiftClosed:true, shiftStatus:'shortfall', shortfallMinutes:30}];
+  assert.equal(status(short, 'Insufficient hours'), 'shortfall');
+  assert.equal(status([first, ...short], 'Incomplete record'), 'incomplete');
+  assert.equal(status([{...first, shiftStatus:'complete'}], 'Between shifts'), 'between');
+});
