@@ -22,6 +22,8 @@ function mix(a, p, b) {
 }
 const glow = {complete: '#25cb83', issue: '#ed5265', missing: '#e3ab48'};
 const attendanceLabels = translate => ({
+  working: translate('في العمل', 'At work', '工作中'),
+  shortfall: translate('نقص ساعات', 'Insufficient hours', '工时不足'),
   complete: translate('حضور مكتمل', 'Attendance complete', '考勤完整'),
   issue: translate('بصمة ناقصة أو غياب', 'Missing punch or absence', '缺卡或缺勤'),
   missing: translate('بصمة ناقصة', 'Missing punch', '缺卡'),
@@ -160,7 +162,8 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
   const missing = day.missingPunchKinds?.length > 0;
   const label = holiday?.name ?? (typeof holiday === 'string' ? holiday : null) ?? (day.date > today ? translate("مستقبلية", "Future date", "未来日期") : day.leave ? translate("إجازة معتمدة", "Approved leave", "已批准休假") :
     missing ? translate("بصمة ناقصة", "Missing punch", "缺卡") : day.attendedWithPermission ? translate("حاضر باستئذان", "Present with permission", "获准提前离岗") :
-    day.status === 'issue' && !punches.length ? translate("غائب", "Absent", "缺勤") : attendanceLabels(translate)[day.status] ?? '');
+    day.status === 'issue' && !punches.length ? translate("غائب", "Absent", "缺勤") :
+    attendanceLabels(translate)[day.working ? 'working' : day.shortfallMinutes > 0 ? 'shortfall' : day.status] ?? '');
   const tone = missing ? badge.amber : day.status === 'complete' ? badge.green : day.status === 'issue' ? badge.red : badge.neutral;
   const periods = day.periods ?? [];
   const required = periods.reduce((sum, p) => sum + periodDuration(p), 0);
@@ -204,7 +207,10 @@ const pills = {present: ['rgb(36,72,56)', 'rgb(166,230,191)'], absent: ['rgb(84,
 const lightPills = {present: ['#DEF1E6', '#155F44'], absent: ['#F5E3E4', '#833D46'],
   incomplete: ['#F9E9DF', '#87462A'], late: ['#FFF0D2', '#784808']};
 const statusNames = translate => ({
+  working: translate('في العمل', 'At work', '工作中'),
   present: translate('حاضر', 'Present', '出勤'), late: translate('متأخر', 'Late', '迟到'),
+  between: translate('بين الفترات', 'Between shifts', '班次之间'), pending: translate('قيد الانتظار', 'Pending', '待定'),
+  shortfall: translate('نقص ساعات', 'Insufficient hours', '工时不足'),
   incomplete: translate('غير مكتمل', 'Incomplete', '未完成'), absent: translate('لم يسجل بعد', 'No punch yet', '尚未打卡'),
 });
 
@@ -254,7 +260,7 @@ function Team({session, api, scrollY, top, onShareAction}) {
       <Select label={translate("الفرع", "Branch", "分支")} value={branch} placeholder={translate("كل الفروع", "All branches", "所有分支")} options={branches.map(b => ({value: b.id, label: b.name}))} onChange={setBranch}/>
     </View>}
     <Animated.View onLayout={e => setChipsY(e.nativeEvent.layout.y)} style={[st.chips, row, pin]}>
-      {[['all', translate("الكل", "All", "全部")], ...statuses].map(([key, label]) => {
+      {[['all', translate("الكل", "All", "全部")], ...statuses.filter(([key]) => !['between','pending','shortfall'].includes(key) || counts[key] || filter === key)].map(([key, label]) => {
         const on = filter === key;
         const n = key === 'all' ? people.length : counts[key];
         return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
@@ -349,7 +355,7 @@ function TeamCard({person, worked, workedByShift, timeFormat}) {
   const {type: t, row} = useLayout();
   const tone = tones[person.status];
   const colors = mode === 'light' ? lightPills : pills;
-  const [pillBg, pillFg] = colors[person.status] ?? colors.late;
+  const [pillBg, pillFg] = colors[person.status] ?? [c.inset, c.muted];
   const rows = person.rows;
   const blocks = teamShiftBlocks(rows, workedByShift);
   const multi = blocks.length > 1;
@@ -363,7 +369,7 @@ function TeamCard({person, worked, workedByShift, timeFormat}) {
     <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{dt}</Text>
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[t(12, 700, c.text, {lineHeight: 18}), {flexShrink: 1}]}>{dd}</Text>
   </View>;
-  return <View collapsable={false} style={[st.card, mode === 'dark' && {backgroundColor: mix(tone, 0.13, c.panel), borderColor: mix(tone, 0.36, c.line)}]}>
+  return <View collapsable={false} style={[st.card, mode === 'dark' && tone && {backgroundColor: mix(tone, 0.13, c.panel), borderColor: mix(tone, 0.36, c.line)}]}>
     <View style={[st.cardTop, row]}>
       <View style={st.initial}><Text style={t(15, 400, c.text, {textAlign: 'center', lineHeight: 22})}>{Array.from(person.name.trim())[0] ?? '•'}</Text></View>
       <View style={{flex: 1}}>
@@ -373,7 +379,8 @@ function TeamCard({person, worked, workedByShift, timeFormat}) {
       <View style={[st.pill, {backgroundColor: pillBg}]}><Text style={t(12, 400, pillFg, {lineHeight: 18, textAlign: 'center'})}>{pill}</Text></View>
     </View>
     {blocks.map((b, i) => <View key={i} style={i ? st.shiftSplit : null}>
-      {multi && <Text numberOfLines={1} style={[t(12, 400, c.muted, {lineHeight: 18}), {marginTop: i ? 12 : 8}]}>{[b.period, hours(b)].filter(Boolean).join(' · ')}</Text>}
+      {multi && <Text style={[t(12, 400, c.muted, {lineHeight: 18}), {marginTop: i ? 12 : 8}]}>{[b.period, hours(b),
+        ['working','incomplete','shortfall'].includes(b.status) ? statusNames(translate)[b.status] : null].filter(Boolean).join(' · ')}</Text>}
       <View style={[st.dl, row]}>
         {cell(translate("حضور", "Clock-in", "上班"), b.first ? clock(Date.parse(b.first.time), timeFormat, language) : '–')}
         {cell(translate("انصراف", "Clock-out", "下班"), b.last ? clock(Date.parse(b.last.time), timeFormat, language) : '–')}
@@ -408,7 +415,7 @@ const useStyles = createThemedStyles((c, mode) => ({
   datebar: {alignItems: 'flex-end', gap: 8},
   dateField: {flex: 1},
   step: {width: 59, height: 44, borderRadius: 8, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
-  chips: {flexDirection: 'row-reverse', gap: 4, marginTop: 12, marginBottom: 2, paddingVertical: 8, marginHorizontal: -12, paddingHorizontal: 12, backgroundColor: c.page, zIndex: 10, elevation: 10},
+  chips: {flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 4, marginTop: 12, marginBottom: 2, paddingVertical: 8, marginHorizontal: -12, paddingHorizontal: 12, backgroundColor: c.page, zIndex: 10, elevation: 10},
   chip: {flexGrow: 1, height: 44, paddingHorizontal: 4, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
   cardSpace: {marginTop: 10},
   // Expand the pressable around the capture view so the border never shifts or appears in the shared card.

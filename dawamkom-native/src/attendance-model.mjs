@@ -18,9 +18,18 @@ export function attendanceState(session, now, punches) {
 function personStatus(rows, dayStatus) {
   const punches = rows.filter(r => r.kind === 'in' || r.kind === 'out');
   if (!punches.length) return 'absent';
+  if (punches.some(r => r.shiftStatus === 'working')) return 'working';
   if (dayStatus === 'Incomplete record') return 'incomplete';
   if (dayStatus === 'Present with permission') return 'present';
+  if (dayStatus === 'Insufficient hours') return 'shortfall';
+  if (dayStatus === 'Working') {
+    const last = punches.reduce((a, b) => Date.parse(a.time) > Date.parse(b.time) ? a : b);
+    if (last.kind === 'in' && !last.shiftClosed) return 'working';
+  }
+  if (dayStatus === 'Between shifts') return 'between';
   if (!dayStatus && rows.some(r => r.shiftClosed && (r.shiftStatus === 'absent' || r.shiftStatus === 'incomplete'))) return 'incomplete';
+  if (punches.some(r => r.shiftStatus === 'shortfall')) return 'shortfall';
+  if (dayStatus === 'Awaiting clock-in' || punches.some(r => r.shiftStatus === 'pending')) return 'pending';
   if (punches.some(r => r.shiftStatus === 'excused')) return 'present';
   if (rows.some(r => r.lateArrival)) return 'late';
   return punches.some(r => r.kind === 'in') ? 'present' : 'incomplete';
@@ -70,6 +79,7 @@ export function teamShiftBlocks(rows, workedByShift) {
     const head = list.find(r => Number.isFinite(r.scheduledStart) && Number.isFinite(r.scheduledEnd));
     const key = head?.scheduledStart ?? list[0].shiftStart;
     const minutes = workedByShift ? workedByShift[key] ?? null : pairedMinutes(sorted);
-    return {first, last, head, minutes, period: head?.periodName ?? list.find(r => r.periodName)?.periodName};
+    return {first, last, head, minutes, status: list.find(r => r.shiftStatus)?.shiftStatus,
+      period: head?.periodName ?? list.find(r => r.periodName)?.periodName};
   });
 }
