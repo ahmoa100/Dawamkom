@@ -601,13 +601,15 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
   const byStaff = new Map(metricStaff.map(p=>[p.id,[]]));
   for (const punch of workspace.punches) byStaff.get(punch.staffId)?.push(punch);
   const arrivals = new Set(), teamPunches = [], absentShifts = [], scheduledShifts = [];
+  const approvedLeaves = [];
   const workedMinutesByStaff = Object.create(null), workedMinutesByShift = Object.create(null);
   const statusByStaff = Object.create(null);
   for (const person of metricStaff) {
     const day = attendanceReader(workspace,person,byStaff.get(person.id))(today,now);
     statusByStaff[person.id] = day.status;
-    const metadata = {staffId:person.id,name:person.name,nameAr:person.nameAr,nameEn:person.nameEn,
-      branchId:person.branchId ?? null,administrator:isAdministrator(person,workspace)};
+    const identity = {staffId:person.id,name:person.name,nameAr:person.nameAr,nameEn:person.nameEn,branchId:person.branchId ?? null};
+    if (day.leave) approvedLeaves.push({...identity,types:day.leaveTypes});
+    const metadata = {...identity,administrator:isAdministrator(person,workspace)};
     if (day.workedMinutes > 0) workedMinutesByStaff[person.id] = day.workedMinutes;
     for (const shift of day.shifts) {
       const period = shift.period;
@@ -632,7 +634,7 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
   }
   teamPunches.sort((a,b) => Date.parse(b.time) - Date.parse(a.time));
   const presentStaff = metricStaff.filter(person => arrivals.has(person.id)).map(({name,nameAr,nameEn}) => ({name,nameAr,nameEn}));
-  return {staff:metricStaff.length,present:arrivals.size,presentStaff,punches:teamPunches,branches:teamBranches,absentShifts,scheduledShifts,workedMinutesByStaff,workedMinutesByShift,statusByStaff};
+  return {staff:metricStaff.length,present:arrivals.size,presentStaff,punches:teamPunches,branches:teamBranches,absentShifts,scheduledShifts,approvedLeaves,workedMinutesByStaff,workedMinutesByShift,statusByStaff};
 }
 function validateWorkOverlap(workspace, person, overrideDay) {
   function validateDay(schedule, staff, day) {

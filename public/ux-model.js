@@ -15,10 +15,12 @@ export function approvedAttendanceLeaves(workspace, person) {
   const historical=(person.historicalLeave??[]).filter(item=>item.source==='jisr');
   return [...current,...historical];
 }
+function leaveOnDay(leaves, day) {
+  return leaves.filter(leave => leave.date <= day && (leave.end ?? leave.date) >= day);
+}
 export function approvedLeaveTypesOn(workspace, staffId, day) {
   const person=workspace.staff?.find(item=>item.id===staffId)??{id:staffId};
-  return [...new Set(approvedAttendanceLeaves(workspace,person).filter(request=>
-    request.date<=day && (request.end??request.date)>=day).map(request=>displayLeaveType(request.type)))];
+  return [...new Set(leaveOnDay(approvedAttendanceLeaves(workspace,person),day).map(request=>displayLeaveType(request.type)))];
 }
 
 export function approvedEarlyDepartureStarts(requests, staffId, day, ranges) {
@@ -158,7 +160,9 @@ export function attendanceReader(workspace, person, staffPunches) {
       }
     }
     const shifts = [...groups.values()];
-    const leave = leaves.some(r => r.date<=day && (r.end ?? r.date)>=day);
+    const dayLeaves = leaveOnDay(leaves,day);
+    const leave = dayLeaves.length > 0;
+    const leaveTypes = [...new Set(dayLeaves.map(item => item.type).filter(type => typeof type === 'string' && type.trim()))];
     const holidays = officialHolidaysOn(workspace,person,day);
     const allClosed = shifts.length && shifts.every(g => now > (g.departureEnd ?? -Infinity));
     const complete = records.length > 0 && shifts.every(g => g.complete || !g.records.length && (leave || holidays.length || person.attendanceExempt));
@@ -188,7 +192,7 @@ export function attendanceReader(workspace, person, staffPunches) {
       if (lateExcuse) excusedLate += arrivedLate; else late += arrivedLate;
       if (excused.has(shift.start)) excusedEarly += leftEarly; else early += leftEarly;
     }
-    return {records,shifts,ranges,status,complete,withPermission,leave,holidays,required,late,excusedLate,early,excusedEarly,missingKinds:[...missingKinds],workedMinutes:Math.floor(elapsed/minute)};
+    return {records,shifts,ranges,status,complete,withPermission,leave,leaveTypes,holidays,required,late,excusedLate,early,excusedEarly,missingKinds:[...missingKinds],workedMinutes:Math.floor(elapsed/minute)};
   };
 }
 export function attendanceState(workspace, person, day, now = Date.now()) {

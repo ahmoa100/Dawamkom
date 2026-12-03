@@ -648,6 +648,47 @@ test('HTTP request toggles return only the persisted effective setting for the c
  assert.deepEqual((await toggle('m',true)).data,{preference:{enabled:false}});
  assert.equal(read().requestPreferences['Shift change'],false);
 }));
+test('HTTP team leave supplies only scoped approved types, including unscheduled and punched employees', async () => {
+  await fixture(async ({call,today,yesterday}) => {
+    const path = '/api/employee/team-attendance?date=';
+    const current = await call(path + today,'m');
+    assert.equal(current.status,200);
+    const byId = rows => Object.fromEntries(rows.map(row => [row.staffId,row]));
+    const approved = byId(current.data.approvedLeaves);
+    assert.deepEqual(Object.keys(approved).sort(),['hr','s']);
+    assert.deepEqual(approved.s,{staffId:'s',name:'s',nameAr:'موظف تجريبي',nameEn:'Test employee',branchId:'a',types:['Annual leave']});
+    assert.deepEqual(approved.hr.types,['Training leave','طارئة']);
+    assert.equal(current.data.statusByStaff.s,'Approved leave');
+    assert.equal(current.data.statusByStaff.hr,'Approved leave');
+    assert.ok(!current.data.scheduledShifts.some(row => row.staffId === 'hr'));
+    assert.ok(!current.data.absentShifts.some(row => row.staffId === 's' || row.staffId === 'hr'));
+    assert.ok(!current.data.punches.some(row => row.staffId === 's' || row.staffId === 'hr'));
+    assert.deepEqual((await call('/api/employee/session','m')).data.teamSummary.approvedLeaves,current.data.approvedLeaves);
+    assert.equal((await call(path + today,'s')).status,403);
+
+    const prior = (await call(path + yesterday,'m')).data;
+    assert.deepEqual(prior.approvedLeaves.map(row => [row.staffId,row.types]),[['s',['Annual leave']]]);
+    assert.equal(prior.statusByStaff.s,'Present');
+    assert.deepEqual(prior.punches.filter(row => row.staffId === 's').map(row => row.kind).sort(),['in','out']);
+    const beforeLeave = new Date(Date.parse(yesterday) - 86400000).toISOString().slice(0,10);
+    assert.deepEqual((await call(path + beforeLeave,'m')).data.approvedLeaves,[]);
+  }, (workspace,{today,yesterday}) => {
+    workspace.leaveTypes.push('Training leave','Sick leave');
+    const employee = workspace.staff.find(person => person.id === 's');
+    Object.assign(employee,{nameAr:'موظف تجريبي',nameEn:'Test employee'});
+    const unscheduled = workspace.staff.find(person => person.id === 'hr');
+    unscheduled.periodIds = [];
+    unscheduled.historicalLeave = [{source:'jisr',type:'طارئة',date:today,notes:'Private note'}];
+    workspace.requests = [
+      {staffId:'s',type:'Annual leave',status:'Approved',date:yesterday,end:today,reason:'Private reason'},
+      {staffId:'s',type:'Sick leave',status:'Pending',date:today},
+      {staffId:'m',type:'Sick leave',status:'Declined',date:today},
+      {staffId:'hr',type:'Training leave',status:'Approved',date:today},
+      {staffId:'hr',type:'Training leave',status:'Approved',date:today},
+      {staffId:'other',type:'Sick leave',status:'Approved',date:today},
+    ];
+  });
+});
 test('HTTP team punches identify both managed branches and scope previous days',async()=>fixture(async({call,today,yesterday})=>{
  const {data}=await call('/api/employee/session','m');
  assert.deepEqual(data.teamSummary.branches,[{id:'a',name:'A'},{id:'b',name:'B'}]);
