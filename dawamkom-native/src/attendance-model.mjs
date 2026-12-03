@@ -15,9 +15,9 @@ export function attendanceState(session, now, punches) {
   return {working, elapsed, logs};
 }
 
-function personStatus(rows, dayStatus) {
+function personStatus(rows, dayStatus, hasLeave) {
   const punches = rows.filter(r => r.kind === 'in' || r.kind === 'out');
-  if (!punches.length) return 'absent';
+  if (!punches.length) return hasLeave ? 'leave' : 'absent';
   if (dayStatus === 'Incomplete record') return 'incomplete';
   if (dayStatus === 'Present with permission') return 'present';
   if (!dayStatus && rows.some(r => r.shiftClosed && (r.shiftStatus === 'absent' || r.shiftStatus === 'incomplete'))) return 'incomplete';
@@ -30,16 +30,40 @@ export function teamPeople(data, branch, language) {
   const name = r => (language === 'ar' ? r.nameAr || r.name || r.nameEn : r.nameEn || r.name || r.nameAr) || '';
   const attendanceRows = [...(data?.punches ?? []), ...(data?.absentShifts ?? [])]
     .filter(row => !branch || row.branchId === branch);
-  const staffInBranch = new Set(attendanceRows.map(row => row.staffId));
+  const leaves = (data?.approvedLeaves ?? []).filter(row => !branch || row.branchId === branch);
+  const leaveByStaff = new Map(leaves.map(row => [row.staffId, row]));
+  const staffInBranch = new Set([...attendanceRows.map(row => row.staffId), ...leaveByStaff.keys()]);
   const scheduledRows = (data?.scheduledShifts ?? []).filter(row => !branch || row.branchId === branch ||
     (row.branchId === undefined && staffInBranch.has(row.staffId)));
-  const rows = [...attendanceRows, ...scheduledRows];
-  return [...rows.reduce((map, r) => map.set(r.staffId, [...(map.get(r.staffId) ?? []), r]), new Map()).values()]
-    .map(list => {
-      const id = list[0].staffId, dayStatus = data.statusByStaff?.[id];
-      return {id, name: name(list[0]), rows: list, status: personStatus(list, dayStatus), dayStatus};
-    })
-    .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const rowsByStaff = new Map(leaves.map(row => [row.staffId, []]));
+  for (const row of [...attendanceRows, ...scheduledRows]) {
+    if (!rowsByStaff.has(row.staffId)) rowsByStaff.set(row.staffId, []);
+    rowsByStaff.get(row.staffId).push(row);
+  }
+  return [...rowsByStaff].map(([id, rows]) => {
+    const leave = leaveByStaff.get(id);
+    const dayStatus = data.statusByStaff?.[id];
+    const hasLeave = Boolean(leave) || dayStatus === 'Approved leave';
+    const status = personStatus(rows, dayStatus, hasLeave);
+    const withPermission = status === 'present' && (dayStatus === 'Present with permission' ||
+      rows.some(row => row.shiftStatus === 'excused'));
+    return {id, name: name(leave ?? rows[0]), rows, status, hasLeave, leaveTypes: leave?.types ?? [], withPermission};
+  }).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+}
+
+export function teamMatchesStatus(person, filter) {
+  if (filter === 'all') return true;
+  if (filter === 'leave') return person.hasLeave;
+  if (filter === 'excused') return person.withPermission;
+  if (filter === 'absent' && person.hasLeave) return false;
+  return person.status === filter;
+}
+
+export function teamStatusFilters(people) {
+  const count = key => people.filter(person => teamMatchesStatus(person, key)).length;
+  const primary = ['all', 'present', 'late', 'incomplete', 'absent'].map(key => ({key, count: count(key)}));
+  const optional = ['leave', 'excused'].map(key => ({key, count: count(key)})).filter(filter => filter.count > 0);
+  return {primary, optional};
 }
 
 // Older servers omit per-shift totals. Only elapsed time within matched pairs counts.

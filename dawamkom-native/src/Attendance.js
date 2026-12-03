@@ -1,6 +1,7 @@
 import React from 'react';
 import {useLanguage} from './language';
-import {teamPeople, teamShiftBlocks} from './attendance-model.mjs';
+import {teamMatchesStatus, teamPeople, teamShiftBlocks, teamStatusFilters} from './attendance-model.mjs';
+import {requestLabel} from './labels';
 import {ActivityIndicator, Alert, Animated, Pressable, StyleSheet, Text, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {createThemedStyles, useLayout, useTheme} from './theme';
@@ -234,9 +235,22 @@ function Team({session, api, scrollY, top, onShareAction}) {
     return () => { live = false; };
   }, [date, session.staffId, session.serverNow, session.offlineSnapshot]);
   const people = React.useMemo(() => teamPeople(data, branch, language), [data, branch, language]);
-  const statuses = Object.entries(statusNames(translate));
-  const counts = Object.fromEntries(statuses.map(([key]) => [key, people.filter(person => person.status === key).length]));
-  const shown = React.useMemo(() => filter === 'all' ? people : people.filter(p => p.status === filter), [people, filter]);
+  const {primary, optional} = React.useMemo(() => teamStatusFilters(people), [people]);
+  const visibleFilter = [...primary, ...optional].some(({key}) => key === filter) ? filter : 'all';
+  React.useEffect(() => {
+    if (data && filter !== visibleFilter) setFilter(visibleFilter);
+  }, [data, filter, visibleFilter]);
+  const shown = React.useMemo(() => people.filter(person => teamMatchesStatus(person, visibleFilter)), [people, visibleFilter]);
+  const filterLabels = {...statusNames(translate), all: translate('الكل', 'All', '全部'),
+    leave: translate('الإجازات', 'Leave', '休假'), excused: translate('حاضر باستئذان', 'Present with permission', '获准提前离岗')};
+  const chip = ({key, count}, optionalChip = false) => {
+    const on = visibleFilter === key;
+    const label = filterLabels[key];
+    return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
+      style={({pressed}) => [st.chip, optionalChip && st.optionalChip, on && st.tabOn, pressed && {opacity: 0.85}]}>
+      <Text numberOfLines={1} style={t(12, 650, on ? c.onAccent : c.text, {textAlign: 'center', lineHeight: 18})}>{data ? label + ' ' + count : label}</Text>
+    </Pressable>;
+  };
   const branches = data?.branches ?? [];
   // The status chips stay pinned under the top bar while the cards scroll, as on the live page.
   const pinAt = top + teamY + chipsY - 8;
@@ -253,20 +267,16 @@ function Team({session, api, scrollY, top, onShareAction}) {
     {branches.length > 1 && <View style={{marginTop: 12}}>
       <Select label={translate("الفرع", "Branch", "分支")} value={branch} placeholder={translate("كل الفروع", "All branches", "所有分支")} options={branches.map(b => ({value: b.id, label: b.name}))} onChange={setBranch}/>
     </View>}
-    <Animated.View onLayout={e => setChipsY(e.nativeEvent.layout.y)} style={[st.chips, row, pin]}>
-      {[['all', translate("الكل", "All", "全部")], ...statuses].map(([key, label]) => {
-        const on = filter === key;
-        const n = key === 'all' ? people.length : counts[key];
-        return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
-          style={({pressed}) => [st.chip, on && st.tabOn, pressed && {opacity: 0.85}]}>
-          <Text numberOfLines={1} style={t(12, 650, on ? c.onAccent : c.text, {textAlign: 'center', lineHeight: 18})}>{data ? label + ' ' + n : label}</Text>
-        </Pressable>;
-      })}
+    <Animated.View onLayout={e => setChipsY(e.nativeEvent.layout.y)} style={[st.chips, pin]}>
+      <View style={[st.chipRow, row]}>{primary.map(item => chip(item))}</View>
+      {optional.length > 0 && <View style={[st.chipRow, st.optionalChipRow, row]}>
+        {optional.map(item => chip(item, true))}
+      </View>}
     </Animated.View>
     {!data && !error && <ActivityIndicator color={c.mint} style={{marginTop: 20}}/>}
     {error ? <Text style={[t(14, 400, mode === 'light' ? c.danger : '#ffb4ad'), {marginTop: 12}]}>{translate("تعذّر تحميل الحضور لهذا اليوم.", "Could not load attendance for this day.", "无法加载当天的考勤。")}</Text> : null}
     {data && !shown.length && <Text style={[t(13, 400, c.muted), {paddingVertical: 12}]}>{translate("لا توجد سجلات بهذا الاختيار.", "No records match these filters.", "没有符合筛选条件的记录。")}</Text>}
-    {shown.length > 0 && <SelectableTeamCards key={JSON.stringify([session.staffId, date, branch, filter])}
+    {shown.length > 0 && <SelectableTeamCards key={JSON.stringify([session.staffId, date, branch, visibleFilter])}
       people={shown} worked={data.workedMinutesByStaff} workedByShift={data.workedMinutesByShift} timeFormat={session.timeFormat} onShareAction={onShareAction} cardWidth={cardWidth}/>}
   </View>;
 }
@@ -349,26 +359,31 @@ function TeamCard({person, worked, workedByShift, timeFormat}) {
   const {type: t, row} = useLayout();
   const tone = tones[person.status];
   const colors = mode === 'light' ? lightPills : pills;
-  const [pillBg, pillFg] = colors[person.status] ?? colors.late;
+  const [pillBg, pillFg] = colors[person.status] ?? [c.inset, c.muted];
   const rows = person.rows;
   const blocks = teamShiftBlocks(rows, workedByShift);
   const multi = blocks.length > 1;
   const statuses = rows.map(r => r.shiftStatus).filter(Boolean);
-  const pill = person.status === 'present' && (person.dayStatus === 'Present with permission' || statuses.includes('excused'))
-    ? translate("حاضر باستئذان", "Present with permission", "获准提前离岗")
-    : person.status === 'present' && statuses.length && statuses.every(s => s === 'complete') ? translate("مكتمل", "Complete", "已完成") : statusNames(translate)[person.status];
+  const leaveLabel = person.leaveTypes.map(type => requestLabel(type, language)).join(language === 'ar' ? '، ' : language === 'zh-CN' ? '、' : ', ');
+  let pill = statusNames(translate)[person.status];
+  if (person.status === 'leave') pill = leaveLabel || translate('إجازة معتمدة', 'Approved leave', '已批准休假');
+  else if (person.withPermission) pill = translate('حاضر باستئذان', 'Present with permission', '获准提前离岗');
+  else if (person.status === 'present' && statuses.length && statuses.every(s => s === 'complete')) {
+    pill = translate('مكتمل', 'Complete', '已完成');
+  }
   const dayTotal = worked ?? blocks.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
   const hours = b => b.head ? clock(b.head.scheduledStart, timeFormat, language) + ' - ' + clock(b.head.scheduledEnd, timeFormat, language) : null;
   const cell = (dt, dd, wide) => <View key={dt} style={[st.dd, row, wide && st.ddWide]}>
     <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{dt}</Text>
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[t(12, 700, c.text, {lineHeight: 18}), {flexShrink: 1}]}>{dd}</Text>
   </View>;
-  return <View collapsable={false} style={[st.card, mode === 'dark' && {backgroundColor: mix(tone, 0.13, c.panel), borderColor: mix(tone, 0.36, c.line)}]}>
+  return <View collapsable={false} style={[st.card, mode === 'dark' && tone && {backgroundColor: mix(tone, 0.13, c.panel), borderColor: mix(tone, 0.36, c.line)}]}>
     <View style={[st.cardTop, row]}>
       <View style={st.initial}><Text style={t(15, 400, c.text, {textAlign: 'center', lineHeight: 22})}>{Array.from(person.name.trim())[0] ?? '•'}</Text></View>
       <View style={{flex: 1}}>
         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={t(16, 700, c.text, {lineHeight: 24})}>{person.name}</Text>
         {!multi && hours(blocks[0] ?? {}) && <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{hours(blocks[0])}</Text>}
+        {person.status !== 'leave' && Boolean(leaveLabel) && <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{leaveLabel}</Text>}
       </View>
       <View style={[st.pill, {backgroundColor: pillBg}]}><Text style={t(12, 400, pillFg, {lineHeight: 18, textAlign: 'center'})}>{pill}</Text></View>
     </View>
@@ -408,7 +423,10 @@ const useStyles = createThemedStyles((c, mode) => ({
   datebar: {alignItems: 'flex-end', gap: 8},
   dateField: {flex: 1},
   step: {width: 59, height: 44, borderRadius: 8, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
-  chips: {flexDirection: 'row-reverse', gap: 4, marginTop: 12, marginBottom: 2, paddingVertical: 8, marginHorizontal: -12, paddingHorizontal: 12, backgroundColor: c.page, zIndex: 10, elevation: 10},
+  chips: {gap: 4, marginTop: 12, marginBottom: 2, paddingVertical: 8, marginHorizontal: -12, paddingHorizontal: 12, backgroundColor: c.page, zIndex: 10, elevation: 10},
+  chipRow: {gap: 4},
+  optionalChipRow: {flexWrap: 'wrap'},
+  optionalChip: {flexGrow: 0, paddingHorizontal: 10},
   chip: {flexGrow: 1, height: 44, paddingHorizontal: 4, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
   cardSpace: {marginTop: 10},
   // Expand the pressable around the capture view so the border never shifts or appears in the shared card.
