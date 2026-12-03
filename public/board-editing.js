@@ -27,6 +27,7 @@ export function boardHistory(limit = 40) {
   }
   return { reset, record, undo: id => restore(id, 'steps', 'undone'), redo: id => restore(id, 'undone', 'steps'),
     available: id => !!revisions.get(id)?.steps.length,
+    canRedo: id => !!revisions.get(id)?.undone.length,
     endEdit(id) { const entry = revisions.get(id); if (entry) entry.edit = null; },
     forget: id => revisions.delete(id) };
 }

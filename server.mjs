@@ -688,7 +688,7 @@ function applyLeaveCancellation(original, cancellation, cancelledFrom) {
 }
 function leaveProfileForCompany(person, companyId) {
   return companyId === '7387c1fa-9b73-4e33-b39e-135b0ee306de' && person?.id === 'be076281-690a-4920-865b-6fe73a82ec27'
-    ? { ...person, priorDocumentedLeaveDays: 164 } : person;
+    ? { ...person, priorDocumentedLeaveDays: 161.16 } : person;
 }
 
 function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricted = false, queuedPunch = null, companyId) {

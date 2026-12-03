@@ -225,6 +225,7 @@ function render(){
  get('title').textContent=currentBoard?.name??(requestedBoard?'هذه اللوحة غير متاحة لحسابك':workflowSpace?label('ما عندك مسار مهام بعد','No task flows yet'):'ما عندك لوحة بعد');
  renderPeople();
  const showFlow=currentBoard?currentBoard.space==='workflow':workflowSpace;
+ presentBoardNavigation(showFlow);
  if(workflowSpace&&currentBoard)try{sessionStorage.setItem('dawamkom-flow:'+prefix+':'+actor.id,currentBoard.id);}catch{}
  if(currentBoard&&!showFlow)try{localStorage.setItem('dawamkom-last-board:'+prefix+':'+actor.id,currentBoard.id);}catch{}
  get('taskFlow').hidden=!showFlow;
@@ -697,6 +698,22 @@ get('form').onsubmit=async e=>{
  finally{submit.disabled=false}
 };
 get('cancel').onclick=()=>get('editor').close();
+function presentBoardNavigation(showFlow){
+ const root=document.documentElement;
+ const drawing=!showFlow;
+ get('back').hidden=!(showFlow&&window.top===window&&prefix);
+ if(root.classList.contains('drawing-board')===drawing)return;
+ root.classList.toggle('drawing-board',drawing);
+ const sidebar=get('boardSidebar'),header=document.querySelector('.boardhead'),toggle=get('toggleBoards');
+ if(drawing){
+  sidebar.querySelector('.sidehead').prepend(toggle);
+  sidebar.append(header);
+ }else{
+  header.querySelector('.board-title').prepend(toggle);
+  document.querySelector('.workspace').prepend(header);
+ }
+}
+presentBoardNavigation(workflowSpace);
 if(workflowSpace){
  const name=label('مسار المهام','Task flow');
  document.title=name;
@@ -906,6 +923,7 @@ function updateActions(){
  const items=board()?.items??[];
  removeSelection.disabled=!canEdit()||!items.some(i=>ids.has(i.id)&&!i.locked);
  get('undoBoard').disabled=!canEdit()||!history.available(current);
+ get('redoBoard').disabled=!canEdit()||!history.canRedo(current);
 }
 function selectObjects(ids){
  selected=null;selection.clear();
@@ -936,7 +954,9 @@ function deleteSelection(){
  status(label('تم حذف '+ids.size+' من العناصر','Deleted '+ids.size+' items'));
  canvas.focus({preventScroll:true});
 }
-removeSelection.onclick=deleteSelection;get('undoBoard').onclick=()=>restoreBoardRevision('undo');
+removeSelection.onclick=deleteSelection;
+get('undoBoard').onclick=()=>restoreBoardRevision('undo');
+get('redoBoard').onclick=()=>restoreBoardRevision('redo');
 function clipboardSelection(cut){
  const active=board();
  if(!desktopTools()||!canEdit()||active?.space==='workflow')return;
@@ -1102,6 +1122,13 @@ let chosenTemplate,chosenSticker,chosenShape='rectangle';
 let chosenPaper='#ffedaa',chosenStamp='good',placing=null,placementPointer=null,lastPoint=null;
 const placementGhost=document.createElement('div');
 placementGhost.setAttribute('aria-hidden','true');
+function restorePaper(){
+ try{
+  const saved=localStorage.getItem(paperKey());
+  if([...get('swatches').children].some(b=>b.dataset.paper===saved))chosenPaper=saved;
+ }catch{}
+ get('newNote').style.setProperty('--dock-paper',chosenPaper);
+}
 function stopPlacement(){
  if(placing==='connector')arrows.cancel();
  placing=null;placementPointer=null;lastPoint=null;
@@ -1118,9 +1145,7 @@ function startPlacement(type){
   arrows.deselect();canvas.classList.add('connecting');
   return;
  }
- if(type==='note'){
-  try{const saved=localStorage.getItem(paperKey());if([...get('swatches').children].some(b=>b.dataset.paper===saved))chosenPaper=saved;}catch{}
- }
+ if(type==='note')restorePaper();
  for(const b of get('swatches').children)b.setAttribute('aria-pressed',String(b.dataset.paper===chosenPaper));
  for(const b of get('stampOptions').children)b.setAttribute('aria-pressed',String(b.dataset.stamp===chosenStamp));
  placementGhost.className='placement-ghost '+type;
@@ -1263,11 +1288,13 @@ for(const key of [...connectorKinds,'rectangle','circle','diamond','triangle','i
  get('quickShapes').append(shapeChoice(key));
 const moreShapes=button(label('أشكال أكثر','More shapes'),()=>{
  const box=get('moreShapeGroups');box.hidden=!box.hidden;moreShapes.setAttribute('aria-expanded',String(!box.hidden));
+ positionToolPanel();
 });
 moreShapes.id='moreShapes';moreShapes.setAttribute('aria-controls','moreShapeGroups');moreShapes.setAttribute('aria-expanded','false');
 const flowChoices=button('',()=>{
  const list=get('moreShapeGroups');list.hidden=false;moreShapes.setAttribute('aria-expanded','true');
- const section=list.children[2];section.open=true;section.scrollIntoView({block:'nearest'});
+ const section=list.children[2];section.open=true;positionToolPanel();
+ list.scrollTop+=section.getBoundingClientRect().top-list.getBoundingClientRect().top;
 });
 flowChoices.title=label('أشكال المخططات الانسيابية','Flowchart shapes');flowChoices.setAttribute('aria-label',flowChoices.title);
 const flowGlyph=shapeIcon('process');flowGlyph.querySelector('path').setAttribute('d','M2 13h8v7H2zM22 3h8v7h-8zM22 23h8v7h-8zM10 16h6V7h6m-6 9v10h6');
@@ -1280,6 +1307,30 @@ for(const [ar,en,entries] of Object.values(shapeGroups)){
 }
 const toolPanels = [['newShape','shapePanel'],['newNote','notePanel'],['newStamp','stampPanel'],['pen','inkPanel'],
  ['newStickers','stickerPanel']];
+const toolbar=document.querySelector('.toolbar');
+function positionToolPanel(){
+ const panel=toolbar.querySelector('.tool-panel:not([hidden])');
+ if(!panel)return;
+ const bounds=canvas.getBoundingClientRect(),viewport=window.visualViewport;
+ const vx=viewport?.offsetLeft??0,vy=viewport?.offsetTop??0;
+ const left=Math.max(bounds.left,vx)+8,right=Math.min(bounds.right,vx+(viewport?.width??innerWidth))-8;
+ const top=Math.max(bounds.top,vy)+8,bottom=Math.min(bounds.bottom,vy+(viewport?.height??innerHeight))-8;
+ // The dock stays compact; its popovers can use the entire visible board.
+ panel.style.marginLeft='0px';panel.style.marginBottom='0px';
+ const base=panel.getBoundingClientRect().bottom;
+ const height=Math.max(0,Math.min(base,bottom)-top),width=Math.max(0,right-left);
+ panel.style.marginBottom=Math.max(0,base-bottom)+'px';
+ panel.style.maxHeight=height+'px';
+ panel.style.maxWidth=(panel.id==='stampPanel'?Math.min(width,height):width)+'px';
+ const box=panel.getBoundingClientRect();
+ panel.style.marginLeft=clamp(box.left,left,Math.max(left,right-box.width))-box.left+'px';
+}
+const panelResize=new ResizeObserver(positionToolPanel);
+panelResize.observe(canvas);panelResize.observe(toolbar);
+window.addEventListener('scroll',positionToolPanel,{passive:true});
+window.visualViewport?.addEventListener('resize',positionToolPanel);
+window.visualViewport?.addEventListener('scroll',positionToolPanel);
+new MutationObserver(positionToolPanel).observe(document.documentElement,{attributes:true,attributeFilter:['dir']});
 function closeToolPanels(restoreFocus = false) {
  for(const [id,panel] of toolPanels){
   if(restoreFocus&&!get(panel).hidden)get(id).focus();
@@ -1302,10 +1353,7 @@ for(const [id,panel] of toolPanels)get(id).onclick=()=>{
  }
  get(panel).hidden=false;
  get(id).setAttribute('aria-expanded','true');
- const box=get(panel);box.style.marginLeft='0px';
- const bounds=box.getBoundingClientRect();
- const toolbarBounds=get(id).closest('.toolbar').getBoundingClientRect();
- box.style.marginLeft=(Math.min(0,toolbarBounds.right-4-bounds.right)+Math.max(0,toolbarBounds.left+4-bounds.left))+'px';
+ const box=get(panel);positionToolPanel();
  (box.querySelector('[aria-pressed=true]')??box.querySelector('button,input'))?.focus({preventScroll:true});
 };
 const library=get('templatePanel'),contextMenu=get('templateMenu');
@@ -1418,7 +1466,7 @@ if(boardEnglish()){
  get('newShape').setAttribute('aria-label','Shapes');get('newShape').nextElementSibling.textContent='Shapes';
  get('boardOverview').querySelector('span').textContent='Board overview';
  get('boardOverview').querySelector('svg').setAttribute('aria-label','Board overview. Click a location or use the arrow keys to navigate.');
- for(const [id,name,hint] of [['deleteSelection','Delete selection','Delete'],['undoBoard','Undo','Ctrl+Z']]){
+ for(const [id,name,hint] of [['deleteSelection','Delete selection','Delete'],['undoBoard','Undo','Ctrl+Z'],['redoBoard','Redo','Ctrl+Y']]){
   get(id).setAttribute('aria-label',name);get(id).title=name+' ('+hint+')';
  }
  for(const [id,text] of Object.entries({templateHeading:'Templates',savedTemplateHeading:'My templates',readyTemplates:'Ready-made templates',
@@ -1440,6 +1488,7 @@ for(const [name,paper] of [
   const recolor=get('recolorNote').getAttribute('aria-pressed')==='true'&&selected?.type==='note';
   closeToolPanels();
   chosenPaper=paper;
+  get('newNote').style.setProperty('--dock-paper',chosenPaper);
   try{localStorage.setItem(paperKey(),paper);}catch{}
   if(recolor&&selected.locked)return;
   if(!recolor){startPlacement('note');canvas.focus({preventScroll:true});return;}
@@ -1468,7 +1517,7 @@ document.addEventListener('keydown',event=>{
   closeToolPanels(true);
  }
 });
-if(window.top===window&&prefix){get('back').hidden=false;get('back').href=params.get('audience')==='employee'?prefix+'/employee#view/more':prefix+'/';}
+if(prefix)get('back').href=params.get('audience')==='employee'?prefix+'/employee#view/more':prefix+'/';
 if(window.top!==window){
  document.documentElement.classList.add('embedded-board');
  document.addEventListener('pointerdown',()=>{
@@ -1549,6 +1598,7 @@ window.addEventListener('online',()=>{
 });
 try{
  receive(await request());
+ restorePaper();
  for(const item of boards){
    try{
      const draft=readDraft(item.id);
