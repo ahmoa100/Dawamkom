@@ -4,7 +4,7 @@ import {employeeText} from './employee-chinese.js';
 import {escapeHtml as esc,attendanceStaffName,requestCounts,filterRequests,availableLeave,cardIcons,requestIcon,iconBox,requestCardMarkup,recordedDuration,employeeActionDialog,enableCommentDismiss} from './employee-experience.js';
 import {enableCardSharing,attendanceCardImage,downloadSeparateFiles} from './card-sharing.js';
 import {renderDocumentWallet} from './document-wallet.js';
-import {showEmployeeFollowUp} from './employee-follow-up.js';
+import {showEmployeeFollowUp, showEmployeeFollowUpThread} from './employee-follow-up.js';
 import {futureAnnualLeave} from './leave-balance.js';
 import {documentAlertPresenter} from './document-alert-popup.js';
 import {dateText,dateFormatter,notificationDateText} from './date-format.js';
@@ -2149,36 +2149,8 @@ function notificationReadStore(latest){
 function openFollowUpCommentNotice(notice, onRead) {
  const dialog=employeeActionDialog(notice.name,L('إغلاق','Close'),'employee-task-dialog');
  enableCommentDismiss(dialog);
- const thread=document.createElement('div');
- thread.className='follow-up-messages';
- const feedback=document.createElement('p');
- feedback.setAttribute('role','status');
- async function refresh(target){
-  const data=await api('follow-up/tickets?itemId='+encodeURIComponent(notice.itemId));
-  if(!data.ok)throw Error(data.error);
-  thread.innerHTML=data.comments.map(c=>'<article tabindex="-1" data-follow-up-comment="'+esc(c.id)+'" class="follow-up-message'+(c.by===session.staffId?' is-mine':'')+'"><div class="follow-up-bubble">'+(c.text?'<p dir="auto">'+esc(c.text)+'</p>':'')+(c.attachment?'<a href="'+esc(location.pathname.replace(/\/employee\/?$/,'')+'/api/follow-up/attachment?itemId='+encodeURIComponent(notice.itemId)+'&commentId='+encodeURIComponent(c.id))+'">'+esc(c.attachment.name)+'</a>':'')+'<time>'+esc(dateText(c.at))+'</time></div></article>').join('');
-  const message=[...thread.children].find(node=>node.dataset.followUpComment===target);
-  if(message){message.classList.add('is-highlighted');message.focus({preventScroll:true});message.scrollIntoView({block:'center'});}
-  form.hidden=!data.canReply;
-  form.dataset.version=data.version;
- }
- const form=document.createElement('form');
- form.className='follow-up-compose';
- form.hidden=true;
- form.innerHTML='<label>'+L('اكتب تعليقًا','Write a comment')+'<textarea name="text" required maxlength="2000"></textarea></label><button class="button primary">'+L('إرسال','Send')+'</button>';
- form.onsubmit=async event=>{
-  event.preventDefault();
-  const finishControl=beginSaveControl(event.submitter);if(!finishControl)return;feedback.textContent='';
-  try{
-   const result=await api('follow-up/tickets',{operation:'comment',itemId:notice.itemId,expectedVersion:Number(form.dataset.version),text:form.elements.text.value});
-   if(!result.ok)throw Error(result.error);
-   form.reset();await refresh();
-  }catch(error){feedback.textContent=error.message;}
-  finally{finishControl();}
- };
- dialog.append(thread,form,feedback);
  dialog.showModal();
- refresh(notice.commentId).then(()=>{if(dialog.open)onRead?.();}).catch(error=>{feedback.textContent=error.message;});
+ void showEmployeeFollowUpThread({dialog,api,language:employeeLanguage,itemId:notice.itemId,focusComment:notice.commentId,onRead});
  return dialog;
 }
 function employeeNotices(latest) {

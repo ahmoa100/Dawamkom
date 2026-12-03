@@ -2229,6 +2229,44 @@ function publicTicketMentionChoices(workspace) {
   return followUpMentionChoices(workspace).map(p=>({id:p.id,name:p.nameAr||p.name,nameEn:p.nameEn||p.name}));
 }
 
+function canReadEmployeeFollowUpThread(item, employee) {
+  return item.kind !== 'document' || item.assignment?.assigneeId === employee.id;
+}
+
+function employeeFollowUpThread(workspace, item, employee) {
+  const record = item.assignment;
+  const canRead = canReadEmployeeFollowUpThread(item, employee);
+  const canReply = canRead && !item.autoCompleted && (item.kind !== 'ticket' || item.status !== 'completed');
+  const result = {name:item.name, number:item.number, ticketStatus:item.status, dueOn:item.dueOn,
+    version:record?.version ?? 0, viewerId:employee.id, canReadThread:canRead, canReply, events:[], comments:[],
+    mentionChoices:canReply && item.kind === 'ticket' ? publicTicketMentionChoices(workspace) : []};
+  if (!canRead || !record) return result;
+  const people = new Map(workspace.staff.map(person => [person.id, person]));
+  function names(id, prefix) {
+    const person = people.get(id);
+    const owner = id === 'account-administrator';
+    return {[prefix+'Name']:owner ? 'مسؤول الحساب' : person?.nameAr || person?.name || person?.nameEn || null,
+      [prefix+'NameEn']:owner ? 'Account administrator' : person?.nameEn || person?.name || person?.nameAr || null};
+  }
+  function eventState(state) {
+    const fields = {};
+    for (const key of ['status','dueOn','reminderOn','assigneeId']) {
+      if (Object.hasOwn(state, key)) fields[key] = state[key];
+    }
+    if (Object.hasOwn(fields, 'assigneeId')) Object.assign(fields, names(fields.assigneeId, 'assignee'));
+    return fields;
+  }
+  return {...result, branchName:workspace.locations.find(branch => branch.id === item.branchId)?.name ?? null,
+    assigneeId:record.assigneeId ?? null, ...names(record.assigneeId,'assignee'),
+    createdBy:record.createdBy ?? null, ...names(record.createdBy,'createdBy'),
+    comments:(record.comments ?? []).map(({id,at,by,text,attachment,mentionIds}) => ({id,at,by,text,
+      ...names(by,'actor'), ...(mentionIds ? {mentionIds} : {}),
+      ...(attachment ? {attachment:{name:attachment.name,mime:attachment.mime}} : {})})),
+    events:(record.events ?? []).map(({type,at,by,from,to,note}) => ({type,at,by,...names(by,'actor'),
+      ...(from ? {from:eventState(from)} : {}), ...(to ? {to:eventState(to)} : {}), ...(note ? {note} : {})}))
+      .sort((a,b) => Date.parse(a.at) - Date.parse(b.at))};
+}
+
 function followUpMailSettings(workspace, branchId) {
   return {enabled:true,reassignments:true,...workspace.followUpMailSettings,...workspace.branchFollowUpMailSettings?.[branchId]};
 }
@@ -2942,8 +2980,12 @@ export async function handleRequest(req, res, punchBatch) {
         'Content-Disposition': disposition + "; filename*=UTF-8''" + encodeURIComponent(name.toWellFormed()).replace(/['()]/g, character => '%' + character.charCodeAt(0).toString(16)) });
       return res.end(Buffer.from(document.data, 'base64'));
     }
-    if(req.method==='GET'&&path==='/api/follow-up/attachment'){
-      const visible=visibleWorkspace(demo?.state??workspace),item=followUpItems(visible,date()).find(i=>i.id===url.searchParams.get('itemId'));
+    if(req.method==='GET'&&['/api/follow-up/attachment','/api/employee/follow-up/attachment'].includes(path)){
+      const own=path.startsWith('/api/employee/');
+      if(own&&(!employee||!hasRolePermission(workspace,employee,'tasks')))return send(403,{error:'Follow-up centre permission is required.'});
+      const items=own?followUpItems(workspace,date(),employee):followUpItems(visibleWorkspace(demo?.state??workspace),date());
+      const item=items.find(i=>i.id===url.searchParams.get('itemId'));
+      if(own&&item&&!canReadEmployeeFollowUpThread(item,employee))return send(404,{error:'Attachment not found.'});
       const attachment=item?.assignment?.comments?.find(c=>c.id===url.searchParams.get('commentId'))?.attachment;
       if(!attachment)return send(404,{error:'Attachment not found.'});
       const preview=url.searchParams.get('view')==='inline'&&['application/pdf','image/png','image/jpeg'].includes(attachment.mime);
@@ -3170,13 +3212,12 @@ export async function handleRequest(req, res, punchBatch) {
       if(itemId){
         const item=items.find(candidate=>candidate.id===itemId);
         if(!item)return send(404,{error:'Follow-up item not found.'});
-        const canReadComments=item.kind!=='document'||item.assignment?.assigneeId===employee.id;
-        return send(200,{name:item.name,version:item.assignment?.version??0,canReply:canReadComments&&!item.autoCompleted,mentionChoices:item.kind==='ticket'&&item.status!=='completed'?publicTicketMentionChoices(workspace):[],comments:canReadComments&&item.assignment?publicFollowUpRecords([item.assignment])[0].comments:[]});
+        return send(200,employeeFollowUpThread(workspace,item,employee));
       }
       const tickets=items.filter(item=>!followUpReminderDeferred(item)).map(({id,number,name,branchId,kind,status,dueOn,overdue,autoCompleted,assignment,recurring})=>({
         id,number,name,branchId,kind,status,dueOn,overdue,recurring,canClose:kind!=='ticket',editable:!autoCompleted&&(kind==='ticket'?managesBranch(employee,branchId):(kind!=='document'||assignment?.assigneeId===employee.id)),
         closureRequested:Boolean(assignment?.closureRequest),closureNote:assignment?.closureRequest?.note??assignment?.completedClosure?.note,canCloseTicket:kind==='ticket'&&status!=='completed'&&managesBranch(employee,branchId)&&canManageTicketClosure(assignment,employee.id)&&!assignment?.closureRequest,canRequestClose:kind==='ticket'&&status!=='completed'&&assignment?.assigneeId===employee.id&&!assignment.closureRequest,canCancelClose:assignment?.closureRequest?.by===employee.id,canDecideClose:Boolean(assignment?.closureRequest&&managesBranch(employee,branchId)&&canManageTicketClosure(assignment,employee.id)),
-        assigneeId:assignment?.assigneeId??null,version:assignment?.version??0,
+        assigneeId:assignment?.assigneeId??null,version:assignment?.version??0,canReceive:status==='new'&&assignment?.assigneeId===employee.id,
       }));
       return send(200,{tickets,branches:branches.map(branch=>({...branch,assignees:assignees({branchId:branch.id})})),mentionChoices:publicTicketMentionChoices(workspace),today:date()});
     }

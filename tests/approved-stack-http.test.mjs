@@ -274,6 +274,87 @@ test('HTTP opens and submits employee requests on behalf of staff only within ad
  assert.equal(request.status,'Pending');
  assert.ok((await call('/api/employee/session','s')).data.ownRequests.some(item=>item.id===request.id));
 },workspace=>{workspace.staff.find(p=>p.id==='hr').roleBranchIds={HR:['a','b']};}));
+test('mobile follow-up shows the recorded thread, versioned replies and files to authorized employees',async()=>fixture(async({call,read,today,base,tokens})=>{
+ const route='/api/employee/follow-up/tickets',requestId='767cc368-5c16-4839-a657-2a16361c75de',itemId='ticket:'+requestId;
+ const detail=route+'?itemId='+encodeURIComponent(itemId);
+ const initial=await call(route,'m',{operation:'create',requestId,name:'Fixture ticket',branchId:'a',assigneeId:'hr',dueOn:today,text:'Starting the ticket'});
+ assert.equal(initial.status,200);
+ const list=who=>call(route,who).then(r=>r.data.tickets.find(t=>t.id===itemId));
+ assert.equal((await list('hr')).canReceive,true);
+ assert.equal((await list('m')).canReceive,false);
+ let thread=(await call(detail,'hr')).data;
+ assert.equal(thread.version,1);
+ assert.equal(thread.number,initial.data.number);
+ assert.equal(thread.createdByName,'مدير أ');
+ assert.equal(thread.createdByNameEn,'Manager A');
+ assert.equal(thread.assigneeNameEn,'HR fixture');
+ assert.equal(thread.branchName,'A');
+ assert.equal(thread.dueOn,today);
+ assert.equal(thread.ticketStatus,'new');
+ assert.deepEqual(thread.events.map(e=>e.type),['details']);
+ assert.equal(thread.events[0].to.assigneeNameEn,'HR fixture');
+ assert.equal(thread.comments[0].actorName,'مدير أ');
+ assert.equal((await call('/api/employee/follow-up/receive','hr',{itemId,expectedVersion:1})).status,200);
+ const file={name:'تقرير.pdf',mime:'application/pdf',data:Buffer.from('%PDF fictional report').toString('base64')};
+ const comment={operation:'comment',itemId,expectedVersion:2,text:'',attachment:file};
+ assert.equal((await call(route,'hr',{...comment,expectedVersion:1})).status,400);
+ assert.equal((await call(route,'hr',{...comment,attachment:{...file,data:'YWJj'}})).status,400);
+ const attempts=await Promise.all([call(route,'hr',comment),call(route,'hr',comment)]);
+ assert.equal(attempts.filter(r=>r.status===200).length,1);
+ assert.ok(attempts.filter(r=>r.status!==200).every(r=>[400,409].includes(r.status)));
+ assert.equal((await call(route,'hr',comment)).status,400);
+ thread=(await call(detail,'hr')).data;
+ assert.deepEqual(thread.events.map(e=>e.type),['details','received','comment']);
+ assert.deepEqual(thread.events.map(e=>e.by),['m','hr','hr']);
+ assert.deepEqual(thread.events.map(e=>e.at),read().followUpAssignments.find(r=>r.itemId===itemId).events.map(e=>e.at));
+ assert.equal(thread.events[1].from.status,'new');
+ assert.equal(thread.events[1].to.status,'in-progress');
+ assert.equal(thread.comments.length,2);
+ assert.deepEqual(thread.comments[1].attachment,{name:file.name,mime:file.mime});
+ assert.doesNotMatch(JSON.stringify(thread),/passwordHash|sessionHash|notifyTo|@example\.com/);
+ assert.ok(!JSON.stringify(thread).includes(file.data));
+ const url=base+'/api/employee/follow-up/attachment?'+new URLSearchParams({itemId,commentId:thread.comments[1].id});
+ const cookie=who=>'dawamkom_employee='+tokens[who]+'; dawamkom_employee_session='+tokens[who];
+ const getFile=(cookieValue,query='')=>fetch(url+query,{headers:{Cookie:cookieValue}});
+ for(const query of ['','&view=inline']){
+   const response=await getFile(cookie('m'),query);
+   assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),file.mime);
+   assert.ok(response.headers.get('content-disposition').startsWith(query?'inline;':'attachment;'));
+   assert.equal(await response.text(),'%PDF fictional report');
+ }
+ const concurrentOwner='; dawamkom_company='+tokens.owner;
+ assert.equal((await call(detail,'other',null,cookie('other')+concurrentOwner)).status,404);
+ assert.equal((await getFile(cookie('other')+concurrentOwner)).status,404);
+ for(const denied of [cookie('s'),'dawamkom_company='+tokens.owner,'']){
+   assert.equal((await getFile(denied)).status,403);
+ }
+ assert.equal((await call(route,'m',{operation:'comment',itemId,expectedVersion:3,text:'@Other',mentionIds:['other']})).status,200);
+ assert.equal((await getFile(cookie('other'))).status,200);
+ assert.equal((await call(route,'m',{operation:'close-ticket',itemId,expectedVersion:4,closureNote:'Work verified'})).status,200);
+ thread=(await call(detail,'hr')).data;
+ assert.equal(thread.canReply,false);
+ assert.equal(thread.ticketStatus,'completed');
+ assert.equal(thread.events.at(-1).note,'Work verified');
+ assert.equal(thread.events.at(-1).actorNameEn,'Manager A');
+ assert.equal((await call(route,'hr',{...comment,expectedVersion:5})).status,400);
+ const doc='document:fixture:'+today;
+ const restricted=(await call(route+'?itemId='+encodeURIComponent(doc),'m')).data;
+ assert.equal(restricted.canReadThread,false);
+ assert.equal(restricted.canReply,false);
+ assert.deepEqual(restricted.comments,[]);assert.deepEqual(restricted.events,[]);
+ assert.equal(restricted.createdBy,undefined);assert.equal(restricted.assigneeName,undefined);
+ const docUrl=base+'/api/employee/follow-up/attachment?'+new URLSearchParams({itemId:doc,commentId:'attachment-1',view:'inline'});
+ assert.equal((await fetch(docUrl,{headers:{Cookie:cookie('m')+concurrentOwner}})).status,404);
+ assert.equal((await fetch(docUrl,{headers:{Cookie:cookie('hr')}})).status,200);
+},(workspace,{today})=>{
+ Object.assign(workspace.staff.find(p=>p.id==='m'),{nameAr:'مدير أ',nameEn:'Manager A'});
+ Object.assign(workspace.staff.find(p=>p.id==='hr'),{nameEn:'HR fixture'});
+ workspace.documents=[{id:'fixture',name:'Document notice',expiresOn:today}];
+ workspace.notificationPreferences={documents:true};
+ workspace.notificationSettings={documentRecipients:['m']};
+ workspace.followUpAssignments.push({itemId:'document:fixture:'+today,snapshot:{id:'document:fixture:'+today,kind:'document',sourceId:'fixture',name:'Document notice',expiresOn:today},assigneeId:'hr',version:1,status:'new',
+   events:[{type:'details',at:today+'T06:00:00Z',by:'hr'}],comments:[{id:'attachment-1',at:today+'T06:00:00Z',by:'hr',text:'Private',attachment:{name:'private.pdf',mime:'application/pdf',data:Buffer.from('%PDF private').toString('base64')}}]});
+}));
 test('HTTP creates a scoped, numbered follow-up ticket with attachments and idempotent retries',async()=>fixture(async({call,read,today,base,tokens})=>{
  const requestId='490194de-0a4c-4813-a28d-3817c0618380';
  const body={requestId,name:'Fixture ticket',branchId:'a',assigneeId:'hr',dueOn:today,text:'Fixture comment',attachments:[

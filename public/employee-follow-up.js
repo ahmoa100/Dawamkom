@@ -2,7 +2,7 @@ import {attachTicketMentions} from './ticket-mentions.js';
 import {beginSaveControl,ticketClosureDialog} from './background-save.js';
 import {employeeText} from './employee-chinese.js';
 import {employeeActionDialog,enableCommentDismiss,escapeHtml as esc} from './employee-experience.js';
-import {dateText} from './date-format.js';
+import {dateText,notificationDateText} from './date-format.js';
 
 const route='follow-up/tickets';
 export async function showEmployeeFollowUp(api, language, itemId) {
@@ -45,13 +45,13 @@ export async function showEmployeeFollowUp(api, language, itemId) {
     const tickets=data.tickets.filter(t=>filter==='all'||t.status===filter);
     content.innerHTML=`<div class="employee-follow-up-tools"><label>${L('الحالة','Status')}<select>${Object.entries({all:L('الكل','All'),...labels}).map(([key,label])=>`<option value="${key}"${key===filter?' selected':''}>${label}</option>`).join('')}</select></label>
       <button type="button" class="button primary" data-new ${data.branches.some(b=>b.assignees.length)?'':'disabled'}>${L('فتح تذكرة','Open ticket')}</button></div>
-      <div class="employee-follow-up-list">${tickets.length?tickets.map(ticket=>`<article class="card"><div class="employee-card-top"><bdi>${esc(ticket.number)}</bdi><span class="badge ${ticket.overdue?'red':ticket.status==='completed'?'green':'neutral'}">${ticket.overdue?L('متأخرة','Overdue'):labels[ticket.status]}</span></div>
+      <div class="employee-follow-up-list">${tickets.length?tickets.map(ticket=>`<button class="card" type="button" data-ticket="${esc(ticket.id)}"><span class="employee-card-top"><bdi>${esc(ticket.number)}</bdi><span class="badge ${ticket.overdue?'red':ticket.status==='completed'?'green':'neutral'}">${ticket.overdue?L('متأخرة','Overdue'):labels[ticket.status]}</span></span>
       <strong>${esc(ticket.name)}</strong><small>${esc(data.branches.find(b=>b.id===ticket.branchId)?.name??L('المنشأة','Company'))} · ${esc(dateText(ticket.dueOn)||'—')}</small>
       ${ticket.closureRequested?`<small>${L('طلب إقفال','Closure requested')}</small>`:''}
-      ${ticket.editable||ticket.kind==='ticket'?`<button type="button" class="button secondary compact" data-edit="${esc(ticket.id)}">${ticket.editable?L('تعديل','Edit'):L('فتح التذكرة','Open ticket')}</button>`:''}</article>`).join(''):`<p>${L('لا توجد تذاكر في هذه القائمة.','No tickets in this list.')}</p>`}</div>`;
+      </button>`).join(''):`<p>${L('لا توجد تذاكر في هذه القائمة.','No tickets in this list.')}</p>`}</div>`;
     content.querySelector('select').onchange=event=>{filter=event.target.value;render();};
     content.querySelector('[data-new]').onclick=()=>edit();
-    for(const button of content.querySelectorAll('[data-edit]'))button.onclick=()=>edit(data.tickets.find(t=>t.id===button.dataset.edit));
+    for(const button of content.querySelectorAll('[data-ticket]'))button.onclick=()=>edit(data.tickets.find(t=>t.id===button.dataset.ticket));
   };
   function edit(ticket) {
     const creating=!ticket;
@@ -109,7 +109,12 @@ export async function showEmployeeFollowUp(api, language, itemId) {
         await load();
       }catch(error){status.textContent=error.message;}finally{submit.disabled=false;closeButtons.forEach(button=>button.disabled=false);editor.oncancel=null;}
     };
-    if(creating||ticket.editable)editor.append(form);
+    if(creating)editor.append(form);
+    else if(ticket.editable){
+      const fields=document.createElement('details'),summary=document.createElement('summary');
+      summary.textContent=L('المسؤول وموعد الإنجاز والحالة','Assignee, deadline and status');
+      fields.append(summary,form);editor.append(fields);
+    }
     if(ticket){
       const actions=document.createElement('div'),feedback=document.createElement('p');
       actions.className='actions';feedback.setAttribute('role','status');
@@ -129,7 +134,7 @@ export async function showEmployeeFollowUp(api, language, itemId) {
           const finish=beginSaveControl(button);
           if(!finish)return;
           try{
-            const result=await api(route,{operation,itemId:ticket.id,expectedVersion:ticket.version});
+            const result=operation==='receive'?await api('follow-up/receive',{itemId:ticket.id,expectedVersion:ticket.version}):await api(route,{operation,itemId:ticket.id,expectedVersion:ticket.version});
             if(!result.ok)throw Error(result.error);
             editor.close();await load();
           }catch(error){feedback.textContent=error.message;}
@@ -137,6 +142,7 @@ export async function showEmployeeFollowUp(api, language, itemId) {
         };
         actions.append(button);
       };
+      addAction(ticket.canReceive,'receive',L('استلام المهمة','Receive task'));
       addAction(ticket.canCloseTicket,'close-ticket',L('إغلاق التذكرة','Close ticket'));
       addAction(ticket.canRequestClose&&!ticket.canCloseTicket,'request-close',L('تسليم المهمة وطلب الإغلاق','Submit task for closure'));
       addAction(ticket.canCancelClose,'cancel-close',L('إلغاء طلب الإقفال','Cancel closure request'));
@@ -150,7 +156,12 @@ export async function showEmployeeFollowUp(api, language, itemId) {
       if(actions.childElementCount)editor.append(actions,feedback);
     }
     editor.showModal();
-    if(ticket)void showComments(editor,ticket);
+    if(ticket)void showEmployeeFollowUpThread({dialog:editor,api,language,itemId:ticket.id,onSaved:async()=>{
+      editor.close();
+      await load();
+      const updated=data.tickets.find(item=>item.id===ticket.id);
+      if(updated&&dialog.open)edit(updated);
+    }});
   }
   function confirmDelete(ticket,editor){
     const confirmation=employeeActionDialog(L('حذف التذكرة','Delete ticket'),L('إغلاق','Close'),'employee-follow-up');
@@ -172,40 +183,116 @@ export async function showEmployeeFollowUp(api, language, itemId) {
     };
     confirmation.showModal();
   }
-  async function showComments(editor,ticket){
-    try{
-      const result=await api(route+'?itemId='+encodeURIComponent(ticket.id));
-      if(!editor.open||!result.ok)return;
-      const details=document.createElement('details');
-      const prefix=location.pathname.replace(/\/employee\/?$/,'');
-      details.innerHTML=`<summary>${L('التعليقات والمرفقات','Comments and attachments')}</summary>${result.comments.map(comment=>`<article><p>${esc(comment.text)}</p>${comment.attachment?`<a href="${esc(prefix)}/api/follow-up/attachment?itemId=${encodeURIComponent(ticket.id)}&commentId=${encodeURIComponent(comment.id)}">${esc(comment.attachment.name)}</a>`:''}</article>`).join('')}`;
-      editor.append(details);
-      if(!result.comments.length)details.open=true;
-      if(ticket.kind!=='ticket'||ticket.status==='completed')return;
-      const form=document.createElement('form');
-      form.className='ticket-comment-form';
-      form.innerHTML=`<label>${L('تعليق','Comment')}<textarea name="text" maxlength="2000" required></textarea></label><button class="button primary" type="submit">${L('إضافة تعليق','Add comment')}</button><p role="status"></p>`;
-      const field=form.elements.text;
-      const selectedMentions=attachTicketMentions(field,()=>result.mentionChoices??[],mentionName);
-      form.onsubmit=async event=>{
-        event.preventDefault();
-        const button=event.submitter;
-        button.disabled=true;
-        try{
-          const reply=await api(route,{operation:'comment',itemId:ticket.id,expectedVersion:ticket.version,text:field.value,mentionIds:selectedMentions()});
-          if(!reply.ok)throw Error(reply.error);
-          editor.close();await load();
-          const updated=data.tickets.find(item=>item.id===ticket.id);
-          if(updated)edit(updated);
-        }catch(error){form.querySelector('[role=status]').textContent=error.message;}
-        finally{button.disabled=false;}
-      };
-      details.append(form);
-    }catch{/* Ticket editing remains available if comments cannot load. */}
-  }
   await load();
   const selected=itemId&&data?.ok&&data.tickets.find(ticket=>ticket.id===itemId);
   if(selected&&dialog.open)edit(selected);
+}
+
+export async function showEmployeeFollowUpThread({dialog,api,language,itemId,focusComment,onRead,onSaved}){
+  const L=(ar,en)=>employeeText(language,ar,en);
+  const section=document.createElement('section');
+  section.className='follow-up-conversation';
+  dialog.append(section);
+  const person=(entry,prefix)=>entry[language==='ar'?prefix+'Name':prefix+'NameEn']||entry[prefix+'Name']||L('إداري سابق','Former administrator');
+  function message(comment,result){
+    const mine=comment.by===result.viewerId;
+    const prefix=location.pathname.replace(/\/employee\/?$/,'');
+    const fileUrl=esc(prefix+'/api/employee/follow-up/attachment?'+new URLSearchParams({itemId,commentId:comment.id}));
+    const file=comment.attachment?'<div class="follow-up-chat-attachment"><bdi>'+esc(comment.attachment.name)+'</bdi>'+
+      '<a class="button secondary compact" href="'+fileUrl+'&amp;view=inline" target="_blank" rel="noopener">'+L('معاينة','Preview')+'</a>'+
+      '<a class="button secondary compact" href="'+fileUrl+'" download>'+L('تحميل','Download')+'</a></div>':'';
+    return '<article tabindex="-1" data-follow-up-comment="'+esc(comment.id)+'" class="follow-up-message'+(mine?' is-mine':'')+'"><strong>'+
+      esc(mine?L('أنت','You'):person(comment,'actor'))+'</strong><div class="follow-up-bubble">'+
+      (comment.text?'<p dir="auto">'+esc(comment.text)+'</p>':'')+file+'<time>'+esc(notificationDateText(comment.at))+'</time></div></article>';
+  }
+  const titles={
+    details:L('حُدّثت المهمة','Task updated'),received:L('استُلمت المهمة','Task received'),
+    'delivery-submitted':L('سُلّمت المهمة','Task submitted'),'delivery-approved':L('اعتُمد التسليم','Delivery approved'),
+    'close-ticket':L('أُغلقت التذكرة','Ticket closed'),'request-close':L('طُلب إغلاق التذكرة','Closure requested'),
+    'cancel-close':L('أُلغي طلب الإغلاق','Closure request cancelled'),'approve-close':L('اعتُمد إغلاق التذكرة','Ticket closure approved'),
+    'reject-close':L('رُفض طلب الإغلاق','Closure request declined'),comment:L('أضيف تعليق أو مرفق','Comment or attachment added'),
+    'comment-deleted':L('حُذف تعليق','Comment deleted'),
+  };
+  const statuses={new:L('بانتظار الإجراء','Awaiting action'),'in-progress':L('قيد التنفيذ','In progress'),completed:L('مكتملة','Completed')};
+  const changedFields=[
+    ['status',L('الحالة','Status'),s=>statuses[s.status]||s.status],
+    ['assigneeId',L('المسؤول','Assignee'),s=>s.assigneeId?person(s,'assignee'):L('غير مسند','Unassigned')],
+    ['dueOn',L('موعد الإنجاز','Deadline'),s=>dateText(s.dueOn)],
+    ['reminderOn',L('موعد التذكير','Reminder date'),s=>dateText(s.reminderOn)],
+  ];
+  function activity(event){
+    const changes=changedFields.filter(([key])=>event.from&&event.to&&Object.hasOwn(event.from,key)&&Object.hasOwn(event.to,key)&&event.from[key]!==event.to[key])
+      .map(([,label,format])=>'<div class="follow-up-change"><strong>'+esc(label)+'</strong><span><bdi>'+esc(format(event.from)||'—')+
+        '</bdi> '+(language==='ar'?'←':'→')+' <bdi>'+esc(format(event.to)||'—')+'</bdi></span></div>').join('');
+    return '<article class="follow-up-timeline-event"><strong>'+esc(titles[event.type]||L('نشاط المهمة','Task activity'))+
+      '</strong><small>'+esc(person(event,'actor'))+' · <bdi>'+esc(notificationDateText(event.at))+'</bdi></small>'+changes+
+      (event.note?'<p dir="auto">'+esc(event.note)+'</p>':'')+'</article>';
+  }
+  async function load(){
+    section.textContent=L('جارٍ التحميل…','Loading…');
+    try{
+      const result=await api(route+'?itemId='+encodeURIComponent(itemId));
+      if(!dialog.open)return;
+      if(!result.ok)throw Error(result.error);
+      if(result.canReadThread===false){section.replaceChildren();return;}
+      const fields=[
+        [L('رقم التذكرة','Ticket number'),result.number],
+        [L('الفرع','Branch'),result.branchName],
+        [L('المسؤول','Assignee'),result.assigneeId?person(result,'assignee'):L('غير مسند','Unassigned')],
+        [L('الحالة','Status'),statuses[result.ticketStatus]],
+        [L('موعد الإنجاز','Deadline'),dateText(result.dueOn)],
+      ];
+      section.innerHTML='<dl class="employee-ticket-facts">'+fields.filter(([,value])=>value).map(([key,value])=>
+        '<div><dt>'+esc(key)+'</dt><dd><bdi>'+esc(value)+'</bdi></dd></div>').join('')+'</dl>'+
+        '<div class="follow-up-conversation-tabs" role="group"><button type="button" data-follow-tab="chat" aria-pressed="true">'+L('التعليقات والمرفقات','Comments and attachments')+
+        '</button><button type="button" data-follow-tab="history" aria-pressed="false">'+L('سجل التغييرات','Activity history')+
+        '</button></div><div data-pane="chat"><div class="follow-up-messages">'+
+        (result.comments.map(comment=>message(comment,result)).join('')||'<p>'+L('لا توجد تعليقات بعد.','No comments yet.')+'</p>')+
+        '</div></div><div data-pane="history" class="follow-up-timeline" hidden>'+((result.events??[]).map(activity).join('')||'<p>'+L('لا توجد تغييرات مسجلة.','No recorded changes.')+'</p>')+'</div>';
+      for(const tab of section.querySelectorAll('[data-follow-tab]'))tab.onclick=()=>{
+        for(const button of section.querySelectorAll('[data-follow-tab]'))button.setAttribute('aria-pressed',String(button===tab));
+        for(const pane of section.querySelectorAll('[data-pane]'))pane.hidden=pane.dataset.pane!==tab.dataset.followTab;
+      };
+      if(result.canReply)composer(result);
+      if(focusComment){
+        const match=[...section.querySelectorAll('[data-follow-up-comment]')].find(node=>node.dataset.followUpComment===focusComment);
+        if(match){match.classList.add('is-highlighted');match.focus({preventScroll:true});match.scrollIntoView({block:'center'});}
+        focusComment=null;
+      }
+      onRead?.();onRead=null;
+    }catch(error){
+      if(!dialog.open)return;
+      section.textContent=error.message;
+      const retry=document.createElement('button');
+      retry.type='button';retry.className='button secondary';retry.textContent=L('إعادة المحاولة','Retry');retry.onclick=load;
+      section.append(retry);
+    }
+  }
+  function composer(result){
+    const form=document.createElement('form');
+    form.className='follow-up-compose';
+    form.innerHTML='<label>'+L('تعليق','Comment')+'<textarea name="text" maxlength="2000" rows="2"></textarea></label>'+
+      '<label>'+L('إرفاق ملف','Attach a file')+'<input type="file" name="file" accept="application/pdf,image/png,image/jpeg"></label>'+
+      '<button type="submit" class="button primary">'+L('إرسال','Send')+'</button><p role="status"></p>';
+    section.querySelector('[data-pane="chat"]').append(form);
+    const mentions=attachTicketMentions(form.elements.text,()=>result.mentionChoices??[],p=>(language==='ar'?p.name:p.nameEn)||p.name);
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const finish=beginSaveControl(event.submitter);if(!finish)return;
+      const feedback=form.querySelector('[role=status]');
+      feedback.textContent='';
+      try{
+        const text=form.elements.text.value.trim(),[attachment]=await readFiles(form.elements.file.files,L);
+        if(!text&&!attachment)throw Error(L('اكتب تعليقًا أو أرفق ملفًا.','Write a comment or attach a file.'));
+        const reply=await api(route,{operation:'comment',itemId,expectedVersion:result.version,text,mentionIds:mentions(),...(attachment?{attachment}:{})});
+        if(!reply.ok)throw Error(reply.error);
+        form.reset();
+        if(onSaved)await onSaved();else await load();
+      }catch(error){feedback.textContent=error.message;}
+      finally{finish();}
+    };
+  }
+  await load();
 }
 
 async function fitCameraImage(file,L){
