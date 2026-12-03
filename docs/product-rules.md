@@ -21,6 +21,12 @@ Example: one employee has two scheduled periods, approved annual leave and no pu
 
 The server provides `approvedLeaves` for the selected date with scoped employee identity, branch and distinct original types. The app localizes standard types and preserves custom names. Older server responses that only identify approved leave use a generic translated leave label. The list and the count use the same predicate. [Server cases](../tests/approved-stack-http.test.mjs) · [Native regression cases](https://github.com/ahmoa100/Dawamkom/blob/bc1d4b1fbf772532c2253e3ef54683a9a199173d/tests/native-attendance-summary.test.mjs)
 
+### «في العمل» و«حاضر» في شاشة الفريق
+
+عندما تبدأ الوردية وتكون للموظف بصمة حضور مفتوحة، تعرض بطاقته «في العمل». إذا سجّل انصرافه قبل إقفال الوردية، تعرض البطاقة «سجّل انصرافه». تظهر «حاضر» عندما يكتمل السجل وتُقفل الوردية. إذا انتهت الوردية وبصمة الانصراف ناقصة، تظهر «غير مكتمل». أما الاستئذان المعتمد ذو الوقت المحدد فيظهر «حاضر باستئذان» عند حلول وقته؛ قبل ذلك يظل الموظف الذي بصم وما زال يعمل «في العمل».
+
+For example, on a 09:00–17:00 shift, an open 09:00 arrival is **At work** at 16:59. An employee who clocked out at 16:45 has **Clocked out** while the period is still open. Once the period closes, a completed record is **Present**. A sole arrival still missing its checkout becomes **Incomplete** at the scheduled end, even if a later punch can still be accepted during checkout grace. Check the actual period across midnight and each active period of a split shift. A 15:00 approved departure keeps an employee with an open punch **At work** until 15:00, then **Present with permission**. These are display rules. They do not add punches or credited time. [Shift and permission scenarios](../tests/approved-stack-http.test.mjs) · [Native attendance scenarios](https://github.com/ahmoa100/Dawamkom/blob/cb70389d810957aa3ec7f8b9afaa7e845729cc7b/tests/native-attendance-summary.test.mjs)
+
 ## Leave balances
 
 | Scenario | Rule | Evidence |
