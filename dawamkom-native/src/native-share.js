@@ -1,3 +1,23 @@
+let outgoing;
+function androidShareCache() {
+  if (outgoing) return outgoing;
+  const {createAndroidShareCache} = require('./android-share-cache.mjs');
+  const {Directory, File, Paths} = require('expo-file-system');
+  const {randomUUID} = require('expo-crypto');
+  outgoing = createAndroidShareCache({Directory, File, Paths, randomUUID});
+  return outgoing;
+}
+
+export function startAndroidShareCleanup() {
+  const {AppState, Platform} = require('react-native');
+  if (Platform.OS !== 'android') return;
+  const {prune} = androidShareCache();
+  prune();
+  const listener = AppState.addEventListener('change', state => { if (state === 'active') prune(); });
+  const timer = setInterval(prune, 5 * 60 * 1000);
+  return () => { listener.remove(); clearInterval(timer); };
+}
+
 async function openFileSheet(urls, type) {
   // Load on demand so opening the app never depends on presenting a share sheet.
   const Share = require('react-native-share').default;
@@ -5,8 +25,22 @@ async function openFileSheet(urls, type) {
   return result.success === true && !result.dismissedAction;
 }
 
-export function shareDocumentFiles(fileUris) {
-  return openFileSheet(fileUris);
+export async function shareDocumentFiles(downloadInto, canShare) {
+  if (require('react-native').Platform.OS === 'android') {
+    // Download directly into the retained batch using the wallet's original
+    // filenames. The same expiry covers an interrupted download or chooser.
+    return androidShareCache().share(downloadInto, canShare, openFileSheet);
+  }
+  const {Directory, Paths} = require('expo-file-system');
+  const {randomUUID} = require('expo-crypto');
+  const folder = new Directory(Paths.cache, 'dawamkom-share-' + randomUUID());
+  folder.create();
+  try {
+    const urls = await downloadInto(folder);
+    return canShare() && await openFileSheet(urls);
+  } finally {
+    if (folder.exists) folder.delete();
+  }
 }
 
 const fileUri = uri => uri.startsWith('/') ? 'file://' + uri : uri;
@@ -39,7 +73,12 @@ export async function shareAttendanceCards(cards, capture, signal) {
   try {
     for (const card of cards) captures.push(await capture(card));
     if (signal.aborted || !captures.length) return false;
-    return await openFileSheet(captures.map(fileUri), 'image/png');
+    const urls = captures.map(fileUri);
+    const present = files => openFileSheet(files, 'image/png');
+    if (require('react-native').Platform.OS === 'android') {
+      return await androidShareCache().shareAttendance(urls, () => !signal.aborted, present);
+    }
+    return await present(urls);
   } finally {
     for (const uri of captures) releaseAttendancePng(uri);
   }
