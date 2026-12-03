@@ -1,34 +1,54 @@
 import React from 'react';
 import {Linking, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View} from 'react-native';
 import {Directory, File, Paths} from 'expo-file-system';
-import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import {randomUUID} from 'expo-crypto';
-import {zipSync} from 'fflate';
 import {employeeRequest, origin, request} from '../api';
 import {Button} from './cards';
-import {BottomSheet, Checkbox, DateField, Field, Select, TextArea} from './fields';
+import {BottomSheet, DateField, Field, Select, TextArea} from './fields';
 import {Icon} from './icons';
 import {dateText} from './format';
 import {c, useLayout} from './theme';
 import {useLanguage} from './language';
+import {shareDocumentFiles} from './native-share';
+import ShareButton from './ShareButton';
 
 const fileExtensions = {'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg'};
-async function downloadDocument(workspace, item) {
+function documentFile(folder, title, extension) {
+  const titlePart = String(title ?? '').replace(/[\\/\u0000-\u001f\u007f]/g, '_').trim();
+  const existing = titlePart.match(/\.(pdf|png|jpe?g)$/i);
+  const clean = existing ? titlePart.slice(0, -existing[0].length) : titlePart;
+  const fileExtension = existing && existing[1].toLowerCase().replace('jpeg', 'jpg') === extension ? existing[1] : extension;
+  const encoder = new TextEncoder();
+  let stem = '', length = 0;
+  for (const character of clean) {
+    length += encoder.encode(character).length;
+    if (length > 230) break;
+    stem += character;
+  }
+  stem = stem || 'document';
+  let file = new File(folder, stem + '.' + fileExtension);
+  for (let suffix = 2; file.exists; suffix++) file = new File(folder, stem + ' (' + suffix + ').' + fileExtension);
+  return file;
+}
+
+async function downloadDocument(workspace, item, shareFolder) {
   const url = new URL(workspace.prefix + '/api/documents', origin);
   url.searchParams.set('id', item.id);
   const result = await fetch(url.href, {credentials: 'include'});
   const mime = result.headers.get('content-type')?.split(';')[0];
   if (!result.ok || !Object.hasOwn(fileExtensions, mime)) throw Error('Unsupported or unavailable document');
   const bytes = new Uint8Array(await result.arrayBuffer());
-  const folder = new Directory(Paths.cache, 'dawamkom-documents');
-  folder.create({idempotent: true});
-  for (const cached of folder.list()) {
-    if (cached instanceof File && cached.modificationTime && Date.now() - cached.modificationTime > 3600000) {
-      try { cached.delete(); } catch {}
+  const folder = shareFolder ?? new Directory(Paths.cache, 'dawamkom-documents');
+  if (!shareFolder) {
+    folder.create({idempotent: true});
+    for (const cached of folder.list()) {
+      if (cached instanceof File && cached.modificationTime && Date.now() - cached.modificationTime > 3600000) {
+        try { cached.delete(); } catch {}
+      }
     }
   }
-  const file = new File(folder, Date.now() + '-' + Math.random().toString(36).slice(2) + '.' + fileExtensions[mime]);
+  const file = documentFile(folder, item.name, fileExtensions[mime]);
   file.create();
   try {
     file.write(bytes);
@@ -70,6 +90,7 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
   const [selected, setSelected] = React.useState(new Set());
   const [expanded, setExpanded] = React.useState(new Set());
   const [busy, setBusy] = React.useState(false);
+  const running = React.useRef(false);
   const [error, setError] = React.useState(false);
   const endpoint = documents ? workspace.prefix + '/api/documents/list' : workspace.prefix + '/api/employee/follow-up/tickets';
   const active = React.useRef(true);
@@ -88,7 +109,8 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
   }, [documents, endpoint]);
 
   const run = async action => {
-    if (busy) return;
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     setError(false);
     try {
@@ -96,6 +118,7 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
     } catch {
       if (active.current) setError(true);
     } finally {
+      running.current = false;
       if (active.current) setBusy(false);
     }
   };
@@ -134,41 +157,36 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
     await load();
     onChange();
   });
-  const documentAction = (item, share) => run(async () => {
-    if (share && !await Sharing.isAvailableAsync()) throw Error(errorLabel);
+  const previewDocument = item => run(async () => {
     const {file, mime} = await downloadDocument(workspace, item);
-    if (share) await Sharing.shareAsync(file.uri, {mimeType: mime});
-    else await File.preview(file, {mimeType: mime, title: item.name});
+    await File.preview(file, {mimeType: mime, title: item.name});
   });
   const shareSelected = () => run(async () => {
     const picked = (items ?? []).filter(item => selected.has(item.id));
-    if (!picked.length || !await Sharing.isAvailableAsync()) return;
-    if (picked.length === 1) {
-      const {file, mime} = await downloadDocument(workspace, picked[0]);
-      await Sharing.shareAsync(file.uri, {mimeType: mime});
-      return;
-    }
-    const files = Object.create(null);
-    let bytes = 0;
-    for (const [index, item] of picked.entries()) {
-      const {file, mime} = await downloadDocument(workspace, item);
-      bytes += file.size ?? 0;
-      if (bytes > 50 * 1024 * 1024) throw Error(errorLabel);
-      const name = item.name.replace(/[^\p{L}\p{N} ._-]/gu, '_').slice(0, 100);
-      files[(index + 1) + '-' + name + '.' + fileExtensions[mime]] = await file.bytes();
-    }
-    const archive = new File(Paths.cache, 'dawamkom-documents-' + Date.now() + '.zip');
-    archive.create();
+    if (!picked.length) return;
+    const folder = new Directory(Paths.cache, 'dawamkom-share-' + randomUUID());
+    folder.create();
     try {
-      archive.write(zipSync(files, {level: 0}));
-      await Sharing.shareAsync(archive.uri, {mimeType: 'application/zip'});
-    } finally { archive.delete(); }
+      const uris = [];
+      for (const item of picked) {
+        const {file} = await downloadDocument(workspace, item, folder);
+        uris.push(file.uri);
+      }
+      if (!active.current) return;
+      const completed = await shareDocumentFiles(uris);
+      if (completed && active.current) setSelected(new Set());
+    } finally {
+      if (folder.exists) folder.delete();
+    }
   });
   const toggle = (setter, key) => setter(current => {
     const next = new Set(current);
     if (next.has(key)) next.delete(key); else next.add(key);
     return next;
   });
+  React.useEffect(() => {
+    setSelected(current => current.size ? new Set() : current);
+  }, [filter, search]);
   const options = people => people.map(person => ({value: person.id, label: language === 'ar' ? person.name : person.nameEn || person.name}));
   const createTicket = () => run(async () => {
     const attachments = await Promise.all(draft.files.map(async file => ({
@@ -227,9 +245,6 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
         onPress={() => run(() => Linking.openURL(new URL(workspace.prefix + '/?walletUpload=1#documents', origin).href))}/>
     </View>
     <View style={styles.walletPanel}>
-      <View style={[row, {justifyContent: 'flex-end'}]}>
-        {iconButton('fileShare', label('مشاركة المحدد', 'Share selected'), shareSelected, busy || !selected.size)}
-      </View>
       <View style={[row, styles.actions, {flexWrap: 'wrap'}]}>
         {documentFilters.map(option => <Button key={option.value}
           label={option.label + ' · ' + (items?.filter(item => matchDocument(item, option.value)).length ?? 0)}
@@ -250,21 +265,20 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
           <Text style={t(12, 650, c.muted)}>{group.items.length + ' ' + label('مستندات', 'documents')}</Text>
           <Text style={t(15, 700)}>{expanded.has(key) ? '⌄' : '›'}</Text>
         </Pressable>
-        {expanded.has(key) && group.items.map(item => <View key={item.id} style={[styles.document, row]}>
+        {expanded.has(key) && group.items.map(item => <Pressable key={item.id} disabled={busy}
+          accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{selected: selected.has(item.id), disabled: busy}}
+          accessibilityHint={label('اضغط مطولًا لتحديد المستند', 'Hold to select the document', '长按以选择文档')}
+          delayLongPress={500} onLongPress={() => toggle(setSelected, item.id)}
+          onPress={() => selected.size ? toggle(setSelected, item.id) : previewDocument(item)}
+          style={[styles.document, row, selected.has(item.id) && styles.selectedDocument]}>
           <View style={{flex: 1, gap: 6}}>
             <Text style={t(14, 700)}>{item.name}</Text>
             <Text style={t(12, 400, c.muted)}>{label('تاريخ الانتهاء', 'Expiry date') + ' · ' + (dateText(item.expiresOn) || '—')}</Text>
             <Text style={t(12, 650, item.expiry === 'expired' ? '#edaba2' : c.mint)}>{item.expiry === 'expired' ? label('منتهية', 'Expired') :
               matchDocument(item, 'soon') ? label('قريبة الانتهاء', 'Expiring soon') : item.expiresOn ? label('ساري', 'Valid') : label('لا يوجد تاريخ انتهاء', 'No expiry date')}</Text>
           </View>
-          <View style={{alignItems: 'flex-end', gap: 4}}>
-            <Checkbox checked={selected.has(item.id)} onChange={() => toggle(setSelected, item.id)} label={item.name}/>
-            <View style={[row, styles.actions]}>
-              {iconButton('filePreview', label('معاينة', 'Preview'), () => documentAction(item, false))}
-              {iconButton('fileShare', label('مشاركة', 'Share'), () => documentAction(item, true))}
-            </View>
-          </View>
-        </View>)}
+          <Icon name="filePreview" size={21} color={c.mint}/>
+        </Pressable>)}
       </View>)}
       {shown?.length === 0 && <Text style={t(14, 400, c.muted)}>{label('لا توجد مستندات.', 'No documents.')}</Text>}
     </View>
@@ -347,6 +361,8 @@ export default function WorkTools({kind, workspace, staffId, onChange, onClose})
         {shown?.length === 0 && <Text style={t(14, 400)}>{label('لا توجد تذاكر في هذه القائمة.', 'No tickets in this list.')}</Text>}
       </>}
     </ScrollView>
+    {documents && selected.size > 0 && <ShareButton onPress={shareSelected} busy={busy}
+      label={label('مشاركة المستندات المحددة', 'Share selected documents', '共享所选文档')}/>}
   </BottomSheet>;
 }
 
@@ -358,6 +374,7 @@ const styles = StyleSheet.create({
   walletPanel: {borderWidth: 1, borderColor: c.line, borderRadius: 14, padding: 12, gap: 8},
   folder: {borderTopWidth: 1, borderColor: c.line, gap: 4},
   document: {borderWidth: 1, borderColor: c.line, borderRadius: 12, padding: 8, alignItems: 'center', gap: 8},
+  selectedDocument: {borderColor: c.mint, borderWidth: 2, padding: 7},
   iconButton: {width: 40, height: 40, borderRadius: 9, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center'},
   ticketTools: {alignItems: 'flex-end', gap: 8},
   ticket: {padding: 15, marginTop: 8, gap: 8, borderRadius: 14, borderWidth: 1, borderColor: c.line},

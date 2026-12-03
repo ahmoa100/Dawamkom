@@ -1,12 +1,13 @@
 import React from 'react';
 import {useLanguage} from './language';
-import {ActivityIndicator, Animated, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Alert, Animated, Pressable, StyleSheet, Text, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {c, t, useLayout} from './theme';
 import {Gradient} from './ui';
 import {Icon} from './icons';
 import {DateField, Select} from './fields';
 import {clock, dateText, monthLabel, recordedDuration, weekdays} from './format';
+import {shareAttendanceCards} from './native-share';
 
 // The الحضور tab in manager-preview mode: أنا (own calendar) / فريقي (team cards), measured at 375 px.
 const SCOPE_KEY = 'dawamkom-attendance-scope';
@@ -37,7 +38,7 @@ const teamDuration = (minutes, language) => {
     language === 'zh-CN' ? h + ' 小时 ' + rest + ' 分钟' : h + ' h ' + rest + ' min';
 };
 
-export default function Attendance({session, api, onCorrection, scrollY}) {
+export default function Attendance({session, api, onCorrection, scrollY, onShareAction}) {
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
   const [top, setTop] = React.useState(0);
@@ -62,7 +63,7 @@ export default function Attendance({session, api, onCorrection, scrollY}) {
         })}
       </View>}
     </View>
-    {scope === 'team' && manager ? <Team session={session} api={api} scrollY={scrollY} top={top}/> : <Own session={session} api={api} onCorrection={onCorrection}/>}
+    {scope === 'team' && manager ? <Team session={session} api={api} scrollY={scrollY} top={top} onShareAction={onShareAction}/> : <Own session={session} api={api} onCorrection={onCorrection}/>}
   </View>;
 }
 
@@ -191,7 +192,7 @@ function personStatus(rows) {
   return punches.some(r => r.kind === 'in') ? 'present' : 'incomplete';
 }
 
-function Team({session, api, scrollY, top}) {
+function Team({session, api, scrollY, top, onShareAction}) {
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
   const [teamY, setTeamY] = React.useState(0);
@@ -256,8 +257,63 @@ function Team({session, api, scrollY, top}) {
     {!data && !error && <ActivityIndicator color={c.mint} style={{marginTop: 20}}/>}
     {error ? <Text style={[t(14, 400, '#ffb4ad'), {marginTop: 12}]}>{translate("تعذّر تحميل الحضور لهذا اليوم.", "Could not load attendance for this day.", "无法加载当天的考勤。")}</Text> : null}
     {data && !shown.length && <Text style={[t(13, 400, c.muted), {paddingVertical: 12}]}>{translate("لا توجد سجلات بهذا الاختيار.", "No records match these filters.", "没有符合筛选条件的记录。")}</Text>}
-    {shown.map(p => <TeamCard key={p.id} person={p} worked={data.workedMinutesByStaff?.[p.id]} timeFormat={session.timeFormat}/>)}
+    {shown.length > 0 && <SelectableTeamCards key={JSON.stringify([session.staffId, date, branch, filter])}
+      people={shown} worked={data.workedMinutesByStaff} timeFormat={session.timeFormat} onShareAction={onShareAction}/>}
   </View>;
+}
+
+function SelectableTeamCards({people, worked, timeFormat, onShareAction}) {
+  const {label: translate} = useLanguage();
+  const [selected, setSelected] = React.useState(() => new Set());
+  const [busy, setBusy] = React.useState(false);
+  const sharing = React.useRef(false);
+  const cardViews = React.useRef(new Map());
+  const errorTitle = translate('تعذّرت مشاركة البطاقات', 'Could not share cards', '无法分享卡片');
+  const shareLabel = translate('مشاركة بطاقات الحضور المحددة', 'Share selected attendance cards', '分享所选考勤卡片');
+  const selectHint = translate('اضغط مطولاً للتحديد', 'Touch and hold to select', '长按以选择');
+
+  const toggle = id => {
+    if (sharing.current) return;
+    setSelected(previous => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const share = React.useCallback(async () => {
+    if (!selected.size || sharing.current) return;
+    sharing.current = true;
+    setBusy(true);
+    try {
+      const views = [...selected].map(id => cardViews.current.get(id));
+      if (views.some(view => !view)) throw Error('Card is no longer available');
+      if (await shareAttendanceCards(views)) setSelected(new Set());
+    } catch {
+      Alert.alert(errorTitle);
+    } finally {
+      sharing.current = false;
+      setBusy(false);
+    }
+  }, [selected, errorTitle]);
+  React.useLayoutEffect(() => {
+    if (!selected.size) return;
+    onShareAction({onPress: share, busy, label: shareLabel});
+    return () => onShareAction(null);
+  }, [onShareAction, share, busy, shareLabel, selected.size]);
+
+  return people.map(person => {
+    const active = selected.has(person.id);
+    return <Pressable key={person.id} style={st.cardSpace} accessibilityRole="button"
+      accessibilityState={{selected: active}} accessibilityHint={selected.size ? undefined : selectHint}
+      accessibilityActions={[{name: 'longpress', label: selectHint}]}
+      onAccessibilityAction={({nativeEvent}) => { if (nativeEvent.actionName === 'longpress') toggle(person.id); }}
+      delayLongPress={500} onLongPress={() => toggle(person.id)} onPress={() => { if (selected.size) toggle(person.id); }}>
+      <TeamCard person={person} worked={worked?.[person.id]} timeFormat={timeFormat}
+        captureRef={node => { if (node) cardViews.current.set(person.id, node); else cardViews.current.delete(person.id); }}/>
+      {active && <View pointerEvents="none" style={st.cardSelected}/>}
+    </Pressable>;
+  });
 }
 
 function StepButton({label, onPress, disabled}) {
@@ -266,7 +322,7 @@ function StepButton({label, onPress, disabled}) {
   </Pressable>;
 }
 
-function TeamCard({person, worked, timeFormat}) {
+function TeamCard({person, worked, timeFormat, captureRef}) {
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
   const tone = tones[person.status];
@@ -293,7 +349,7 @@ function TeamCard({person, worked, timeFormat}) {
     <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{dt}</Text>
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[t(12, 700, c.text, {lineHeight: 18}), {flexShrink: 1}]}>{dd}</Text>
   </View>;
-  return <View style={[st.card, {backgroundColor: mix(tone, 0.13, '#192b32'), borderColor: mix(tone, 0.36, '#39545c')}]}>
+  return <View ref={captureRef} collapsable={false} style={[st.card, {backgroundColor: mix(tone, 0.13, '#192b32'), borderColor: mix(tone, 0.36, '#39545c')}]}>
     <View style={[st.cardTop, row]}>
       <View style={st.initial}><Text style={t(15, 400, c.text, {textAlign: 'center', lineHeight: 22})}>{Array.from(person.name.trim())[0] ?? '•'}</Text></View>
       <View style={{flex: 1}}>
@@ -340,7 +396,9 @@ const st = StyleSheet.create({
   step: {width: 59, height: 44, borderRadius: 8, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
   chips: {flexDirection: 'row-reverse', gap: 4, marginTop: 12, marginBottom: 2, paddingVertical: 8, marginHorizontal: -12, paddingHorizontal: 12, backgroundColor: c.page, zIndex: 10, elevation: 10},
   chip: {flexGrow: 1, height: 44, paddingHorizontal: 4, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
-  card: {padding: 12, marginTop: 10, borderRadius: 15, borderWidth: 1},
+  cardSpace: {marginTop: 10},
+  card: {padding: 12, borderRadius: 15, borderWidth: 1},
+  cardSelected: {...StyleSheet.absoluteFillObject, borderRadius: 15, borderWidth: 2, borderColor: c.mint},
   cardTop: {flexDirection: 'row-reverse', alignItems: 'center', gap: 10},
   initial: {width: 34, height: 34, borderRadius: 17, backgroundColor: '#122329', alignItems: 'center', justifyContent: 'center'},
   pill: {borderRadius: 20, paddingVertical: 4, paddingHorizontal: 7},

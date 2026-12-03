@@ -18,6 +18,7 @@ import {RequestDetails} from './src/RequestSheet';
 import RequestForm from './src/RequestForm';
 import Login, {autoLogin, forgetLogin, savedLogin} from './src/Login';
 import Attendance from './src/Attendance';
+import ShareButton from './src/ShareButton';
 import More from './src/More';
 import WorkTools from './src/WorkTools';
 import {LanguageProvider, useLanguage} from './src/language';
@@ -115,6 +116,7 @@ function EmployeeApp() {
   const [session, setSession] = useState(null);
   const [punches, setPunches] = useState(null);
   const [tab, setTab] = useState('home');
+  const [attendanceShare, setAttendanceShare] = useState(null);
   const [homeTool, setHomeTool] = useState(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState(null);
@@ -337,11 +339,12 @@ function EmployeeApp() {
         onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
       {tab === 'requests' && <Requests session={visible}
         onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
-      {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)}
+      {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)} onShareAction={setAttendanceShare}
         onCorrection={date => setForm({kind: 'Missed punch', date})}/>}
       {tab === 'more' && <More session={visible} workspace={workspace}
         onNavigate={() => scroller.current?.scrollTo({y: 0, animated: false})} onChange={() => reload().catch(() => {})} onLogout={logout}/>}
     </Animated.ScrollView>
+    {tab === 'attendance' && attendanceShare && <View pointerEvents="box-none" style={st.shareBar}><ShareButton {...attendanceShare}/></View>}
     <BottomNav tab={tab} onTab={openTab}/>
     {(homeTool === 'documents' && visible.canViewDocuments || homeTool === 'follow-up' && visible.canManageFollowUp) &&
       <WorkTools key={homeTool} kind={homeTool} workspace={workspace} staffId={visible.staffId} onClose={() => setHomeTool(null)} onChange={() => reload().catch(() => {})}/>}
@@ -368,6 +371,7 @@ const st = StyleSheet.create({
   count: {position: 'absolute', top: 3, left: 3, minWidth: 15, height: 12, borderRadius: 12, backgroundColor: c.danger, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center'},
   countText: {fontFamily: 'Tajawal_800ExtraBold', fontSize: 10, lineHeight: 12, color: c.white, textAlign: 'center'},
   content: {paddingTop: 12, paddingHorizontal: 12, paddingBottom: 24},
+  shareBar: {alignItems: 'center', paddingVertical: 4},
   pageGlow: {position: 'absolute', top: 0, left: 0, right: 0, height: 271},
   nav: {flexDirection: 'row-reverse', justifyContent: 'space-between', paddingTop: 8, paddingHorizontal: 12, backgroundColor: '#15262c',
     borderTopWidth: 1, borderTopColor: c.line},
