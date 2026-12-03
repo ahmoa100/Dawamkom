@@ -1,7 +1,7 @@
 import {attachTicketMentions} from './ticket-mentions.js';
 import {enableCommentDismiss} from './employee-experience.js';
 import {beginSaveControl, saveInBackground, ticketClosureDialog} from './background-save.js';
-import {approvalRequestTypes,canReviewBrowserRequest} from './browser-approval.js';
+import {approvalRequestTypes,canReviewBrowserRequest,browserRequestAlerts} from './browser-approval.js';
 import {documentReminderDays, documentExpiryStatus} from './notification-preferences.js';
 import {documentAlertPresenter} from './document-alert-popup.js';
 import {dateText,dateFormatter,notificationDateText} from './date-format.js';
@@ -971,9 +971,7 @@ async function refreshManagementAlerts() {
     const staff = new Map(snapshot.staff.map(person => [person.id, person]));
     managementAlerts = snapshot.requests.filter(request => canDecideInboxRequest(request, snapshot, staff.get(request.staffId))).map(request => ({
         id: 'request-' + request.id + '-' + (request.approverId ?? ''), page: 'requests', label: t(request.type), at:request.submittedAt??request.submittedOn, detail: staff.get(request.staffId) ? staffName(staff.get(request.staffId)) : '',
-      })).concat((snapshot.deviceRequests ?? []).filter(request => canReviewBrowserRequest(request, snapshot.reviewerId)).map(request => ({
-        id: 'browser-' + request.staffId + '-' + request.requestId, page: 'requests', label: t('Browser change'), detail: request.name, at:request.requestId,
-      })), (snapshot.documentAlerts ?? []).map(document => ({
+      })).concat(browserRequestAlerts(snapshot, t('Browser change')), (snapshot.documentAlerts ?? []).map(document => ({
         id: 'document-' + document.id + '-' + document.expiresOn, page: 'followup', label: document.kind?(language==='ar'?(document.kind==='residence'?'تنبيه انتهاء إقامة':'تنبيه انتهاء رخصة عمل'):(document.kind==='residence'?'Residence permit expiry':'Work permit expiry')):t(document.days<0?'Expired documents':'Document expiring soon'), detail: document.name+' · '+dateText(document.expiresOn),
       })), (snapshot.residencyAlerts??[]).filter(alert=>!(snapshot.documentAlerts??[]).some(d=>d.id==='residence:'+alert.staffId)).map(alert=>({
         id:'residency-'+alert.staffId+'-'+alert.expiresOn+'-'+(alert.daysRemaining<0?'expired':'upcoming'),
@@ -4311,8 +4309,8 @@ const workspaceUrl = page => companyPrefix+'/team-boards?space='+workspaceSpaces
 let workspaceNavExpanded = false;
 function workspaceNav() {
   const children = Object.keys(workspaceSpaces).map(page => '<a href="'+esc(workspaceUrl(page))+'" target="_blank" rel="noopener">'+t(pages[page][0])+'</a>').join('');
-  return '<div class="workspace-nav"><div class="workspace-nav-row"><a href="'+esc(workspaceUrl('tasks'))+'" target="_blank" rel="noopener" data-workspace-home><span aria-hidden="true">'+icon('tasks')+'</span>'+t('Workspaces')+'</a>'+
-    '<button type="button" class="workspace-nav-toggle" aria-label="'+t('Workspace options')+'" aria-controls="workspace-nav-links" aria-expanded="'+workspaceNavExpanded+'"><i aria-hidden="true"></i></button></div>'+
+  return '<div class="workspace-nav"><button type="button" class="workspace-nav-toggle" aria-controls="workspace-nav-links" aria-expanded="'+workspaceNavExpanded+'">'+
+    '<span aria-hidden="true">'+icon('tasks')+'</span><span>'+t('Workspaces')+'</span><i aria-hidden="true"></i></button>'+
     '<div id="workspace-nav-links"'+(workspaceNavExpanded?'':' hidden')+'>'+children+'</div></div>';
 }
 const views = { recruitment: recruitmentMarkup, followup, payroll, account: accountPage, home, requests, staff, 'staff-profile': staffProfile, attendance, leaves, reports, documents, settings, mobile };
@@ -4933,12 +4931,12 @@ async function refreshDraftPayroll() {
   } catch { /* Keep the current view until the workspace is reachable. */ }
 }
 $('#nav').addEventListener('click', event => {
-  const workspaceControl = event.target.closest('.workspace-nav-toggle, [data-workspace-home]');
-  if (workspaceControl && !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) {
-    const group = workspaceControl.closest('.workspace-nav');
-    workspaceNavExpanded = workspaceControl.hasAttribute('data-workspace-home') || !workspaceNavExpanded;
-    group.querySelector('#workspace-nav-links').hidden = !workspaceNavExpanded;
-    group.querySelector('.workspace-nav-toggle').setAttribute('aria-expanded',String(workspaceNavExpanded));
+  const workspaceControl = event.target.closest('.workspace-nav-toggle');
+  if (workspaceControl) {
+    workspaceNavExpanded = !workspaceNavExpanded;
+    $('#workspace-nav-links').hidden = !workspaceNavExpanded;
+    workspaceControl.setAttribute('aria-expanded',String(workspaceNavExpanded));
+    return;
   }
   if (!event.target.closest('a[href="#recruitment"]') || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   resetRecruitmentNavigation();

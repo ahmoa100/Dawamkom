@@ -20,7 +20,7 @@ async function fixture(run,configure,extraEnv={}){
  const port=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('startup timeout')),15000);child.stdout.on('data',v=>{const m=String(v).match(/port (\d+)/);if(m){clearTimeout(timer);resolve(m[1]);}});child.on('exit',c=>reject(Error('exit '+c)));});
  const base=`http://127.0.0.1:${port}/company/${id}`,cookie=who=>who==='owner'?`dawamkom_company=${tokens.owner}`:`dawamkom_employee=${tokens[who]}; dawamkom_employee_session=${tokens[who]}`;
  const call=async(route,who,body,customCookie)=>{const response=await fetch(base+route,{...(body?{method:'POST',body:JSON.stringify(body)}:{}),headers:{'Content-Type':'application/json',Cookie:customCookie??(who?cookie(who):'')}});return {status:response.status,data:await response.json(),cookie:response.headers.get('set-cookie')};};
- await run({call,read:()=>JSON.parse(fs.readFileSync(file)).partners[0].workspace,edit:fn=>{const state=JSON.parse(fs.readFileSync(file));fn(state.partners[0].workspace);fs.writeFileSync(file,JSON.stringify(state));},hash,tokens,today,yesterday,base});
+ await run({call,read:()=>JSON.parse(fs.readFileSync(file)).partners[0].workspace,edit:fn=>{const state=JSON.parse(fs.readFileSync(file));fn(state.partners[0].workspace);fs.writeFileSync(file,JSON.stringify(state));},hash,tokens,today,yesterday,base,dir});
  }finally{child.kill();await new Promise(resolve=>child.once('close',resolve));assert.equal(path.dirname(path.resolve(dir)),path.resolve(os.tmpdir()));assert.match(path.basename(dir),/^dawamkom-approved-ux-/);fs.rmSync(dir,{recursive:true,force:true});}
 }
 test('HTTP contract creation and termination email only the selected active administrators',async()=>{
@@ -627,18 +627,92 @@ test('HTTP password sign-in persists the employee session by default and logout 
  assert.equal((await call('/api/employee/session',null,null,cookie)).status,401);
 }));
 test('HTTP genuine browser change follows configured role stages, binds only after final approval and never enters employee request types',async()=>fixture(async({call,read,hash,tokens})=>{
- const config=await call('/api/approval-chains','owner',{type:'Device change',steps:['role:HR','role:Manager']});assert.equal(config.status,200,JSON.stringify(config.data));
+ const config=await call('/api/approval-chains','owner',{type:'Device change',steps:['role:HR','direct-manager']});assert.equal(config.status,200,JSON.stringify(config.data));
  const own=await call('/api/employee/session','s');assert.ok(!own.data.attendanceTypes.includes('Device change'));assert.ok(!own.data.leaveTypes.includes('Device change'));
  assert.equal((await call('/api/employee/requests','s',{type:'Device change',date:own.data.today,note:'Not manual'})).status,400);
- const discovery=await call('/api/employee/login',null,{email:'s@example.com',password:'FixtureOnly123!'});assert.equal(discovery.status,403);assert.equal(discovery.data.changeRequired,true);
- const started=await call('/api/employee/login',null,{email:'s@example.com',password:'FixtureOnly123!',requestChange:true});assert.equal(started.status,202,JSON.stringify(started.data));
- const pending=read().staff.find(p=>p.id==='s').account,requestId=pending.requestedAt,candidate=pending.pendingBrowser;assert.notEqual(candidate,hash(tokens.s));assert.equal(pending.browser,hash(tokens.s));assert.deepEqual(pending.pendingApprovalSteps,['role:HR','role:Manager']);
- assert.equal((await call('/api/employee/session','hr')).data.deviceRequests.length,1);assert.equal((await call('/api/employee/session','m')).data.deviceRequests.length,0);assert.equal((await call('/api/employee/session','other')).data.deviceRequests.length,0);
- const decision={staffId:'s',requestId,decision:'approve'};assert.equal((await call('/api/employee/device-approval','m',decision)).status,403);assert.equal((await call('/api/employee/device-approval','other',decision)).status,403);
- const first=await call('/api/employee/device-approval','hr',decision);assert.equal(first.status,200);assert.equal(first.data.forwarded,true);assert.equal(read().staff.find(p=>p.id==='s').account.browser,hash(tokens.s));assert.equal((await call('/api/employee/device-approval','hr',decision)).status,403);
+ const login={email:'s@example.com',password:'FixtureOnly123!'};
+ const started=await call('/api/employee/login',null,login);
+ assert.equal(started.status,202,JSON.stringify(started.data));
+ assert.equal(started.data.pending,true);assert.equal(started.data.changeRequired,undefined);assert.match(started.data.error,/بانتظار الموافقة/);
+ const cookie=started.cookie.split(';')[0];
+ const pending=read().staff.find(p=>p.id==='s').account,requestId=pending.requestedAt,candidate=pending.pendingBrowser;
+ assert.notEqual(candidate,hash(tokens.s));assert.equal(pending.browser,hash(tokens.s));assert.deepEqual(pending.pendingApprovalSteps,['m','role:HR']);
  assert.equal((await call('/api/employee/session','m')).data.deviceRequests.length,1);
- const final=await call('/api/employee/device-approval','m',decision);assert.equal(final.status,200,JSON.stringify(final.data));const saved=read().staff.find(p=>p.id==='s').account;assert.equal(saved.browser,candidate);assert.equal(saved.pendingBrowser,undefined);assert.equal(saved.pendingApprovalSteps,undefined);assert.equal(read().browserRequestHistory.at(-1).approvalHistory.length,2);assert.equal((await call('/api/employee/device-approval','m',decision)).status,400);
+ for(const who of ['hr','other'])assert.equal((await call('/api/employee/session',who)).data.deviceRequests.length,0);
+ const decision={staffId:'s',requestId,decision:'approve'};
+ for(const who of ['hr','other'])assert.equal((await call('/api/employee/device-approval',who,decision)).status,403);
+ const first=await call('/api/employee/device-approval','m',decision);assert.equal(first.status,200);assert.equal(first.data.forwarded,true);
+ assert.equal(read().staff.find(p=>p.id==='s').account.browser,hash(tokens.s));assert.equal((await call('/api/employee/device-approval','m',decision)).status,403);
+ assert.equal((await call('/api/employee/session','hr')).data.deviceRequests.length,1);
+ const final=await call('/api/employee/device-approval','hr',decision);assert.equal(final.status,200,JSON.stringify(final.data));
+ const saved=read().staff.find(p=>p.id==='s').account;
+ assert.equal(saved.browser,candidate);assert.equal(saved.pendingBrowser,undefined);assert.equal(saved.pendingApprovalSteps,undefined);
+ assert.deepEqual(read().browserRequestHistory.at(-1).approvalHistory.map(entry=>entry.approverId),['m','hr']);
+ assert.equal((await call('/api/employee/device-approval','hr',decision)).status,400);
+ assert.equal((await call('/api/employee/login',null,login,cookie)).data.approved,true);
+ assert.equal((await call('/api/employee/session','s')).status,401);
 }));
+test('HTTP a rejected new device can request again while the original device remains approved',async()=>fixture(async({call,read})=>{
+ const login={email:'s@example.com',password:'FixtureOnly123!'};
+ const account=()=>read().staff.find(person=>person.id==='s').account;
+ const first=await call('/api/employee/login',null,login);
+ const original=account().browser,id=account().requestedAt,cookie=first.cookie.split(';')[0];
+ const rejected=await call('/api/employee/device-approval','m',{staffId:'s',requestId:id,decision:'reject',rejectionNote:'Fictional device'});
+ assert.equal(rejected.status,200,JSON.stringify(rejected.data));
+ assert.equal(account().browser,original);assert.equal(account().pendingBrowser,undefined);
+ assert.equal((await call('/api/employee/session','s')).status,200);
+ const again=await call('/api/employee/login',null,login,cookie);
+ assert.equal(again.status,202);assert.notEqual(account().requestedAt,id);
+ assert.notEqual(again.cookie.split(';')[0],cookie);
+ assert.equal((await call('/api/requests','m')).data.deviceRequests.length,1);
+}));
+
+test('HTTP a password reset cancels a pending device request and the replacement password can start a fresh approval',async()=>fixture(async({call,read})=>{
+ const login=password=>call('/api/employee/login',null,{email:'s@example.com',password});
+ const account=()=>read().staff.find(person=>person.id==='s').account;
+ const initial=await login('FixtureOnly123!');
+ assert.equal(initial.status,202);
+ const initialId=account().requestedAt;
+ const password='FictionalReplacement123!';
+ const reset=await call('/api/staff/password','owner',{staffId:'s',password,confirmation:password});
+ assert.equal(reset.status,200,JSON.stringify(reset.data));
+ assert.equal(account().pendingBrowser,undefined);
+ assert.equal((await call('/api/requests','m')).data.deviceRequests.length,0);
+ assert.equal((await login('FixtureOnly123!')).status,401);
+ assert.equal((await login(password)).status,202);
+ assert.notEqual(account().requestedAt,initialId);
+ assert.equal((await call('/api/requests','m')).data.deviceRequests[0].requestId,account().requestedAt);
+}));
+
+test('HTTP first device binding and authorized multi-device access do not create a browser change request',async()=>fixture(async({call,read})=>{
+ for(const who of ['s','m']){
+  const login=await call('/api/employee/login',null,{email:who+'@example.com',password:'FixtureOnly123!'});
+  assert.equal(login.status,200);assert.equal(login.data.approved,true);
+  assert.equal(read().staff.find(person=>person.id===who).account.pendingBrowser,undefined);
+ }
+ assert.equal((await call('/api/requests','owner')).data.deviceRequests.length,0);
+},workspace=>{delete workspace.staff.find(person=>person.id==='s').account.browser;}));
+
+test('HTTP device approval preserves an explicit role-only fallback for unassigned staff and blocks bypass of an ineligible assigned manager',async()=>fixture(async({call,read})=>{
+ const login=email=>call('/api/employee/login',null,{email,password:'FixtureOnly123!'});
+ const account=id=>read().staff.find(person=>person.id===id).account;
+ for(const [id,email] of [['s','s@example.com'],['unavailable','unavailable@example.com'],['self','self@example.com']]){
+  const failed=await login(email);
+  assert.equal(failed.status,409);assert.match(failed.data.error,/مدير مباشر مؤهل/);
+  assert.equal(failed.cookie,null);assert.equal(account(id).pendingBrowser,undefined);
+ }
+ const unassigned=await login('unassigned@example.com');
+ assert.equal(unassigned.status,202);assert.deepEqual(account('unassigned').pendingApprovalSteps,['role:HR']);
+ assert.equal((await call('/api/requests','hr')).data.deviceRequests[0].staffId,'unassigned');
+ assert.equal((await call('/api/requests','other')).data.deviceRequests.length,0);
+},workspace=>{
+ const subject=workspace.staff.find(person=>person.id==='s');
+ const extra=(id,managerId)=>({...structuredClone(subject),id,email:id+'@example.com',managerId});
+ subject.managerId='other';
+ workspace.staff.push(extra('unassigned',null),extra('unavailable','missing'),extra('self','self'));
+ workspace.approvalChains['Device change']=['role:HR'];
+}));
+
 test('HTTP scoped team totals, truthful daily hours and mobile follow-up reassignment/receipt/close share permission checks',async()=>fixture(async({call,read,yesterday})=>{
  const summary=(await call('/api/employee/session','m')).data.teamSummary;assert.equal(summary.staff,3);
  const calendar=await call('/api/employee/calendar?month='+yesterday.slice(0,7),'s'),day=calendar.data.days.find(d=>d.date===yesterday);assert.equal(day.workedMinutes,480);assert.equal(day.punches[0].site,'Fixture site');assert.equal(day.punches[0].device,'iPhone');
@@ -779,7 +853,7 @@ test('HTTP annual leave is one option and an advance deducts only after approval
 
 test('HTTP documented administrator browser change requires password and explicit request, audits automatic approval and revokes prior binding',async()=>fixture(async({call,read,tokens,hash})=>{
  const before=JSON.stringify(read());assert.equal((await call('/api/employee/login',null,{email:'hr@example.com',password:'Wrong123!',requestChange:true})).status,401);assert.equal(JSON.stringify(read()),before);
- const challenge=await call('/api/employee/login',null,{email:'hr@example.com',password:'FixtureOnly123!'});assert.equal(challenge.status,403);assert.equal(challenge.data.changeRequired,true);assert.equal(JSON.stringify(read()),before);
+ const challenge=await call('/api/employee/login',null,{email:'hr@example.com',password:'FixtureOnly123!'});assert.equal(challenge.status,403);assert.equal(challenge.data.changeRequired,true);assert.equal(challenge.data.explicitChangeAllowed,true);assert.equal(JSON.stringify(read()),before);
  const approved=await call('/api/employee/login',null,{email:'hr@example.com',password:'FixtureOnly123!',requestChange:true});assert.equal(approved.status,200);assert.equal(approved.data.approved,true);assert.equal(approved.data.autoApproved,true);
  const w=read(),account=w.staff.find(p=>p.id==='hr').account;assert.notEqual(account.browser,hash(tokens.hr));assert.equal(account.pendingBrowser,undefined);assert.equal(account.managerSessions,undefined);assert.equal(w.browserRequestHistory.at(-1).approverId,'system');assert.equal(w.browserRequestHistory.at(-1).status,'Approved');
  assert.equal((await call('/api/employee/session','hr')).status,401);
@@ -1022,6 +1096,7 @@ test('HTTP employee permission roles have an assignment path with delegation, sc
 
 test('HTTP browser requests expose every current role reviewer to desktop and mobile, and a second role holder advances one stage',async()=>fixture(async({call,read,hash,tokens})=>{
  const sent=await call('/api/employee/login',null,{email:'s@example.com',password:'FixtureOnly123!',requestChange:true});assert.equal(sent.status,202,JSON.stringify(sent.data));const requestId=read().staff.find(p=>p.id==='s').account.requestedAt;
+ const manager=await call('/api/employee/device-approval','m',{staffId:'s',requestId,decision:'approve'});assert.equal(manager.data.forwarded,true);
  for(const who of ['hr','other']){const inbox=await call('/api/requests',who);assert.equal(inbox.status,200);const request=inbox.data.deviceRequests.find(r=>r.requestId===requestId);assert.ok(request);assert.deepEqual(request.approverIds,['hr','other']);assert.equal(canReviewBrowserRequest(request,inbox.data.deviceReviewerId,inbox.data.companyReviewer),true);const mobile=(await call('/api/employee/session',who)).data;assert.equal(mobile.deviceRequests[0].requestId,requestId);}
  assert.equal((await call('/api/requests','m')).data.deviceRequests.length,0);assert.equal((await call('/api/requests','s')).status,401);
  const step=await call('/api/employee/device-approval','other',{staffId:'s',requestId,decision:'approve'});assert.equal(step.status,200);assert.equal(step.data.forwarded,true);assert.equal(read().staff.find(p=>p.id==='s').account.browser,hash(tokens.s));
@@ -1029,6 +1104,82 @@ test('HTTP browser requests expose every current role reviewer to desktop and mo
  assert.equal((await call('/api/employee/device-approval','m',{staffId:'s',requestId,decision:'approve'})).status,200);assert.equal((await call('/api/requests','m')).data.deviceRequests.length,0);
  assert.equal(canReviewBrowserRequest({approverId:'legacy'},'legacy'),true);assert.equal(canReviewBrowserRequest({approverId:'legacy'},undefined),false);assert.equal(canReviewBrowserRequest({approverIds:[],approverId:'legacy'},'legacy'),false);
 },w=>{w.staff.find(p=>p.id==='other').branchId='a';}));
+for (const delivery of ['direct','queued']) {
+ test('HTTP browser-change push reaches only current stage reviewers once across '+delivery+' decisions',async()=>fixture(async({call,read,dir,base})=>{
+  const pushFile=path.join(dir,'.test-expo-push.jsonl');
+  const messages=()=>fs.existsSync(pushFile)?fs.readFileSync(pushFile,'utf8').trim().split('\n').flatMap(line=>JSON.parse(line)):[];
+  const until=async(check,description)=>{
+   const end=Date.now()+15000;
+   while(!check()&&Date.now()<end)await new Promise(resolve=>setTimeout(resolve,50));
+   assert.ok(check(),description);
+  };
+  const token=person=>'ExpoPushToken[fictional_local_'+person+']';
+  const login=(body,cookie)=>call('/api/employee/login',null,
+    {email:'s@example.com',password:'FixtureOnly123!',...body},cookie);
+  const wrong=await login({password:'Wrong-password'});
+  assert.equal(wrong.status,401);
+  assert.equal((await call('/api/requests','owner')).data.deviceRequests.length,0);
+  assert.deepEqual(messages(),[]);
+
+  const attempts=await Promise.all([login({}),login({})]);
+  assert.deepEqual(attempts.map(result=>result.status).sort(),[202,409]);
+  const unrecognized=attempts.find(result=>result.status===409);
+  assert.equal(unrecognized.cookie,null);assert.match(unrecognized.data.error,/قيد المراجعة/);
+  const submitted=attempts.find(result=>result.status===202);
+  assert.equal(submitted.status,202);
+  const id=read().staff.find(person=>person.id==='s').account.requestedAt;
+  const pendingCookie=submitted.cookie.split(';')[0];
+  const received=stage=>messages().filter(event=>event.data.reminderId==='device-review-'+id+'-'+stage);
+  const verifyStage=async(stage,recipients)=>{
+   await until(()=>received(stage).length>=recipients.length,'Expected reviewer push at stage '+stage);
+   assert.deepEqual(received(stage).map(event=>event.to).sort(),recipients.map(token).sort());
+   for(const event of received(stage)){
+    assert.equal(event.ttl,86400);
+    assert.equal(event.data.url,new URL(base).pathname+'/employee#requests');
+    assert.match(event.body,event.to===token('backup')?/جهاز|متصفح/:/device|browser/i);
+   }
+  };
+  assert.equal((await login({requestChange:true},pendingCookie)).status,202);
+  assert.equal((await login({},pendingCookie)).status,202);
+  assert.equal((await login({requestChange:true})).status,409);
+  await verifyStage(0,['m']);
+  assert.equal((await call('/api/requests','m')).data.deviceRequests[0].requestId,id);
+  assert.equal((await call('/api/employee/session','m')).data.deviceRequests[0].requestId,id);
+  assert.equal((await call('/api/requests','owner')).data.deviceRequests[0].requestId,id);
+  for(const who of ['hr','other'])assert.equal((await call('/api/requests',who)).data.deviceRequests.length,0);
+
+  async function approve(actor,stage,state){
+   if(delivery==='direct'){
+    const res=await call('/api/employee/device-approval',actor,{staffId:'s',requestId:id,decision:'approve'});
+    assert.equal(res.status,200);
+    assert.equal(Boolean(res.data.forwarded),state==='forwarded');
+   }else{
+    const intent={actor,stage,id,staffId:'s',status:'Approved',browser:true,operation:'enqueue',key:crypto.randomUUID()};
+    const post=()=>call('/api/employee/review-decision',actor,intent);
+    assert.equal((await post()).data.state,'queued');
+    assert.equal((await post()).data.state,'queued');
+    await until(()=>!read().pendingApprovals?.length,'Expected review queue to finish');
+    assert.equal((await post()).data.state,state);
+   }
+  }
+  await approve('m',0,'forwarded');
+  const retry=await login({requestChange:true},pendingCookie);
+  assert.equal(retry.status,202);
+  assert.equal(read().staff.find(person=>person.id==='s').account.pendingApprovalIndex,1);
+  assert.equal((await call('/api/requests','hr')).data.deviceRequests[0].requestId,id);
+  assert.equal((await call('/api/requests','other')).data.deviceRequests.length,0);
+  await verifyStage(1,['hr','backup']);
+  await approve('hr',1,'approved');
+  await until(()=>messages().some(event=>event.to===token('s')),'Expected final push to the applicant');
+  assert.deepEqual(messages().map(event=>event.to).sort(),['s','m','hr','backup'].map(token).sort());
+ },w=>{
+  const hr=w.staff.find(person=>person.id==='hr');
+  w.staff.push({...hr,id:'backup',name:'Backup HR',email:'backup@example.com',account:{...hr.account}});
+  for(const person of w.staff)
+   person.account.nativePushTokens=[{token:'ExpoPushToken[fictional_local_'+person.id+']',language:person.id==='backup'?'ar':'en'}];
+  w.approvalChains['Device change']=['role:HR'];
+ },{NODE_OPTIONS:'--import='+new URL('./fixtures/record-expo-push.mjs',import.meta.url).href}));
+}
 test('HTTP adds and edits a branch attendance location without replacing its primary site',async()=>fixture(async({call,read})=>{
  const base={id:'a',name:'Primary',latitude:28,longitude:36,radius:100};
  assert.equal((await call('/api/locations','owner',base)).status,200);

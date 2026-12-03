@@ -27,7 +27,8 @@ test('any-browser role permission controls sign-in, revokes extra sessions, and 
   const base='http://127.0.0.1:'+port+'/company/'+id;
   const call=(route,cookie='',body)=>fetch(base+'/api/'+route,{method:body?'POST':'GET',headers:{Cookie:cookie,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
   const credentials={email:person.email,password};
-  assert.equal((await call('employee/login','',credentials)).status,403);
+  const unassigned=await call('employee/login','',credentials);
+  assert.equal(unassigned.status,409);assert.match((await unassigned.json()).error,/مدير مباشر مؤهل/);
   const values={...permissionsFor(w,'Employee'),anyBrowser:true};
   assert.equal((await call('role-permissions','dawamkom_company='+owner,{role:'Employee',expectedVersion:0,values})).status,200);
   const loaded=JSON.parse(fs.readFileSync(file)).partners[0].workspace;
@@ -39,7 +40,7 @@ test('any-browser role permission controls sign-in, revokes extra sessions, and 
   const denied={...values,anyBrowser:false};
   assert.equal((await call('role-permissions','dawamkom_company='+owner,{role:'Employee',expectedVersion:1,values:denied})).status,200);
   assert.equal((await call('employee/session',cookies)).status,401);
-  assert.equal((await call('employee/login','',credentials)).status,403);
+  assert.equal((await call('employee/login','',credentials)).status,409);
   assert.equal((await call('employee/login','dawamkom_employee='+browser,credentials)).status,200);
   const saved=JSON.parse(fs.readFileSync(file)).partners[0].workspace.staff[0].account;
   assert.equal(saved.managerSessions,undefined);assert.equal(saved.browser,hash(browser));

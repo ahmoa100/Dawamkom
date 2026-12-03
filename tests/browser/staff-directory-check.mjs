@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { checkWorkspaceMenu } from './workspace-menu.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const directory = mkdtempSync(join(tmpdir(), 'dawamkom-directory-browser-'));
@@ -48,6 +49,7 @@ try {
     const errors=[];
     page.on('pageerror',error=>errors.push(error.message));
     await page.goto(base+'#staff');
+    if (width===1240) await checkWorkspaceMenu(page);
     const openBranch=async id=>{
       const group=page.locator('[data-staff-branch="'+id+'"]');
       await group.waitFor();

@@ -257,6 +257,19 @@ function finishBrowserDecision(next,person,browserDecision,{id,status,rejectionN
   person.account.lastDeviceDecision = { decision: status === 'Approved' ? 'approve' : 'reject', at: new Date().toISOString() };
   if (status === 'Approved') delete person.account.pushSubscriptions;
 }
+function notifyBrowserReviewers(workspace, person, companyPrefix) {
+  const reviewers = new Set(browserApprovalMembers(workspace, person));
+  const event = {
+    id: 'device-review-' + person.account.requestedAt + '-' + (person.account.pendingApprovalIndex ?? 0),
+    bodyAr: 'طلب تغيير جهاز بانتظار موافقتك.',
+    bodyEn: 'A device change request is waiting for your approval.',
+    url: companyPrefix + '/employee#requests',
+    ttl: 86400,
+  };
+  for (const reviewer of workspace.staff) {
+    if (reviewers.has(reviewer.id) && reviewer.account) void notifyAttendance(reviewer.account, companyPrefix, event);
+  }
+}
 function recordCorrectionReceipt(workspace, job, state, error) {
   if (!job.correctionKey) return;
   workspace.correctionReceipts = [...(workspace.correctionReceipts ?? []),
@@ -286,6 +299,18 @@ function requestApprovalSteps(workspace, type, employeeId, { skipDirectManager =
   const approvers = [...new Set(steps)].filter(id => id !== employeeId);
   demand(approvers.length, 'An approver is unavailable. Check the approval chain.');
   return approvers;
+}
+function deviceChangeApprovalSteps(workspace, person) {
+  const managerError = 'تعذّر إرسال طلب تغيير الجهاز لعدم توفر مدير مباشر مؤهل. تواصل مع مسؤول المنشأة.';
+  if (!person.managerId) {
+    const configured = workspace.approvalChains?.[browserChangeType];
+    demand(configured?.length && !configured.includes(directApprovalStep), managerError);
+    return requestApprovalSteps(workspace, browserChangeType, person.id);
+  }
+  const manager = workspace.staff.find(item => item.id === person.managerId);
+  demand(eligibleDirectManager(workspace, manager, person.branchId, person.id) && eligibleApprover(manager, workspace), managerError);
+  const furtherSteps = requestApprovalSteps(workspace, browserChangeType, person.id, {skipDirectManager:true}) ?? [];
+  return [...new Set([manager.id, ...furtherSteps])];
 }
 const excuseTypes = ['Late arrival', 'Early departure', 'During work'];
 const excuseReasons = ['Personal', 'Medical', 'Other'];
@@ -1934,8 +1959,6 @@ function addManagerSession(account, sessionHash, age, replace) {
 const isGeneralManager = person => ['مدير عام', 'general manager'].includes(string(person.jobTitle).toLowerCase());
 const salaryFields = ['salary', 'allowances', 'otherAllowances', 'gosiBase', 'gosiScheme', 'gosiSaned', 'iban', 'bankPayment'];
 const canReviewTeam = (person,workspace) => workspace?hasRolePermission(workspace,person,'requests'):person.role==='Manager'||isGeneralManager(person);
-const directDeviceApprover = (workspace, person) => workspace.staff.find(manager =>
-  manager.id === person.managerId && manager.id !== person.id && manager.status === 'Active' && canReviewTeam(manager,workspace));
 function deviceRequestInbox(workspace, approver, includeAll = false) {
   const permits = id => includeAll || Boolean(approver && id === approver.id);
   const deviceRequests = workspace.staff.flatMap(person => {
@@ -3848,8 +3871,14 @@ export async function handleRequest(req, res, punchBatch) {
           if (newBinding) cookie = [employeeCookie(credential, companyPrefix), cookie];
           return send(200, { approved: true });
         }
-        if (!body.requestChange) return send(403, { changeRequired: true });
+        // Released mobile clients display the error field for a pending login.
+        const pendingReply = { pending:true, error:'طلب تغيير الجهاز بانتظار الموافقة. أعد تسجيل الدخول من هذا الجهاز بعد اعتماد الطلب.' };
+        if (person.account.pendingBrowser) {
+          if (browser && person.account.pendingBrowser === browser) return send(202, pendingReply);
+          return send(409, { error:'يوجد طلب تغيير جهاز قيد المراجعة. استخدم الجهاز الذي أرسل الطلب أو انتظر قرار المسؤول.' });
+        }
         if(autoApprovesOwnRequests(next,person)){
+          if (body.requestChange !== true) return send(403, { changeRequired:true, explicitChangeAllowed:true });
           const now=new Date().toISOString(),requestId=randomUUID(),credential=secret(),sessionCredential=secret();
           (next.browserRequestHistory??=[]).push({staffId:person.id,requestId,name:person.nameAr||person.name,submittedOn:date(),status:'Approved',approverId:'system',autoApproved:true,autoApprovalReason:'administrator-without-direct-manager',decidedAt:now,approvalHistory:[{approverId:'system',status:'Approved',at:now}]});
           person.account.browser=hash(credential);person.account.browserDevice=deviceLabel(req);
@@ -3860,18 +3889,17 @@ export async function handleRequest(req, res, punchBatch) {
           void notifyRequestDecision(workspace.staff.find(item => item.id === person.id)?.account, companyPrefix, requestId, 'Approved');
           return send(200,{approved:true,autoApproved:true});
         }
-        let browserSteps;
-        try{browserSteps=requestApprovalSteps(next,browserChangeType,person.id);beginBrowserApproval(next,person,browserSteps);}
+        try{beginBrowserApproval(next,person,deviceChangeApprovalSteps(next,person));}
         catch(error){return send(409,{error:error.message});}
-        if (browser && person.account.pendingBrowser === browser) return send(202, { pending: true });
         const credential = secret();
         person.account.pendingBrowser = hash(credential);
         person.account.pendingDevice = deviceLabel(req);
         person.account.requestedAt = randomUUID();
         person.account.requestedOn = date();
         await saveWorkspace(next);
+        notifyBrowserReviewers(next, person, companyPrefix);
         cookie = employeeCookie(credential, companyPrefix);
-        return send(202, { pending: true });
+        return send(202, pendingReply);
       }
       if(path==='/api/employee/follow-up/tickets'){
         if(!employee||!hasRolePermission(workspace,employee,'tasks'))return send(403,{error:'Follow-up centre permission is required.'});
@@ -3917,7 +3945,11 @@ export async function handleRequest(req, res, punchBatch) {
           return send(403, { error: 'This action is outside your branch permissions.' });
         if (body.rejectionNote !== undefined && (typeof body.rejectionNote !== 'string' || body.rejectionNote.length > 2000))
           return send(400, { error: 'Enter notes up to 2000 characters.' });
-        if(browserDecision.forwarded){await saveWorkspace(next);return send(200,{saved:true,forwarded:true});}
+        if(browserDecision.forwarded){
+          await saveWorkspace(next);
+          notifyBrowserReviewers(next, person, companyPrefix);
+          return send(200,{saved:true,forwarded:true});
+        }
         const previousAccount = workspace.staff.find(item => item.id === person.id).account;
         finishBrowserDecision(next,person,browserDecision,{id:body.requestId,status:body.decision === 'approve' ? 'Approved' : 'Declined',rejectionNote:body.rejectionNote},signedIntoCompany);
         await saveWorkspace(next);
@@ -4381,6 +4413,7 @@ function runApprovalQueue() {
     if (storage) applyStorage(await storage.read());
     const nextPartners = [...partners];
     const notifications = [];
+    const browserForwards = [];
     let changed = false;
     for (const [index,company] of partners.entries()) {
       const [job,...rest] = company.workspace?.pendingApprovals ?? [];
@@ -4406,6 +4439,7 @@ function runApprovalQueue() {
           if (state !== 'forwarded') account = workspace.staff.find(person=>person.id===subject.staffId && person.status==='Active')?.account;
         }
         recordCorrectionReceipt(workspace,job,state);
+        if (job.browser && state === 'forwarded') browserForwards.push({workspace, person:subject, prefix:'/company/'+company.id});
         if (account) notifications.push({account,prefix:'/company/'+company.id,id:job.id,status});
       } catch (error) {
         workspace = {...company.workspace, approvalQueueFailures:[...(company.workspace.approvalQueueFailures ?? []).slice(-49),
@@ -4419,6 +4453,7 @@ function runApprovalQueue() {
     }
     if (changed) {
       await persistPlatform(nextPartners,platformProfile);
+      for (const {workspace,person,prefix} of browserForwards) notifyBrowserReviewers(workspace,person,prefix);
       for (const {account,prefix,id,status} of notifications) void notifyRequestDecision(account,prefix,id,status);
     }
   }).catch(error=>console.error('Approval queue unavailable:',error.name))

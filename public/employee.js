@@ -1195,7 +1195,7 @@ function queueTeamDecision(request, decision, dialog) {
 }
 
 function pendingTeamRequests(requests=session.teamRequests??[]) {
- return requests.filter(r=>r.status==='Pending').concat((sampleRequestPreview?[]:session.deviceRequests??[]).map(r=>({id:r.requestId,staffId:r.staffId,employee:r.name,type:tr('طلب تغيير الجوال'),status:'Pending',submittedOn:r.submittedOn,submittedAt:r.requestId,browser:true,approvalIndex:r.approvalIndex,approvalCount:r.approvalCount}))).filter(r=>!hiddenTeamDecisions.has(r.id));
+ return requests.filter(r=>r.status==='Pending').concat((sampleRequestPreview?[]:session.deviceRequests??[]).map(r=>({id:r.requestId,staffId:r.staffId,employee:r.name,type:tr('طلب تغيير الجوال'),status:'Pending',submittedOn:r.submittedOn,submittedAt:r.submittedOn,browser:true,approvalIndex:r.approvalIndex,approvalCount:r.approvalCount}))).filter(r=>!hiddenTeamDecisions.has(r.id));
 }
 
 function openTeamApproval(request) {
@@ -2458,7 +2458,7 @@ async function show(forceLogin = false) {
     showEmployeeView(employeeView);
     return;
   }
-  status.textContent = session?.pending ? 'طلب تغيير الجوال بانتظار موافقة المدير المباشر.' : '';
+  status.textContent = session?.pending ? L('تم إرسال طلب تغيير الجهاز، وهو بانتظار الموافقة.', 'Your device change request has been sent and is awaiting approval.') : '';
   $('#employee-email').hidden = activating;
   $('#employee-password-rules').hidden = !activating;
   if (activating) form.elements.password.setAttribute('aria-describedby', 'employee-password-rules');

@@ -6,6 +6,7 @@ export const validExpoPushToken = token => typeof token === 'string' && /^(Expon
 
 export async function notifyAttendance(account, companyPrefix, event) {
   if (!runtime.delivery) return;
+  const ttl = event.ttl ?? 90;
   const title = language => language === 'en' ? 'Dawamkom' : 'دوامكم';
   const body = language => language === 'en' ? event.bodyEn : event.bodyAr;
   const url = event.url ?? companyPrefix + '/employee#attendance';
@@ -14,7 +15,7 @@ export async function notifyAttendance(account, companyPrefix, event) {
     const {default: webpush} = await import('web-push');
     await Promise.all(account.pushSubscriptions.map(({language, ...subscription}) => webpush.sendNotification(subscription,
       JSON.stringify({title: title(language), body: body(language), url, tag: 'attendance-' + event.id}), {
-        TTL: 90, timeout: 5000, vapidDetails: {subject: 'mailto:info@dawamkom.net', publicKey, privateKey},
+        TTL: ttl, timeout: 5000, vapidDetails: {subject: 'mailto:info@dawamkom.net', publicKey, privateKey},
       }).catch(error => { if (![404,410].includes(error.statusCode)) console.error('Attendance web push unavailable:', error.statusCode ?? error.name); })));
   })());
   const tokens = (account.nativePushTokens ?? []).filter(item => validExpoPushToken(item.token));
@@ -23,7 +24,7 @@ export async function notifyAttendance(account, companyPrefix, event) {
       method: 'POST', headers: {'Content-Type': 'application/json', ...(process.env.DAWAMAK_EXPO_ACCESS_TOKEN ?
         {Authorization: 'Bearer ' + process.env.DAWAMAK_EXPO_ACCESS_TOKEN} : {})},
       body: JSON.stringify(tokens.map(item => ({to: item.token, title: title(item.language), body: body(item.language),
-        sound: 'default', channelId: 'attendance', ttl: 90, data: {url, reminderId: event.id}}))),
+        sound: 'default', channelId: 'attendance', ttl, data: {url, reminderId: event.id}}))),
       signal: AbortSignal.timeout(8000),
     });
     if (!response.ok) throw new Error('Expo push HTTP ' + response.status);

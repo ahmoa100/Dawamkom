@@ -40,7 +40,7 @@ html[data-theme="light"] {
 [data-theme="light"] .primary:hover { background-color: #255d52; }
 [data-theme="light"] .sidebar { background: #d5dfd5; color: #294b43; }
 [data-theme="light"] .sidebar .workspace { border-color: #a5baaa; background: #dde5da; }
-[data-theme="light"] .sidebar nav a { color: #36594f; }
+[data-theme="light"] .sidebar nav :is(a, :where(.workspace-nav-toggle)) { color: #36594f; }
 [data-theme="light"] .sidebar nav a:is(:hover,[aria-current]) { background: #b9d1c2; color: #173f34; }
 [data-theme="light"] .sidebar-foot { color: #486458; }
 [data-theme="light"] :is(th,.settings-icon,.table-wrap > table > thead > tr:last-child > :first-child) { background: #d8e1d6; color: #253f36; }
@@ -132,7 +132,7 @@ html[data-appearance="medium"] :is(.table-wrap > table > tbody > tr > :first-chi
 html[data-appearance="medium"] .daily-attendance-table tbody tr:hover td {background:#bdd0c3;}
 
 /* Explicit navigation states keep icons/text distinct from mid-tone surfaces. */
-html[data-appearance="medium"] .sidebar nav a {color:#183d32;font-weight:500;opacity:1;}
+html[data-appearance="medium"] .sidebar nav :is(a, :where(.workspace-nav-toggle)) {color:#183d32;font-weight:500;opacity:1;}
 html[data-appearance="medium"] .sidebar nav a svg {color:inherit;opacity:1;}
 html[data-appearance="medium"] .sidebar nav a:hover {background:#c1d1c7;color:#122e28;}
 html[data-appearance="medium"] .sidebar nav a[aria-current] {background:#245748;color:#f2f6ef;font-weight:700;box-shadow:inset 0 0 0 1px #1f4b3e;}
@@ -217,7 +217,7 @@ html[data-design=local] #nav { gap:8px; }
 html[data-design=local] .local-nav-group { display:grid; gap:2px; min-inline-size:0; }
 html[data-design=local] .local-nav-group + .local-nav-group { border-block-start:1px solid var(--local-divider); padding-block-start:6px; }
 html[data-design=local] .local-nav-label { padding:2px 8px; color:var(--muted); font-size:11px; font-weight:650; }
-html[data-design=local] #nav a { min-height:32px; padding:5px 8px; gap:8px; color:var(--ui-ink); border:1px solid transparent; border-radius:var(--nav-item-radius); font-size:13px; box-shadow:none; }
+html[data-design=local] #nav :is(a, :where(.workspace-nav-toggle)) { min-height:32px; padding:5px 8px; gap:8px; color:var(--ui-ink); border:1px solid transparent; border-radius:var(--nav-item-radius); font-size:13px; box-shadow:none; }
 html[data-design=local] #nav a:is(:hover,[aria-current]) { background:var(--ui-hover); }
 html[data-design=local] #nav a[aria-current] { border-color:var(--local-divider); font-weight:750; }
 html[data-design=local] #nav .ux-icon { width:16px; height:16px; }
@@ -253,7 +253,7 @@ html[data-design=local] :is(.badge,.status-badge,.nav-follow-up-badge,.nav-docum
   html[data-design=local] .local-nav-group { display:flex; flex:none; align-items:center; gap:2px; }
   html[data-design=local] .local-nav-group + .local-nav-group { border-block-start:0; padding-block-start:0; }
   html[data-design=local] .local-nav-label { display:none; }
-  html[data-design=local] #nav a { min-height:40px; white-space:nowrap; }
+  html[data-design=local] #nav :is(a, :where(.workspace-nav-toggle)) { min-height:40px; white-space:nowrap; }
 }
 @media (prefers-reduced-motion:reduce) { html[data-design=local] { --local-motion:0ms; } }
 html[data-design=local] .workspace-login { background:var(--ui-surface); }

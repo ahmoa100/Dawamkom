@@ -26,3 +26,13 @@ export function decideBrowserApproval(workspace,person,actor,decision,owner=fals
 }
 
 export const canReviewBrowserRequest=(request,viewerId,owner=false)=>Boolean(owner||(viewerId&&(request.approverIds??[request.approverId]).includes(viewerId)));
+
+export function browserRequestAlerts(snapshot, label) {
+  return (snapshot.deviceRequests ?? [])
+    .filter(request => canReviewBrowserRequest(request, snapshot.reviewerId, snapshot.companyReviewer))
+    .map(request => {
+      const id = 'browser-' + request.staffId + '-' + request.requestId;
+      return {id: request.approvalIndex > 0 ? id + '-step-' + request.approvalIndex : id,
+        page: 'requests', label, detail: request.name, at: request.submittedOn};
+    });
+}

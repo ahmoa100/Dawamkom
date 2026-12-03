@@ -143,8 +143,8 @@ button:disabled { opacity: .55; cursor: wait; }
 .workspace-icon { color: var(--mint); }
 nav { display: grid; gap: 5px; }
 #nav { --nav-item-radius: 8px; }
-nav a { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: var(--nav-item-radius, 8px); color: #d2e5da; font-size: 15px; }
-nav a span[aria-hidden="true"] { width: 20px; text-align: center; font-size: 20px; line-height: 1; }
+nav a, .workspace-nav-toggle { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: var(--nav-item-radius, 8px); color: #d2e5da; font-size: 15px; }
+nav a span[aria-hidden="true"], .workspace-nav-toggle span[aria-hidden="true"] { width: 20px; text-align: center; font-size: 20px; line-height: 1; }
 nav a:hover, nav a[aria-current] { background: #20535d; color: #fff; }
 nav a[aria-current] span[aria-hidden="true"] { color: var(--mint); }
 .nav-document-alert {
@@ -817,7 +817,7 @@ textarea { min-height: 86px; resize: vertical; }
   .sidebar { position: static; width: 100%; gap: 12px; padding: 13px; }
   .workspace, .sidebar-foot { display: none; }
   nav { display: flex; overflow-x: auto; }
-  nav a { white-space: nowrap; padding: 8px; font-size: 13px; gap: 5px; }
+  nav a, .workspace-nav-toggle { white-space: nowrap; padding: 8px; font-size: 13px; gap: 5px; }
   .shell { margin-inline-start: 0; }
   main, .topbar { padding: 15px; }
   .metrics { grid-template-columns: repeat(2, 1fr); }
@@ -2796,19 +2796,15 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
   margin: 3px 12px;
 }
 #nav .workspace-nav { min-inline-size:0; flex:none; }
-#nav .workspace-nav-row { display:flex; align-items:center; border-radius:var(--nav-item-radius); }
-#nav .workspace-nav-row:is(:hover,:focus-within) { background:var(--ui-hover); color:var(--ui-ink); }
-#nav .workspace-nav-row:is(:hover,:focus-within) a { background:transparent; color:inherit; }
-#nav .workspace-nav-row a { flex:1; }
 #nav .workspace-nav-toggle {
-  display:grid; place-items:center; align-self:stretch; min-inline-size:32px;
-  padding:0; border:0; border-radius:var(--nav-item-radius); background:transparent; color:inherit;
+  inline-size:100%; border:0; background:transparent; text-align:start;
 }
+#nav .workspace-nav-toggle:is(:hover,:focus-visible) { background:var(--ui-hover); color:var(--ui-ink); }
 #nav .workspace-nav-toggle i {
-  width:8px; height:8px; border:solid currentColor; border-width:0 1.5px 1.5px 0;
+  flex:none; width:8px; height:8px; margin-inline-start:auto; border:solid currentColor; border-width:0 1.5px 1.5px 0;
   transform:rotate(45deg); opacity:0;
 }
-#nav .workspace-nav-row:is(:hover,:focus-within) .workspace-nav-toggle i,
+#nav .workspace-nav-toggle:is(:hover,:focus-visible) i,
 #nav .workspace-nav-toggle[aria-expanded=true] i { opacity:1; }
 #nav .workspace-nav-toggle[aria-expanded=true] i { transform:rotate(225deg); }
 #workspace-nav-links:not([hidden]) {
