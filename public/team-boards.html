@@ -56,7 +56,11 @@
   .access-button[aria-pressed=true]{outline:none;color:var(--focus)}
   .access-button[aria-pressed=false]{color:var(--muted)}
   .item :is(textarea,input,[contenteditable]):focus{outline:0}
-  .section > input{display:block;margin-inline:auto;text-align:center}
+  .section-title{position:relative;display:block;inline-size:max-content;min-inline-size:min(100%,175px);max-inline-size:100%;margin-inline:auto;background:var(--control);border-radius:4px;text-align:center;font:inherit;line-height:1.35}
+  .section-title>span,.item .section-title>textarea{display:block;margin:0;border:0;padding:3px 6px;font:inherit;text-align:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+  .section-title>span{visibility:hidden}
+  .item .section-title>textarea{position:absolute;inset:0;width:100%;height:100%;min-height:0;border-radius:inherit;overflow:hidden;background:transparent}
+  .section[data-flip]>.section-title{transform:scale(var(--mirror-x,1),var(--mirror-y,1))}
   .section,.template-diagram i[data-kind=section]{--section-fill:color-mix(in srgb,var(--section-paper,transparent) 20%,transparent);background-color:var(--section-fill)}
   .item.note,.item.note.is-dragging:not(.section){border-color:transparent;box-shadow:none}
   .note-paper{

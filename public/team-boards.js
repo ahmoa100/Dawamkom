@@ -268,6 +268,10 @@ const boardEnglish=()=>{
  catch{return false;}
 };
 const label=(ar,en)=>boardEnglish()?en:ar;
+function sectionContentTop(frame){
+ const title=frame.querySelector('.section-title');
+ return Math.max(38,title ? title.offsetTop+title.offsetHeight+6 : 0);
+}
 function sectionAt(item,element,items,excluded){
  const cx=item.x+element.offsetWidth/2,cy=item.y+element.offsetHeight/2;
  let best=null,smallest=Infinity;
@@ -276,7 +280,7 @@ function sectionAt(item,element,items,excluded){
   const frame=elementFor(candidate.id);
   if(!frame||cx<candidate.x||cx>candidate.x+frame.offsetWidth||cy<candidate.y||cy>candidate.y+frame.offsetHeight)continue;
   // A section can nest only when its frame fits inside the prospective parent.
-  if(item.type==='section'&&(item.x<candidate.x||item.y<candidate.y+grid*2||
+  if(item.type==='section'&&(item.x<candidate.x||item.y<candidate.y+sectionContentTop(frame)||
     item.x+element.offsetWidth>candidate.x+frame.offsetWidth||item.y+element.offsetHeight>candidate.y+frame.offsetHeight))continue;
   const area=frame.offsetWidth*frame.offsetHeight;
   if(area<=smallest){best=candidate;smallest=area;}
@@ -301,9 +305,10 @@ function attachToSection(item,element,items,excluded){
  item.sectionId=section.id;
  const frame=elementFor(section.id);
  section.width=Math.max(frame.offsetWidth,ceilGrid(element.offsetWidth+2*grid));
- section.height=Math.max(frame.offsetHeight,ceilGrid(element.offsetHeight+4*grid));
+ const contentTop=sectionContentTop(frame);
+ section.height=Math.max(frame.offsetHeight,ceilGrid(element.offsetHeight+Math.max(4*grid,contentTop+grid)));
  const x=boundedSnap(item.x,section.x+8,section.x+section.width-element.offsetWidth-8);
- const y=boundedSnap(item.y,section.y+38,section.y+section.height-element.offsetHeight-8);
+ const y=boundedSnap(item.y,section.y+contentTop,section.y+section.height-element.offsetHeight-8);
  if(item.type==='section'&&(x!==item.x||y!==item.y)){
   const contents=withSectionContents(items,[item.id]);
   for(const child of items)if(child!==item&&contents.has(child.id)){
@@ -340,11 +345,12 @@ function attachBoardGesture(el,item,ownerBoard){
   const css=getComputedStyle(el);
   const minWidth=Math.max(item.type==='section'?150:['stamp','sticker','shape'].includes(item.type)?grid*2:115,parseFloat(css.minWidth)||0);
   const minHeight=Math.max(item.type==='section'?100:['stamp','sticker','shape'].includes(item.type)?grid*2:60,parseFloat(css.minHeight)||0);
-  const boundLeft=parent?parent.offsetLeft+8:0,boundTop=parent?parent.offsetTop+38:0;
+  const boundLeft=parent?parent.offsetLeft+8:0,boundTop=parent?parent.offsetTop+sectionContentTop(parent):0;
   const boundRight=parent?parent.offsetLeft+parent.offsetWidth-8:surface.clientWidth;
   const boundBottom=parent?parent.offsetTop+parent.offsetHeight-8:surface.clientHeight;
   const left=edge.includes('w')?boundedSnap(initial.left+dx,Math.max(boundLeft,right-3000),Math.min(right-minWidth,...children.map(child=>child.offsetLeft-8))):initial.left;
-  const top=edge.includes('n')?boundedSnap(initial.top+dy,Math.max(boundTop,bottom-3000),Math.min(bottom-minHeight,...children.map(child=>child.offsetTop-38))):initial.top;
+  const contentTop=children.length?sectionContentTop(el):0;
+  const top=edge.includes('n')?boundedSnap(initial.top+dy,Math.max(boundTop,bottom-3000),Math.min(bottom-minHeight,...children.map(child=>child.offsetTop-contentTop))):initial.top;
   const endX=edge.includes('e')?boundedSnap(right+dx,Math.max(left+minWidth,...children.map(child=>child.offsetLeft+child.offsetWidth+8)),Math.min(boundRight,left+3000)):right;
   const endY=edge.includes('s')?boundedSnap(bottom+dy,Math.max(top+minHeight,...children.map(child=>child.offsetTop+child.offsetHeight+8)),Math.min(boundBottom,top+3000)):bottom;
   Object.assign(item,{x:left,y:top,width:endX-left,height:endY-top});
@@ -499,12 +505,32 @@ function makeItem(item){
   });
   el.append(table);
  }else{
-  const field=document.createElement(item.type==='section'?'input':'textarea');
+  const section=item.type==='section';
+  const field=document.createElement('textarea');
   field.value=item.text||'';
   field.readOnly=!canEdit()||!!item.locked;
-  field.placeholder=item.type==='section'?label('عنوان القسم','Section title'):item.type==='comment'?'اكتب تعليقًا':'اكتب ملاحظة';
-  field.setAttribute('aria-label',field.placeholder);field.maxLength=item.type==='section'?120:4000;
-  field.oninput=()=>{item.text=field.value;fitWriting(item,el,ownerBoard.items);changed(ownerBoard,field)};el.append(field);
+  field.placeholder=section?label('عنوان القسم','Section title'):item.type==='comment'?'اكتب تعليقًا':'اكتب ملاحظة';
+  field.setAttribute('aria-label',field.placeholder);field.maxLength=section?120:4000;
+  let measure;
+  if(section){
+   const title=document.createElement('div');title.className='section-title';
+   measure=document.createElement('span');measure.setAttribute('aria-hidden','true');
+   // A trailing zero-width character gives the final empty line its natural height.
+   measure.textContent=(field.value||field.placeholder)+'\u200b';
+   field.onbeforeinput=event=>{
+    if(['insertLineBreak','insertParagraph'].includes(event.inputType))event.preventDefault();
+   };
+   title.append(measure,field);el.append(title);
+  }else el.append(field);
+  field.oninput=()=>{
+   if(section && field.value.includes('\n')){
+    const {selectionStart,selectionEnd}=field;
+    field.value=field.value.replaceAll('\n',' ');field.setSelectionRange(selectionStart,selectionEnd);
+   }
+   item.text=field.value;
+   if(measure)measure.textContent=(field.value||field.placeholder)+'\u200b';
+   fitWriting(item,el,ownerBoard.items);changed(ownerBoard,field);
+  };
  }
  if(canEdit()&&!item.locked){attachBoardGesture(el,item,ownerBoard);arrows.attach(el,item);}
  return el;
