@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {attendanceState, teamPeople, teamShiftBlocks} from '../dawamkom-native/src/attendance-model.mjs';
+import {attendanceState, teamMatchesStatus, teamPeople, teamShiftBlocks} from '../dawamkom-native/src/attendance-model.mjs';
 import {captureHome, offlineHome} from '../dawamkom-native/src/offline-home.mjs';
 
 const day = '2026-12-03';
@@ -33,6 +33,45 @@ test('a scheduled member without punches belongs to the explicitly assigned bran
   assert.equal(teamPeople(payload, '', 'ar').length, 2);
   assert.deepEqual(teamPeople(payload, 'a', 'ar').map(p => [p.id, p.status]), [['s', 'absent']]);
   assert.deepEqual(teamPeople(payload, 'b', 'ar').map(p => p.id), ['s2']);
+});
+
+test('team attendance displays approved leave by type and counts only genuinely unrecorded staff', () => {
+  const staff = (staffId, branchId) => ({staffId, branchId, nameAr: 'موظف ' + staffId, nameEn: 'Member ' + staffId});
+  const annual = staff('annual', 'a'), pending = staff('pending', 'a'), sickness = staff('sick', 'b');
+  const payload = {
+    scheduledShifts: [annual, annual, pending],
+    absentShifts: [pending],
+    statusByStaff: {annual: 'Approved leave', pending: 'Awaiting clock-in', sick: 'Approved leave'},
+    approvedLeaves: [{...annual, types: ['Annual leave']}, {...sickness, types: ['إجازة خاصة بالمنشأة']}],
+  };
+  const members = teamPeople(payload, '', 'ar');
+  const ids = (people, filter) => people.filter(person => teamMatchesStatus(person, filter)).map(person => person.id).sort();
+  assert.deepEqual(ids(members, 'all'), ['annual', 'pending', 'sick']);
+  assert.deepEqual(ids(members, 'absent'), ['pending']);
+  assert.deepEqual(ids(members, 'leave'), ['annual', 'sick']);
+  assert.deepEqual(members.find(person => person.id === 'annual').leaveTypes, ['Annual leave']);
+  assert.deepEqual(members.find(person => person.id === 'sick').leaveTypes, ['إجازة خاصة بالمنشأة']);
+  const branchB = teamPeople(payload, 'b', 'en');
+  assert.deepEqual(branchB.map(person => [person.name, person.status]), [['Member sick', 'leave']]);
+  assert.deepEqual(ids(branchB, 'absent'), []);
+  assert.deepEqual(ids(teamPeople(payload, 'a', 'ar'), 'leave'), ['annual']);
+});
+
+test('live punches remain visible on approved leave and older server responses still exclude leave from unsigned staff', () => {
+  const row = {staffId: 'm', branchId: 'a', name: 'Member', kind: 'in',
+    time: new Date(at('10:00')).toISOString(), shiftStatus: 'working'};
+  const [mixed] = teamPeople({punches: [row], statusByStaff: {m: 'Working'},
+    approvedLeaves: [{staffId: 'm', branchId: 'a', types: ['Sick leave']}]}, '', 'en');
+  assert.ok(teamMatchesStatus(mixed, 'leave'));
+  assert.ok(teamMatchesStatus(mixed, 'working'));
+  assert.ok(!teamMatchesStatus(mixed, 'absent'));
+  assert.equal(teamShiftBlocks(mixed.rows)[0].first.time, row.time);
+  assert.deepEqual(mixed.leaveTypes, ['Sick leave']);
+
+  const [legacy] = teamPeople({scheduledShifts: [{staffId: 's', branchId: 'a'}],
+    statusByStaff: {s: 'Approved leave'}}, 'a', 'ar');
+  assert.ok(teamMatchesStatus(legacy, 'leave'));
+  assert.ok(!teamMatchesStatus(legacy, 'absent'));
 });
 
 test('an approved departure gets the present filter while genuinely incomplete split days stay incomplete', () => {

@@ -1,6 +1,7 @@
 import React from 'react';
 import {useLanguage} from './language';
-import {teamPeople, teamShiftBlocks} from './attendance-model.mjs';
+import {teamMatchesStatus, teamPeople, teamShiftBlocks} from './attendance-model.mjs';
+import {requestLabel} from './labels';
 import {ActivityIndicator, Alert, Animated, Pressable, StyleSheet, Text, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {createThemedStyles, useLayout, useTheme} from './theme';
@@ -212,6 +213,7 @@ const statusNames = translate => ({
   between: translate('بين الفترات', 'Between shifts', '班次之间'), pending: translate('قيد الانتظار', 'Pending', '待定'),
   shortfall: translate('نقص ساعات', 'Insufficient hours', '工时不足'),
   incomplete: translate('غير مكتمل', 'Incomplete', '未完成'), absent: translate('لم يسجل بعد', 'No punch yet', '尚未打卡'),
+  leave: translate('إجازة معتمدة', 'Approved leave', '已批准休假'),
 });
 
 function Team({session, api, scrollY, top, onShareAction}) {
@@ -241,8 +243,8 @@ function Team({session, api, scrollY, top, onShareAction}) {
   }, [date, session.staffId, session.serverNow, session.offlineSnapshot]);
   const people = React.useMemo(() => teamPeople(data, branch, language), [data, branch, language]);
   const statuses = Object.entries(statusNames(translate));
-  const counts = Object.fromEntries(statuses.map(([key]) => [key, people.filter(person => person.status === key).length]));
-  const shown = React.useMemo(() => filter === 'all' ? people : people.filter(p => p.status === filter), [people, filter]);
+  const counts = Object.fromEntries(statuses.map(([key]) => [key, people.filter(person => teamMatchesStatus(person, key)).length]));
+  const shown = React.useMemo(() => people.filter(person => teamMatchesStatus(person, filter)), [people, filter]);
   const branches = data?.branches ?? [];
   // The status chips stay pinned under the top bar while the cards scroll, as on the live page.
   const pinAt = top + teamY + chipsY - 8;
@@ -260,7 +262,7 @@ function Team({session, api, scrollY, top, onShareAction}) {
       <Select label={translate("الفرع", "Branch", "分支")} value={branch} placeholder={translate("كل الفروع", "All branches", "所有分支")} options={branches.map(b => ({value: b.id, label: b.name}))} onChange={setBranch}/>
     </View>}
     <Animated.View onLayout={e => setChipsY(e.nativeEvent.layout.y)} style={[st.chips, row, pin]}>
-      {[['all', translate("الكل", "All", "全部")], ...statuses.filter(([key]) => !['between','pending','shortfall'].includes(key) || counts[key] || filter === key)].map(([key, label]) => {
+      {[['all', translate("الكل", "All", "全部")], ...statuses.filter(([key]) => !['between','pending','shortfall','leave'].includes(key) || counts[key] || filter === key)].map(([key, label]) => {
         const on = filter === key;
         const n = key === 'all' ? people.length : counts[key];
         return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
@@ -360,9 +362,11 @@ function TeamCard({person, worked, workedByShift, timeFormat}) {
   const blocks = teamShiftBlocks(rows, workedByShift);
   const multi = blocks.length > 1;
   const statuses = rows.map(r => r.shiftStatus).filter(Boolean);
-  const pill = person.status === 'present' && (person.dayStatus === 'Present with permission' || statuses.includes('excused'))
+  const leaveLabel = person.leaveTypes.map(type => requestLabel(type, language)).join(language === 'ar' ? '، ' : language === 'zh-CN' ? '、' : ', ');
+  const statusLabel = person.status === 'present' && (person.dayStatus === 'Present with permission' || statuses.includes('excused'))
     ? translate("حاضر باستئذان", "Present with permission", "获准提前离岗")
     : person.status === 'present' && statuses.length && statuses.every(s => s === 'complete') ? translate("مكتمل", "Complete", "已完成") : statusNames(translate)[person.status];
+  const pill = person.status === 'leave' && leaveLabel ? leaveLabel : statusLabel;
   const dayTotal = worked ?? blocks.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
   const hours = b => b.head ? clock(b.head.scheduledStart, timeFormat, language) + ' - ' + clock(b.head.scheduledEnd, timeFormat, language) : null;
   const cell = (dt, dd, wide) => <View key={dt} style={[st.dd, row, wide && st.ddWide]}>
@@ -375,6 +379,7 @@ function TeamCard({person, worked, workedByShift, timeFormat}) {
       <View style={{flex: 1}}>
         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={t(16, 700, c.text, {lineHeight: 24})}>{person.name}</Text>
         {!multi && hours(blocks[0] ?? {}) && <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{hours(blocks[0])}</Text>}
+        {person.status !== 'leave' && Boolean(leaveLabel) && <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{leaveLabel}</Text>}
       </View>
       <View style={[st.pill, {backgroundColor: pillBg}]}><Text style={t(12, 400, pillFg, {lineHeight: 18, textAlign: 'center'})}>{pill}</Text></View>
     </View>
@@ -423,7 +428,7 @@ const useStyles = createThemedStyles((c, mode) => ({
   card: {padding: 12, borderRadius: 15, borderWidth: 1, backgroundColor: c.panel, borderColor: c.line},
   cardTop: {flexDirection: 'row-reverse', alignItems: 'center', gap: 10},
   initial: {width: 34, height: 34, borderRadius: 17, backgroundColor: c.subtle, alignItems: 'center', justifyContent: 'center'},
-  pill: {borderRadius: 20, paddingVertical: 4, paddingHorizontal: 7},
+  pill: {borderRadius: 20, paddingVertical: 4, paddingHorizontal: 7, maxWidth: '52%'},
   dl: {flexDirection: 'row-reverse', gap: 7, marginTop: 10},
   dd: {flex: 1, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 4, backgroundColor: mode === 'light' ? '#F1F5F0' : c.page, borderRadius: 10, paddingVertical: 5, paddingHorizontal: 7},
   ddWide: {flexGrow: 0, flexShrink: 0, flexBasis: '45%', minWidth: 132},
