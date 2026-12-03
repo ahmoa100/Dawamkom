@@ -49,6 +49,32 @@ export function approvedEarlyDepartureStarts(requests, staffId, day, ranges) {
   return new Set(approvedDeparturesByShift(requests,staffId,day,ranges).keys());
 }
 
+function approvedArrivalsByShift(requests, staffId, day, ranges) {
+  const arrivals = new Map();
+  for (const request of requests ?? []) {
+    if (request.staffId !== staffId || request.date !== day || request.status !== 'Approved' ||
+        request.type !== 'Attendance excuse' || request.excuseType !== 'Late arrival') continue;
+    if (!request.excuseTime) {
+      if (ranges.length === 1 && !arrivals.has(ranges[0].start)) arrivals.set(ranges[0].start, ranges[0].start);
+      continue;
+    }
+    const at = Date.parse(day + 'T' + request.excuseTime + ':00+03:00');
+    const matches = ranges.flatMap(({start,end}) => [at,at + dayMs]
+      .filter(time => time >= start && time < end).map(time => ({start,time})));
+    if (matches.length !== 1) continue;
+    const {start,time} = matches[0];
+    arrivals.set(start, Math.min(arrivals.get(start) ?? Infinity,time));
+  }
+  return arrivals;
+}
+
+function arrivalPermissionCoversCheckout({records, start, end}, permissions, now) {
+  const approvedAt = permissions.get(start);
+  if (approvedAt === undefined || now < end || records.length !== 1 || records[0].kind !== 'out') return false;
+  const checkout = Date.parse(records[0].time);
+  return checkout >= approvedAt && checkout <= now;
+}
+
 const attendanceStatusOrder = new Map(['Present', 'Present with permission', 'Working', 'Incomplete record', 'Insufficient hours', 'Absent',
   'Between shifts', 'Awaiting clock-in', 'Not started', 'Approved leave', 'Not required'].map((status, index) => [status, index]));
 
@@ -133,6 +159,7 @@ export function attendanceReader(workspace, person, staffPunches) {
     const byTime = (a,b) => Date.parse(a.time)-Date.parse(b.time);
     records.sort(byTime);
     const excused = approvedDeparturesByShift(approved,person.id,day,ranges);
+    const approvedArrivals = approvedArrivalsByShift(approved,person.id,day,ranges);
     const missingKinds = new Set();
     let elapsed = 0;
     for (const group of groups.values()) {
@@ -154,7 +181,8 @@ export function attendanceReader(workspace, person, staffPunches) {
       elapsed += group.elapsed;
       const paired = Boolean(group.arrival && group.departure && open === null && !orphanExit);
       group.shortfall = paired && group.flexible ? Math.max(0,(group.period.duration ?? 0)-Math.floor(group.elapsed/minute)) : 0;
-      group.complete = group.excused || paired && group.shortfall === 0 && (group.start !== null || !ranges.length);
+      group.arrivalExcused = arrivalPermissionCoversCheckout(group,approvedArrivals,now);
+      group.complete = group.excused || group.arrivalExcused || paired && group.shortfall === 0 && (group.start !== null || !ranges.length);
       const recordedEnd = group.period ? undefined : rows.find(r => Number.isFinite(r.shiftEnd))?.shiftEnd;
       const shiftEnd = group.end ?? recordedEnd ?? (ranges.length === 1 ? ranges[0].end : undefined);
       const dayEnd = Date.parse(day+'T00:00:00+03:00')+dayMs;
@@ -262,6 +290,7 @@ export function homeReviewGroups(workspace,{viewer=null,owner=false,requestConte
    const periods=effectivePeriodIds(workspace,person,day).map(id=>periodOnDay((workspace.workPeriods??[]).find(p=>p.id===id),day)).filter(Boolean);
    const ranges=periods.map(period=>({...periodBounds(period,day),period,records:[]}));
    const excusedStarts=approvedEarlyDepartureStarts(workspace.requests,person.id,day,ranges);
+   const approvedArrivals=approvedArrivalsByShift(workspace.requests,person.id,day,ranges);
    for(const punch of staffPunches){
     if(punch.shiftStart!=null&&punchDay(punch)!==day)continue;
     const assigned=ranges.find(range=>range.start===punch.shiftStart);
@@ -285,7 +314,8 @@ export function homeReviewGroups(workspace,{viewer=null,owner=false,requestConte
    if(ranges.some(({start,end,records})=>{
     const last=records.reduce((latest,punch)=>!latest||Date.parse(punch.time)>=Date.parse(latest.time)?punch:latest,null);
     if(last?.kind==='in')return now>=end&&!excusedStarts.has(start);
-    return now>=end&&last?.kind==='out'&&!records.some(p=>p.kind==='in');
+    return now>=end&&last?.kind==='out'&&!records.some(p=>p.kind==='in')&&
+      !arrivalPermissionCoversCheckout({start,end,records},approvedArrivals,now);
    }))add('punches',{...base,id:person.id+':'+day,date:day,href:'#attendance'});
   }
  }

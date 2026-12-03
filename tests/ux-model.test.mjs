@@ -130,3 +130,27 @@ test('bank preflight reports every missing field and accepts matching template d
   assert.equal(bankPaymentIssues([{staffId:'a'}],'snb')[0].fields.length,5);
   assert.deepEqual(bankPaymentIssues([{staffId:'a',nameEn:'Test',payment:{account:'SA'+'1'.repeat(22),identity:'1'.repeat(10),bankCode:'NCBK',address:'Tabuk'}}],'snb'),[]);
 });
+
+test('an approved late arrival covers the matching missing arrival only after a recorded checkout and shift closure', () => {
+  const day='2026-11-19', worker={...person,periodIds:['am','pm']};
+  const workPeriods=[{id:'am',start:'10:00',end:'13:00'},{id:'pm',start:'17:00',end:'22:00'}];
+  const punch=(kind,time,shift)=>({staffId:'a',kind,date:day,time:day+'T'+time+':00+03:00',shiftStart:at(shift)});
+  const punches=[punch('in','10:00','10:00'),punch('out','13:00','10:00'),punch('out','22:00','17:00')];
+  const permission={staffId:'a',type:'Attendance excuse',excuseType:'Late arrival',status:'Approved',date:day,excuseTime:'17:30'};
+  const run=(request=permission,rows=punches,now=at('22:00'))=>attendanceReader({...workspace,workPeriods,punches:rows,requests:[request]},worker)(day,now);
+  const result=run();
+  assert.equal(result.status,'Present');
+  assert.deepEqual(result.shifts.map(shift=>[shift.status,shift.arrivalExcused]),[['complete',false],['complete',true]]);
+  assert.deepEqual(result.missingKinds,[]);
+  assert.equal(result.workedMinutes,180);
+  assert.deepEqual(result.records,punches);
+  assert.equal(run(permission,punches,at('21:59')).complete,false);
+  for (const invalid of [{status:'Pending'},{status:'Declined'},{excuseTime:'11:00'},{excuseTime:'15:00'},{excuseTime:undefined},{excuseType:'During work'}]) {
+    const unexcused=run({...permission,...invalid});
+    assert.equal(unexcused.status,'Incomplete record');
+    assert.deepEqual(unexcused.missingKinds,['in']);
+  }
+  assert.equal(run(permission,punches.slice(0,2),at('23:01')).complete,false);
+  assert.equal(run(permission,[...punches.slice(0,2),punch('out','17:20','17:00')]).complete,false);
+  assert.equal(run(permission,[punches[0],punches[2]]).complete,false);
+});

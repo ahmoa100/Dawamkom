@@ -1609,6 +1609,7 @@ function attendanceTable(day, staffId) {
     const completed = result.shifts.some(shift => shift.elapsed > 0);
     const statusLabel = status === 'Approved leave' ? approvedLeaveTypesOn(state, person.id, day).map(t).join(' / ') :
       status==='Pending attendance'?L('قيد الانتظار','Pending'):
+      result.complete&&result.shifts.some(shift=>shift.arrivalExcused)?L('مكتمل','Complete'):
       status==='Insufficient hours'?t(status)+' · '+formatDuration(result.shifts.reduce((sum,shift)=>sum+(shift.status==='shortfall'?shift.shortfall:0),0)):
       t(status === 'Working' ? 'At work' : status);
     const statusTone = ['Working','Between shifts','Pending attendance'].includes(status) ? 'neutral' : ['Present','Present with permission'].includes(status) ? 'green' : ['Absent','Incomplete record'].includes(status) ? 'red' : 'amber';
@@ -1620,7 +1621,7 @@ function attendanceTable(day, staffId) {
       '<span data-attendance-status="' + esc(status) + '" class="badge ' + statusTone + '">' + esc(statusLabel) + '</span>',
       scheduled.length ? scheduled.map(period => '<div class="attendance-shift"' + periodColor(period) + '><strong>' + esc(period.name) + '</strong><small><bdi>' +
         esc(periodHours(period)) + '</bdi>' + (isFlexiblePeriod(period) ? '' : ' · ' + esc(formatDuration(period.duration))) + '</small></div>').join('') : t('Not scheduled'),
-      time(first?.time), time(lastOut?.time),
+      first ? time(first.time) : result.shifts.some(shift=>shift.arrivalExcused) ? esc(L('استئذان','Permission')) : time(undefined), time(lastOut?.time),
       completed ? esc(formatDuration(minutes)) : '—',
       shortfall === null ? '—' : esc(formatDuration(shortfall)),
       esc(t(daily.findLast(entry => entry.device)?.device ?? person.approvedDevice ?? '—')),
@@ -1649,6 +1650,9 @@ function openAttendanceDetails(trigger) {
   if(result.shifts.length>1)for(const shift of result.shifts.filter(s=>s.issue&&s.period)){
     metrics.push([shift.period.name,esc(shift.status==='shortfall'?t('Insufficient hours')+' · '+formatDuration(shift.shortfall):
       t(shift.records.length?'Incomplete record':'Absent'))]);
+  }
+  for (const shift of result.shifts.filter(item=>item.arrivalExcused)) {
+    metrics.push([shift.period.name,esc(label('الحضور: استئذان','Clock-in: Permission')+' · '+label('الانصراف','Clock-out')+' '+time(shift.departure.time))]);
   }
   const overtimePeriods = result.shifts.filter(shift => shift.period?.overtime);
   if (overtimePeriods.length) {

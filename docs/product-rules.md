@@ -13,6 +13,10 @@ Use this register when deciding what an employee or manager should see, what cou
 | An employee attended and requested early departure at 17:00 from a shift ending at 20:00. | Once the final approval covers that shift, display «حاضر باستئذان». A later approval updates that day's status. Keep the original punch times. The approval does not create a checkout. | [HTTP tests for same-day and later approval](../tests/approved-stack-http.test.mjs). |
 | A punch is refused, sent offline, or retried after a connection drops. | Keep attempt evidence and the eventual decision distinguishable. A refused attempt earns zero time. Retrying the same accepted punch credits attendance once. An offline attempt can reach the central log only after the device delivers it. | [Device queue and acknowledgment tests](../tests/punch-audit-web.test.mjs), [server replay and refusal tests](../tests/approved-stack-http.test.mjs), [MySQL persistence tests](../tests/mysql-punch-audit.test.mjs). |
 
+### Approved late arrival with a missing clock-in
+
+Once the matching shift has ended, an approved late-arrival request and a recorded checkout at or after the approved time cover a missing clock-in for that shift. Show **استئذان** in its clock-in field and show **مكتمل** in green in the manager and employee views if every required shift is complete. Keep the original checkout and count only work calculated from recorded pairs. A pending or rejected request, an unmatched shift, or a shift without a checkout cannot complete the record. An older request without a time can only cover a day with one scheduled shift.
+
 ### Native team attendance on approved leave
 
 في «الحضور ← فريقي»، تظهر الإجازة المعتمدة بنوعها، مثل «إجازة سنوية» أو «إجازة مرضية»، حتى لو لم تُسند للموظف وردية في ذلك اليوم. يظهر الموظف مرة واحدة تحت «الكل» وفي تصفية الإجازة المعتمدة. إذا سجّل بصمة فعلية، تبقى البصمة ووقتها وحالة العمل ظاهرة مع نوع الإجازة. تُحسب القوائم والعدّادات داخل الفروع التي يحق للمستخدم عرضها.

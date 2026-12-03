@@ -460,6 +460,7 @@ function attendanceDayLabel(day){
   if(day.date>session?.today)return tr('مستقبلية');
   if(day.leave)return tr('إجازة معتمدة');
   if(day.missingPunchKinds?.length)return L('بصمة ناقصة','Missing punch');
+  if(day.status==='complete'&&day.periods?.some(period=>period.arrivalExcused))return L('مكتمل','Complete');
   if(day.attendedWithPermission)return L('حاضر باستئذان','Present with permission');
   if(day.shortfallMinutes>0)return L('نقص ساعات','Insufficient hours')+' · '+recordedDuration(day.shortfallMinutes,employeeLanguage);
   if(day.status==='pending'&&day.punches.length)return L('قيد الانتظار','Pending');
@@ -536,7 +537,10 @@ function renderCalendarDay() {
  };
  const shifts = periods.map(period => '<div class="employee-calendar-shift"><strong>' +
    esc(employeePeriodName(period)) + '</strong><bdi>' + esc(shiftTime(period.start) + ' — ' + shiftTime(period.end)) +
-   '</bdi><small>' + esc(duration(scheduledMinutes(period))) + '</small></div>').join('');
+   '</bdi><small>' + esc(duration(scheduledMinutes(period))) + '</small></div>' + (period.arrivalExcused ?
+     '<div class="employee-day-summary"><div><span>' + L('حضور','Clock-in') + '</span><bdi>' + L('استئذان','Permission') +
+     '</bdi></div><div><span>' + L('انصراف','Clock-out') + '</span><bdi>' + esc(time({time:period.checkoutTime})) +
+     '</bdi></div></div>' : '')).join('');
  const tile = (label, value, tone = '') => '<div><span>' + label + '</span><bdi class="' + tone + '">' +
    esc(value) + '</bdi></div>';
  details.insertAdjacentHTML('beforeend', shifts + '<div class="employee-day-summary">' +
@@ -808,7 +812,7 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
     if (dayStatus === 'Awaiting clock-in') return 'pending';
     if (dayStatus === 'Insufficient hours') return 'shortfall';
     if (dayStatus === 'Incomplete record') return 'incomplete';
-    if (dayStatus === 'Present with permission') return 'present';
+    if (dayStatus === 'Present with permission' || dayStatus === 'Present' && punches.some(row=>row.arrivalExcused)) return 'present';
     if (!dayStatus && person.rows.some(row => row.shiftClosed && (row.shiftStatus === 'absent' || row.shiftStatus === 'incomplete'))) return 'incomplete';
     if (!dayStatus && punches.some(row=>row.shiftStatus==='shortfall')) return 'shortfall';
     if (!dayStatus && punches.some(row=>row.shiftStatus==='pending')) return 'pending';
@@ -866,7 +870,8 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
     card.dataset.attendanceTone = state;
     let badge = titles[state];
     if (state === 'present') {
-      if (person.rows.some(row => row.shiftStatus === 'excused')) badge = L('حاضر باستئذان','Present with permission');
+      if (person.rows.some(row => row.arrivalExcused)) badge = L('مكتمل','Complete');
+      else if (person.rows.some(row => row.shiftStatus === 'excused')) badge = L('حاضر باستئذان','Present with permission');
       else if (person.rows.every(row => row.shiftStatus === 'complete') && grouped.every(([,period]) => period.rows.length)) badge = L('مكتمل','Complete');
     }
     card.innerHTML='<header><span aria-hidden="true">'+esc(person.name.match(/\p{L}/u)?.[0] ?? '—')+'</span><div><strong dir="auto">'+esc(person.name || L('اسم الموظف غير متوفر','Employee name unavailable'))+'</strong>'+
@@ -890,7 +895,7 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
       card.insertAdjacentHTML('beforeend','<section class="manager-preview-person-shift">'+
         (multiple?'<small>'+esc([label,shiftTime(shift),periodStatus].filter(Boolean).join(' · '))+'</small>':'')+
         '<dl class="manager-attendance-total"><div><dt>'+L('حضور','Clock-in')+'</dt><dd>'+
-        esc(format(ordered.find(row=>row.kind==='in')?.time))+'</dd></div><div><dt>'+L('انصراف','Clock-out')+'</dt><dd>'+
+        esc(rows.some(row=>row.arrivalExcused) ? L('استئذان','Permission') : format(ordered.find(row=>row.kind==='in')?.time))+'</dd></div><div><dt>'+L('انصراف','Clock-out')+'</dt><dd>'+
         esc(format(ordered.findLast(row=>row.kind==='out')?.time))+'</dd></div>'+
         '<div><dt>'+L('إجمالي','Total')+'</dt><dd>'+esc(total)+'</dd></div></dl></section>');
     }

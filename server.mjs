@@ -581,7 +581,11 @@ function employeeCalendar(workspace, employee, firstDay, today, now) {
       correctionApproved:correctedDates.has(day), missingPunchKinds:off ? [] : result.missingKinds, leave:isLeave,
       ...(shortfallMinutes && status==='Insufficient hours' ? {shortfallMinutes} : {}),
       officialHoliday:holidays.map(h=>h.name),
-      periods:ranges.map(({period})=>({name:period.name,nameEn:period.nameEn,duration:period.duration,start:period.start,end:period.end,flexible:isFlexiblePeriod(period)})),
+      periods:ranges.map(({period,start})=>{
+        const shift = result.shifts.find(item => item.start === start);
+        return {name:period.name,nameEn:period.nameEn,duration:period.duration,start:period.start,end:period.end,
+          flexible:isFlexiblePeriod(period), ...(shift?.arrivalExcused ? {arrivalExcused:true,checkoutTime:shift.departure.time} : {})};
+      }),
       workedMinutes:result.workedMinutes,
       punches: records.map(entry => {
         const { kind, time, site, device } = entry;
@@ -626,6 +630,7 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
         const row = {...metadata,...times,kind:punch.kind,time:punch.time,shiftClosed:shift.closed,
           shiftStatus:shift.status};
         if (shift.approvedDepartureAt !== undefined) row.approvedDepartureAt = shift.approvedDepartureAt;
+        if (shift.arrivalExcused) row.arrivalExcused = true;
         if (punch === shift.arrival && period && !shift.flexible &&
             Date.parse(punch.time) > shift.start+(period.arrival?.grace ?? 0)*60000) row.lateArrival = true;
         if (shift.closed && shift.shortfall && !shift.excused) row.shortfallMinutes = shift.shortfall;

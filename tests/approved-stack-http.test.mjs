@@ -2361,3 +2361,31 @@ test('mobile review decision binds an approved device once and keeps the prior d
 },(w,{today})=>{
  Object.assign(w.staff.find(p=>p.id==='s').account,{pendingBrowser:'fixture-approved-browser',pendingDevice:{label:'Fixture'},requestedAt:'browser-approve-fixture',requestedOn:today,pendingApprovalSteps:['m'],pendingApprovalIndex:0});
 }));
+
+test('the team and employee APIs agree on approved arrival without changing recorded punches', async () => fixture(async ({call,read,yesterday}) => {
+  const before=read().punches;
+  const team=(await call('/api/employee/team-attendance?date='+yesterday,'m')).data;
+  const day=(await call('/api/employee/calendar?month='+yesterday.slice(0,7),'s')).data.days.find(row=>row.date===yesterday);
+  const personal=day.periods.find(period=>period.arrivalExcused);
+  const afternoon=team.punches.find(row=>row.staffId==='s'&&row.arrivalExcused);
+  assert.equal(team.statusByStaff.s,'Present');
+  assert.equal(afternoon.shiftStatus,'complete');
+  assert.equal(afternoon.kind,'out');
+  assert.equal(personal.start,'17:00');
+  assert.equal(personal.checkoutTime,afternoon.time);
+  assert.equal(day.status,'complete');
+  assert.deepEqual(day.missingPunchKinds,[]);
+  assert.equal(day.workedMinutes,179);
+  assert.equal(team.workedMinutesByStaff.s,179);
+  assert.equal(day.punches.length,3);
+  assert.equal(team.punches.filter(row=>row.staffId==='s').length,3);
+  assert.deepEqual(read().punches,before);
+}, (workspace,{yesterday})=>{
+  Object.assign(workspace.workPeriods[0],{start:'10:00',end:'13:00'});
+  workspace.workPeriods.push({id:'pm',kind:'fixed',name:'Evening',start:'17:00',end:'22:00'});
+  workspace.staff.find(row=>row.id==='s').periodIds=['day','pm'];
+  workspace.requests=[{id:'approved-late-arrival',staffId:'s',type:'Attendance excuse',excuseType:'Late arrival',excuseTime:'17:30',status:'Approved',date:yesterday}];
+  workspace.punches=[['in','10:00:25','10:00'],['out','13:00:00','10:00'],['out','22:00:00','17:00']].map(([kind,time,start])=>({
+    staffId:'s',date:yesterday,kind,time:yesterday+'T'+time+'+03:00',shiftStart:Date.parse(yesterday+'T'+start+':00+03:00'),
+  }));
+}));
