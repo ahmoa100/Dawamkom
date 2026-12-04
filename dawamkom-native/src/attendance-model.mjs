@@ -26,6 +26,32 @@ function personStatus(rows, dayStatus, hasLeave) {
   return punches.some(r => r.kind === 'in') ? 'present' : 'incomplete';
 }
 
+export function teamAttendanceCard(rows,dayStatus,leaveTypes=[],hasLeave=false){
+  hasLeave=hasLeave||dayStatus==='Approved leave';
+  const status=personStatus(rows,dayStatus,hasLeave);
+  const completedWithArrivalPermission=status==='present'&&(dayStatus==='Present'||dayStatus==='Present with permission')&&
+    rows.some(row=>row.arrivalExcused);
+  const withPermission=completedWithArrivalPermission||status==='present'&&(dayStatus==='Present with permission'||
+    rows.some(row=>row.shiftStatus==='excused'));
+  return {rows,status,hasLeave,leaveTypes,withPermission,completedWithArrivalPermission};
+}
+
+export function personalAttendanceCard(day){
+  if(day.teamCard&&(day.teamCard.rows.length||day.teamCard.hasScheduledShift||day.leave)){
+    const {status,rows,leaveTypes}=day.teamCard;
+    return teamAttendanceCard(rows,status,leaveTypes,day.leave);
+  }
+  if(day.leave)return teamAttendanceCard([],'Approved leave',[],true);
+  const punches=day.punches??[];
+  if(!punches.length)return day.status==='issue'?teamAttendanceCard([],'Absent'):null;
+  const status=day.status==='complete'?(day.attendedWithPermission?'Present with permission':'Present'):
+    day.status==='issue'?'Incomplete record':undefined;
+  const arrivalExcused=day.periods?.some(period=>period.arrivalExcused);
+  const rows=day.status==='complete'?punches.map(punch=>({...punch,
+    shiftStatus:day.attendedWithPermission&&!arrivalExcused?'excused':'complete',...(arrivalExcused?{arrivalExcused:true}:{})})):punches;
+  return teamAttendanceCard(rows,status);
+}
+
 export function teamPeople(data, branch, language) {
   const name = r => (language === 'ar' ? r.nameAr || r.name || r.nameEn : r.nameEn || r.name || r.nameAr) || '';
   const attendanceRows = [...(data?.punches ?? []), ...(data?.absentShifts ?? [])]
@@ -43,13 +69,7 @@ export function teamPeople(data, branch, language) {
   return [...rowsByStaff].map(([id, rows]) => {
     const leave = leaveByStaff.get(id);
     const dayStatus = data.statusByStaff?.[id];
-    const hasLeave = Boolean(leave) || dayStatus === 'Approved leave';
-    const status = personStatus(rows, dayStatus, hasLeave);
-    const completedWithArrivalPermission = status === 'present' && (dayStatus === 'Present' || dayStatus === 'Present with permission') &&
-      rows.some(row => row.arrivalExcused);
-    const withPermission = completedWithArrivalPermission || status === 'present' && (dayStatus === 'Present with permission' ||
-      rows.some(row => row.shiftStatus === 'excused'));
-    return {id, name: name(leave ?? rows[0]), rows, status, hasLeave, leaveTypes: leave?.types ?? [], withPermission, completedWithArrivalPermission};
+    return {id,name:name(leave??rows[0]),...teamAttendanceCard(rows,dayStatus,leave?.types??[],Boolean(leave))};
   }).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
 }
 

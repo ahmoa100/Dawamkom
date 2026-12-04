@@ -1,6 +1,6 @@
 import React from 'react';
 import {useLanguage} from './language';
-import {teamMatchesStatus, teamPeople, teamShiftBlocks, teamStatusFilters} from './attendance-model.mjs';
+import {personalAttendanceCard, teamMatchesStatus, teamPeople, teamShiftBlocks, teamStatusFilters} from './attendance-model.mjs';
 import {requestLabel} from './labels';
 import {ActivityIndicator, Alert, Animated, Pressable, StyleSheet, Text, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -151,21 +151,20 @@ function MonthButton({label, a11y, onPress}) {
 }
 
 function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
-  const {c, badge, mode} = useTheme();
+  const {c, mode} = useTheme();
   const st = useStyles();
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
   const punches = day.punches ?? [];
   const ins = punches.filter(p => p.kind === 'in'), outs = punches.filter(p => p.kind === 'out');
   const holiday = Array.isArray(day.officialHoliday) ? day.officialHoliday[0] : day.officialHoliday;
-  const missing = day.missingPunchKinds?.length > 0;
   const periods = day.periods ?? [];
-  const completedWithArrivalPermission = day.status === 'complete' && periods.some(period => period.arrivalExcused);
+  const calendarIsFuture=day.date>today;
+  const card=holiday||calendarIsFuture?null:personalAttendanceCard(day);
   const permission = translate('استئذان', 'Permission', '已获准');
-  const label = holiday?.name ?? (typeof holiday === 'string' ? holiday : null) ?? (day.date > today ? translate("مستقبلية", "Future date", "未来日期") : day.leave ? translate("إجازة معتمدة", "Approved leave", "已批准休假") :
-    missing ? translate("بصمة ناقصة", "Missing punch", "缺卡") : completedWithArrivalPermission ? translate('مكتمل', 'Complete', '已完成') : day.attendedWithPermission ? translate("حاضر باستئذان", "Present with permission", "获准提前离岗") :
-    day.status === 'issue' && !punches.length ? translate("غائب", "Absent", "缺勤") : attendanceLabels(translate)[day.status] ?? '');
-  const tone = missing ? badge.amber : day.status === 'complete' ? badge.green : day.status === 'issue' ? badge.red : badge.neutral;
+  const label=holiday?.name??(typeof holiday==='string'?holiday:null)??(calendarIsFuture?
+    translate('مستقبلية','Future date','未来日期'):card?attendanceCardLabel(card,translate,language):attendanceLabels(translate)[day.status]??'');
+  const {tint,pillBg,pillFg}=attendanceCardAppearance(card?.status,c,mode);
   const required = periods.reduce((sum, p) => sum + periodDuration(p), 0);
   const worked = day.workedMinutes ?? 0;
   const timed = ins.length > 0 && outs.length > 0;
@@ -177,12 +176,10 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
     [translate("مدة العمل", "Time worked", "工作时长"), timed ? recordedDuration(worked, language) : '—'],
     [translate("الفرق", "Difference", "差额"), showDiff ? (diff < 0 ? '−' : '') + recordedDuration(Math.abs(diff), language) : '—', showDiff && diff < 0],
   ];
-  const summaryTint = completedWithArrivalPermission && !missing && {backgroundColor: mix(glow.complete, 0.08, c.panel),
-    borderColor: mix(glow.complete, 0.36, c.line)};
-  return <View style={[st.summary, summaryTint]}>
+  return <View style={[st.summary,tint]}>
     <View style={[st.summaryHead, row]}>
       <Text accessibilityRole="header" style={t(15, 700)}>{translate("ملخص ", "Summary ", "摘要 ") + dateText(day.date)}</Text>
-      {label ? <View style={[st.badge, {backgroundColor: tone[0]}]}><Text style={t(12, 650, tone[1], {lineHeight: 18, textAlign: 'center'})}>{label}</Text></View> : null}
+      {label ? <View style={[st.badge, {backgroundColor:pillBg}]}><Text style={t(12, 650, pillFg, {lineHeight: 18, textAlign: 'center'})}>{label}</Text></View> : null}
     </View>
     {periods.map((p, i) => <React.Fragment key={i}>
       <View style={[st.shift, row]}>
@@ -368,33 +365,41 @@ function StepButton({label, onPress, disabled}) {
   </Pressable>;
 }
 
+function attendanceCardAppearance(status,c,mode){
+  const shade=tones[status];
+  const [pillBg,pillFg]=(mode==='light'?lightPills:pills)[status]??[c.inset,c.muted];
+  const tint=shade?{backgroundColor:mix(shade,.13,c.panel),borderColor:mix(shade,.36,c.line)}:null;
+  return {tint,pillBg,pillFg};
+}
+
+function attendanceCardLabel(person,translate,language){
+  if(person.status==='leave')return attendanceLeaveLabel(person,language)||translate('إجازة معتمدة','Approved leave','已批准休假');
+  if(person.completedWithArrivalPermission)return translate('مكتمل','Complete','已完成');
+  if(person.withPermission)return translate('حاضر باستئذان','Present with permission','获准提前离岗');
+  const statuses=person.rows.map(row=>row.shiftStatus).filter(Boolean);
+  if(person.status==='present'&&statuses.length&&statuses.every(status=>status==='complete'))return translate('مكتمل','Complete','已完成');
+  return statusNames(translate)[person.status];
+}
+
+const attendanceLeaveLabel=(person,language)=>person.leaveTypes.map(type=>requestLabel(type,language)).join(language==='ar'?'، ':language==='zh-CN'?'、':', ');
+
 function TeamCard({person, worked, workedByShift, timeFormat}) {
   const {c, mode} = useTheme();
   const st = useStyles();
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
-  const tone = tones[person.status];
-  const colors = mode === 'light' ? lightPills : pills;
-  const [pillBg, pillFg] = colors[person.status] ?? [c.inset, c.muted];
-  const rows = person.rows;
-  const blocks = teamShiftBlocks(rows, workedByShift);
-  const multi = blocks.length > 1;
-  const statuses = rows.map(r => r.shiftStatus).filter(Boolean);
-  const leaveLabel = person.leaveTypes.map(type => requestLabel(type, language)).join(language === 'ar' ? '، ' : language === 'zh-CN' ? '、' : ', ');
-  let pill = statusNames(translate)[person.status];
-  if (person.status === 'leave') pill = leaveLabel || translate('إجازة معتمدة', 'Approved leave', '已批准休假');
-  else if (person.completedWithArrivalPermission) pill = translate('مكتمل', 'Complete', '已完成');
-  else if (person.withPermission) pill = translate('حاضر باستئذان', 'Present with permission', '获准提前离岗');
-  else if (person.status === 'present' && statuses.length && statuses.every(s => s === 'complete')) {
-    pill = translate('مكتمل', 'Complete', '已完成');
-  }
+  const {tint,pillBg,pillFg}=attendanceCardAppearance(person.status,c,mode);
+  const blocks=teamShiftBlocks(person.rows,workedByShift);
+  const multi=blocks.length>1;
+  const leaveLabel=attendanceLeaveLabel(person,language);
+  const pill=attendanceCardLabel(person,translate,language);
   const dayTotal = worked ?? blocks.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
   const hours = b => b.head ? clock(b.head.scheduledStart, timeFormat, language) + ' - ' + clock(b.head.scheduledEnd, timeFormat, language) : null;
   const cell = (dt, dd, wide) => <View key={dt} style={[st.dd, row, wide && st.ddWide]}>
     <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{dt}</Text>
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[t(12, 700, c.text, {lineHeight: 18}), {flexShrink: 1}]}>{dd}</Text>
   </View>;
-  return <View collapsable={false} style={[st.card, (mode === 'dark' || person.completedWithArrivalPermission) && tone && {backgroundColor: mix(tone, 0.13, c.panel), borderColor: mix(tone, 0.36, c.line)}]}>
+  return <View collapsable={false} style={[st.card,tint]}>
     <View style={[st.cardTop, row]}>
       <View style={st.initial}><Text style={t(15, 400, c.text, {textAlign: 'center', lineHeight: 22})}>{Array.from(person.name.trim())[0] ?? '•'}</Text></View>
       <View style={{flex: 1}}>

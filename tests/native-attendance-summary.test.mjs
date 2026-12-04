@@ -70,3 +70,31 @@ test('the approved-arrival card is complete and keeps the recorded checkout and 
   assert.equal(otherMissing.status,'incomplete');
   assert.equal(otherMissing.completedWithArrivalPermission,false);
 });
+
+test('the personal card reuses the team classification for complete, late, incomplete, absent, permission and leave', async () => {
+ const {personalAttendanceCard,teamPeople}=await import('../dawamkom-native/src/attendance-model.mjs');
+ const staff={staffId:'sample',name:'Sample'};
+ const fixture=[
+  ['Present',[{kind:'in',shiftStatus:'complete'},{kind:'out',shiftStatus:'complete'}]],
+  ['Present',[{kind:'in',shiftStatus:'complete',lateArrival:true},{kind:'out',shiftStatus:'complete'}]],
+  ['Incomplete record',[{kind:'in',shiftStatus:'incomplete'}]],
+  ['Absent',[{shiftStatus:'absent',shiftClosed:true}]],
+  ['Awaiting clock-in',[]],
+  ['Present with permission',[{kind:'in',shiftStatus:'excused'}]],
+  ['Present',[{kind:'out',arrivalExcused:true,shiftStatus:'complete'}]],
+  ['Approved leave',[],'Annual leave']
+ ];
+ for(const [status,rows,leaveType] of fixture){
+  const leaveTypes=leaveType?[leaveType]:[];
+  const team=teamPeople({
+   punches:rows.filter(row=>row.kind).map(row=>({...staff,...row})),
+   absentShifts:rows.filter(row=>!row.kind).map(row=>({...staff,...row})),
+   scheduledShifts:[staff],statusByStaff:{sample:status},
+   approvedLeaves:leaveType?[{...staff,types:leaveTypes}]:[]
+  },'','ar');
+  const employee=personalAttendanceCard({leave:Boolean(leaveType),teamCard:{status,rows,hasScheduledShift:true,leaveTypes}});
+  assert.equal(team.length,1);
+  for(const key of ['status','withPermission','completedWithArrivalPermission','hasLeave','leaveTypes'])
+   assert.deepEqual(employee[key],team[0][key],status+' / '+key);
+ }
+});
