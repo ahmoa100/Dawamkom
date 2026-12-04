@@ -285,6 +285,8 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       if (hasEvaluation) {
         const evaluatorId=activeStage?.evaluatorId;
         require(!evaluatorId || evaluatorId===access.evaluatorId,'تسجيل التقييم متاح لمسؤول هذه المرحلة.');
+        const assessor=stageEvaluators.find(person=>person.id===body.assessorId);
+        require(body.assessorId===undefined || assessor,'اختر مقيّمًا متاحًا.');
         const criteria=activeStage?.criteria??[];
         let stageEvaluation;
         if (criteria.length || body.stageScores!==undefined) {
@@ -300,6 +302,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
         const numericEnglish = scores.english && scale===englishLevelScale;
         member.reviews.push({stage:member.stage,label:activeStage?.label,
           note,rating,scores,criteriaScores,actorId,by:actor,date:today,at,...(numericEnglish?{englishScale:scale}:{}),
+          ...(assessor&&assessor.id!==access.evaluatorId?{assessorId:assessor.id,assessorName:assessor.name}:{}),
           ...(stageEvaluation?{stageEvaluation}:{}),
         });
         if (scores.english) candidate.englishAssessment = {value:scores.english,by:actor,date:today,at,...(numericEnglish?{scale}:{})};

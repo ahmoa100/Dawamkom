@@ -1904,15 +1904,20 @@ test('HTTP recruitment stage evaluators record separate scores that follow the c
  assert.equal((await save({operation:'stages',stages})).status,200);
  assert.deepEqual(data.campaigns[0].stages,stages);
  const review={operation:'review',stage:'language',priority:'high',outcome:'active',rating:'',note:''};
- assert.equal((await save({...review,stageScores:{communication:18}},'m')).status,400);
+ assert.equal((await save({...review,assessorId:'hr',stageScores:{communication:18}},'m')).status,400);
+ assert.equal((await save({...review,assessorId:'s',stageScores:{communication:18}},'hr')).status,400);
  assert.equal((await save({...review,stageScores:{communication:21}},'hr')).status,400);
  assert.equal((await save({...review,stageScores:{communication:18}},'hr')).status,200);
  assert.equal(data.campaigns[0].members[0].stage,'language');
- assert.equal((await save({...review,stage:'decision',stageScores:{teaching:26}},'m')).status,200);
+ assert.equal((await save({...review,stage:'decision',assessorId:'hr',stageScores:{teaching:26}},'m')).status,200);
  assert.equal((await save({...review,stage:'decision',stageScores:{specialty:42}},'hr')).status,200);
  assert.equal((await save({operation:'stages',stages:[{...stages[0],label:'Updated screening',criteria:[{id:'communication',maxPoints:25}]},...stages.slice(1)]})).status,200);
  const member=read().recruitment.campaigns[0].members[0];
  assert.equal(member.stage,'decision');
+ assert.equal(member.reviews[0].assessorName,undefined);
+ assert.equal(member.reviews[1].assessorId,'hr');
+ assert.equal(member.reviews[1].assessorName,'hr');
+ assert.equal(member.reviews[1].actorId,'employee:m');
  assert.deepEqual(member.reviews.map(row=>[row.stage,row.by,row.label,row.stageEvaluation[0].points,row.stageEvaluation[0].maxPoints]),[
   ['hr','hr','First screening',18,20],['language','m','Second interview',26,30],['decision','hr','Final interview',42,50],
  ]);
