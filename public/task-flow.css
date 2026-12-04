@@ -88,6 +88,62 @@ button.flow-schedule-bar:is(:hover,:focus-visible) { background:color-mix(in srg
 .flow-unscheduled { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin-block-start:12px; }
 .flow-unscheduled h3 { font-size:.86rem; color:var(--muted); margin-inline-end:4px; }
 .flow-unscheduled button { max-width:100%; overflow-wrap:anywhere; }
+.flow-move-status {
+  position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+  overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+}
+.flow-columns { align-items:stretch; align-content:start; gap:14px; }
+.flow-columns .flow-stage {
+  position:relative; min-height:200px; border-color:color-mix(in srgb,var(--line) 74%,transparent);
+  padding:8px 10px 14px; background:color-mix(in srgb,var(--panel) 78%,var(--page));
+}
+.flow-columns .flow-stage-head {
+  position:relative; gap:8px; padding:7px 2px 10px; margin-block-end:8px; min-height:42px;
+  background:transparent; color:var(--fg);
+  border-block-end:2px solid color-mix(in srgb,var(--stage-color) 51%,var(--line));
+}
+.flow-columns .flow-count {
+  display:grid; place-items:center; min-width:20px; min-height:20px; padding:0 4px;
+  background:color-mix(in srgb,var(--stage-color) 19%,var(--panel)); color:var(--fg); border-radius:5px;
+  font-variant-numeric:tabular-nums;
+}
+.flow-columns .flow-add { width:30px; height:30px; border:0; color:var(--muted); }
+.flow-columns .flow-add:is(:hover,:focus-visible) { background:var(--control); color:var(--fg); }
+.flow-columns button.flow-card {
+  position:relative; min-height:59px; gap:9px; margin-block-end:9px; border-radius:9px;
+  padding:12px; background:color-mix(in srgb,var(--control) 52%,var(--panel)); border-color:var(--line);
+}
+.flow-columns button.flow-card:is(:hover,:focus-visible) {
+  border-color:var(--focus); background:var(--control);
+}
+.flow-columns .flow-card[draggable=true] { cursor:grab; }
+.flow-columns .flow-card[draggable=true]:active { cursor:grabbing; }
+.flow-columns .flow-card-meta:has(.flow-date) { font-variant-numeric:tabular-nums; }
+.flow-columns .flow-stage.drop-target {
+  outline:none; border-color:var(--focus);
+  background:color-mix(in srgb,var(--focus) 9%,var(--panel));
+}
+.flow-columns .flow-card-dragging { opacity:.48; }
+.flow-columns .flow-drop-before::before,.flow-columns .flow-drop-after::after {
+  content:''; position:absolute; inset-inline:4px; inset-block-start:-6px;
+  border-block-start:2px solid var(--focus); pointer-events:none;
+}
+.flow-columns .flow-drop-after::after { inset-block:auto -6px; }
+.flow-columns button.flow-card-arrived {
+  border-color:var(--focus); background:color-mix(in srgb,var(--focus) 17%,var(--panel));
+}
+.flow-schedule-axis { background:color-mix(in srgb,var(--control) 83%,var(--panel)); }
+.flow-schedule-grid :is(.flow-schedule-label,.flow-schedule-track):nth-child(4n+4) {
+  background:color-mix(in srgb,var(--control) 28%,var(--panel));
+}
+.flow-schedule-grid .flow-schedule-track:nth-child(4n+5) {
+  background:color-mix(in srgb,var(--control) 22%,transparent);
+}
+@media(prefers-reduced-motion:no-preference) {
+  .flow-columns .flow-stage,.flow-columns button.flow-card {
+    transition:background-color 150ms ease-out,border-color 150ms ease-out,opacity 150ms ease-out;
+  }
+}
 @media(max-width:720px) {
   .flow-drawer[open] { display:flex; flex-direction:column; overflow:hidden; }
   .flow-drawer-head { flex:none; }

@@ -17,6 +17,8 @@ export function createTaskFlow({root,label,board,people,actor,save,refresh,invit
   const message=el('p','flow-status');
   message.id='flow-status';
   message.setAttribute('role','status');
+  const moveStatus=el('p','flow-move-status');
+  moveStatus.setAttribute('role','status');
   const drawer=el('dialog','flow-drawer');
   document.body.append(drawer);
   const editable=b=>['owner','edit'].includes(b?.access);
@@ -138,8 +140,17 @@ export function createTaskFlow({root,label,board,people,actor,save,refresh,invit
     if(meta.childNodes.length)item.append(meta);
     if(editable(b)){
       item.draggable=true;
-      item.ondragstart=e=>{dragging={b,task};e.dataTransfer.setData('text/plain',String(task.id));e.dataTransfer.effectAllowed='move';};
-      item.ondragend=()=>{dragging=null;root.querySelectorAll('.drop-target').forEach(n=>n.classList.remove('drop-target'));};
+      item.ondragstart=e=>{
+        dragging={b,task};moveStatus.textContent='';
+        e.dataTransfer.setData('text/plain',String(task.id));e.dataTransfer.effectAllowed='move';
+        requestAnimationFrame(()=>{if(dragging?.task===task)item.classList.add('flow-card-dragging');});
+      };
+      item.ondragend=()=>{
+        dragging=null;
+        item.classList.remove('flow-card-dragging');
+        root.querySelectorAll('.drop-target,.flow-drop-after,.flow-drop-before')
+          .forEach(node=>node.classList.remove('drop-target','flow-drop-after','flow-drop-before'));
+      };
     }
     return item;
   }
@@ -148,7 +159,7 @@ export function createTaskFlow({root,label,board,people,actor,save,refresh,invit
     if(changedBoard){mine=false;query='';schedule={};message.textContent='';if(drawer.open)drawer.close();}
     openedBoard=b?.id;
     root.dir=label('rtl','ltr');
-    root.replaceChildren(message);
+    root.replaceChildren(message,moveStatus);
     if(!b){
       const blank=el('div','flow-empty');
       blank.append(el('h3','',label('أنشئ أول مسار لفريقك','Create your first team project')),
@@ -195,13 +206,52 @@ export function createTaskFlow({root,label,board,people,actor,save,refresh,invit
       if(editable(b)){
         const add=action('+',()=>details(board(),null,stage.id),'flow-add');
         add.setAttribute('aria-label',label('إضافة مهمة في ','Add task in ')+stage.text);head.append(add);
-        group.ondragover=e=>{if(dragging?.b.id===b.id){e.preventDefault();group.classList.add('drop-target');}};
-        group.ondragleave=e=>{if(!group.contains(e.relatedTarget))group.classList.remove('drop-target');};
+        let dropMarker;
+        function clearDrop(){
+          group.classList.remove('drop-target');
+          dropMarker?.classList.remove('flow-drop-before','flow-drop-after');
+          dropMarker=null;
+        }
+        group.ondragover=e=>{
+          if(dragging?.b.id!==b.id||dragging.task.sectionId===stage.id)return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect='move';
+          if(group.classList.contains('drop-target'))return;
+          const order=b.items.indexOf(dragging.task);
+          const next=included.find(task=>b.items.indexOf(task)>order);
+          const nextCard=next?group.querySelector('[data-task="'+next.id+'"]'):null;
+          const lastCard=included.length?group.querySelector('[data-task="'+included.at(-1).id+'"]'):null;
+          dropMarker=nextCard??lastCard??head;
+          group.classList.add('drop-target');
+          dropMarker.classList.add(nextCard?'flow-drop-before':'flow-drop-after');
+        };
+        group.ondragleave=e=>{if(!group.contains(e.relatedTarget))clearDrop();};
         group.ondrop=async e=>{
-          e.preventDefault();group.classList.remove('drop-target');
+          e.preventDefault();clearDrop();
           const source=dragging;dragging=null;
           if(source?.b.id!==b.id||source.task.sectionId===stage.id)return;
-          try{await save({...dataFor(source.task),operation:'flow-task',id:b.id,version:source.b.version,taskId:source.task.id,stageId:stage.id});message.textContent='';}
+          const cards=()=>Array.from(root.querySelectorAll('.flow-columns [data-task]'));
+          const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
+          const before=reduceMotion?null:new Map(cards().map(card=>[card.dataset.task,card.getBoundingClientRect()]));
+          try{
+            await save({...dataFor(source.task),operation:'flow-task',id:b.id,version:source.b.version,taskId:source.task.id,stageId:stage.id});
+            message.textContent='';
+            if(board()?.id!==b.id)return;
+            moveStatus.textContent=label('نُقلت المهمة إلى ','Task moved to ')+stage.text;
+            const after=cards().map(card=>[card,card.getBoundingClientRect()]);
+            for(const [card,box] of after){
+              if(card.dataset.task===String(source.task.id)){
+                card.classList.add('flow-card-arrived');
+                setTimeout(()=>card.classList.remove('flow-card-arrived'),650);
+                if(!reduceMotion)card.animate([{transform:'translateY(-4px) scale(.98)'},{transform:'none'}],
+                  {duration:180,easing:'cubic-bezier(.16,1,.3,1)'});
+              }else if(before?.has(card.dataset.task)){
+                const old=before.get(card.dataset.task),offset=old.top-box.top;
+                if(Math.abs(offset)>1)card.animate([{transform:'translateY('+offset+'px)'},{transform:'none'}],
+                  {duration:210,easing:'cubic-bezier(.16,1,.3,1)'});
+              }
+            }
+          }
           catch(error){message.textContent=error.message;if(error.httpStatus===409)await refresh().catch(()=>{});}
         };
       }
