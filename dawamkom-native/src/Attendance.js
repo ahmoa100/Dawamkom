@@ -1,6 +1,6 @@
 import React from 'react';
 import {useLanguage} from './language';
-import {personalAttendanceCard, personalDepartureExcused, teamMatchesStatus, teamPeople, teamShiftBlocks, teamStatusFilters} from './attendance-model.mjs';
+import {permissionPunch, personalAttendanceCard, personalDepartureExcused, teamMatchesStatus, teamPeople, teamShiftBlocks, teamStatusFilters} from './attendance-model.mjs';
 import {requestLabel} from './labels';
 import {ActivityIndicator, Alert, Animated, Pressable, StyleSheet, Text, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -39,6 +39,12 @@ const teamDuration = (minutes, language) => {
   const m = Math.max(0, Math.round(minutes || 0)), h = Math.floor(m / 60), rest = m % 60;
   return language === 'ar' ? indic(h) + ' س ' + indic(rest) + ' د' :
     language === 'zh-CN' ? h + ' 小时 ' + rest + ' 分钟' : h + ' h ' + rest + ' min';
+};
+const formatPunch = (punch,{name,missing,permissionMissed},translate,language,timeFormat) => {
+  const permission = translate('استئذان','Permission','已获准');
+  const withPermission = punch?.arrivalWithPermission || punch?.departureWithPermission;
+  return [withPermission ? permission : name, punch ? clock(Date.parse(punch.time),timeFormat,language) :
+    permissionMissed ? permission : missing];
 };
 
 export default function Attendance({session, api, onCorrection, scrollY, onShareAction, onOwnHeight}) {
@@ -170,10 +176,11 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
   const timed = ins.length > 0 && outs.length > 0;
   const showDiff = required > 0 && day.date <= today && day.status !== 'pending' && day.status !== 'off' && !(day.attendedWithPermission && !timed);
   const diff = worked - required;
+  const missing=translate('لا يوجد سجل','No record','暂无记录');
   const tiles = [
-    [translate("أول حضور", "First clock-in", "首次上班打卡"), ins.length ? clock(Date.parse(ins[0].time), timeFormat, language) : translate("لا يوجد سجل", "No record", "暂无记录")],
-    [translate("آخر انصراف", "Last clock-out", "最后下班打卡"), outs.length ? clock(Date.parse(outs.at(-1).time), timeFormat, language) :
-      personalDepartureExcused(day) ? permission : translate("لا يوجد سجل", "No record", "暂无记录")],
+    formatPunch(permissionPunch(day,ins[0]),{name:translate('أول حضور','First clock-in','首次上班打卡'),missing},translate,language,timeFormat),
+    formatPunch(permissionPunch(day,outs.at(-1)),{name:translate('آخر انصراف','Last clock-out','最后下班打卡'),missing,
+      permissionMissed:personalDepartureExcused(day)},translate,language,timeFormat),
     [translate("مدة العمل", "Time worked", "工作时长"), timed ? recordedDuration(worked, language) : '—'],
     [translate("الفرق", "Difference", "差额"), showDiff ? (diff < 0 ? '−' : '') + recordedDuration(Math.abs(diff), language) : '—', showDiff && diff < 0],
   ];
@@ -188,27 +195,26 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
         <Text style={[t(13, 400, c.text, {lineHeight: 19.5, textAlign: 'center'}), st.shiftTime]}>{clock(shiftTime(day.date, p.start), timeFormat, language) + ' — ' + clock(shiftTime(day.date, p.end), timeFormat, language)}</Text>
         <Text style={t(10.8, 400, c.muted, {lineHeight: 16})}>{recordedDuration(periodDuration(p), language)}</Text>
       </View>
-      {p.arrivalExcused && <View style={[st.tiles, row]}>
+      {(p.arrivalExcused || periods.length > 1 && (p.arrivalWithPermissionTime || p.departureWithPermissionTime || p.departureExcused)) &&
+      <View style={[st.tiles, row]}>
+        {(p.arrivalExcused || p.arrivalWithPermissionTime) && <>
         <View style={[st.tile, row]}>
-          <Text style={t(12, 400, c.muted)}>{translate('حضور', 'Clock-in', '上班')}</Text>
-          <Text style={t(12, 700, c.text)}>{permission}</Text>
+          <Text style={t(12, 400, c.muted)}>{p.arrivalExcused ? translate('حضور','Clock-in','上班') : permission}</Text>
+          <Text style={t(12, 700, c.text)}>{p.arrivalExcused ? permission : clock(Date.parse(p.arrivalWithPermissionTime),timeFormat,language)}</Text>
         </View>
+        </>}
+        {(p.arrivalExcused || p.departureWithPermissionTime || p.departureExcused) &&
         <View style={[st.tile, row]}>
-          <Text style={t(12, 400, c.muted)}>{translate('انصراف', 'Clock-out', '下班')}</Text>
-          <Text style={t(12, 700, c.text)}>{clock(Date.parse(p.checkoutTime), timeFormat, language)}</Text>
-        </View>
-      </View>}
-      {periods.length > 1 && p.departureExcused && <View style={[st.tiles, row]}>
-        <View style={[st.tile, row]}>
-          <Text style={t(12, 400, c.muted)}>{translate('انصراف', 'Clock-out', '下班')}</Text>
-          <Text style={t(12, 700, c.text)}>{permission}</Text>
-        </View>
+          <Text style={t(12, 400, c.muted)}>{p.departureWithPermissionTime ? permission : translate('انصراف','Clock-out','下班')}</Text>
+          <Text style={t(12, 700, c.text)}>{p.departureExcused ? permission :
+            clock(Date.parse(p.departureWithPermissionTime ?? p.checkoutTime),timeFormat,language)}</Text>
+        </View>}
       </View>}
     </React.Fragment>)}
     <View style={[st.tiles, row]}>
-      {tiles.map(([name, value, deficit]) => <View key={name} style={[st.tile, row]}>
+      {tiles.map(([name, value, deficit], index) => <View key={index} style={[st.tile, row]}>
         <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{name}</Text>
-        <Text style={t(12, 700, deficit ? (mode === 'light' ? c.danger : 'rgb(239,120,131)') : c.text, {lineHeight: 18})}>{value}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={t(12, 700, deficit ? (mode === 'light' ? c.danger : 'rgb(239,120,131)') : c.text, {lineHeight: 18,flexShrink:1})}>{value}</Text>
       </View>)}
     </View>
     {canCorrect && <Pressable accessibilityRole="button" onPress={() => onCorrection(day.date)} style={({pressed}) => [st.correction, row, pressed && {opacity: 0.8}]}>
@@ -402,7 +408,7 @@ function TeamCard({person, worked, workedByShift, timeFormat}) {
   const pill=attendanceCardLabel(person,translate,language);
   const dayTotal = worked ?? blocks.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
   const hours = b => b.head ? clock(b.head.scheduledStart, timeFormat, language) + ' - ' + clock(b.head.scheduledEnd, timeFormat, language) : null;
-  const cell = (dt, dd, wide) => <View key={dt} style={[st.dd, row, wide && st.ddWide]}>
+  const cell = (dt, dd, wide) => <View style={[st.dd, row, wide && st.ddWide]}>
     <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{dt}</Text>
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[t(12, 700, c.text, {lineHeight: 18}), {flexShrink: 1}]}>{dd}</Text>
   </View>;
@@ -419,8 +425,10 @@ function TeamCard({person, worked, workedByShift, timeFormat}) {
     {blocks.map((b, i) => <View key={i} style={i ? st.shiftSplit : null}>
       {multi && <Text numberOfLines={1} style={[t(12, 400, c.muted, {lineHeight: 18}), {marginTop: i ? 12 : 8}]}>{[b.period, hours(b)].filter(Boolean).join(' · ')}</Text>}
       <View style={[st.dl, row]}>
-        {cell(translate("حضور", "Clock-in", "上班"), b.first ? clock(Date.parse(b.first.time), timeFormat, language) : b.arrivalExcused ? translate('استئذان', 'Permission', '已获准') : '–')}
-        {cell(translate("انصراف", "Clock-out", "下班"), b.last ? clock(Date.parse(b.last.time), timeFormat, language) : b.departureExcused ? translate('استئذان', 'Permission', '已获准') : '–')}
+        {cell(...formatPunch(b.first,{name:translate('حضور','Clock-in','上班'),missing:'–',
+          permissionMissed:b.arrivalExcused},translate,language,timeFormat))}
+        {cell(...formatPunch(b.last,{name:translate('انصراف','Clock-out','下班'),missing:'–',
+          permissionMissed:b.departureExcused},translate,language,timeFormat))}
         {cell(translate("إجمالي", "Total", "合计"), multi ? (b.minutes != null ? teamDuration(b.minutes, language) : '–') : (b.first && dayTotal ? teamDuration(dayTotal, language) : '–'))}
       </View>
     </View>)}

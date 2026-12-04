@@ -22,16 +22,17 @@ function personStatus(rows, dayStatus, hasLeave) {
   if (dayStatus === 'Present with permission' || dayStatus === 'Present' && punches.some(row => row.arrivalExcused)) return 'present';
   if (!dayStatus && rows.some(r => r.shiftClosed && (r.shiftStatus === 'absent' || r.shiftStatus === 'incomplete'))) return 'incomplete';
   if (punches.some(r => r.shiftStatus === 'excused')) return 'present';
-  if (rows.some(r => r.lateArrival)) return 'late';
+  if (rows.some(r => r.lateArrival && !r.arrivalWithPermission)) return 'late';
   return punches.some(r => r.kind === 'in') ? 'present' : 'incomplete';
 }
 
 export function teamAttendanceCard(rows,dayStatus,leaveTypes=[],hasLeave=false){
   hasLeave=hasLeave||dayStatus==='Approved leave';
   const status=personStatus(rows,dayStatus,hasLeave);
-  const completedWithArrivalPermission=status==='present'&&(dayStatus==='Present'||dayStatus==='Present with permission')&&
+  const usedPermission=rows.some(row=>row.arrivalWithPermission||row.departureWithPermission);
+  const completedWithArrivalPermission=!usedPermission&&status==='present'&&(dayStatus==='Present'||dayStatus==='Present with permission')&&
     rows.some(row=>row.arrivalExcused);
-  const withPermission=completedWithArrivalPermission||status==='present'&&(dayStatus==='Present with permission'||
+  const withPermission=completedWithArrivalPermission||status==='present'&&(usedPermission||dayStatus==='Present with permission'||
     rows.some(row=>row.shiftStatus==='excused'));
   return {rows,status,hasLeave,leaveTypes,withPermission,completedWithArrivalPermission};
 }
@@ -107,6 +108,12 @@ function pairedMinutes(punches) {
 export function personalDepartureExcused(day) {
   return Boolean(day.attendedWithPermission || day.periods?.some(period => period.departureExcused) ||
     day.teamCard?.rows?.some(row => row.departureExcused));
+}
+
+export function permissionPunch(day,punch) {
+  if(!punch)return punch;
+  return day.teamCard?.rows?.find(row=>row.kind===punch.kind&&row.time===punch.time&&
+    (row.arrivalWithPermission||row.departureWithPermission))??punch;
 }
 
 export function teamShiftBlocks(rows, workedByShift) {
