@@ -2963,6 +2963,10 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .recruit-import-suggestions { display:grid; justify-items:start; gap:6px; }
 .recruit-import-suggestions [hidden] { display:none; }
 .recruit-import-preview > label { display:flex; align-items:center; gap:8px; padding:6px 0; }
+.recruitment-other-sources { color:var(--muted); font-weight:600; }
+.recruitment-import-other-tabs ul { max-height:140px; overflow:auto; margin-block:6px 0; }
+.recruitment-eligibility > div { display:flex; align-items:center; gap:10px; }
+.recruitment-eligibility .leave-switch { flex:none; cursor:pointer; }
 @media(max-width:700px) { .recruitment-home,.recruitment-filter-tools { grid-template-columns:minmax(0,1fr); } }
 
 .recruitment-breadcrumbs { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:.875rem; }

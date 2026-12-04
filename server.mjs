@@ -4,7 +4,7 @@ import {monthlyEmployeeSummary} from './monthly-employee-mail.mjs';
 import {documentAlerts} from './public/document-alerts.js';
 import {documentMaxBytes,documentDisplayName} from './public/document-reader.js';
 import {documentSuggestionTextLimit,suggestDocument} from './document-suggestions.mjs';
-import { recruitmentCriteria, recruitmentEnglishAssessments, recruitmentState, updateRecruitment, recruitmentSources } from './recruitment.mjs';
+import { recruitmentCriteria, recruitmentEnglishAssessments, recruitmentState, updateRecruitment, recruitmentSources, normalizeRecruitmentPhones } from './recruitment.mjs';
 import { recruitmentSuggestionHeaders, suggestRecruitmentColumns } from './recruitment-column-suggestions.mjs';
 import {hasAdministration,hasRolePermission,hasDocumentWalletAccess,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
 import {enrichmentPatch} from './public/employee-enrichment.js';
@@ -103,6 +103,7 @@ const files = new Map([
   ['/board-connectors.js', ['board-connectors.js', 'text/javascript']],
   ['/team-boards.js', ['team-boards.js', 'text/javascript']],
   ['/recruitment.js', ['recruitment.js', 'text/javascript']],
+  ['/recruitment-phone.js', ['recruitment-phone.js', 'text/javascript']],
   ['/recruitment-import-headers.js', ['recruitment-import-headers.js', 'text/javascript']],
   ['/recruitment-saudi-cities.js', ['recruitment-saudi-cities.js', 'text/javascript']],
   ['/recruitment-contacts-template.xlsx', ['recruitment-contacts-template.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']],
@@ -521,6 +522,30 @@ state.workSchedule ??= structuredClone(demoSeed.workSchedule);
 state.workPeriods ??= [];
 for (const period of state.workPeriods) period.id ??= randomUUID();
 state.workAssignments ??= [];
+
+async function migrateRecruitmentPhones() {
+  for (let attempt = 0; ; attempt++) {
+    const stateChanged = normalizeRecruitmentPhones(state);
+    let partnersChanged = false;
+    for (const partner of partners) {
+      if (normalizeRecruitmentPhones(partner.workspace)) partnersChanged = true;
+    }
+    if (!runtime.writes || (!stateChanged && !partnersChanged)) return;
+    if (!storage) {
+      if (stateChanged) await persist(state);
+      if (partnersChanged) await persistPlatform(partners, platformProfile);
+      return;
+    }
+    try {
+      await persistPlatform(partners, platformProfile);
+      return;
+    } catch (error) {
+      if (!storageConflict(error) || attempt >= 2) throw error;
+      applyStorage(await storage.read());
+    }
+  }
+}
+await migrateRecruitmentPhones();
 
 function demand(condition, message) {
   if (!condition) throw new Error(message);
@@ -3710,6 +3735,7 @@ export async function handleRequest(req, res, punchBatch) {
       if (!demo && (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view || !recruitmentAccess.edit))
         return send(403,{error:'لا تملك صلاحية تعديل التوظيف.'});
       const next = {...workspace, recruitment: structuredClone(recruitmentState(workspace))};
+      normalizeRecruitmentPhones(next);
       const actor = demo ? 'مسؤول المعاينة' : signedIntoCompany ? partner.contactName || partner.name : employee.nameAr || employee.name;
       try { updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,demo ? 'public-demo' : signedIntoCompany ? `company:${partner.id}` : `employee:${employee.id}`,recruitmentContactOwners(workspace)); }
       catch (error) { return send(400,{error:error.message}); }

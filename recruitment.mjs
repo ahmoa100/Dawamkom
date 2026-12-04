@@ -1,10 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { formatRecruitmentPhone, recruitmentPhoneKey as candidatePhone } from './public/recruitment-phone.js';
 
 export const recruitmentSources = {jadarat:'جدارات',tamheer:'تمهير',other:'أخرى'};
 export const candidateFields = ['name','phone','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
-export const candidatePhone = phone => String(phone ?? '').normalize('NFKC')
-  .replace(/[٠-٩۰-۹]/g,digit=>String(digit.charCodeAt(0)%16)).replace(/[^0-9]/g,'')
-  .replace(/^(?:00966|966|0)(?=5\d{8}$)/,'');
 const intakeStatuses = ['contact','form','pool'];
 const scoreLimits = {english:6,teaching:5,communication:5};
 const validScore = (key,value) => Object.hasOwn(scoreLimits,key) && Number.isInteger(value) && value>=1 && value<=scoreLimits[key];
@@ -25,6 +23,18 @@ const outcomes = ['active', 'later', 'excluded', 'hired'];
 const stages = ['hr', 'language', 'manager', 'decision'];
 
 export const recruitmentState = workspace => workspace.recruitment ?? { version: 0, candidates: [], campaigns: [] };
+
+export function normalizeRecruitmentPhones(workspace) {
+  let changed = false;
+  for (const contact of workspace.recruitment?.candidates ?? []) {
+    const phone = formatRecruitmentPhone(contact.phone);
+    if (typeof phone !== 'string' || !/^9665\d{8}$/.test(phone) ||
+      (contact.phone === phone && contact.number === phone)) continue;
+    contact.phone = contact.number = phone;
+    changed = true;
+  }
+  return changed;
+}
 
 export function recruitmentEnglishAssessments(data) {
   const latest = new Map();
@@ -55,14 +65,23 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
   const campaign = data.campaigns.find(item => item.id === body.campaignId);
   const member = campaign?.members.find(item => item.candidateId === candidate?.id);
   const sources = {...recruitmentSources,...data.sources};
+  const eligibleSource = source => {
+    if (body.tamheerEligible === undefined) return source;
+    require((source==='jadarat'||source==='tamheer') && typeof body.tamheerEligible==='boolean',
+      'حدد أهلية تمهير لجهة اتصال في جدارات أو تمهير.');
+    return body.tamheerEligible ? 'tamheer' : 'jadarat';
+  };
   const addCandidate = (row, source, existing) => {
     const details = Object.fromEntries(candidateFields.map(key=>[key,field(row[key]??'',key==='phone'?40:200,['name','phone'].includes(key))]));
     const number = candidatePhone(details.phone);
-    require(number.length>=8 && number.length<=15 && !existing.has(number),'رقم الجوال غير صحيح أو مسجّل مسبقًا.');
-    existing.add(number);
+    require(number.length>=8 && number.length<=15,'رقم الجوال غير صحيح.');
+    const previous = existing.get(number);
+    require(!previous,'رقم الجوال مسجّل مسبقًا في تبويب '+(sources[previous?.source]??sources.other)+'.');
     const intakeStatus=row.intakeStatus ?? 'contact';
     require(intakeStatuses.includes(intakeStatus),'اختر حالة تسجيل صالحة.');
-    data.candidates.push({id:randomUUID(),...details,number,source,createdOn:today,intakeStatus});
+    const contact = {id:randomUUID(),...details,phone:formatRecruitmentPhone(details.phone),number,source,createdOn:today,intakeStatus};
+    data.candidates.push(contact);
+    existing.set(number, contact);
   };
   const readScorecard = (rows, previous = []) => {
     const library = recruitmentCriteria(data);
@@ -79,11 +98,16 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
   if (body.operation === 'candidate' || body.operation === 'import') {
     require(access.edit && Object.hasOwn(sources,body.source),'تحقق من الصلاحيات ومصدر التقديم.');
     const rows = body.operation==='candidate'?[body]:body.rows;
+    const source = body.operation==='candidate' ? eligibleSource(body.source) : body.source;
     require(Array.isArray(rows)&&rows.length>=1&&rows.length<=100,'اختر من ١ إلى ١٠٠ متقدم في كل دفعة حفظ.');
-    const existing = new Set(data.candidates.map(item=>item.number));
+    const existing = new Map();
+    for (const item of data.candidates) {
+      const key = candidatePhone(item.phone ?? item.number);
+      if (!existing.has(key)) existing.set(key, item);
+    }
     for (const row of rows) {
       require(row && typeof row==='object' && !Array.isArray(row),'سجل غير صالح.');
-      addCandidate(row,body.source,existing);
+      addCandidate(row,source,existing);
     }
   } else if (body.operation === 'english-assessment') {
     require(access.edit && candidate && validScore('english',body.level),'اختر مستوى اللغة الإنجليزية بعد الاختبار.');
@@ -91,6 +115,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
   } else if (body.operation === 'intake') {
     require(access.edit && candidate && intakeStatuses.includes(body.intakeStatus) && typeof body.doNotContact==='boolean',
       'تحقق من حالة التسجيل والصلاحيات.');
+    const previousSource=candidate.source, source=eligibleSource(previousSource);
     const note=field(body.contactNote??'',500);
     if (body.contactOwnerId!==undefined) {
       require(body.contactOwnerId==='' || contactOwners.some(owner=>owner.id===body.contactOwnerId),'اختر مسؤول توظيف متاحًا.');
@@ -99,8 +124,10 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     const changed=candidate.intakeStatus!==body.intakeStatus || Boolean(candidate.doNotContact)!==body.doNotContact;
     candidate.intakeStatus=body.intakeStatus;
     candidate.doNotContact=body.doNotContact;
-    if (note || changed) {
-      candidate.contactHistory=[...(candidate.contactHistory??[]),{date:today,by:actor,note,status:body.intakeStatus,doNotContact:body.doNotContact}].slice(-100);
+    candidate.source=source;
+    if (note || changed || source!==previousSource) {
+      candidate.contactHistory=[...(candidate.contactHistory??[]),{date:today,by:actor,note,status:body.intakeStatus,doNotContact:body.doNotContact,
+        ...(source!==previousSource?{previousSource,source}:{})}].slice(-100);
       if (note) candidate.lastContactOn=today;
     }
   } else if (body.operation === 'source') {

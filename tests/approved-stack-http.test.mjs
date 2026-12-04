@@ -1823,6 +1823,54 @@ test('HTTP recruitment persists candidate history and campaign stages behind exp
  workspace.rolePermissions['Recruitment viewer']={administrator:true,values:{recruitmentView:true}};
 }));
 
+test('recruitment normalizes Saudi phones, rejects duplicates across tabs and routes by Tamheer eligibility',async()=>fixture(async({call,read})=>{
+ const route='/api/recruitment';
+ const initial=(await call(route,'owner')).data;
+ assert.deepEqual(initial.candidates.map(contact=>contact.phone),['966501234567','+1 202 555 0101']);
+ assert.equal(read().recruitment.candidates[0].number,'966501234567');
+ assert.equal(read().recruitment.candidates[0].phone,'966501234567');
+ const candidate={operation:'candidate',name:'Different imported spelling',phone:'+966 50 123 4567',source:'jadarat'};
+ const save=(data,body)=>call(route,'owner',{version:data.version,...body});
+ assert.equal((await save(initial,candidate)).status,400);
+ const crossSource=await save(initial,{operation:'import',source:'tamheer',rows:[candidate]});
+ assert.equal(crossSource.status,400);
+ assert.match(crossSource.data.error,/جدارات/);
+ assert.equal((await save(initial,{...candidate,source:'tamheer',phone:'٠٥٠١٢٣٤٥٦٧'})).status,400);
+ assert.deepEqual((await call(route,'owner')).data.candidates,initial.candidates);
+ const eligible=await save(initial,{...candidate,name:'Eligible applicant',phone:'0501234568',tamheerEligible:true});
+ assert.equal(eligible.status,200);
+ const eligibleContact=eligible.data.candidates.at(-1);
+ assert.equal(eligibleContact.source,'tamheer');
+ assert.equal(eligibleContact.phone,'966501234568');
+ const ineligible=await save(eligible.data,{...candidate,source:'tamheer',phone:'0501234569',tamheerEligible:false});
+ assert.equal(ineligible.status,200);
+ assert.equal(ineligible.data.candidates.at(-1).source,'jadarat');
+ const moved=await save(ineligible.data,{operation:'intake',candidateId:'legacy-saudi',intakeStatus:'contact',doNotContact:false,tamheerEligible:true});
+ assert.equal(moved.status,200);
+ assert.equal(moved.data.candidates.length,4);
+ assert.equal(moved.data.candidates[0].source,'tamheer');
+ assert.equal(moved.data.candidates[0].id,'legacy-saudi');
+ assert.equal(moved.data.candidates[0].name,'Original legacy name');
+ assert.equal(moved.data.candidates[0].contactHistory.at(-1).previousSource,'jadarat');
+ assert.equal((await save(moved.data,{...candidate,source:'other',phone:'0501234570',tamheerEligible:true})).status,400);
+ const custom=await save(moved.data,{operation:'source',label:'الاستقطاب'});
+ assert.equal(custom.status,200);
+ const source=Object.keys(custom.data.sources).find(key=>custom.data.sources[key]==='الاستقطاب');
+ const newContact={...candidate,name:'New applicant',phone:'٠٠٩٦٦٥٠١٢٣٤٥٧٠',source};
+ const added=await save(custom.data,newContact);
+ assert.equal(added.status,200);
+ assert.equal(added.data.candidates.at(-1).phone,'966501234570');
+ const beforeDuplicate=read().recruitment;
+ const repeated=[{...newContact,phone:'0501234571'},{...newContact,phone:'+966 50 123 4571'}];
+ assert.equal((await save(added.data,{operation:'import',source,rows:repeated})).status,400);
+ assert.deepEqual(read().recruitment,beforeDuplicate);
+},workspace=>{
+ workspace.recruitment={version:2,campaigns:[],candidates:[
+  {id:'legacy-saudi',name:'Original legacy name',phone:'050 123 4567',number:'501234567',source:'jadarat'},
+  {id:'legacy-international',name:'International applicant',phone:'+1 202 555 0101',number:'12025550101',source:'other'},
+ ]};
+}));
+
 test('recruitment distinguishes imported language from a verified assessment across campaigns',async()=>fixture(async({call,read,today})=>{
  const route='/api/recruitment';
  let data=(await call(route,'owner')).data;
