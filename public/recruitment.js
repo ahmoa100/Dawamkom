@@ -3,6 +3,7 @@ import {xlsxRows, delimitedRows} from './employee-import.js';
 import { dateText } from './date-format.js';
 import { downloadReport } from './report-files.js';
 import { nationalityCodes } from './staff-options.js';
+import { maxSuggestionHeaders, suggestionHeader } from './recruitment-import-headers.js';
 
 const candidateLabels = {
   name:'الاسم',phone:'الجوال',email:'البريد الإلكتروني',city:'المدينة',nationality:'الجنسية',age:'العمر',
@@ -686,7 +687,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       '<label>مصدر جهات الاتصال<select name="source" required>'+options({'':'اختر المصدر',tamheer:sources().tamheer,jadarat:sources().jadarat,other:sources().other})+'</select></label>'+
       '<div data-import-upload hidden><p data-import-template hidden><a href="/recruitment-contacts-template.xlsx" class="button secondary" data-download-template download="قالب جهات الاتصال.xlsx">تنزيل قالب Excel لجهات الاتصال</a></p>'+
       '<label>رفع الملف<input type="file" accept=".xlsx,.csv,.tsv" required></label></div>'+
-      '<div data-import-sheets></div><div data-import-mapping></div><div data-import-results></div>'
+      '<div data-import-sheets></div><div data-import-heading-row hidden></div><div data-import-mapping></div><div data-import-results></div>'
     ),async ()=>{
       const chosen=[...(dialog.recruitmentSelected??[])].map(index=>rows[index]);
       if(!chosen.length||chosen.length>100) throw new Error('حدد من ١ إلى ١٠٠ اسم للحفظ.');
@@ -695,7 +696,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const sourcePicker=dialog.querySelector('[name=source]'), upload=dialog.querySelector('[data-import-upload]');
     const template=dialog.querySelector('[data-import-template]');
     const file=dialog.querySelector('[type=file]'), sheetHost=dialog.querySelector('[data-import-sheets]'),
-      mappingHost=dialog.querySelector('[data-import-mapping]'), results=dialog.querySelector('[data-import-results]'),
+      headingHost=dialog.querySelector('[data-import-heading-row]'), mappingHost=dialog.querySelector('[data-import-mapping]'),
+      results=dialog.querySelector('[data-import-results]'),
       error=dialog.querySelector('[role=alert]'), save=dialog.querySelector('[type=submit]');
     let rows=[], revision=0;
     save.disabled=true;
@@ -706,9 +708,24 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       file.value='';
       file.onchange();
     };
-    const prepare = raw => {
-      const headers=raw[0]??[];
+    const prepare = (raw, selectedHeader) => {
+      const possibleRows=raw.slice(0,12);
+      const filledCells=row=>Array.from(row??[]).filter(value=>String(value??'').trim()).length;
+      const detectedHeader=filledCells(raw[0])>1 ? 0 :
+        possibleRows.findIndex(row=>new Set(Array.from(row,suggestionHeader).filter(Boolean)).size>=2);
+      const headerRow=selectedHeader??Math.max(detectedHeader,0);
+      const headers=raw[headerRow]??[];
       if(!headers.length) throw new Error('الورقة فارغة.');
+      headingHost.hidden=detectedHeader<=0;
+      if(!headingHost.hidden) {
+        headingHost.innerHTML='<label>صف العناوين<select>'+options(
+          Object.fromEntries(possibleRows.flatMap((row,index)=>filledCells(row)?[[String(index),String(index+1)]]:[])),
+          String(headerRow))+'</select></label>';
+        headingHost.querySelector('select').onchange=event=>{
+          revision++;
+          prepare(raw,Number(event.target.value));
+        };
+      }
       const normalizedHeaders=Array.from(headers,normalizeHeader);
       const recognizedTemplate=importTemplateHeaders[source]?.every(label=>normalizedHeaders.includes(normalizeHeader(label)));
       const columnOptions=Object.fromEntries([['','تجاهل'],...Array.from(headers,(header,i)=>[String(i),header||'عمود '+(i+1)])]);
@@ -722,11 +739,12 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         return '<label>'+label+'<select data-field="'+key+'">'+options(columnOptions,index>=0?String(index):'')+'</select></label>';
       }).join('')+'<button type="button" class="button secondary" data-remember>حفظ المطابقة لهذا المصدر</button></details>';
       const mapping=()=>Object.fromEntries([...mappingHost.querySelectorAll('select')].map(select=>[select.dataset.field,select.value]));
+      const review=mappingHost.querySelector('details');
       const refresh=()=>{
         const columns=mapping(), existing=new Set(data.candidates.map(item=>phoneKey(item.phone)));
         let duplicates=0, invalid=0;
         rows=[];
-        for(const row of raw.slice(1)){
+        for(const row of raw.slice(headerRow+1)){
           const candidate=Object.fromEntries(Object.entries(columns).filter(([,index])=>index!=='').map(([key,index])=>[key,String(row[Number(index)]??'').trim()]));
           if(normalizeHeader(headers[Number(columns.city)])===normalizeHeader('هل تسكن/ين مدينة تبوك')){
             candidate.city=/^(نعم|yes)$/i.test(candidate.city)?'تبوك':'';
@@ -754,17 +772,90 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         save.disabled=true;drawPage();
         dialog.recruitmentSelected=checked;
       };
-      mappingHost.onchange=refresh;
+      const manuallyEdited=new Set();
+      mappingHost.onchange=event=>{
+        manuallyEdited.add(event.target.dataset.field);
+        refresh();
+      };
       mappingHost.querySelector('[data-remember]').onclick=()=>{
         try {localStorage.setItem('dawamkom-recruit-import-'+source,JSON.stringify(Object.fromEntries(Object.entries(mapping()).filter(([,index])=>index!=='').map(([key,index])=>[key,headers[Number(index)]]))));
           error.textContent='تم حفظ المطابقة على هذا المتصفح.';
         } catch {error.textContent='تعذر حفظ المطابقة على هذا المتصفح.';}
       };
       refresh();
-      if(!rows.length && !recognizedTemplate) mappingHost.querySelector('details').open=true;
+      if(!rows.length && !recognizedTemplate) review.open=true;
+
+      if (!data.importSuggestionsAvailable) return;
+      const safeHeadings=Array.from(headers,suggestionHeader);
+      const suggestedColumns=new Set();
+      const unmatchedHeadings=()=>{
+        const current=mapping();
+        const assigned=new Set(Object.values(current));
+        if(!Object.entries(current).some(([key,value])=>!value&&!manuallyEdited.has(key))) return [];
+        return safeHeadings.flatMap((title,index)=>title&&!assigned.has(String(index)) && !suggestedColumns.has(index) &&
+          safeHeadings.indexOf(title)===safeHeadings.lastIndexOf(title) ? [{title,index}] : [])
+          .slice(0,maxSuggestionHeaders);
+      };
+      if(!unmatchedHeadings().length) return;
+      mappingHost.insertAdjacentHTML('afterbegin',
+        '<section class="recruit-import-suggestions"><button type="button" class="button secondary" data-suggest-columns>اقترح المطابقة</button>'+
+        '<small data-suggestion-headers></small><div data-suggestion-status role="status"></div></section>');
+      const suggest=mappingHost.querySelector('[data-suggest-columns]');
+      const sharing=mappingHost.querySelector('[data-suggestion-headers]');
+      const status=mappingHost.querySelector('[data-suggestion-status]');
+      const showHeadings=()=>{
+        const columns=unmatchedHeadings();
+        sharing.textContent=columns.length ? 'عناوين الأعمدة التي تُرسل بعد الضغط: '+columns.map(({title})=>title).join('، ') : '';
+        suggest.hidden=!columns.length;
+      };
+      const manualChange=mappingHost.onchange;
+      mappingHost.onchange=event=>{
+        manualChange(event);
+        showHeadings();
+      };
+      showHeadings();
+      const revisionAtStart=revision;
+      suggest.onclick=async()=>{
+        const columns=unmatchedHeadings();
+        if(!columns.length) return;
+        suggest.disabled=true;
+        status.textContent='جارٍ اقتراح المطابقة…';
+        try {
+          const response=await fetch(endpoint+'/column-suggestions',{
+            method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(8000),
+            body:JSON.stringify({headers:columns.map(({title})=>title)}),
+          });
+          const result=await response.json();
+          if (!dialog.isConnected || revision!==revisionAtStart) return;
+          if (!response.ok) throw Error(result.error);
+          for(const {index} of columns) suggestedColumns.add(index);
+          const assigned=new Set(Object.values(mapping()));
+          let applied=0;
+          for(const {field,index} of result.mappings){
+            const select=mappingHost.querySelector('[data-field="'+field+'"]');
+            const column=columns[index];
+            if(!column || !select || select.value || manuallyEdited.has(field) || assigned.has(String(column.index))) continue;
+            select.value=String(column.index);
+            assigned.add(select.value);
+            applied++;
+          }
+          review.open=true;
+          if (applied) refresh();
+          showHeadings();
+          status.textContent=applied ? 'تم اقتراح '+applied+' مطابقة. راجعها قبل الحفظ.' :
+            'ما وجدنا مطابقة واضحة. تقدر تختار الأعمدة يدويًا.';
+        } catch(error) {
+          if (dialog.isConnected && revision===revisionAtStart)
+            status.textContent=error.message?.startsWith('وصلنا') ? error.message :
+              'تعذر جلب الاقتراحات. تقدر تكمل المطابقة يدويًا.';
+        } finally {
+          suggest.disabled=false;
+        }
+      };
     };
     file.onchange=async()=>{
       const current=++revision, chosen=file.files[0];save.disabled=true;error.textContent='';results.replaceChildren();mappingHost.replaceChildren();sheetHost.replaceChildren();
+      headingHost.hidden=true;headingHost.replaceChildren();
       if(!chosen)return;
       try{
         if(chosen.size>20*1024*1024) throw new Error('الحد الأعلى للملف ٢٠ ميجابايت.');
@@ -774,7 +865,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           if(current!==revision)return;
           sheetHost.innerHTML='<label>الورقة<select>'+options(Object.fromEntries(sheets.map(item=>[item.path,item.name])))+'</select></label>';
           const select=sheetHost.querySelector('select');
-          const read=async()=>{const rev=++revision;save.disabled=true;mappingHost.replaceChildren();results.replaceChildren();try{
+          const read=async()=>{const rev=++revision;save.disabled=true;mappingHost.replaceChildren();results.replaceChildren();headingHost.hidden=true;try{
             const raw=await xlsxRows(chosen,{worksheet:select.value,rowLimit:25001,xmlLimit:48*1024*1024});
             if(rev===revision)prepare(raw);
           }catch(e){if(rev===revision)error.textContent=e.message;}};

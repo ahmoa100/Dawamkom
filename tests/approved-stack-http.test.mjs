@@ -1823,6 +1823,55 @@ test('HTTP recruitment persists candidate history and campaign stages behind exp
  workspace.rolePermissions['Recruitment viewer']={administrator:true,values:{recruitmentView:true}};
 }));
 
+test('recruitment sends only eligible headings to Gemini and keeps import decisions local',async()=>fixture(async({call,read})=>{
+ const path='/api/recruitment/column-suggestions', before=read();
+ const get=who=>call('/api/recruitment',who);
+ assert.equal((await get('owner')).data.importSuggestionsAvailable,true);
+ assert.equal((await get('other')).data.importSuggestionsAvailable,false);
+ const headers=['رقم التواصل البديل','مقر السكن','الرقم'];
+ assert.equal((await call(path,'other',{headers})).status,403);
+ assert.equal((await call(path,'s',{headers})).status,401);
+ assert.equal((await call(path,null,{headers})).status,401);
+ for(const invalid of [
+   {headers,rows:[['اسم تجريبي','0500000111']]},
+   {headers:['name@example.test']},{headers:['Personal phone 0500000111']},
+   {headers:['Contact email\nname@example.test']},{headers:['سارة علي']},
+   {headers:['هاتف خاص','هاتف خاص']},{headers:[]},
+ ]) assert.equal((await call(path,'owner',invalid)).status,400);
+ const result=await call(path,'owner',{headers});
+ assert.equal(result.status,200);
+ assert.deepEqual(result.data,{mappings:[{index:0,field:'phone'},{index:1,field:'city'}]});
+ const quota=await call(path,'owner',{headers:['Company email']});
+ assert.equal(quota.status,429);
+ assert.match(quota.data.error,/المطابقة يدويًا/);
+ assert.deepEqual(read(),before);
+},workspace=>{
+ workspace.staffRoles.push('Recruitment viewer');
+ workspace.staff.find(p=>p.id==='other').role='Recruitment viewer';
+ workspace.rolePermissions['Recruitment viewer']={administrator:true,values:{recruitmentView:true}};
+},{
+ DAWAMAK_GEMINI_API_KEY:'fixture-gemini-key',
+ NODE_OPTIONS:'--import=data:text/javascript,'+encodeURIComponent(String.raw`
+   const originalFetch=globalThis.fetch;
+   globalThis.fetch=async (url,options)=>{
+     if (!String(url).startsWith('https://generativelanguage.googleapis.com/')) return originalFetch(url,options);
+     const payload=JSON.parse(options.body);
+     const body=JSON.parse(payload.contents[0].parts[0].text);
+     if (Object.keys(body).join()!=='headers' || payload.contents.length!==1 ||
+         payload.contents[0].parts.length!==1 || options.headers['x-goog-api-key']!=='fixture-gemini-key' ||
+         !String(url).endsWith('/gemini-3.1-flash-lite:generateContent')) throw Error('Unexpected provider request');
+     if (body.headers.join('|')==='Company email') return new Response('{}',{status:429});
+     if (body.headers.join('|')!=='رقم التواصل البديل|مقر السكن|الرقم') throw Error('Unexpected data in provider request');
+     const mappings=[
+       {index:0,field:'phone'},{index:1,field:'city'},
+       {index:2,field:'number'},{index:9,field:'name'},
+       {index:2,field:'experience'},{index:2,field:'language'},
+     ];
+     return Response.json({candidates:[{content:{parts:[{thought:true,text:'internal'},{text:JSON.stringify({mappings})}]}}]});
+   };
+ `),
+}));
+
 test('HTTP previous-day buffered attendance keeps its workday, is idempotent, and retains the age and ordering limits',async()=>fixture(async({call,read,today,yesterday})=>{
  const route='/api/employee/punch';
  const midnight=Date.parse(today+'T00:00:00+03:00');

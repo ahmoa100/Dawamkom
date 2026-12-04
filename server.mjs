@@ -5,6 +5,7 @@ import {documentAlerts} from './public/document-alerts.js';
 import {documentMaxBytes,documentDisplayName} from './public/document-reader.js';
 import {documentSuggestionTextLimit,suggestDocument} from './document-suggestions.mjs';
 import { recruitmentCriteria, recruitmentState, updateRecruitment, recruitmentSources } from './recruitment.mjs';
+import { recruitmentSuggestionHeaders, suggestRecruitmentColumns } from './recruitment-column-suggestions.mjs';
 import {hasAdministration,hasRolePermission,hasDocumentWalletAccess,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
 import {enrichmentPatch} from './public/employee-enrichment.js';
 import {advanceTicketWorkflows,ticketOperations,ticketWorkflowActions,ticketNotices} from './public/ticket-workflow.js';
@@ -47,6 +48,8 @@ import {shapes,connectorKinds} from './public/board-shapes.js';
 import { boardStickers, boardTemplates, captureTemplate, libraryLayout, boardGrid, validBoardColor } from './public/board-library.js';
 
 const releaseDigest = createHash('sha256');
+releaseDigest.update('recruitment-column-suggestions.mjs')
+  .update(readFileSync(new URL('./recruitment-column-suggestions.mjs',import.meta.url)));
 for (const file of ['attendance-attempts.mjs', 'attendance-summary-mail.mjs', 'document-suggestions.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'mysql-storage.mjs', 'company-credentials.mjs', ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
   releaseDigest.update(file).update(readFileSync(new URL(file, import.meta.url)));
 }
@@ -100,6 +103,7 @@ const files = new Map([
   ['/board-connectors.js', ['board-connectors.js', 'text/javascript']],
   ['/team-boards.js', ['team-boards.js', 'text/javascript']],
   ['/recruitment.js', ['recruitment.js', 'text/javascript']],
+  ['/recruitment-import-headers.js', ['recruitment-import-headers.js', 'text/javascript']],
   ['/recruitment-saudi-cities.js', ['recruitment-saudi-cities.js', 'text/javascript']],
   ['/recruitment-contacts-template.xlsx', ['recruitment-contacts-template.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']],
   ['/payroll-model.js', ['payroll-model.js', 'text/javascript']],
@@ -3027,13 +3031,16 @@ export async function handleRequest(req, res, punchBatch) {
     const recruitmentAccess = {view: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentView')),
       edit: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentEdit')),
       decide: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentDecide'))};
+    const recruitmentSuggestionKey = !demo && partner && (canManageCompany || signedIntoCompany) &&
+      recruitmentAccess.view && recruitmentAccess.edit && process.env.DAWAMAK_GEMINI_API_KEY?.trim();
     const recruitmentContactOwners = source => (source.staff??[])
       .filter(person=>person.status==='Active' && hasRolePermission(source,person,'recruitmentEdit'))
       .map(({id,name,nameAr})=>({id,name:nameAr||name}));
     const recruitmentPayload = source => {
       const data = recruitmentState(source);
       return {...data, criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates:data.candidates.map(({number,accommodation,...candidate})=>recruitmentAccess.edit?{...candidate,accommodation}:candidate),
-        access:recruitmentAccess, contactOwners:recruitmentContactOwners(source), branches:(source.locations??[]).map(({id,name})=>({id,name}))};
+        access:recruitmentAccess, importSuggestionsAvailable:Boolean(recruitmentSuggestionKey),
+        contactOwners:recruitmentContactOwners(source), branches:(source.locations??[]).map(({id,name})=>({id,name}))};
     };
     const approvalActor = signedIntoCompany ? 'account-owner' : branchManager?.id;
     if (req.method === 'GET' && path === '/api/account') {
@@ -3679,6 +3686,20 @@ export async function handleRequest(req, res, punchBatch) {
           url:companyPrefix+'/team-boards?'+query}).catch(()=>{});
       }
       return send(200,boardPayload(boards));
+    }
+    if (path === '/api/recruitment/column-suggestions') {
+      if (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view || !recruitmentAccess.edit)
+        return send(403,{error:'لا تملك صلاحية تعديل التوظيف.'});
+      if (!recruitmentSuggestionKey) return send(503,{error:'اقتراح المطابقة غير متاح حاليًا.'});
+      const headers=recruitmentSuggestionHeaders(body);
+      if (!headers) return send(400,{error:'أرسل عناوين الأعمدة فقط.'});
+      try {
+        const result=await suggestRecruitmentColumns(headers,recruitmentSuggestionKey);
+        if (result.quota) return send(429,{error:'وصلنا إلى حد طلبات Gemini. تقدر تكمل المطابقة يدويًا.'});
+        return send(200,result);
+      } catch {
+        return send(502,{error:'تعذر جلب الاقتراحات. تقدر تكمل المطابقة يدويًا.'});
+      }
     }
     if (path === '/api/recruitment') {
       if (!demo && (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view || !recruitmentAccess.edit))
