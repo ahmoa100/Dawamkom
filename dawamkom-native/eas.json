@@ -1,0 +1,67 @@
+{
+  "cli": {
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://www.dawamkom.net"
+      }
+    },
+    "testflight": {
+      "distribution": "store",
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://www.dawamkom.net"
+      }
+    },
+    "simulator": {
+      "ios": {
+        "simulator": true
+      },
+      "env": {
+        "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://www.dawamkom.net"
+      }
+    },
+    "production": {
+      "distribution": "store",
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://www.dawamkom.net",
+        "DAWAMKOM_RELEASE": "production",
+        "EXPO_PUBLIC_DAWAMKOM_PUNCH_QUEUE": "1"
+      },
+      "android": {
+        "buildType": "app-bundle"
+      }
+    },
+    "punch-pilot": {
+      "extends": "testflight",
+      "env": {
+        "EXPO_PUBLIC_DAWAMKOM_PUNCH_PILOT": "1",
+        "EXPO_PUBLIC_DAWAMKOM_ORIGIN": "https://dawamkom-benchmark-219.ybgzybtz57bge.us-east-1.cs.amazonlightsail.com"
+      }
+    }
+  },
+  "submit": {
+    "testflight": {
+      "ios": {
+        "ascAppId": "6840294341"
+      }
+    },
+    "production": {
+      "ios": {
+        "ascAppId": "6835782637"
+      }
+    },
+    "punch-pilot": {
+      "ios": {
+        "ascAppId": "6840294341"
+      }
+    }
+  }
+}
