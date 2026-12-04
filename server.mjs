@@ -3059,12 +3059,18 @@ export async function handleRequest(req, res, punchBatch) {
     }
     const recruitmentAccess = {view: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentView')),
       edit: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentEdit')),
-      decide: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentDecide'))};
+      decide: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentDecide')),
+      evaluatorId: demo || signedIntoCompany ? 'account-owner' : employee?.id ?? ''};
     const recruitmentSuggestionKey = !demo && partner && (canManageCompany || signedIntoCompany) &&
       recruitmentAccess.view && recruitmentAccess.edit && process.env.DAWAMAK_GEMINI_API_KEY?.trim();
-    const recruitmentContactOwners = source => (source.staff??[])
-      .filter(person=>person.status==='Active' && hasRolePermission(source,person,'recruitmentEdit'))
+    const recruitmentContactOwners = (source,needsView=false) => (source.staff??[])
+      .filter(person=>person.status==='Active' && hasRolePermission(source,person,'recruitmentEdit') &&
+        (!needsView || hasRolePermission(source,person,'recruitmentView')))
       .map(({id,name,nameAr})=>({id,name:nameAr||name}));
+    const recruitmentStageEvaluators = source => [
+      {id:'account-owner',name:demo?'مسؤول المعاينة':partner?.contactName || 'مسؤول الحساب'},
+      ...recruitmentContactOwners(source,true),
+    ];
     const recruitmentPayload = source => {
       const data = recruitmentState(source);
       const assessments = recruitmentEnglishAssessments(data);
@@ -3074,7 +3080,8 @@ export async function handleRequest(req, res, punchBatch) {
       }));
       return {...data, criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates,
         access:recruitmentAccess, importSuggestionsAvailable:Boolean(recruitmentSuggestionKey),
-        contactOwners:recruitmentContactOwners(source), branches:(source.locations??[]).map(({id,name})=>({id,name}))};
+        contactOwners:recruitmentContactOwners(source), stageEvaluators:recruitmentStageEvaluators(source),
+        branches:(source.locations??[]).map(({id,name})=>({id,name}))};
     };
     const approvalActor = signedIntoCompany ? 'account-owner' : branchManager?.id;
     if (req.method === 'GET' && path === '/api/account') {
@@ -3741,7 +3748,9 @@ export async function handleRequest(req, res, punchBatch) {
       const next = {...workspace, recruitment: structuredClone(recruitmentState(workspace))};
       normalizeRecruitmentPhones(next);
       const actor = demo ? 'مسؤول المعاينة' : signedIntoCompany ? partner.contactName || partner.name : employee.nameAr || employee.name;
-      try { updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,demo ? 'public-demo' : signedIntoCompany ? `company:${partner.id}` : `employee:${employee.id}`,recruitmentContactOwners(workspace)); }
+      try { updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,
+        demo ? 'public-demo' : signedIntoCompany ? `company:${partner.id}` : `employee:${employee.id}`,
+        recruitmentContactOwners(workspace),recruitmentStageEvaluators(workspace)); }
       catch (error) { return send(400,{error:error.message}); }
       await saveWorkspace(next);
       return send(200,recruitmentPayload(next));

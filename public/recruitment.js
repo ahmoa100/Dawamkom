@@ -57,16 +57,22 @@ const criterionBadge = icon => {
     '<path fill="white" mask="url(#'+mask+')" d="'+criterionShield+'"/></svg></span>';
 };
 const scoreLabels = {english:'اللغة الإنجليزية',teaching:'التدريس التجريبي',communication:'التواصل داخل الفصل'};
-const scoreChoices = {english:{1:'A1',2:'A2',3:'B1',4:'B2',5:'C1',6:'C2'},
+const englishLevelScale = 'levels-20';
+const formerEnglishLevels = {1:'A1',2:'A2',3:'B1',4:'B2',5:'C1',6:'C2'};
+const formerEnglishBandMinimum = {1:3,2:6,3:10,4:14,5:18};
+const scoreChoices = {english:Object.fromEntries(Array.from({length:20},(_,index)=>[index+1,String(index+1)])),
   teaching:{1:'1 / 5',2:'2 / 5',3:'3 / 5',4:'4 / 5',5:'5 / 5'},
   communication:{1:'1 / 5',2:'2 / 5',3:'3 / 5',4:'4 / 5',5:'5 / 5'}};
-const scoreText = (category,value) => scoreLabels[category]+': '+scoreChoices[category]?.[value];
+const englishScoreLabel = (value,scale) => scale===englishLevelScale
+  ? 'المستوى '+value+' من 20' : (formerEnglishLevels[value]??'—')+' (المقياس السابق)';
+const scoreText = (category,value,scale) => scoreLabels[category]+': '+
+  (category==='english'?englishScoreLabel(value,scale):scoreChoices[category]?.[value]);
 const englishPending = 'لم يُسجّل مستوى اللغة بعد الاختبار';
 const englishMarker = item => item.englishAssessment ? '' :
   ' <span class="recruitment-language-pending" aria-hidden="true" title="'+englishPending+'">!</span>';
 const englishDescription = item => item.englishAssessment ? '' : ' aria-description="'+englishPending+'"';
 const scoreFields = (prefix,requirement=false) => Object.entries(scoreLabels).map(([key,label])=>
-  '<label>'+label+'<select name="'+prefix+key+'">'+options({'':'—',...scoreChoices[key]},'')+'</select></label>'+
+  '<label>'+label+'<select name="'+prefix+key+'">'+options({'':'—'},'')+options(scoreChoices[key],'')+'</select></label>'+
   (requirement?'<label><input type="checkbox" name="required-'+key+'" checked> شرط أساسي</label>':'')).join('');
 const readScores = (values,prefix) => Object.fromEntries(Object.keys(scoreLabels).filter(key=>values.get(prefix+key))
   .map(key=>[key,Number(values.get(prefix+key))]));
@@ -172,6 +178,9 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   };
   const contactStatus=item=>item.excluded?'مستبعد':item.doNotContact?'عدم التواصل':intakeStatuses[item.intakeStatus??'pool'];
   const ownerName=id=>(data.contactOwners??[]).find(owner=>owner.id===id)?.name;
+  const stageEvaluatorName=id=>(data.stageEvaluators??[]).find(evaluator=>evaluator.id===id)?.name;
+  const canEvaluateStage=stage=>!stage?.evaluatorId || stage.evaluatorId===data.access.evaluatorId;
+  const criterionName=id=>data.criteriaLibrary.find(criterion=>criterion.id===id)?.label ?? id;
   const matchesQuery=(item,value)=>lookup([item.name,item.phone,item.email].join(' ')).includes(lookup(value)) ||
     matchesRecruitmentPhone(item.phone,value);
   const campaign = () => data.campaigns.find(item => item.id === campaignId);
@@ -188,7 +197,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const reviews = history(id).flatMap(({member})=>member.reviews).reverse().sort((a,b)=>(b.at??b.date).localeCompare(a.at??a.date));
     const latest = {};
     for(const review of reviews) for(const [key,value] of Object.entries(review.scores??{}))
-      if(!Object.hasOwn(latest,key)) latest[key]={value,date:review.date,by:review.by};
+      if(!Object.hasOwn(latest,key)) latest[key]={value,date:review.date,by:review.by,scale:key==='english'?review.englishScale:undefined};
     const english = person(id)?.englishAssessment;
     if(english) latest.english=english;
     return latest;
@@ -201,9 +210,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const missing = terms.filter(term => !matched.includes(term));
     const scores=latestScores(item.id);
     for(const {category,minimum,required} of current.requirements??[]){
-      const actual=scores[category]?.value;
-      if(actual>=minimum) matched.push(scoreText(category,actual));
-      else if(required) missing.push(actual ? scoreText(category,actual)+'، المطلوب '+scoreChoices[category][minimum] : scoreLabels[category]+' — لا يوجد تقييم');
+      const score=scores[category];
+      const min=category==='english'&&score?.scale===englishLevelScale ? formerEnglishBandMinimum[minimum] : minimum;
+      if(score?.value>=min) matched.push(scoreText(category,score.value,score.scale));
+      else if(required) missing.push(score ? scoreText(category,score.value,score.scale)+'، المطلوب '+scoreText(category,minimum) : scoreLabels[category]+' — لا يوجد تقييم');
     }
     if (item.excluded || item.doNotContact || (item.intakeStatus??'pool')!=='pool' || current.members.some(member => member.candidateId === item.id) || (terms.length && !current.requirements?.length && !matched.length)) return null;
     const reviews = previous.filter(({campaign:old}) => lookup(old.job) === lookup(current.job)).flatMap(({member}) => member.reviews);
@@ -262,8 +272,12 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const matches = snapshot => {
       if (values.operation==='criteria') return snapshot.criteria===values.criteria;
       const stages=snapshot.campaigns.find(item=>item.id===values.campaignId)?.stages;
-      return stages?.length===values.stages.length && stages.every((stage,index)=>
-        stage.id===values.stages[index].id && stageName(stage)===values.stages[index].label);
+      return stages?.length===values.stages.length && stages.every((stage,index)=>{
+        const intended=values.stages[index];
+        return stage.id===intended.id && stageName(stage)===intended.label &&
+          (stage.evaluatorId??'')===(intended.evaluatorId??'') &&
+          JSON.stringify(stage.criteria??[])===JSON.stringify(intended.criteria??[]);
+      });
     };
     const version=previous.version;
     routinePending=true;
@@ -331,7 +345,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const tabs = (items, chosen, action) => '<div class="recruitment-tabs" role="group">'+Object.entries(items).map(([id,label]) =>
     '<button type="button" class="button secondary" data-recruit="'+action+'" data-id="'+id+'" aria-pressed="'+(id===chosen)+'">'+esc(label)+'</button>').join('')+'</div>';
   const englishAssessmentLine = item => item.englishAssessment ?
-    '<p>مستوى اللغة بعد الاختبار · <strong><bdi>'+esc(scoreChoices.english[item.englishAssessment.value])+'</bdi></strong></p>' :
+    '<p>مستوى اللغة بعد الاختبار · <strong><bdi>'+esc(englishScoreLabel(item.englishAssessment.value,item.englishAssessment.scale))+'</bdi></strong></p>' :
     '<p class="hint">'+englishMarker(item)+' '+englishPending+'</p>';
   const contactPanel = item => {
     if (!item) return '';
@@ -350,7 +364,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         (event.source?'<p>نُقلت الجهة من '+esc(sources()[event.previousSource]??'أخرى')+' إلى '+esc(sources()[event.source]??'أخرى')+'.</p>':'')+
         (event.note?'<p>'+esc(event.note)+'</p>':'')+'</li>').join('')+
         '<li>تم تسجيل المتقدم · '+esc(dateText(item.createdOn))+'</li></ol>',
-      scores:ratings.length?ratings.map(([key,result])=>'<p>'+esc(scoreText(key,result.value)+' · '+result.by+' · '+dateText(result.date))+'</p>').join(''):
+      scores:ratings.length?ratings.map(([key,result])=>'<p>'+esc(scoreText(key,result.value,result.scale)+' · '+result.by+' · '+dateText(result.date))+'</p>').join(''):
         '<p class="hint">لا توجد تقييمات مسجلة.</p>',
       campaigns:memberships.length?memberships.map(({campaign:entry,member})=>'<p>'+esc(entry.title+' · '+outcomes[member.outcome])+'</p>').join(''):
         '<p class="hint">لا توجد ترشيحات سابقة.</p>',
@@ -464,15 +478,36 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const record=current.members.find(member=>member.candidateId===boardId);
     const item=record&&person(record.candidateId);
     if (!item || !boardMatches(item)) return '';
-    const index=current.stages.findIndex(stage=>stage.id===record.stage), next=current.stages[index+1], last=record.reviews.at(-1);
-    return '<aside class="recruitment-inspector" aria-label="بطاقة المرشح"><header><strong>بطاقة المرشح</strong>'+button('×','close-card')+
-      '</header><div class="recruitment-inspector-body"><h2>'+esc(item.name)+'</h2><p>'+esc(current.job)+'</p>'+
-      '<p><span class="recruitment-status">'+esc(index<0?'—':stageName(current.stages[index]))+'</span></p><p>المصدر · '+esc(contactSources(item))+'</p>'+
-      englishAssessmentLine(item)+(data.access.edit?button('تقييم اللغة الإنجليزية','board-english-assessment'):'')+
-      campaignScores(current,record)+(last?'<p>آخر تقييم للترشيح · '+esc(last.by+' · '+dateText(last.date))+'</p>':'<p class="hint">بانتظار تقييم الترشيح</p>')+
-      (next?'<p>المرحلة التالية · '+esc(stageName(next))+'</p>':'')+
-      (data.access.edit&&!item.excluded?'<div class="recruitment-inspector-actions">'+button('تسجيل تقييم','board-review',true)+
-        (next&&record.outcome==='active'?button('نقل للمرحلة التالية','board-next'):'')+'</div>':'')+'</div></aside>';
+    const index=current.stages.findIndex(stage=>stage.id===record.stage), stage=current.stages[index];
+    const next=current.stages[index+1];
+    const evaluated=new Map(record.reviews.filter(review=>review.stageEvaluation?.length).map(review=>[review.stage,review]));
+    const total=stagePoints([...evaluated.values()].flatMap(review=>review.stageEvaluation));
+    const positions=current.stages.map((step,i)=>{
+      const review=evaluated.get(step.id);
+      const evaluator=review?.by||stageEvaluatorName(step.evaluatorId);
+      const currentStep=i===index;
+      const status=review?'مقيّمة':currentStep?'المرحلة الحالية':i<index?'تجاوزت المرحلة':'قادمة';
+      const points=review?stagePointsLabel(stagePoints(review.stageEvaluation)):'';
+      return '<li class="candidate-timeline-step" data-state="'+(currentStep?'current':review?'complete':'later')+'">'+
+        '<span class="candidate-timeline-marker" aria-hidden="true">'+(review?'✓':numbers.format(i+1))+'</span>'+
+        '<div class="candidate-timeline-main"><strong>'+esc(stageName(step))+'</strong>'+
+        '<p>'+esc(status)+(evaluator?' · '+esc(evaluator):'')+'</p>'+
+        (review?'<details'+(i===0?' open':'')+'><summary>تفاصيل التقييم</summary><ul>'+review.stageEvaluation.map(criterion=>
+          '<li><span>'+esc(criterion.label)+'</span><bdi>'+stagePointsLabel([criterion.points,criterion.maxPoints])+'</bdi></li>').join('')+'</ul></details>':'')+
+        '</div>'+(points?'<bdi class="candidate-timeline-points">'+points+'</bdi>':'')+'</li>';
+    }).join('');
+    return '<aside class="recruitment-inspector candidate-profile" aria-label="بطاقة المرشح">'+
+      '<header><strong>بطاقة المرشح</strong><button type="button" class="button secondary compact" data-recruit="close-card" aria-label="إغلاق">×</button></header>'+
+      '<div class="recruitment-inspector-body"><div class="candidate-profile-identity"><span aria-hidden="true">'+esc([...item.name.trim()][0]||'')+
+      '</span><div><h2>'+esc(item.name)+'</h2><p>'+esc(current.job)+'</p></div></div>'+
+      '<dl class="candidate-profile-data"><div><dt>الجوال</dt><dd><bdi dir="ltr">'+esc(item.phone||'—')+'</bdi></dd></div>'+
+      '<div><dt>المدينة · المصدر</dt><dd>'+esc([item.city,contactSources(item)].filter(Boolean).join(' · '))+'</dd></div></dl>'+
+      '<section class="candidate-profile-stages"><div class="candidate-profile-summary"><h3>مراحل التقييم</h3>'+
+      (total[1]?'<div><span>مجموع المراحل المقيمة</span><bdi>'+stagePointsLabel(total)+'</bdi></div>':'')+
+      '</div><ol>'+positions+'</ol></section>'+
+      '<div class="recruitment-inspector-actions">'+
+      button(data.access.edit&&!item.excluded&&canEvaluateStage(stage)?'تسجيل تقييم':'عرض التقييمات','board-review',true)+
+      (data.access.edit&&!item.excluded&&next&&record.outcome==='active'?button('نقل للمرحلة التالية','board-next'):'')+'</div></div></aside>';
   };
   const campaignView = current => {
     const matches = suggestionsOpen ? activeContacts().map(item => suggested(item,current)).filter(Boolean).sort((a,b)=>b.matched.length-a.matched.length) : [];
@@ -709,10 +744,16 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         });
       const eligibility=bindTamheerEligibility(dialog,item.source);
   };
-  const editEnglishAssessment = item => drawer('تقييم اللغة الإنجليزية',form(
-    '<p>'+esc(item.name)+'</p><label>المستوى بعد الاختبار<select name="level" required>'+
-    emptyChoice+options(scoreChoices.english,String(item.englishAssessment?.value??''))+'</select></label>'
-  ),async values=>update({operation:'english-assessment',candidateId:item.id,level:Number(values.get('level'))}));
+  const editEnglishAssessment = item => {
+    const assessment=item.englishAssessment;
+    const usesCurrentScale=assessment?.scale===englishLevelScale;
+    return drawer('تقييم اللغة الإنجليزية',form(
+      '<p>'+esc(item.name)+'</p>'+
+      (assessment&&!usesCurrentScale?'<p class="hint">التقييم السابق · '+esc(englishScoreLabel(assessment.value))+'</p>':'')+
+      '<label>المستوى بعد الاختبار (1–20)<select name="level" required>'+
+      emptyChoice+options(scoreChoices.english,usesCurrentScale?String(assessment.value):'')+'</select></label>'
+    ),async values=>update({operation:'english-assessment',candidateId:item.id,level:Number(values.get('level')),englishScale:englishLevelScale}));
+  };
   const campaignScoreRows = (current,record) => (current?.scorecard??[]).map(rule=>{
       const criterion = data.criteriaLibrary.find(item=>item.id===rule.id);
       const ratings = new Map();
@@ -739,12 +780,39 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       (row.addedAt?'<p>أُضيف بعد الإطلاق · '+esc(dateText(row.addedAt))+'</p>':'')+
       row.reviews.map(review=>'<p>'+esc(review.by)+' · '+number(review.score)+' من ١٠ · '+esc(dateText(review.date))+'<br>'+esc(review.note)+'</p>').join('')+'</details>').join('')+'</div></section>';
   };
+  const stagePoints = criteria => criteria.reduce(([points,max],criterion)=>[
+    points+criterion.points,max+criterion.maxPoints,
+  ],[0,0]);
+  const stagePointsLabel = ([points,max]) => scoreNumber(points)+' من '+scoreNumber(max);
+  const stageEvaluationSummary = record => {
+    const latest=new Map();
+    for(const review of record?.reviews??[]) {
+      if(review.stageEvaluation?.length) latest.set(review.stage,review);
+    }
+    if(!latest.size)return '';
+    const reviews=[...latest.values()];
+    const total=stagePoints(reviews.flatMap(review=>review.stageEvaluation));
+    return '<section class="recruitment-stage-totals"><h3>مجموع المراحل المقيمة <bdi>'+stagePointsLabel(total)+'</bdi></h3>'+
+      '<ul>'+reviews.map(review=>'<li><span>'+esc(review.label||stageNames[review.stage]||'مرحلة سابقة')+
+        '</span><bdi>'+stagePointsLabel(stagePoints(review.stageEvaluation))+'</bdi></li>').join('')+'</ul></section>';
+  };
   const details = item => {
     const current = campaign(), record = current?.members.find(member=>member.candidateId===item.id);
+    const activeStage=current?.stages.find(stage=>stage.id===record?.stage);
+    const canEvaluate=canEvaluateStage(activeStage);
+    const stageRules=activeStage?.criteria??[];
+    const lastStageReview=record?.reviews.findLast(review=>review.stage===record.stage && review.stageEvaluation?.length);
+    const previousPoints=new Map(lastStageReview?.stageEvaluation.map(criterion=>[criterion.id,criterion.points]));
+    const stageFields=stageRules.length?'<fieldset class="recruitment-stage-evaluation"><legend>معايير '+esc(stageName(activeStage))+'</legend>'+
+      stageRules.map(({id,maxPoints})=>'<label>'+esc(criterionName(id))+' <small>من '+scoreNumber(maxPoints)+'</small>'+
+        '<input type="number" name="stage-points-'+esc(id)+'" min="0" max="'+maxPoints+'" step="1" required value="'+
+        esc(previousPoints.get(id)<=maxPoints?previousPoints.get(id):'')+'"></label>').join('')+'</fieldset>':'';
     const match = current && suggested(item,current);
     const reviews = history(item.id).map(({campaign:old,member})=>'<section class="card"><h3>'+esc(old.title)+'</h3><p>'+esc(outcomes[member.outcome])+'</p>'+
       member.reviews.map(review=>'<p><strong>'+esc(review.label||stageNames[review.stage])+'</strong> · '+esc(review.by)+' · '+esc(dateText(review.date))+
-      '</p><p>'+esc([review.rating,review.note,...Object.entries(review.scores??{}).map(([key,value])=>scoreText(key,value))].filter(Boolean).join(' · '))+'</p>').join('')+'</section>').join('');
+      '</p><p>'+esc([review.rating,review.note,...Object.entries(review.scores??{}).map(([key,value])=>scoreText(key,value,review.englishScale))].filter(Boolean).join(' · '))+'</p>'+
+      (review.stageEvaluation?.length?'<ul class="recruitment-stage-review">'+review.stageEvaluation.map(criterion=>
+        '<li><span>'+esc(criterion.label)+'</span><bdi>'+stagePointsLabel([criterion.points,criterion.maxPoints])+'</bdi></li>').join('')+'</ul>':'')).join('')+'</section>').join('');
     const stages = Object.fromEntries(current?.stages.map(stage=>[stage.id,stageName(stage)])??[]);
     const card = drawer('بطاقة '+item.name,'<p>'+esc(intakeStatuses[item.intakeStatus??'pool'])+(item.doNotContact?' · عدم التواصل':'')+'</p>'+
       (data.access.edit?'<button type="button" class="button secondary" data-intake-edit>تعديل حالة التسجيل</button>':'')+'<p><bdi>'+esc(item.phone)+'</bdi> · '+esc(contactSources(item))+'</p><p>'+esc(personDetails(item).join(' · '))+'</p>'+
@@ -752,15 +820,23 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       '<dl class="request-detail-fields">'+Object.entries(candidateLabels).filter(([key])=>
         !['name','phone'].includes(key)&&(key!=='accommodation'||data.access.edit)).map(([key,label])=>
           '<div><dt>'+label+(key==='language'?' المصرّح به':'')+'</dt><dd>'+esc(item[key] || 'غير مذكور')+'</dd></div>').join('')+
-      '</dl>'+campaignScores(current,record)+'<h3>آخر الدرجات</h3>'+Object.entries(latestScores(item.id)).map(([key,result])=>'<p>'+esc(scoreText(key,result.value)+' · '+dateText(result.date)+' · '+result.by)+'</p>').join('')+'<h3>التقييمات السابقة</h3>'+(reviews||'<p class="hint">لا توجد تقييمات سابقة.</p>')+
+      '</dl>'+stageEvaluationSummary(record)+campaignScores(current,record)+'<h3>آخر الدرجات</h3>'+Object.entries(latestScores(item.id)).map(([key,result])=>'<p>'+esc(scoreText(key,result.value,result.scale)+' · '+dateText(result.date)+' · '+result.by)+'</p>').join('')+'<h3>التقييمات السابقة</h3>'+(reviews||'<p class="hint">لا توجد تقييمات سابقة.</p>')+
       (match?'<section class="card"><h3>المرحلة المقترحة: '+esc(stageName(match.stage))+'</h3><p>'+esc(match.matched.join(' · '))+'</p>'+(match.missing.length?'<p>يحتاج تحقق: '+esc(match.missing.join(' · '))+'</p>':'')+'</section>':'')+
       (record && data.access.edit && !item.excluded?form('<label>المرحلة<select name="stage">'+options(stages,record.stage)+'</select></label><label>الأولوية<select name="priority">'+options(priorities,record.priority)+'</select></label>'+
       (data.access.decide?'<label>النتيجة<select name="outcome">'+options(outcomes,record.outcome)+'</select></label><label><input type="checkbox" name="excludeFuture"> استبعاد من الترشيحات المستقبلية</label>':'')+
-      '<label>نتيجة التقييم<select name="rating">'+options({'':'—','اجتاز':'اجتاز','متقدم':'متقدم','مرتفع':'مرتفع','متوسط':'متوسط','منخفض':'منخفض'},'')+'</select></label>'+scoreFields('score-')+(current.scorecard??[]).map(rule=>
-        '<label>'+esc(data.criteriaLibrary.find(item=>item.id===rule.id).label)+' (من ١٠)<input type="number" min="0" max="10" step="1" name="criterion-'+esc(rule.id)+'"></label>').join('')+'<label>ملاحظات التقييم<textarea name="note" maxlength="1000"></textarea></label>'):
+      (canEvaluate?'<label>نتيجة التقييم<select name="rating">'+options({'':'—','اجتاز':'اجتاز','متقدم':'متقدم','مرتفع':'مرتفع','متوسط':'متوسط','منخفض':'منخفض'},'')+'</select></label>'+
+        (stageFields||scoreFields('score-')+(current.scorecard??[]).map(rule=>
+          '<label>'+esc(criterionName(rule.id))+' (من ١٠)<input type="number" min="0" max="10" step="1" name="criterion-'+esc(rule.id)+'"></label>').join(''))+
+        '<label>ملاحظات التقييم<textarea name="note" maxlength="1000"></textarea></label>':
+        '<p class="hint">مسؤول التقييم في هذه المرحلة · '+esc(stageEvaluatorName(activeStage.evaluatorId)||'مسؤول سابق')+'</p>')):
       match && data.access.edit?form('<label>مرحلة الدخول<select name="stage" required>'+options({'':'اختر المرحلة',...stages},selected.get(item.id)??'')+'</select></label>'):''),
       async values => {
-        if (record) await update({operation:'review',campaignId,candidateId:item.id,outcome:record.outcome,...Object.fromEntries(values),excludeFuture:values.has('excludeFuture'),scores:readScores(values,'score-'),criteriaScores:Object.fromEntries([...values].filter(([key,value])=>key.startsWith('criterion-')&&value!=='').map(([key,value])=>[key.slice(10),Number(value)]))});
+        if (record) await update({operation:'review',campaignId,candidateId:item.id,outcome:record.outcome,note:'',rating:'',
+          ...Object.fromEntries([...values].filter(([key])=>!key.startsWith('stage-points-'))),excludeFuture:values.has('excludeFuture'),
+          scores:readScores(values,'score-'),englishScale:englishLevelScale,
+          criteriaScores:Object.fromEntries([...values].filter(([key,value])=>key.startsWith('criterion-')&&value!=='').map(([key,value])=>[key.slice(10),Number(value)])),
+          ...(canEvaluate && stageRules.length ? {stageScores:Object.fromEntries(stageRules.map(({id})=>[id,Number(values.get('stage-points-'+id))]))} : {}),
+        });
         else selected.set(item.id,values.get('stage'));
       });
     card.querySelector('[data-intake-edit]')?.addEventListener('click',async()=>{
@@ -1399,26 +1475,46 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       const alreadyAdded=new Set(current.members.map(member=>member.candidateId));
       const contacts=activeContacts().filter(item=>!alreadyAdded.has(item.id)&&!item.excluded&&!item.doNotContact);
       const chosen=new Set();
-      const dialog=drawer('إضافة مرشحين إلى '+stageName(stage),form(
-        '<label>البحث بالاسم أو رقم الجوال<input type="search" data-stage-contact-search autofocus></label>'+
-        '<div data-stage-contact-results></div><p role="status" data-stage-contact-count></p>'),
+      const stageTitle=stageName(stage);
+      const dialog=drawer('إضافة مرشحين إلى '+stageTitle,
+        '<form class="stage-contact-form">'+
+        '<div class="stage-contact-search"><label>البحث بالاسم أو رقم الجوال'+
+        '<input type="search" data-stage-contact-search autofocus autocomplete="off" placeholder="اكتب اسم المرشح أو رقم جواله"></label>'+
+        '<div class="stage-contact-results-heading"><strong>نتائج البحث</strong><span role="status" data-stage-contact-total></span></div></div>'+
+        '<div data-stage-contact-results></div>'+
+        '<footer class="stage-contact-footer"><p role="alert"></p><div>'+
+        '<span role="status" data-stage-contact-count></span>'+submit('إضافة المحددين')+'</div></footer></form>',
         async()=>update({operation:'add-contacts-to-stage',campaignId:current.id,stage:stage.id,contactIds:[...chosen]}));
-      dialog.querySelector('button[type=submit]').textContent='إضافة المحددين';
+      dialog.id='stage-contact-dialog';
+      const title=dialog.querySelector('h2');
+      title.textContent='إضافة مرشحين';
+      const heading=document.createElement('div');
+      title.replaceWith(heading);
+      heading.append(title);
+      heading.insertAdjacentHTML('beforeend','<p class="stage-contact-stage">'+esc(stageTitle)+'</p>');
+      const submitButton=dialog.querySelector('button[type=submit]');
       const search=dialog.querySelector('[data-stage-contact-search]');
       const results=dialog.querySelector('[data-stage-contact-results]');
       const count=dialog.querySelector('[data-stage-contact-count]');
+      const total=dialog.querySelector('[data-stage-contact-total]');
       const refresh=()=>{
-        count.textContent='المحدد: '+chosen.size+' من 100';
-        dialog.querySelector('button[type=submit]').disabled=!chosen.size;
+        count.textContent='المحدد '+numbers.format(chosen.size)+' من '+numbers.format(100);
+        submitButton.disabled=!chosen.size || submitButton.getAttribute('aria-busy')==='true';
       };
       const renderContacts=()=>{
         const matches=contacts.filter(item=>matchesQuery(item,search.value));
-        results.innerHTML=matches.slice(0,50).map(item=>'<label><input type="checkbox" value="'+esc(item.id)+
-          '"'+(chosen.has(item.id)?' checked':'')+'> '+esc(item.name)+(item.phone?' · '+esc(item.phone):'')+'</label>').join('')+
-          (!matches.length?'<p class="hint">'+(search.value.trim()?'لا توجد نتائج مطابقة.':'لا توجد جهات اتصال متاحة للإضافة.')+'</p>':
-            matches.length>50?'<p class="hint">استخدم البحث لعرض بقية النتائج.</p>':'');
+        const visible=matches.slice(0,50);
+        total.textContent=visible.length<matches.length
+          ? numbers.format(visible.length)+' من '+numbers.format(matches.length)
+          : numbers.format(matches.length);
+        results.innerHTML=visible.map(item=>'<label class="stage-contact-row"><input type="checkbox" value="'+esc(item.id)+
+          '"'+(chosen.has(item.id)?' checked':'')+'><span class="stage-contact-person"><strong dir="auto">'+esc(item.name)+'</strong>'+
+          (item.phone?'<bdi dir="ltr">'+esc(item.phone)+'</bdi>':'')+'</span></label>').join('')+
+          (visible.length?'' : '<p class="stage-contact-empty">'+(search.value.trim()?'لا توجد نتائج مطابقة.':'لا توجد جهات اتصال متاحة للإضافة.')+'</p>');
+        results.scrollTop=0;
         refresh();
       };
+      dialog.querySelector('form').addEventListener('recruitment-save-finished',refresh);
       search.oninput=renderContacts;
       results.onchange=event=>{
         const input=event.target;
@@ -1540,12 +1636,34 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         async ()=>update({operation:'scorecard',campaignId,scorecard:picker.read()})));
     } else if (action==='stages') {
       const orderLocked=campaign().members.length>0;
+      const evaluatorOptions=Object.fromEntries((data.stageEvaluators??[]).map(({id,name})=>[id,name]));
+      const criterionOptions=Object.fromEntries(data.criteriaLibrary.map(({id,label})=>[id,label]));
+      const criterionRow=({id,maxPoints})=>'<div class="recruitment-stage-criterion" data-stage-rule="'+esc(id)+'">'+
+        '<span>'+esc(criterionName(id))+'</span><label><span class="sr-only">الحد الأعلى لمعيار '+esc(criterionName(id))+'</span>'+
+        '<input type="number" inputmode="numeric" step="1" value="'+esc(maxPoints)+'"></label>'+
+        '<button type="button" class="button secondary compact" data-stage-rule-remove aria-label="حذف معيار '+esc(criterionName(id))+'">×</button></div>';
+      const stageTools=stage=>{
+        const evaluator=stage.evaluatorId??'';
+        const choices=evaluator&&!Object.hasOwn(evaluatorOptions,evaluator)
+          ? {...evaluatorOptions,[evaluator]:'مسؤول سابق'}:evaluatorOptions;
+        return '<div class="recruitment-stage-tools">'+
+          '<button type="button" class="button secondary compact" data-stage-toggle="evaluator" aria-expanded="false">إضافة مسؤول</button>'+
+          '<button type="button" class="button secondary compact" data-stage-toggle="criteria" aria-expanded="false">إضافة معايير التقييم</button>'+
+          '<span class="hint" data-stage-config-summary></span></div>'+
+          '<div class="recruitment-stage-config" data-stage-panel="evaluator" hidden><label>مسؤول التقييم'+
+          '<select data-stage-evaluator>'+options({'':'غير مسند',...choices},evaluator)+'</select></label></div>'+
+          '<div class="recruitment-stage-config" data-stage-panel="criteria" hidden>'+
+          '<div class="recruitment-stage-rule-list" data-stage-rules>'+(stage.criteria??[]).map(criterionRow).join('')+'</div>'+
+          '<div class="recruitment-stage-criterion-add"><label>معيار التقييم<select data-stage-rule-choice>'+
+          options({'':'اختر معيارًا',...criterionOptions},'')+'</select></label>'+
+          '<button type="button" class="button secondary compact" data-stage-rule-add disabled>إضافة</button></div></div>';
+      };
       const row = stage => '<div class="recruitment-stage-edit" data-stage="'+esc(stage.id)+'">'+
-        '<span class="recruitment-stage-number"></span><input aria-label="اسم المرحلة" required maxlength="70" value="'+esc(stage.id?stageName(stage):'')+'">'+
-        '<button type="button" class="button secondary compact recruitment-stage-handle" data-stage-handle '+(orderLocked?'disabled ':'')+'aria-label="إعادة ترتيب المرحلة" title="اسحب لتغيير الترتيب"><span aria-hidden="true">⠿</span></button>'+
-        '<button type="button" class="button secondary compact" data-remove aria-label="حذف">×</button></div>';
+        '<span class="recruitment-stage-number"></span><input data-stage-name aria-label="اسم المرحلة" required maxlength="70" value="'+esc(stage.id?stageName(stage):'')+'">'+
+        (orderLocked?'':'<button type="button" class="button secondary compact recruitment-stage-handle" data-stage-handle aria-label="إعادة ترتيب المرحلة" title="اسحب لتغيير الترتيب"><span aria-hidden="true">⠿</span></button>')+
+        '<button type="button" class="button secondary compact" data-stage-remove aria-label="حذف المرحلة">×</button>'+stageTools(stage)+'</div>';
       const readStages = element => [...element.querySelectorAll('[data-stage]')].map(stage=>{
-        const input=stage.querySelector('input');
+        const input=stage.querySelector('[data-stage-name]');
         const label=input.value.trim();
         if(!label){
           input.setCustomValidity('أدخل اسم المرحلة.');
@@ -1553,20 +1671,47 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           input.addEventListener('input',()=>input.setCustomValidity(''),{once:true});
           throw Error('أدخل اسم المرحلة.');
         }
-        return {id:stage.dataset.stage,label};
+        const criteria=[...stage.querySelectorAll('[data-stage-rule]')].map(rule=>({
+          id:rule.dataset.stageRule,maxPoints:rule.querySelector('input').valueAsNumber,
+        }));
+        if(!criteria.every(rule=>Number.isInteger(rule.maxPoints)&&rule.maxPoints>=1&&rule.maxPoints<=100))
+          throw Error('أدخل الحد الأعلى لكل معيار في مرحلة «'+label+'» من ١ إلى ١٠٠ نقطة.');
+        return {id:stage.dataset.stage,label,evaluatorId:stage.querySelector('[data-stage-evaluator]').value,criteria};
       });
       const editingCampaignId=campaignId;
-      const dialog = drawer('تعديل مسار الترشيح',form((orderLocked?'<p class="hint">ترتيب المراحل ثابت بعد إضافة مرشح.</p>':'')+'<div data-stages>'+campaign().stages.map(row).join('')+'</div><button type="button" class="button secondary" data-stage-new>إضافة مرحلة</button>'),
+      const dialog = drawer('تعديل مسار الترشيح','<form class="stage-editor-form"><div class="stage-editor-body">'+
+        (orderLocked?'<p class="hint">ترتيب المراحل ثابت بعد إضافة مرشح.</p>':'')+
+        '<div data-stages>'+campaign().stages.map(row).join('')+'</div></div>'+
+        '<footer class="stage-editor-footer"><p role="alert"></p><div>'+
+        '<button type="button" class="button secondary" data-stage-new>+ إضافة مرحلة</button>'+submit('حفظ')+'</div></footer></form>',
         null,
         (_,element)=>{
           const stages=readStages(element);
           if(!stages.length || stages.length>12)throw Error('أضف من مرحلة واحدة إلى 12 مرحلة.');
           return {operation:'stages',campaignId:editingCampaignId,stages};
         });
+      dialog.id='recruitment-stage-editor';
       const list = dialog.querySelector('[data-stages]');
+      const updateStageTools=stage=>{
+        const evaluator=stage.querySelector('[data-stage-evaluator]');
+        const rules=[...stage.querySelectorAll('[data-stage-rule]')];
+        const chosen=new Set(rules.map(rule=>rule.dataset.stageRule));
+        const choice=stage.querySelector('[data-stage-rule-choice]');
+        for(const option of choice.options)option.disabled=chosen.has(option.value);
+        if(chosen.has(choice.value))choice.value='';
+        stage.querySelector('[data-stage-rule-add]').disabled=!choice.value;
+        const parts=[];
+        if(evaluator.value)parts.push(evaluator.selectedOptions[0].textContent);
+        if(rules.length)parts.push('المعايير '+numbers.format(rules.length)+' · '+scoreNumber(rules.reduce((sum,rule)=>
+          sum+(Number(rule.querySelector('input').value)||0),0))+' نقطة');
+        stage.querySelector('[data-stage-config-summary]').textContent=parts.join(' · ');
+        stage.querySelector('[data-stage-toggle="evaluator"]').textContent=evaluator.value?'المسؤول':'إضافة مسؤول';
+        stage.querySelector('[data-stage-toggle="criteria"]').textContent=rules.length?'معايير التقييم':'إضافة معايير التقييم';
+      };
       const renumber = () => [...list.children].forEach((stage,index)=>{
         stage.querySelector('.recruitment-stage-number').textContent=index+1;
-        stage.querySelector('[data-stage-handle]').setAttribute('aria-label','إعادة ترتيب المرحلة '+(index+1));
+        stage.querySelector('[data-stage-handle]')?.setAttribute('aria-label','إعادة ترتيب المرحلة '+(index+1));
+        updateStageTools(stage);
       });
       const moveStage = (stage,target) => {
         if (stage===target) return;
@@ -1617,10 +1762,45 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       dialog.addEventListener('click',event=>{
         if(event.target.closest('[data-stage-new]')){
           list.insertAdjacentHTML('beforeend',row({id:''}));
-          list.lastElementChild.querySelector('input').focus();
+          list.lastElementChild.querySelector('[data-stage-name]').focus();
+          renumber();
+          return;
         }
-        if(event.target.closest('[data-remove]')) event.target.closest('[data-stage]').remove();
-        renumber();
+        const stage=event.target.closest('[data-stage]');
+        if(!stage)return;
+        if(event.target.closest('[data-stage-remove]')){
+          stage.remove();
+          renumber();
+          return;
+        }
+        const toggle=event.target.closest('[data-stage-toggle]');
+        if(toggle){
+          const panel=stage.querySelector('[data-stage-panel="'+toggle.dataset.stageToggle+'"]');
+          const opening=panel.hidden;
+          for(const other of list.querySelectorAll('[data-stage-panel]'))other.hidden=true;
+          for(const other of list.querySelectorAll('[data-stage-toggle]'))other.setAttribute('aria-expanded','false');
+          if(opening){panel.hidden=false;toggle.setAttribute('aria-expanded','true');}
+          return;
+        }
+        if(event.target.closest('[data-stage-rule-add]')){
+          const choice=stage.querySelector('[data-stage-rule-choice]');
+          if(choice.value)stage.querySelector('[data-stage-rules]').insertAdjacentHTML('beforeend',criterionRow({id:choice.value,maxPoints:10}));
+          stage.dispatchEvent(new Event('input',{bubbles:true}));
+          stage.querySelector('[data-stage-rule-choice]').focus();
+        }
+        if(event.target.closest('[data-stage-rule-remove]')){
+          event.target.closest('[data-stage-rule]').remove();
+          stage.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+        updateStageTools(stage);
+      });
+      list.addEventListener('input',event=>{
+        const stage=event.target.closest('[data-stage]');
+        if(stage)updateStageTools(stage);
+      });
+      list.addEventListener('change',event=>{
+        const stage=event.target.closest('[data-stage]');
+        if(stage)updateStageTools(stage);
       });
       renumber();
     } else if (action==='add') {

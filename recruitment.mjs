@@ -5,7 +5,9 @@ export const recruitmentSources = {jadarat:'جدارات',tamheer:'تمهير',o
 export const candidateFields = ['name','phone','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
 const intakeStatuses = ['contact','form','pool'];
 const scoreLimits = {english:6,teaching:5,communication:5};
-const validScore = (key,value) => Object.hasOwn(scoreLimits,key) && Number.isInteger(value) && value>=1 && value<=scoreLimits[key];
+const englishLevelScale = 'levels-20';
+const validScore = (key,value,scale) => Object.hasOwn(scoreLimits,key) && Number.isInteger(value) && value>=1 &&
+  value<=(key==='english' && scale===englishLevelScale ? 20 : scoreLimits[key]);
 const defaultCriteria = [
   ['english','اللغة الإنجليزية','E'],
   ['attire','الالتزام بالزي المهني','👔'],
@@ -38,23 +40,25 @@ export function normalizeRecruitmentPhones(workspace) {
 
 export function recruitmentEnglishAssessments(data) {
   const latest = new Map();
-  const record = (candidateId, value, assessment) => {
-    if (!validScore('english',value)) return;
+  const record = (candidateId, value, assessment, scale) => {
+    if (!validScore('english',value,scale)) return;
     const previous = latest.get(candidateId);
     if (previous && (previous.at ?? previous.date) > (assessment.at ?? assessment.date)) return;
-    latest.set(candidateId,{value,by:assessment.by,date:assessment.date,at:assessment.at});
+    latest.set(candidateId,{value,by:assessment.by,date:assessment.date,at:assessment.at,
+      ...(scale===englishLevelScale?{scale}:{}),
+    });
   };
   for (const campaign of data.campaigns) for (const member of campaign.members) {
-    for (const review of member.reviews) record(member.candidateId,review.scores?.english,review);
+    for (const review of member.reviews) record(member.candidateId,review.scores?.english,review,review.englishScale);
   }
   for (const candidate of data.candidates) {
     const assessment = candidate.englishAssessment;
-    if (assessment) record(candidate.id,assessment.value,assessment);
+    if (assessment) record(candidate.id,assessment.value,assessment,assessment.scale);
   }
   return latest;
 }
 
-export function updateRecruitment(data, body, actor, today, branches, access, actorId = actor, contactOwners = []) {
+export function updateRecruitment(data, body, actor, today, branches, access, actorId = actor, contactOwners = [], stageEvaluators = []) {
   const require = (condition, message) => { if (!condition) throw new Error(message); };
   const field = (value, limit, required = false) => {
     require(typeof value === 'string' && value.trim().length <= limit && (!required || value.trim()), 'تحقق من الحقول المطلوبة.');
@@ -130,8 +134,12 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       }
     }
   } else if (body.operation === 'english-assessment') {
-    require(access.edit && candidate && validScore('english',body.level),'اختر مستوى اللغة الإنجليزية بعد الاختبار.');
-    candidate.englishAssessment = {value:body.level,by:actor,date:today,at:new Date().toISOString()};
+    const scale=body.englishScale;
+    require(access.edit && candidate && (scale===undefined || scale===englishLevelScale) &&
+      validScore('english',body.level,scale),'اختر مستوى اللغة الإنجليزية بعد الاختبار.');
+    candidate.englishAssessment = {value:body.level,by:actor,date:today,at:new Date().toISOString(),
+      ...(scale===englishLevelScale?{scale}:{}),
+    };
   } else if (body.operation === 'intake') {
     const intakeStatus = body.intakeStatus ?? candidate?.intakeStatus ?? 'pool';
     require(access.edit && candidate && !candidate.removedFromContactsOn && intakeStatuses.includes(intakeStatus) && typeof body.doNotContact==='boolean',
@@ -190,13 +198,24 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     } else if (body.operation === 'stages') {
       require(Array.isArray(body.stages) && body.stages.length >= 1 && body.stages.length <= 12, 'أضف مرحلة واحدة على الأقل.');
       const ids = new Set();
+      const library = new Set(recruitmentCriteria(data).map(item=>item.id));
       const edited = body.stages.map(stage => {
         require(stage && typeof stage === 'object', 'مرحلة غير صالحة.');
         const previous = campaign.stages.find(item => item.id === stage.id);
         require(!stage.id || (previous && !ids.has(stage.id)), 'مرحلة غير صالحة أو مكررة.');
         const id = previous?.id ?? randomUUID();
         ids.add(id);
-        return { id, label: field(stage.label, 70, true) };
+        const evaluatorId=stage.evaluatorId ?? previous?.evaluatorId ?? '';
+        const criteria=stage.criteria ?? previous?.criteria ?? [];
+        require(typeof evaluatorId==='string' && (!evaluatorId || evaluatorId===previous?.evaluatorId ||
+          stageEvaluators.some(evaluator=>evaluator.id===evaluatorId)),'اختر مسؤول تقييم متاحًا.');
+        require(Array.isArray(criteria) && criteria.length<=library.size &&
+          new Set(criteria.map(item=>item?.id)).size===criteria.length &&
+          criteria.every(item=>item && library.has(item.id) && Number.isInteger(item.maxPoints) && item.maxPoints>=1 && item.maxPoints<=100),
+          'اختر معايير مختلفة وحدد لكل معيار من ١ إلى ١٠٠ نقطة.');
+        return {id,label:field(stage.label,70,true),...(evaluatorId?{evaluatorId}:{}),
+          ...(criteria.length?{criteria:criteria.map(({id,maxPoints})=>({id,maxPoints}))}:{}),
+        };
       });
       require(campaign.members.every(item => ids.has(item.stage)), 'انقل المتقدمين من المرحلة قبل حذفها.');
       if (campaign.members.length) {
@@ -237,16 +256,36 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       require(body.outcome !== 'excluded' || note, 'اكتب سبب الاستبعاد.');
       const rating = field(body.rating, 40);
       const scores=body.scores??{};
-      require(scores && typeof scores==='object' && !Array.isArray(scores) && Object.entries(scores).every(([key,value])=>validScore(key,value)),'أدخل درجات صحيحة.');
+      const scale=body.englishScale;
+      require((scale===undefined || scale===englishLevelScale) && scores && typeof scores==='object' && !Array.isArray(scores) &&
+        Object.entries(scores).every(([key,value])=>validScore(key,value,scale)),'أدخل درجات صحيحة.');
       const criteriaScores = body.criteriaScores ?? {};
       require(criteriaScores && typeof criteriaScores === 'object' && !Array.isArray(criteriaScores) &&
         Object.entries(criteriaScores).every(([id,value]) => campaign.scorecard?.some(row => row.id === id) &&
           Number.isInteger(value) && value >= 0 && value <= 10),'أدخل درجة بين ٠ و١٠.');
-      if (note || rating || Object.keys(scores).length || Object.keys(criteriaScores).length) {
+      const activeStage=campaign.stages.find(stage=>stage.id===member.stage);
+      const hasEvaluation=Boolean(note || rating || Object.keys(scores).length || Object.keys(criteriaScores).length || body.stageScores!==undefined);
+      if (hasEvaluation) {
+        const evaluatorId=activeStage?.evaluatorId;
+        require(!evaluatorId || evaluatorId===access.evaluatorId,'تسجيل التقييم متاح لمسؤول هذه المرحلة.');
+        const criteria=activeStage?.criteria??[];
+        let stageEvaluation;
+        if (criteria.length || body.stageScores!==undefined) {
+          const stageScores=body.stageScores;
+          require(criteria.length && stageScores && typeof stageScores==='object' && !Array.isArray(stageScores) &&
+            Object.keys(stageScores).length===criteria.length &&
+            criteria.every(({id,maxPoints})=>Object.hasOwn(stageScores,id) && Number.isInteger(stageScores[id]) &&
+              stageScores[id]>=0 && stageScores[id]<=maxPoints),'أدخل درجة لكل معيار ضمن الحد المحدد للمرحلة.');
+          const library=new Map(recruitmentCriteria(data).map(criterion=>[criterion.id,criterion.label]));
+          stageEvaluation=criteria.map(({id,maxPoints})=>({id,label:library.get(id),maxPoints,points:stageScores[id]}));
+        }
         const at = new Date().toISOString();
-        member.reviews.push({stage:member.stage,label:campaign.stages.find(stage => stage.id === member.stage)?.label,
-          note,rating,scores,criteriaScores,actorId,by:actor,date:today,at});
-        if (scores.english) candidate.englishAssessment = {value:scores.english,by:actor,date:today,at};
+        const numericEnglish = scores.english && scale===englishLevelScale;
+        member.reviews.push({stage:member.stage,label:activeStage?.label,
+          note,rating,scores,criteriaScores,actorId,by:actor,date:today,at,...(numericEnglish?{englishScale:scale}:{}),
+          ...(stageEvaluation?{stageEvaluation}:{}),
+        });
+        if (scores.english) candidate.englishAssessment = {value:scores.english,by:actor,date:today,at,...(numericEnglish?{scale}:{})};
       }
       member.stage = body.stage;
       member.priority = body.priority;

@@ -1788,6 +1788,50 @@ test('HTTP burst punches persist once per employee before acknowledgment and res
  }
 }));
 
+test('HTTP recruitment stage evaluators record separate scores that follow the candidate',async()=>fixture(async({call,read})=>{
+ const route='/api/recruitment';
+ let data=(await call(route,'owner')).data;
+ const save=async(body,who='owner')=>{
+  const result=await call(route,who,{version:data.version,campaignId:'campaign',candidateId:'candidate',...body});
+  if(result.status===200)data=result.data;
+  return result;
+ };
+ const criteria=[{id:'communication',maxPoints:20}];
+ const stages=[
+  {id:'hr',label:'First screening',evaluatorId:'hr',criteria},
+  {id:'language',label:'Second interview',evaluatorId:'m',criteria:[{id:'teaching',maxPoints:30}]},
+  {id:'decision',label:'Final interview',evaluatorId:'hr',criteria:[{id:'specialty',maxPoints:50}]},
+ ];
+ assert.ok(data.stageEvaluators.some(person=>person.id==='hr'));
+ assert.ok(data.stageEvaluators.some(person=>person.id==='m'));
+ assert.ok(!data.stageEvaluators.some(person=>person.id==='s'));
+ assert.equal((await save({operation:'stages',stages:[{...stages[0],evaluatorId:'s'},...stages.slice(1)]})).status,400);
+ assert.equal((await save({operation:'stages',stages:[{...stages[0],criteria:[...criteria,...criteria]},...stages.slice(1)]})).status,400);
+ assert.equal((await save({operation:'stages',stages})).status,200);
+ assert.deepEqual(data.campaigns[0].stages,stages);
+ const review={operation:'review',stage:'language',priority:'high',outcome:'active',rating:'',note:''};
+ assert.equal((await save({...review,stageScores:{communication:18}},'m')).status,400);
+ assert.equal((await save({...review,stageScores:{communication:21}},'hr')).status,400);
+ assert.equal((await save({...review,stageScores:{communication:18}},'hr')).status,200);
+ assert.equal(data.campaigns[0].members[0].stage,'language');
+ assert.equal((await save({...review,stage:'decision',stageScores:{teaching:26}},'m')).status,200);
+ assert.equal((await save({...review,stage:'decision',stageScores:{specialty:42}},'hr')).status,200);
+ assert.equal((await save({operation:'stages',stages:[{...stages[0],label:'Updated screening',criteria:[{id:'communication',maxPoints:25}]},...stages.slice(1)]})).status,200);
+ const member=read().recruitment.campaigns[0].members[0];
+ assert.equal(member.stage,'decision');
+ assert.deepEqual(member.reviews.map(row=>[row.stage,row.by,row.label,row.stageEvaluation[0].points,row.stageEvaluation[0].maxPoints]),[
+  ['hr','hr','First screening',18,20],['language','m','Second interview',26,30],['decision','hr','Final interview',42,50],
+ ]);
+},(workspace,{today})=>{
+ workspace.rolePermissions.Manager={administrator:true,values:{recruitmentView:true,recruitmentEdit:true}};
+ workspace.rolePermissions.HR.values.recruitmentView=true;
+ workspace.rolePermissions.HR.values.recruitmentEdit=true;
+ workspace.recruitment={version:0,candidates:[{id:'candidate',name:'Candidate',source:'other'}],campaigns:[{
+  id:'campaign',title:'Fixture campaign',deadline:today,stages:[{id:'hr'},{id:'language'},{id:'decision'}],
+  members:[{candidateId:'candidate',stage:'hr',priority:'medium',outcome:'active',reviews:[]}],
+ }]};
+}));
+
 test('HTTP recruitment adds picked contacts directly to a stage without changing intake status',async()=>fixture(async({call})=>{
  const path='/api/recruitment';
  const add={operation:'add-contacts-to-stage',campaignId:'campaign',stage:'hr',version:0};
@@ -2005,9 +2049,26 @@ test('recruitment distinguishes imported language from a verified assessment acr
   rating:'',note:'',scores:{english:2}})).status,200);
  assert.equal(data.candidates[0].englishAssessment.value,2);
  assert.equal(data.campaigns[0].members[0].reviews[0].scores.english,2);
+ assert.equal(data.candidates[0].englishAssessment.scale,undefined);
+ const numericAssessment={...assessment,englishScale:'levels-20'};
+ for(const level of [0,21,4.5])assert.equal((await save({...numericAssessment,level})).status,400);
+ for(const level of [1,20]){
+  assert.equal((await save({...numericAssessment,level})).status,200);
+  assert.equal(data.candidates[0].englishAssessment.value,level);
+  assert.equal(data.candidates[0].englishAssessment.scale,'levels-20');
+ }
+ const numericReview={operation:'review',campaignId,candidateId,stage:'hr',priority:'high',outcome:'active',
+  rating:'',note:'',englishScale:'levels-20'};
+ assert.equal((await save({...numericReview,scores:{english:17,teaching:6}})).status,400);
+ assert.equal((await save({...numericReview,scores:{english:17,teaching:5}})).status,200);
+ const history=data.campaigns[0].members[0].reviews;
+ assert.deepEqual(history.map(review=>[review.scores.english,review.englishScale]),[[2,undefined],[17,'levels-20']]);
+ assert.equal(data.candidates[0].englishAssessment.value,17);
+ assert.equal(data.candidates[0].englishAssessment.scale,'levels-20');
  assert.equal((await save({operation:'delete-campaign',campaignId})).status,200);
  assert.equal(data.campaigns[0].title,'Second opening');
- assert.equal(data.candidates[0].englishAssessment.value,2);
+ assert.equal(data.candidates[0].englishAssessment.value,17);
+ assert.equal(data.candidates[0].englishAssessment.scale,'levels-20');
  assert.equal(read().recruitment.candidates[0].language,raw.language);
 },workspace=>{
  workspace.rolePermissions.HR.values.recruitmentView=true;
