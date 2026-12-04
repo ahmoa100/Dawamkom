@@ -2543,7 +2543,7 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
   box-sizing: border-box;
   padding: 18px;
   color: inherit;
-  background: var(--portal-surface);
+  background: var(--portal-surface,var(--ui-surface,var(--panel,#efede5)));
   border: 1px solid var(--line);
   border-radius: 16px;
 }
@@ -3131,19 +3131,15 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
   padding: 0;
 }
 .recruitment-criteria-list li { display: flex; align-items: center; gap: .5rem; }
+.recruitment-criteria-list li > span:not(.recruitment-criterion-badge) { min-inline-size:0; overflow-wrap:anywhere; }
+.recruitment-criteria-list li > button { flex:none; margin-inline-start:auto; }
 .recruitment-criteria-picker { min-inline-size: 0; border: 0; padding: 0; margin: 0; }
 .recruitment-criteria-picker legend { font-weight: 800; }
 .recruitment-criteria-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .65rem; }
-.recruitment-criterion-option { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.35rem; align-items:center; padding: .65rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--panel); }
-.recruitment-criterion-option > label:first-child { grid-column:1/-1; }
+.recruitment-criterion-option { display:flex; align-items:center; gap:.45rem; margin:0; padding:.65rem; border:1px solid var(--line); border-radius:.55rem; background:var(--panel); cursor:pointer; }
 .recruitment-criterion-option:has(input:checked) { border-color: var(--ui-accent, var(--forest)); }
-.recruitment-criterion-option > label { display: flex; flex-direction: row; align-items: center; gap: .4rem; margin: 0; }
 .recruitment-criterion-option input[type=checkbox] { width: 1rem; flex: none; accent-color: var(--ui-accent, var(--forest)); }
-.recruitment-criterion-option input[type=range] { flex: 1; min-width: 0; padding: 0; accent-color: var(--ui-accent, var(--forest)); }
-.recruitment-weight-entry { display:flex; align-items:center; gap:.25rem; }
-.recruitment-weight-entry input { inline-size:3rem; min-inline-size:0; min-block-size:34px; padding:.2rem; text-align:center; font-variant-numeric:tabular-nums; }
-.recruitment-weight-entry button { min-inline-size:28px; min-block-size:34px; padding-inline:.2rem; }
-.weight-locked .recruitment-weight-entry input { border-color:var(--ui-positive,var(--forest)); }
+.recruitment-criterion-option > span:last-child { min-inline-size:0; overflow-wrap:anywhere; }
 .workspace-login-main #workspace-search[hidden],
 .workspace-login-main #search-results[hidden],
 .workspace-login-main #workspace-password[hidden] { display: none; }

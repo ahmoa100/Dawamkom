@@ -1899,6 +1899,9 @@ test('HTTP recruitment stage evaluators record separate scores that follow the c
  assert.ok(data.stageEvaluators.some(person=>person.id==='hr'));
  assert.ok(data.stageEvaluators.some(person=>person.id==='m'));
  assert.ok(!data.stageEvaluators.some(person=>person.id==='s'));
+ assert.deepEqual(data.stageAssignees.find(person=>person.id==='other'),{id:'other',name:'other'});
+ assert.ok(!data.stageAssignees.some(person=>['s','retired'].includes(person.id)));
+ assert.ok(!data.stageEvaluators.some(person=>person.id==='other'));
  assert.equal((await save({operation:'stages',stages:[{...stages[0],evaluatorId:'s'},...stages.slice(1)]})).status,400);
  assert.equal((await save({operation:'stages',stages:[{...stages[0],criteria:[...criteria,...criteria]},...stages.slice(1)]})).status,400);
  assert.equal((await save({operation:'stages',stages})).status,200);
@@ -1921,13 +1924,58 @@ test('HTTP recruitment stage evaluators record separate scores that follow the c
  assert.deepEqual(member.reviews.map(row=>[row.stage,row.by,row.label,row.stageEvaluation[0].points,row.stageEvaluation[0].maxPoints]),[
   ['hr','hr','First screening',18,20],['language','m','Second interview',26,30],['decision','hr','Final interview',42,50],
  ]);
+ const reassigned=data.campaigns[0].stages.map(stage=>stage.id==='decision'?{...stage,evaluatorId:'other'}:stage);
+ assert.equal((await save({operation:'stages',stages:reassigned})).status,200);
+ assert.equal(data.campaigns[0].stages[2].evaluatorId,'other');
+ assert.deepEqual(data.campaigns[0].members[0].reviews,member.reviews);
+ assert.equal((await call(route,'other')).status,403);
+ assert.equal((await save({...review,stage:'decision',stageScores:{specialty:42}},'other')).status,403);
 },(workspace,{today})=>{
  workspace.rolePermissions.Manager={administrator:true,values:{recruitmentView:true,recruitmentEdit:true}};
  workspace.rolePermissions.HR.values.recruitmentView=true;
  workspace.rolePermissions.HR.values.recruitmentEdit=true;
+ workspace.rolePermissions.Scheduler={administrator:false,values:{schedules:true}};
+ workspace.staff.find(person=>person.id==='other').role='Scheduler';
+ workspace.staff.push({id:'retired',name:'Retired manager',role:'Manager',status:'Inactive',branchId:'a'});
  workspace.recruitment={version:0,candidates:[{id:'candidate',name:'Candidate',source:'other'}],campaigns:[{
   id:'campaign',title:'Fixture campaign',deadline:today,stages:[{id:'hr'},{id:'language'},{id:'decision'}],
   members:[{candidateId:'candidate',stage:'hr',priority:'medium',outcome:'active',reviews:[]}],
+ }]};
+}));
+
+test('HTTP recruitment archives selection criteria, keeps scores, and saves selections without weights',async()=>fixture(async({call,read})=>{
+ const route='/api/recruitment';
+ let data=(await call(route,'owner')).data;
+ const save=async(operation,values,who='owner')=>{
+  const result=await call(route,who,{version:data.version,campaignId:'campaign',operation,...values});
+  if(result.status===200)data=result.data;
+  return result.status;
+ };
+ assert.equal(await save('delete-criterion',{criterionId:'communication'},'m'),403);
+ assert.equal(await save('add-criterion',{label:'Teamwork',icon:'★'}),200);
+ const added=data.criteriaLibrary.find(criterion=>criterion.label==='Teamwork');
+ assert.ok(added.id);
+ assert.equal(await save('scorecard',{scorecard:[{id:'communication'},{id:added.id}]}),200);
+ assert.deepEqual(data.campaigns[0].scorecard.map(row=>row.id),['communication',added.id]);
+ assert.ok(data.campaigns[0].scorecard.every(row=>!Object.hasOwn(row,'weight')));
+ assert.equal(await save('delete-criterion',{criterionId:'communication'}),200);
+ assert.equal(data.criteriaLibrary.find(criterion=>criterion.id==='communication').archived,true);
+ assert.equal(await save('delete-criterion',{criterionId:'digital'}),200);
+ assert.equal(await save('scorecard',{scorecard:[{id:'communication'},{id:'digital'}]}),400);
+ assert.equal(await save('scorecard',{scorecard:[{id:'communication'},{id:'communication'}]}),400);
+ const review={candidateId:'candidate',stage:'hr',priority:'medium',outcome:'active',note:'',rating:''};
+ assert.equal(await save('review',{...review,criteriaScores:{[added.id]:11}}),400);
+ assert.equal(await save('review',{...review,criteriaScores:{[added.id]:10}}),200);
+ assert.equal(await save('scorecard',{scorecard:[{id:added.id}]}),200);
+ assert.equal(await save('scorecard',{scorecard:[{id:'communication'},{id:added.id}]}),400);
+ assert.equal(await save('delete-criterion',{criterionId:added.id}),200);
+ assert.equal(data.criteriaLibrary.find(criterion=>criterion.id===added.id).archived,true);
+ assert.deepEqual(read().recruitment.campaigns[0].members[0].reviews.map(row=>row.criteriaScores),[{communication:8},{[added.id]:10}]);
+},(workspace,{today})=>{
+ workspace.recruitment={version:0,candidates:[{id:'candidate',name:'Candidate'}],campaigns:[{
+  id:'campaign',title:'Fixture campaign',deadline:today,stages:[{id:'hr'}],scorecard:[{id:'communication',weight:1000}],
+  members:[{candidateId:'candidate',stage:'hr',priority:'medium',outcome:'active',
+   reviews:[{stage:'hr',by:'Fixture reviewer',date:today,criteriaScores:{communication:8}}]}],
  }]};
 }));
 

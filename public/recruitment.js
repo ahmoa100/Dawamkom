@@ -183,7 +183,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   };
   const contactStatus=item=>item.excluded?'مستبعد':item.doNotContact?'عدم التواصل':intakeStatuses[item.intakeStatus??'pool'];
   const ownerName=id=>(data.contactOwners??[]).find(owner=>owner.id===id)?.name;
-  const stageEvaluatorName=id=>(data.stageEvaluators??[]).find(evaluator=>evaluator.id===id)?.name;
+  const stageAssignees=()=>data.stageAssignees??data.stageEvaluators??[];
+  const stageEvaluatorName=id=>stageAssignees().find(person=>person.id===id)?.name;
   const reviewEvaluator=review=>review?.assessorName||review?.by||'المقيّم غير مسجّل';
   const canEvaluateStage=stage=>!stage?.evaluatorId || stage.evaluatorId===data.access.evaluatorId;
   const criterionName=id=>data.criteriaLibrary.find(criterion=>criterion.id===id)?.label ?? id;
@@ -734,9 +735,12 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         '<span aria-current="page">'+esc(current.title)+'</span>' :
         '<span aria-current="page">'+esc(section)+'</span>') +
       '</nav>' : '';
-    const criteria = '<section class="card"><h2>معايير الاختيار</h2><p>'+esc(data.criteria || '')+'</p>'+
-      '<ul class="recruitment-criteria-list">'+ (data.criteriaLibrary??[]).map(item=>'<li>'+criterionBadge(item.icon)+' '+esc(item.label)+'</li>').join('')+'</ul>'+
-      (data.access.edit?button('إضافة معيار','add-criterion')+button('تعديل المعايير','edit-criteria',true):'')+'</section>';
+    const criteria = '<section class="card"><h2>معايير الاختيار</h2><p class="hint">درجة كل معيار من ١٠.</p>'+
+      (data.criteria?'<p>'+esc(data.criteria)+'</p>':'')+'<ul class="recruitment-criteria-list">'+
+      (data.criteriaLibrary??[]).filter(item=>!item.archived).map(item=>'<li>'+criterionBadge(item.icon)+' <span>'+esc(item.label)+'</span>'+
+        (data.access.edit?'<button type="button" class="button secondary compact" data-recruit="delete-criterion" data-id="'+esc(item.id)+
+          '" aria-label="حذف معيار '+esc(item.label)+'">×</button>':'')+'</li>').join('')+'</ul>'+
+      (data.access.edit?button('إضافة معيار','add-criterion',true)+button('تعديل الملاحظات','edit-criteria'):'')+'</section>';
     host.innerHTML = back+
       (mode==='landing'?home:mode==='criteria'?criteria:mode==='pool'?pool():current?campaignView(current,filtersOpen):list())+'<p role="alert" data-recruit-error></p>';
     const input = host.querySelector('[name=query]');
@@ -808,121 +812,14 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   };
   const form = html => '<form>'+html+'<p role="alert"></p>'+submit('حفظ')+'</form>';
   const criterionPicker = current => {
-    const weights = new Map((current?.scorecard??[]).map(({id,weight})=>[id,weight]));
-    const locked = new Set((current?.scorecard??[]).filter(row=>row.locked).map(row=>row.id));
-    const remaining = () => 1000-[...locked].reduce((sum,id)=>sum+weights.get(id),0);
-    const unlocked = except => [...weights.keys()].filter(id=>id!==except&&!locked.has(id));
-    let weightError = '';
-    const decimal = value => new Intl.NumberFormat('ar-SA',{maximumFractionDigits:2}).format(value/100);
+    const selected = new Set((current?.scorecard??[]).map(rule=>rule.id));
+    const choices = (data.criteriaLibrary??[]).filter(item=>!item.archived||selected.has(item.id));
     const html = '<fieldset class="recruitment-criteria-picker"><legend>معايير الترشيح</legend>'+
-      '<p class="hint">مجموع الأوزان ١٠ نقاط. كتابة الوزن تثبّته عند تعديل بقية المعايير.</p>'+
-      '<div class="recruitment-criteria-grid">'+(data.criteriaLibrary??[]).map(({id,label,icon})=>
-        '<div class="recruitment-criterion-option" data-criterion="'+esc(id)+'"><label>'+
-        '<input type="checkbox">'+criterionBadge(icon)+'<span>'+esc(label)+'</span></label>'+
-        '<label class="recruitment-criterion-weight"><span class="sr-only">وزن '+esc(label)+'</span>'+
-        '<input type="range" min="0" max="10" step=".01" value="0"></label>'+
-        '<div class="recruitment-weight-entry"><input type="text" inputmode="decimal" maxlength="5" aria-label="كتابة وزن '+esc(label)+'">'+
-        '<button type="button" hidden aria-label="فك تثبيت وزن '+esc(label)+'">×</button></div></div>').join('')+
-      '</div><p class="hint" data-weight-feedback aria-live="polite"></p><p class="hint">مجموع الأوزان <output data-weight-total>٠</output> من ١٠</p></fieldset>';
-    const distribute = (ids,total) => {
-      if (!ids.length) return;
-      const sum = ids.reduce((value,id)=>value+weights.get(id),0);
-      const shares = ids.map(id=>{
-        const exact = sum ? total*weights.get(id)/sum : total/ids.length;
-        return {id,weight:Math.floor(exact),remainder:exact%1};
-      }).sort((a,b)=>b.remainder-a.remainder);
-      const spare = total-shares.reduce((value,share)=>value+share.weight,0);
-      shares.forEach(({id,weight},index)=>weights.set(id,weight+Number(index<spare)));
-    };
-    const bind = dialog => {
-      const options = [...dialog.querySelectorAll('[data-criterion]')];
-      const paint = () => {
-        for (const option of options) {
-          const id = option.dataset.criterion;
-          const weight = weights.get(id)??0;
-          const slider = option.querySelector('input[type=range]');
-          option.querySelector('input[type=checkbox]').checked = weights.has(id);
-          slider.disabled = !weights.has(id) || locked.has(id) || !remaining() || !unlocked(id).length;
-          slider.max = String((locked.has(id) ? weight : remaining())/100);
-          const entry = option.querySelector('input[type=text]');
-          entry.disabled = !weights.has(id);
-          entry.value = decimal(weight);
-          entry.setAttribute('aria-description',locked.has(id)?'الوزن مثبّت':'كتابة الرقم تثبّت الوزن');
-          option.querySelector('button').hidden = !locked.has(id);
-          option.classList.toggle('weight-locked',locked.has(id));
-          slider.value = weight/100;
-          slider.setAttribute('aria-valuetext',decimal(weight)+' من ١٠');
-        }
-        dialog.querySelector('[data-weight-total]').textContent = decimal(weights.size ? 1000 : 0);
-      };
-      const feedback = message => {
-        weightError = message;
-        dialog.querySelector('[data-weight-feedback]').textContent = message;
-      };
-      const unlockHint = 'فك تثبيت معيار آخر لتوزيع الوزن المتبقي.';
-      for (const option of options) {
-        const id = option.dataset.criterion;
-        const input = option.querySelector('input[type=text]');
-        option.querySelector('input[type=checkbox]').addEventListener('change',event=>{
-          feedback('');
-          if (event.target.checked) {
-            const others = unlocked();
-            const share = Math.round(remaining()/(others.length+1));
-            distribute(others,remaining()-share);
-            weights.set(id,share);
-          } else if (weights.size>1 && weights.get(id)>0 && !unlocked(id).length) {
-            feedback(unlockHint);
-          } else {
-            locked.delete(id);
-            weights.delete(id);
-            distribute(unlocked(),remaining());
-          }
-          paint();
-        });
-        option.querySelector('input[type=range]').addEventListener('input',event=>{
-          feedback('');
-          const weight = Math.min(remaining(),Math.round(Number(event.target.value)*100));
-          distribute(unlocked(id),remaining()-weight);
-          weights.set(id,weight);
-          paint();
-        });
-        let typed = false;
-        input.addEventListener('input',()=>{ typed = true; });
-        input.addEventListener('blur',()=>{
-          if (!typed) return;
-          typed = false;
-          feedback('');
-          const value = input.value.trim().replace(/[٠-٩۰-۹]/g,digit=>String(digit.charCodeAt(0)%16)).replace(/[٫,]/,'.');
-          const weight = Math.round(Number(value)*100);
-          const available = remaining()+(locked.has(id)?weights.get(id):0);
-          const others = unlocked(id);
-          if(!/^\d{1,2}(?:\.\d{1,2})?$/.test(value) || weight>available) {
-            feedback('أدخل وزنًا بين ٠ و'+decimal(available)+'.');
-          } else if (!others.length && weight!==available) {
-            feedback(unlockHint);
-          } else {
-            locked.add(id);
-            weights.set(id,weight);
-            distribute(others,available-weight);
-          }
-          paint();
-        });
-        input.addEventListener('keydown',event=>{
-          if (event.key==='Enter') { event.preventDefault(); input.blur(); }
-        });
-        option.querySelector('button').addEventListener('click',()=>{
-          feedback('');
-          locked.delete(id);
-          paint();
-          input.focus();
-        });
-      }
-      paint();
-    };
-    return {html,bind,read:()=>{
-      if (weightError) throw new Error(weightError);
-      return [...weights].map(([id,weight])=>({id,weight,locked:locked.has(id)}));
-    }};
+      '<p class="hint">درجة كل معيار من ١٠.</p><div class="recruitment-criteria-grid">'+choices.map(({id,label,icon,archived})=>
+        '<label class="recruitment-criterion-option"><input type="checkbox" data-criterion="'+esc(id)+'"'+
+        (selected.has(id)?' checked':'')+'>'+criterionBadge(icon)+'<span>'+esc(label)+(archived?' · محذوف من المكتبة':'')+'</span></label>').join('')+
+      '</div></fieldset>';
+    return {html,read:dialog=>[...dialog.querySelectorAll('[data-criterion]:checked')].map(input=>({id:input.dataset.criterion}))};
   };
   const editIntake = item => {
       const dialog=drawer('تعديل',form('<label>المسؤول<select name="contactOwnerId">'+options({'':'غير مسند',...Object.fromEntries((data.contactOwners??[]).map(owner=>[owner.id,owner.name]))},item.contactOwnerId??'')+
@@ -956,10 +853,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       }
       const reviews = [...ratings.values()];
       const average = reviews.length ? reviews.reduce((sum,review)=>sum+review.score,0)/reviews.length : null;
-      return {...rule,criterion,reviews,average,points:average===null?null:average*rule.weight/1000};
+      return {...rule,criterion,reviews,average};
     });
-  const campaignScoreTotal = rows => rows.length && rows.every(row=>row.weight===0 || row.average!==null)
-    ? rows.reduce((sum,row)=>sum+(row.points??0),0) : null;
+  const campaignScoreTotal = rows => rows.length && rows.every(row=>row.average!==null)
+    ? rows.reduce((sum,row)=>sum+row.average,0)/rows.length : null;
   const scoreNumber = value => new Intl.NumberFormat('ar-SA',{maximumFractionDigits:2}).format(value);
   const campaignScores = (current,record) => {
     const rows=campaignScoreRows(current,record);
@@ -969,7 +866,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       '<details class="card"><summary title="'+esc(row.reviews.map(review=>review.by+' · '+number(review.score)+' من ١٠').join('، ')||'يحتاج تقييم')+'">'+criterionBadge(row.criterion.icon)+
       (row.addedAt?' <span title="أُضيف بعد الإطلاق">⚠</span>':'')+'<br>'+esc(row.criterion.label)+'<br>'+
       (row.average===null?'يحتاج تقييم':number(row.average)+' من ١٠ · '+(row.reviews.length===1?esc(row.reviews[0].by):'متوسط '+number(row.reviews.length)+' تقييمات'))+
-      '</summary><p>الوزن '+number(row.weight/100)+' من ١٠'+(row.points===null?'':' · المساهمة '+number(row.points))+'</p>'+
+      '</summary>'+
       (row.addedAt?'<p>أُضيف بعد الإطلاق · '+esc(dateText(row.addedAt))+'</p>':'')+
       row.reviews.map(review=>'<p>'+esc(review.by)+' · '+number(review.score)+' من ١٠ · '+esc(dateText(review.date))+'<br>'+esc(review.note)+'</p>').join('')+'</details>').join('')+'</div></section>';
   };
@@ -1016,6 +913,9 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       stageRules.map(({id,maxPoints})=>'<label>'+esc(criterionName(id))+' <small>من '+scoreNumber(maxPoints)+'</small>'+
         '<input type="number" name="stage-points-'+esc(id)+'" min="0" max="'+maxPoints+'" step="1" required value="'+
         esc(previousPoints.get(id)<=maxPoints?previousPoints.get(id):'')+'"></label>').join('')+'</fieldset>':'';
+    const campaignFields=current?.scorecard?.length?'<fieldset class="recruitment-stage-evaluation"><legend>معايير الاختيار</legend>'+
+      current.scorecard.map(rule=>'<label>'+esc(criterionName(rule.id))+' <small>من ١٠</small>'+
+        '<input type="number" min="0" max="10" step="1" name="criterion-'+esc(rule.id)+'"></label>').join('')+'</fieldset>':'';
     const match = current && suggested(item,current);
     const reviews = history(item.id).map(({campaign:old,member})=>'<section class="card"><h3>'+esc(old.title)+'</h3><p>'+esc(member.removedAt?'أُزيل من الترشيح':outcomes[member.outcome])+'</p>'+
       member.reviews.map(review=>'<p><strong>'+esc(review.label||stageNames[review.stage])+'</strong> · '+esc(reviewEvaluator(review))+' · '+esc(dateText(review.date))+
@@ -1035,8 +935,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       (record && data.access.edit && !item.excluded?form('<label>المرحلة<select name="stage">'+options(stages,record.stage)+'</select></label><label>الأولوية<select name="priority">'+options(priorities,record.priority)+'</select></label>'+
       (data.access.decide?'<label>النتيجة<select name="outcome">'+options(outcomes,record.outcome)+'</select></label><label><input type="checkbox" name="excludeFuture"> استبعاد من الترشيحات المستقبلية</label>':'')+
       (canEvaluate?assessorField+'<label>نتيجة التقييم<select name="rating">'+options({'':'—','اجتاز':'اجتاز','متقدم':'متقدم','مرتفع':'مرتفع','متوسط':'متوسط','منخفض':'منخفض'},'')+'</select></label>'+
-        (stageFields||scoreFields('score-')+(current.scorecard??[]).map(rule=>
-          '<label>'+esc(criterionName(rule.id))+' (من ١٠)<input type="number" min="0" max="10" step="1" name="criterion-'+esc(rule.id)+'"></label>').join(''))+
+        (stageFields||scoreFields('score-'))+campaignFields+
         '<label>ملاحظات التقييم<textarea name="note" maxlength="1000"></textarea></label>':
         '<p class="hint">مسؤول التقييم في هذه المرحلة · '+esc(stageEvaluatorName(activeStage.evaluatorId)||'مسؤول سابق')+'</p>')):
       match && data.access.edit?form('<label>مرحلة الدخول<select name="stage" required>'+options({'':'اختر المرحلة',...stages},selected.get(item.id)??'')+'</select></label>'):''),
@@ -1805,6 +1704,13 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         Object.entries(criterionIcons).map(([icon,label])=>'<label><input type="radio" name="icon" required value="'+esc(icon)+'">'+criterionBadge(icon)+' '+esc(label)+'</label>').join('')+
         '</div></fieldset>'),async values=>update({operation:'add-criterion',...Object.fromEntries(values)}));
     }
+    else if(action==='delete-criterion'&&data.access.edit){
+      const item=data.criteriaLibrary.find(criterion=>criterion.id===id&&!criterion.archived);
+      if(!item)return;
+      drawer('حذف معيار من المكتبة','<form><p>حذف «'+esc(item.label)+'»؟ يبقى المعيار في الترشيحات التي تستخدمه وتبقى درجاته محفوظة.</p>'+
+        '<p role="alert"></p>'+submit('حذف من المكتبة')+'</form>',
+        async()=>update({operation:'delete-criterion',criterionId:id}));
+    }
     else if(action==='edit-criteria'){drawer('معايير الاختيار',form('<label>المعايير الافتراضية<textarea name="criteria" maxlength="500">'+esc(data.criteria)+'</textarea></label>'),null, values=>({operation:'criteria',criteria:values.get('criteria').trim()}));}
     else if (action==='mode') {
       mode=id;query='';
@@ -1889,22 +1795,24 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       };
     } else if (action==='campaign') {
       const picker = criterionPicker();
-      picker.bind(drawer('ترشيح جديد',form(field('title','اسم الترشيح',true)+field('job','الوظيفة',true)+
+      drawer('ترشيح جديد',form(field('title','اسم الترشيح',true)+field('job','الوظيفة',true)+
         '<label>المصدر<select name="source" required>'+options(sources(),'jadarat')+'</select></label>'+
         '<label>الفرع<select name="branch" required>'+options({all:'كل الفروع',...Object.fromEntries(data.branches.map(item=>[item.id,item.name]))},data.branches[0]?.id??'all')+'</select></label>'+
         field('deadline','تاريخ الإغلاق',true,'date')+'<label>ملاحظات الفرصة<textarea name="criteria" maxlength="500">'+esc(data.criteria)+'</textarea></label>'+picker.html),
-        async values=>{
-          await update({operation:'campaign',...Object.fromEntries(values),scorecard:picker.read()});
+        async (values,element)=>{
+          await update({operation:'campaign',...Object.fromEntries(values),scorecard:picker.read(element)});
           campaignId=data.campaigns.at(-1).id;
-        }));
+        });
     } else if (action==='scorecard') {
       const picker = criterionPicker(campaign());
-      picker.bind(drawer('معايير الترشيح',form(picker.html),
-        async ()=>update({operation:'scorecard',campaignId,scorecard:picker.read()})));
+      drawer('معايير الترشيح',form(picker.html),
+        async (_,element)=>update({operation:'scorecard',campaignId,scorecard:picker.read(element)}));
     } else if (action==='stages') {
       const orderLocked=campaign().members.length>0;
-      const evaluatorOptions=Object.fromEntries((data.stageEvaluators??[]).map(({id,name})=>[id,name]));
-      const criterionOptions=Object.fromEntries(data.criteriaLibrary.map(({id,label})=>[id,label]));
+      const eligibleEvaluators=new Set((data.stageEvaluators??[]).map(person=>person.id));
+      const evaluatorOptions=Object.fromEntries(stageAssignees().map(({id,name})=>
+        [id,eligibleEvaluators.has(id)?name:name+' · يحتاج صلاحية التوظيف']));
+      const criterionOptions=Object.fromEntries(data.criteriaLibrary.filter(item=>!item.archived).map(({id,label})=>[id,label]));
       const criterionRow=({id,maxPoints})=>'<div class="recruitment-stage-criterion" data-stage-rule="'+esc(id)+'">'+
         '<span>'+esc(criterionName(id))+'</span><label><span class="sr-only">الحد الأعلى لمعيار '+esc(criterionName(id))+'</span>'+
         '<input type="number" inputmode="numeric" step="1" value="'+esc(maxPoints)+'"></label>'+

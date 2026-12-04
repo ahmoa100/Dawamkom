@@ -4199,7 +4199,8 @@ function automaticFollowUps(){
 }
 let ticketSubview='tickets',ticketFilter='all',ticketSearch='',activeTicket=null;
 let ticketDetailShare=null;
-const ticketFilters=['all','new','in-progress','review','overdue','waiting','completed','cancelled'];
+const ticketFilters=['all','new','in-progress','review','overdue','waiting','archive'];
+const ticketIsArchived=item=>['completed','cancelled'].includes(item?.ticketWorkflow?.stage);
 function manualTickets(){
  return followUpItems(state,state.today).filter(item=>item.kind==='ticket');
 }
@@ -4282,12 +4283,14 @@ function mountTicketDivider(divider){
 function manualTicketParts(){
  const L=followUpLabel,query=ticketSearch.trim().toLowerCase();
  const items=manualTickets().filter(item=>!query||[item.name,item.number,followUpPerson(item.assignment.assigneeId)].some(value=>String(value).toLowerCase().includes(query)));
- const matches=(item,filter)=>filter==='all'||(filter==='overdue'?item.ticketWorkflow.overdue:item.ticketWorkflow.stage===filter);
+ const matches=(item,filter)=>filter==='archive'?ticketIsArchived(item):!ticketIsArchived(item)&&
+  (filter==='all'||(filter==='overdue'?item.ticketWorkflow.overdue:item.ticketWorkflow.stage===filter));
  const visible=items.filter(item=>matches(item,ticketFilter));
  const selected=visible.find(item=>item.id===activeTicket)??visible[0];
  activeTicket=selected?.id??null;
  const filters='<div class="ticket-wf-filters" role="group">'+ticketFilters.map(key=>{
-  const label=key==='all'?L('الكل','All'):key==='overdue'?L('متأخرة','Overdue'):ticketStageLabel(key,L);
+  const label=key==='archive'?L('الأرشيف','Archive'):key==='all'?L('الكل','All'):
+   key==='overdue'?L('متأخرة','Overdue'):ticketStageLabel(key,L);
   return '<button type="button" class="button secondary compact" data-ticket-filter="'+key+'" aria-pressed="'+(key===ticketFilter)+'">'+label+' <bdi>'+items.filter(item=>matches(item,key)).length+'</bdi></button>';
  }).join('')+'</div>';
  const queue=filters+(visible.length?visible.map(item=>{
@@ -4336,7 +4339,9 @@ function submitWorkflowAction(button){
  const operation=button.dataset.ticketOperation;
  const write=async payload=>{
   await save('follow-up/update',{...payload,itemId:item.id,expectedVersion:item.assignment.version});
-  ticketFilter='all';paintManualTickets();
+  activeTicket=item.id;
+  ticketFilter=ticketIsArchived(manualTickets().find(entry=>entry.id===item.id))?'archive':'all';
+  paintManualTickets();
  };
  if(['ticket-approve','ticket-receive','ticket-resume'].includes(operation))void run(button,()=>write({operation}));
  else void runTicketWorkflowAction(operation,item.ticketWorkflow,followUpLabel,write);
@@ -5364,7 +5369,8 @@ $('#management-notification-list').onclick = async event => {
       if(!response.ok)throw new Error();
       state=await response.json();
       if(opened.ticketWorkflowId){
-        ticketSubview='tickets';ticketFilter='all';ticketSearch='';activeTicket=opened.ticketWorkflowId;
+        ticketSubview='tickets';ticketSearch='';activeTicket=opened.ticketWorkflowId;
+        ticketFilter=ticketIsArchived(manualTickets().find(item=>item.id===activeTicket))?'archive':'all';
         if(route()==='followup')render();else location.hash='#followup';
       }else openFollowUp(comment.itemId,false,comment.commentId);
     } catch {

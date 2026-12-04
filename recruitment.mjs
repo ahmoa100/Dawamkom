@@ -19,7 +19,10 @@ const defaultCriteria = [
   ['problem-solving','حل المشكلات','🧩'],
   ['digital','المهارات الرقمية','💻'],
 ].map(([id,label,icon])=>({id,label,icon}));
-export const recruitmentCriteria = data => [...defaultCriteria,...(data.criteriaLibrary??[])];
+export const recruitmentCriteria = data => {
+  const archived = new Set(data.archivedCriteriaIds??[]);
+  return [...defaultCriteria,...(data.criteriaLibrary??[])].map(item=>archived.has(item.id)?{...item,archived:true}:item);
+};
 const priorities = ['high', 'medium', 'low'];
 const outcomes = ['active', 'later', 'excluded', 'hired'];
 const stages = ['hr', 'language', 'manager', 'decision'];
@@ -58,7 +61,7 @@ export function recruitmentEnglishAssessments(data) {
   return latest;
 }
 
-export function updateRecruitment(data, body, actor, today, branches, access, actorId = actor, contactOwners = [], stageEvaluators = []) {
+export function updateRecruitment(data, body, actor, today, branches, access, actorId = actor, contactOwners = [], stageEvaluators = [], stageAssignees = stageEvaluators) {
   const require = (condition, message) => { if (!condition) throw new Error(message); };
   const field = (value, limit, required = false) => {
     require(typeof value === 'string' && value.trim().length <= limit && (!required || value.trim()), 'تحقق من الحقول المطلوبة.');
@@ -96,16 +99,12 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     if (note) contact.lastContactOn=today;
   };
   const readScorecard = (rows, previous = []) => {
-    const library = recruitmentCriteria(data);
-    require(Array.isArray(rows) && rows.length <= library.length &&
+    const existing = new Map(previous.map(item=>[item.id,item]));
+    const allowed = new Set(recruitmentCriteria(data).filter(item=>!item.archived||existing.has(item.id)).map(item=>item.id));
+    require(Array.isArray(rows) && rows.length <= allowed.size &&
       new Set(rows.map(row => row?.id)).size === rows.length &&
-      rows.every(row => row && Number.isInteger(row.weight) && row.weight >= 0 &&
-        (row.locked === undefined || typeof row.locked === 'boolean') &&
-        library.some(item => item.id === row.id)) &&
-      (!rows.length || rows.reduce((total,row) => total + row.weight,0) === 1000),
-      'وزّع ١٠ نقاط على المعايير المختارة.');
-    return rows.map(({id,weight,locked}) => ({id,weight,...(locked === undefined ? {} : {locked}),addedAt:
-      previous.find(item => item.id === id)?.addedAt ?? (campaign ? today : '')}));
+      rows.every(row => row && allowed.has(row.id)), 'اختر معايير مختلفة من المكتبة.');
+    return rows.map(({id}) => ({id,addedAt:existing.get(id)?.addedAt ?? (campaign ? today : '')}));
   };
   if (body.operation === 'candidate' || body.operation === 'import') {
     require(access.edit && Object.hasOwn(sources,body.source),'تحقق من الصلاحيات ومصدر التقديم.');
@@ -171,9 +170,13 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     require(access.edit,'تحتاج صلاحية تعديل التوظيف.');
     const label = field(body.label,70,true);
     require(['E','👔','💬','📚','🎓','🤝','🗓','🧩','💻','★'].includes(body.icon),'اختر أيقونة من المكتبة.');
-    const library = data.criteriaLibrary ?? [];
-    require(library.length < 100 && !recruitmentCriteria(data).some(item => item.label === label),'المعيار موجود أو وصلت المكتبة للحد الأقصى.');
-    data.criteriaLibrary = [...library,{id:randomUUID(),label,icon:body.icon}];
+    const active = recruitmentCriteria(data).filter(item=>!item.archived);
+    require(active.length < defaultCriteria.length + 100 && !active.some(item => item.label === label),'المعيار موجود أو وصلت المكتبة للحد الأقصى.');
+    (data.criteriaLibrary??=[]).push({id:randomUUID(),label,icon:body.icon});
+  } else if (body.operation === 'delete-criterion') {
+    require(access.edit && recruitmentCriteria(data).some(item=>item.id===body.criterionId&&!item.archived),
+      'المعيار غير متاح أو لا تملك صلاحية حذفه.');
+    (data.archivedCriteriaIds??=[]).push(body.criterionId);
   } else if (body.operation === 'criteria') {
     require(access.edit,'تحتاج صلاحية تعديل التوظيف.');
     data.criteria=field(body.criteria,500);
@@ -198,7 +201,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     } else if (body.operation === 'stages') {
       require(Array.isArray(body.stages) && body.stages.length >= 1 && body.stages.length <= 12, 'أضف مرحلة واحدة على الأقل.');
       const ids = new Set();
-      const library = new Set(recruitmentCriteria(data).map(item=>item.id));
+      const library = recruitmentCriteria(data);
       const edited = body.stages.map(stage => {
         require(stage && typeof stage === 'object', 'مرحلة غير صالحة.');
         const previous = campaign.stages.find(item => item.id === stage.id);
@@ -207,11 +210,13 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
         ids.add(id);
         const evaluatorId=stage.evaluatorId ?? previous?.evaluatorId ?? '';
         const criteria=stage.criteria ?? previous?.criteria ?? [];
+        const previousCriteria=new Set(previous?.criteria?.map(item=>item.id));
+        const allowedCriteria=new Set(library.filter(item=>!item.archived||previousCriteria.has(item.id)).map(item=>item.id));
         require(typeof evaluatorId==='string' && (!evaluatorId || evaluatorId===previous?.evaluatorId ||
-          stageEvaluators.some(evaluator=>evaluator.id===evaluatorId)),'اختر مسؤول تقييم متاحًا.');
-        require(Array.isArray(criteria) && criteria.length<=library.size &&
+          stageAssignees.some(assignee=>assignee.id===evaluatorId)),'اختر مسؤول تقييم متاحًا.');
+        require(Array.isArray(criteria) && criteria.length<=allowedCriteria.size &&
           new Set(criteria.map(item=>item?.id)).size===criteria.length &&
-          criteria.every(item=>item && library.has(item.id) && Number.isInteger(item.maxPoints) && item.maxPoints>=1 && item.maxPoints<=100),
+          criteria.every(item=>item && allowedCriteria.has(item.id) && Number.isInteger(item.maxPoints) && item.maxPoints>=1 && item.maxPoints<=100),
           'اختر معايير مختلفة وحدد لكل معيار من ١ إلى ١٠٠ نقطة.');
         return {id,label:field(stage.label,70,true),...(evaluatorId?{evaluatorId}:{}),
           ...(criteria.length?{criteria:criteria.map(({id,maxPoints})=>({id,maxPoints}))}:{}),

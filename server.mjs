@@ -3068,20 +3068,28 @@ export async function handleRequest(req, res, punchBatch) {
       .filter(person=>person.status==='Active' && hasRolePermission(source,person,'recruitmentEdit') &&
         (!needsView || hasRolePermission(source,person,'recruitmentView')))
       .map(({id,name,nameAr})=>({id,name:nameAr||name}));
+    const recruitmentAccountOwner = {id:'account-owner',name:demo?'مسؤول المعاينة':partner?.contactName || 'مسؤول الحساب'};
     const recruitmentStageEvaluators = source => [
-      {id:'account-owner',name:demo?'مسؤول المعاينة':partner?.contactName || 'مسؤول الحساب'},
+      recruitmentAccountOwner,
       ...recruitmentContactOwners(source,true),
+    ];
+    const recruitmentStageAssignees = source => [
+      recruitmentAccountOwner,
+      ...(source.staff??[]).filter(person=>person.status==='Active'&&hasAdministration(source,person))
+        .map(({id,name,nameAr})=>({id,name:nameAr||name})),
     ];
     const recruitmentPayload = source => {
       const data = recruitmentState(source);
       const assessments = recruitmentEnglishAssessments(data);
+      const assigned = new Set(data.campaigns.flatMap(campaign=>campaign.stages.map(stage=>stage.evaluatorId)));
+      const stageAssignees = recruitmentStageAssignees(source).filter(person=>recruitmentAccess.edit||assigned.has(person.id));
       const candidates = data.candidates.map(({number,accommodation,...candidate})=>({
         ...candidate,englishAssessment:assessments.get(candidate.id),
         ...(recruitmentAccess.edit?{accommodation}:{}),
       }));
       return {...data, criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates,
         access:recruitmentAccess, importSuggestionsAvailable:Boolean(recruitmentSuggestionKey),
-        contactOwners:recruitmentContactOwners(source), stageEvaluators:recruitmentStageEvaluators(source),
+        contactOwners:recruitmentContactOwners(source), stageEvaluators:recruitmentStageEvaluators(source), stageAssignees,
         branches:(source.locations??[]).map(({id,name})=>({id,name}))};
     };
     const approvalActor = signedIntoCompany ? 'account-owner' : branchManager?.id;
@@ -3760,7 +3768,7 @@ export async function handleRequest(req, res, punchBatch) {
       const actor = demo ? 'مسؤول المعاينة' : signedIntoCompany ? partner.contactName || partner.name : employee.nameAr || employee.name;
       try { updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,
         demo ? 'public-demo' : signedIntoCompany ? `company:${partner.id}` : `employee:${employee.id}`,
-        ...(moveOnly?[]:[recruitmentContactOwners(workspace),recruitmentStageEvaluators(workspace)])); }
+        ...(moveOnly?[]:[recruitmentContactOwners(workspace),recruitmentStageEvaluators(workspace),recruitmentStageAssignees(workspace)])); }
       catch (error) { return send(400,{error:error.message}); }
       await saveWorkspace(next);
       if(moveOnly)return send(200,{version:next.recruitment.version});

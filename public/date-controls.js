@@ -100,7 +100,7 @@ function openWheel(original, trigger, commit) {
   return isDate ? String(c).padStart(4,'0') + '-' + pad(b) + '-' + pad(a) : pad(a % 12 + 12 * c) + ':' + pad(b);
  }
  const apply = button(text('تم','Done'), () => finish(value()));
- apply.className = 'primary';
+ apply.className = 'button primary';
  function validate() {
   const selected = value();
   const candidate = original.cloneNode();
@@ -153,8 +153,14 @@ function openWheel(original, trigger, commit) {
  }
  const actions = document.createElement('div');
  actions.className = 'value-wheel-actions';
- actions.append(button(text('إلغاء','Cancel'),() => dialog.close()));
- if (!original.required && original.value) actions.append(button(text('مسح','Clear'),() => finish('')));
+ const cancel = button(text('إلغاء','Cancel'),() => dialog.close());
+ cancel.className = 'button secondary';
+ actions.append(cancel);
+ if (!original.required && original.value) {
+  const clear = button(text('مسح','Clear'),() => finish(''));
+  clear.className = 'button secondary';
+  actions.append(clear);
+ }
  actions.append(apply);
  dialog.append(title,wheels,status,actions);
  dialog.addEventListener('close',() => {dialog.remove(); trigger.focus();},{once:true});
