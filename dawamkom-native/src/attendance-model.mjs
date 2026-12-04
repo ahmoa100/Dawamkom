@@ -17,7 +17,10 @@ export function attendanceState(session, now, punches) {
 
 function personStatus(rows, dayStatus, hasLeave) {
   const punches = rows.filter(r => r.kind === 'in' || r.kind === 'out');
-  if (!punches.length) return hasLeave ? 'leave' : 'absent';
+  if (!punches.length) {
+    if (hasLeave) return 'leave';
+    return dayStatus === 'Not started' ? 'notStarted' : 'absent';
+  }
   if (dayStatus === 'Incomplete record') return 'incomplete';
   if (dayStatus === 'Present with permission' || dayStatus === 'Present' && punches.some(row => row.arrivalExcused)) return 'present';
   if (!dayStatus && rows.some(r => r.shiftClosed && (r.shiftStatus === 'absent' || r.shiftStatus === 'incomplete'))) return 'incomplete';

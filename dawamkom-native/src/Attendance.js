@@ -237,6 +237,7 @@ const lightPills = {present: ['#DEF1E6', '#155F44'], absent: ['#F5E3E4', '#833D4
 const statusNames = translate => ({
   present: translate('حاضر', 'Present', '出勤'), late: translate('متأخر', 'Late', '迟到'),
   incomplete: translate('غير مكتمل', 'Incomplete', '未完成'), absent: translate('لم يسجل بعد', 'No punch yet', '尚未打卡'),
+  notStarted: translate('لم يبدأ الدوام', 'Shift not started', '班次尚未开始'),
 });
 
 function Team({session, api, scrollY, top, onShareAction}) {
