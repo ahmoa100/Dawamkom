@@ -692,6 +692,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   };
   const openImport = () => {
     let source = '';
+    const batchSize=100;
     const dialog=drawer('إضافة من ملف',form(
       '<label>مصدر جهات الاتصال<select name="source" required>'+options({'':'اختر المصدر',tamheer:sources().tamheer,jadarat:sources().jadarat,other:sources().other})+'</select></label>'+
       '<div data-import-upload hidden><p data-import-template hidden><a href="/recruitment-contacts-template.xlsx" class="button secondary" data-download-template download="قالب جهات الاتصال.xlsx">تنزيل قالب Excel لجهات الاتصال</a></p>'+
@@ -699,7 +700,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       '<div data-import-sheets></div><div data-import-heading-row hidden></div><div data-import-mapping></div><div data-import-results></div>'
     ),async ()=>{
       const chosen=[...(dialog.recruitmentSelected??[])].map(index=>rows[index]);
-      if(!chosen.length||chosen.length>100) throw new Error('حدد من ١ إلى ١٠٠ اسم للحفظ.');
+      if(!chosen.length||chosen.length>batchSize) throw new Error('حدد من ١ إلى ١٠٠ اسم للحفظ.');
       await update({operation:'import',source,rows:chosen});
     });
     const sourcePicker=dialog.querySelector('[name=source]'), upload=dialog.querySelector('[data-import-upload]');
@@ -764,11 +765,13 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           existing.add(key);
           rows.push(candidate);
         }
-        const perPage=100;
+        const perPage=batchSize;
         let page=0;
         const checked=new Set();
         const drawPage=()=>{
           results.innerHTML=(recognizedTemplate?'<p>تم التعرّف على قالب '+esc(sources()[source])+'.</p>':'')+'<p>'+rows.length+' جاهز · '+duplicates+' مكرر · '+invalid+' يحتاج تصحيح</p>'+
+            (rows.length?'<div class="recruitment-toolbar"><button type="button" class="button secondary compact" data-import-bulk></button>'+
+              '<small role="status" data-import-selection></small></div>':'')+
             (rows.length>perPage?'<div class="recruitment-toolbar"><button type="button" data-prev '+(!page?'disabled':'')+'>السابق</button><span>'+(page+1)+' / '+Math.ceil(rows.length/perPage)+'</span><button type="button" data-next '+((page+1)*perPage>=rows.length?'disabled':'')+'>التالي</button></div>':'')+
             '<div class="recruit-import-preview">'+rows.slice(page*perPage,(page+1)*perPage).map((item,i)=>{
               const index=page*perPage+i;
@@ -776,7 +779,36 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
             }).join('')+'</div>';
           results.querySelector('[data-prev]')?.addEventListener('click',()=>{page--;drawPage();});
           results.querySelector('[data-next]')?.addEventListener('click',()=>{page++;drawPage();});
-          for(const input of results.querySelectorAll('[data-import-row]'))input.onchange=()=>{if(input.checked)checked.add(Number(input.value));else checked.delete(Number(input.value));save.disabled=!checked.size||checked.size>100;};
+          const inputs=[...results.querySelectorAll('[data-import-row]')];
+          if(!inputs.length)return;
+          const bulk=results.querySelector('[data-import-bulk]');
+          const selection=results.querySelector('[data-import-selection]');
+          const allChecked=()=>inputs.every(input=>input.checked);
+          const setRow=(input, selected)=>{
+            input.checked=selected;
+            const index=Number(input.value);
+            if(selected)checked.add(index);
+            else checked.delete(index);
+          };
+          const syncSelection=()=>{
+            const all=allChecked();
+            const scope=rows.length>perPage?'الصفحة':'الكل';
+            const wouldExceedLimit=checked.size+inputs.filter(input=>!input.checked).length>batchSize;
+            bulk.textContent=(all?'إلغاء تحديد ':'تحديد ')+scope;
+            bulk.disabled=!all&&wouldExceedLimit;
+            selection.textContent='المحدد '+checked.size+(rows.length>perPage?' · حتى ١٠٠ لكل دفعة':'');
+            save.disabled=!checked.size||checked.size>batchSize;
+          };
+          bulk.onclick=()=>{
+            const select=!allChecked();
+            for(const input of inputs)setRow(input,select);
+            syncSelection();
+          };
+          for(const input of inputs)input.onchange=()=>{
+            setRow(input,input.checked);
+            syncSelection();
+          };
+          syncSelection();
         };
         save.disabled=true;drawPage();
         dialog.recruitmentSelected=checked;
