@@ -1,5 +1,28 @@
 /* The project uses the same appearance tokens and participant controls as team boards. */
-.task-flow-page .boards button { text-align:start; }
+.task-flow-page #boardSidebar { padding:12px; }
+.task-flow-page #boardSidebar > .sidehead { gap:10px; padding-block-end:10px; border-block-end:1px solid var(--line); }
+.task-flow-page #boardSidebar > .sidehead strong { font-size:.94rem; line-height:1.2; }
+.task-flow-page #newBoard {
+  flex:none; width:32px; height:32px; padding:0; display:grid; place-items:center;
+  font-size:1.25rem; line-height:1; color:var(--fg); background:var(--control);
+}
+.task-flow-page #newBoard:is(:hover,:focus-visible) { color:var(--fg); background:var(--active); }
+.task-flow-page #boards { display:grid; gap:5px; padding-block-start:8px; }
+.task-flow-page #boards h3 { margin:9px 2px 1px; color:var(--muted); font-size:.82rem; font-weight:650; }
+.task-flow-page #boards .board-row > button:first-child {
+  margin:0; padding-block:8px; min-height:36px; border-color:transparent; border-radius:8px;
+  background:transparent; text-align:start; line-height:1.35;
+}
+.task-flow-page #boards .board-row > button:first-child.active {
+  border-color:var(--line); background:var(--active); font-weight:650;
+}
+.task-flow-page #boards .board-row > button:only-child { padding-inline-end:12px; }
+.task-flow-page #boards .board-row > button:first-child:not(.active):is(:hover,:focus-visible) { background:var(--control); }
+@media(min-width:721px) {
+  .task-flow-page #boardLayout:not(.boards-collapsed) {
+    grid-template-columns:clamp(172px,17vw,204px) minmax(0,1fr); gap:8px;
+  }
+}
 .workspace.show-task-flow { grid-template-rows:auto minmax(0,1fr); }
 .show-task-flow > .canvas,.show-task-flow > .toolbar { display:none; }
 #taskFlow[hidden] { display:none; }

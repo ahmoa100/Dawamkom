@@ -195,11 +195,13 @@ async function writeDraft(id,draft,sequence,exiting){
 function renderBoards(){
  const list=get('boards');list.replaceChildren();
  const own=workflowSpace?label('مساراتي','My task flows'):label('لوحاتي','My boards');
- const sharedHeading=workflowSpace?label('مسارات مشاركة معي','Task flows shared with me'):label('لوحات مشاركة معي','Boards shared with me');
+ const sharedHeading=workflowSpace?label('مسارات مشتركة معي','Shared with me'):label('لوحات مشاركة معي','Boards shared with me');
  for(const [heading,shared] of [[own,false],[sharedHeading,true]]){
-  const title=document.createElement('h3');title.textContent=heading;list.append(title);
-  for(const item of boards){
-   if((item.ownerId!==actor.id)!==shared)continue;
+  const entries=boards.filter(item=>(item.ownerId!==actor.id)===shared);
+  if(!workflowSpace||(shared&&entries.length)){
+   const title=document.createElement('h3');title.textContent=heading;list.append(title);
+  }
+  for(const item of entries){
    const row=document.createElement('div');row.className='board-row';
    const name=button(item.name,()=>{
     if(current!==item.id)void flush(current);
@@ -752,10 +754,13 @@ if(workflowSpace){
  document.documentElement.classList.add('task-flow-page');
  document.title=name;
  document.querySelector('main h1').textContent=name;
- document.querySelector('#boardSidebar strong').textContent=name;
+ document.querySelector('#boardSidebar strong').textContent=label('مساراتي','My task flows');
  get('toggleBoards').setAttribute('aria-label',name);
  get('toggleBoards').title=name;
- get('newBoard').textContent=label('+ مسار جديد','+ New flow');
+ const newFlow=label('مسار جديد','New task flow');
+ get('newBoard').textContent='+';
+ get('newBoard').setAttribute('aria-label',newFlow);
+ get('newBoard').title=newFlow;
  get('back').textContent=label('العودة إلى حسابي','Back to my account');
 }
 get('newBoard').onclick=()=>{
