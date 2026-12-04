@@ -2432,6 +2432,42 @@ test('the team and employee APIs agree on approved arrival without changing reco
   }));
 }));
 
+test('permission card metadata points to the actual matching punch in both attendance APIs',async()=>fixture(async({call,read,yesterday})=>{
+ const original=read().punches;
+ const getDay=async date=>{
+   const team=(await call('/api/employee/team-attendance?date='+date,'m')).data;
+   const personal=(await call('/api/employee/calendar?month='+date.slice(0,7),'s')).data.days.find(day=>day.date===date);
+   const metadata=rows=>rows.filter(r=>r.arrivalWithPermission||r.departureWithPermission)
+     .map(({kind,time})=>[kind,time]).sort();
+   assert.deepEqual(metadata(team.punches.filter(punch=>punch.staffId==='s')),metadata(personal.teamCard.rows));
+   return {team,personal,flags:metadata(personal.teamCard.rows)};
+ };
+ const {team,personal,flags}=await getDay(yesterday);
+ assert.equal(team.statusByStaff.s,'Present with permission');
+ assert.deepEqual(flags,[['in',yesterday+'T10:00:43+03:00'],['out',yesterday+'T20:00:08+03:00']]);
+ assert.equal(personal.periods[0].arrivalWithPermissionTime,flags[0][1]);
+ assert.equal(personal.periods[0].departureWithPermissionTime,undefined);
+ assert.equal(personal.periods[1].departureWithPermissionTime,flags[1][1]);
+ assert.equal(personal.periods[1].arrivalWithPermissionTime,undefined);
+ assert.equal(personal.workedMinutes,539);
+ const previous=new Date(Date.parse(yesterday)-86400000).toISOString().slice(0,10);
+ assert.deepEqual((await getDay(previous)).flags,[]);
+ assert.deepEqual(read().punches,original);
+},(workspace,{yesterday})=>{
+ Object.assign(workspace.workPeriods[0],{start:'09:00',end:'13:00'});
+ workspace.workPeriods.push({id:'pm',kind:'fixed',name:'Evening',start:'14:00',end:'22:00'});
+ workspace.staff.find(person=>person.id==='s').periodIds=['day','pm'];
+ const previous=new Date(Date.parse(yesterday)-86400000).toISOString().slice(0,10);
+ workspace.punches=[yesterday,previous].flatMap(date=>[
+   ['in','10:00:43','09:00'],['out','13:00:00','09:00'],['in','14:00:00','14:00'],['out','20:00:08','14:00'],
+ ].map(([kind,time,start])=>({staffId:'s',kind,time:date+'T'+time+'+03:00',date,
+   shiftStart:Date.parse(date+'T'+start+':00+03:00')})));
+ workspace.requests=[yesterday,previous].flatMap((date,i)=>[
+   ['Late arrival','10:00'],['Early departure','20:00'],
+ ].map(([excuseType,excuseTime],j)=>({id:'card-permission-'+i+'-'+j,staffId:'s',type:'Attendance excuse',
+   date,excuseType,excuseTime,status:i?'Pending':'Approved'})));
+}));
+
 test('tracked ticket allows an ordinary assignee to receive and deliver, then a scoped manager reviews',async()=>fixture(async({call,read,today})=>{
  const path='/api/employee/follow-up/tickets', id='da8dec6a-993f-4a44-93e8-123b0b16c485';
  const itemId='ticket:'+id, dueOn=new Date(Date.parse(today)+86400000*5).toISOString().slice(0,10);

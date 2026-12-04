@@ -571,6 +571,8 @@ function attendanceCardPunch(shift,punch) {
   const flags={kind:punch.kind,shiftStatus:shift.status,shiftClosed:shift.closed};
   if(shift.arrivalExcused)flags.arrivalExcused=true;
   if(shift.departureExcused)flags.departureExcused=true;
+  if(shift.arrivalWithPermission&&punch===shift.arrival)flags.arrivalWithPermission=true;
+  if(shift.departureWithPermission&&punch===shift.departure)flags.departureWithPermission=true;
   if(punch===shift.arrival&&shift.period&&!shift.flexible&&
     Date.parse(punch.time)>shift.start+(shift.period.arrival?.grace??0)*60000)flags.lateArrival=true;
   return flags;
@@ -591,7 +593,7 @@ function employeeCalendar(workspace, employee, firstDay, today, now) {
       ['Incomplete record','Insufficient hours','Absent'].includes(status) ? 'issue' : 'pending';
     const shortfallMinutes = result.shifts.reduce((sum,shift)=>sum+(shift.status==='shortfall'?shift.shortfall:0),0);
     const punchPeriods = new Map(result.shifts.flatMap(group => group.records.map(record => [record,group.period?.name])));
-    const cardRows=result.shifts.flatMap(shift=>shift.records.length?shift.records.map(punch=>attendanceCardPunch(shift,punch)):
+    const cardRows=result.shifts.flatMap(shift=>shift.records.length?shift.records.map(punch=>({...attendanceCardPunch(shift,punch),time:punch.time})):
       attendanceCardAbsent(result,shift,now)?[{shiftStatus:'absent',shiftClosed:shift.closed}]:[]);
     const teamCard={status,rows:cardRows,leaveTypes:result.leaveTypes,hasScheduledShift:!employee.attendanceExempt&&ranges.length>0,
       allScheduledShiftsRecorded:result.shifts.every(shift=>!shift.period||shift.records.length>0)};
@@ -604,6 +606,8 @@ function employeeCalendar(workspace, employee, firstDay, today, now) {
         return {name:period.name,nameEn:period.nameEn,duration:period.duration,start:period.start,end:period.end,
           flexible:isFlexiblePeriod(period),
           ...(shift?.arrivalExcused ? {arrivalExcused:true,checkoutTime:shift.departure.time} : {}),
+          ...(shift?.arrivalWithPermission ? {arrivalWithPermissionTime:shift.arrival.time} : {}),
+          ...(shift?.departureWithPermission ? {departureWithPermissionTime:shift.departure.time} : {}),
           ...(shift?.departureExcused ? {departureExcused:true} : {})};
       }),
       workedMinutes:result.workedMinutes,

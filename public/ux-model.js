@@ -169,6 +169,10 @@ export function attendanceReader(workspace, person, staffPunches) {
       const hasApprovedDeparture = excused.has(group.start);
       group.excused = Boolean(group.arrival && hasApprovedDeparture);
       group.departureExcused = hasApprovedDeparture && !group.departure;
+      group.arrivalWithPermission = Boolean(group.arrival && approvedArrivals.has(group.start) &&
+        Date.parse(group.arrival.time) > group.start + (group.period?.arrival?.grace ?? 0) * minute);
+      group.departureWithPermission = Boolean(group.departure && hasApprovedDeparture &&
+        Date.parse(group.departure.time) < group.end);
       if (group.excused && Number.isFinite(excused.get(group.start))) group.approvedDepartureAt = excused.get(group.start);
       let open = null, orphanExit = false;
       group.elapsed = 0;
