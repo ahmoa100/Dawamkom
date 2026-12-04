@@ -43,8 +43,9 @@ const teamDuration = (minutes, language) => {
 const formatPunch = (punch,{name,missing,permissionMissed},translate,language,timeFormat) => {
   const permission = translate('استئذان','Permission','已获准');
   const withPermission = punch?.arrivalWithPermission || punch?.departureWithPermission;
-  return [withPermission ? permission : name, punch ? clock(Date.parse(punch.time),timeFormat,language) :
-    permissionMissed ? permission : missing];
+  const excusedWithoutPunch = !punch && permissionMissed;
+  return [withPermission || excusedWithoutPunch ? permission : name,
+    punch ? clock(Date.parse(punch.time),timeFormat,language) : excusedWithoutPunch ? '—' : missing];
 };
 
 export default function Attendance({session, api, onCorrection, scrollY, onShareAction, onOwnHeight}) {
@@ -177,8 +178,10 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
   const showDiff = required > 0 && day.date <= today && day.status !== 'pending' && day.status !== 'off' && !(day.attendedWithPermission && !timed);
   const diff = worked - required;
   const missing=translate('لا يوجد سجل','No record','暂无记录');
+  const arrivalExcused=periods.some(period=>period.arrivalExcused) || day.teamCard?.rows?.some(punch=>punch.arrivalExcused);
   const tiles = [
-    formatPunch(permissionPunch(day,ins[0]),{name:translate('أول حضور','First clock-in','首次上班打卡'),missing},translate,language,timeFormat),
+    formatPunch(permissionPunch(day,ins[0]),{name:translate('أول حضور','First clock-in','首次上班打卡'),missing,
+      permissionMissed:arrivalExcused},translate,language,timeFormat),
     formatPunch(permissionPunch(day,outs.at(-1)),{name:translate('آخر انصراف','Last clock-out','最后下班打卡'),missing,
       permissionMissed:personalDepartureExcused(day)},translate,language,timeFormat),
     [translate("مدة العمل", "Time worked", "工作时长"), timed ? recordedDuration(worked, language) : '—'],
@@ -195,18 +198,19 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
         <Text style={[t(13, 400, c.text, {lineHeight: 19.5, textAlign: 'center'}), st.shiftTime]}>{clock(shiftTime(day.date, p.start), timeFormat, language) + ' — ' + clock(shiftTime(day.date, p.end), timeFormat, language)}</Text>
         <Text style={t(10.8, 400, c.muted, {lineHeight: 16})}>{recordedDuration(periodDuration(p), language)}</Text>
       </View>
-      {(p.arrivalExcused || periods.length > 1 && (p.arrivalWithPermissionTime || p.departureWithPermissionTime || p.departureExcused)) &&
+      {periods.length > 1 && (p.arrivalExcused || p.arrivalWithPermissionTime || p.departureWithPermissionTime || p.departureExcused) &&
       <View style={[st.tiles, row]}>
-        {(p.arrivalExcused || p.arrivalWithPermissionTime) && <>
+        {(p.arrivalExcused || p.arrivalWithPermissionTime) &&
         <View style={[st.tile, row]}>
-          <Text style={t(12, 400, c.muted)}>{p.arrivalExcused ? translate('حضور','Clock-in','上班') : permission}</Text>
-          <Text style={t(12, 700, c.text)}>{p.arrivalExcused ? permission : clock(Date.parse(p.arrivalWithPermissionTime),timeFormat,language)}</Text>
-        </View>
-        </>}
+          <Text style={t(12, 400, c.muted)}>{permission}</Text>
+          <Text style={t(12, 700, c.text)}>{p.arrivalWithPermissionTime ?
+            clock(Date.parse(p.arrivalWithPermissionTime),timeFormat,language) : '—'}</Text>
+        </View>}
         {(p.arrivalExcused || p.departureWithPermissionTime || p.departureExcused) &&
         <View style={[st.tile, row]}>
-          <Text style={t(12, 400, c.muted)}>{p.departureWithPermissionTime ? permission : translate('انصراف','Clock-out','下班')}</Text>
-          <Text style={t(12, 700, c.text)}>{p.departureExcused ? permission :
+          <Text style={t(12, 400, c.muted)}>{p.departureWithPermissionTime || p.departureExcused ? permission :
+            translate('انصراف','Clock-out','下班')}</Text>
+          <Text style={t(12, 700, c.text)}>{p.departureExcused && !p.departureWithPermissionTime ? '—' :
             clock(Date.parse(p.departureWithPermissionTime ?? p.checkoutTime),timeFormat,language)}</Text>
         </View>}
       </View>}
