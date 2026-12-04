@@ -747,12 +747,16 @@ function presentBoardNavigation(showFlow){
 presentBoardNavigation(workflowSpace);
 if(workflowSpace){
  const name=label('مسار المهام','Task flow');
+ document.documentElement.lang=label('ar','en');
+ document.documentElement.dir=label('rtl','ltr');
+ document.documentElement.classList.add('task-flow-page');
  document.title=name;
  document.querySelector('main h1').textContent=name;
  document.querySelector('#boardSidebar strong').textContent=name;
  get('toggleBoards').setAttribute('aria-label',name);
  get('toggleBoards').title=name;
  get('newBoard').textContent=label('+ مسار جديد','+ New flow');
+ get('back').textContent=label('العودة إلى حسابي','Back to my account');
 }
 get('newBoard').onclick=()=>{
  const input=document.createElement('input');
