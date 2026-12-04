@@ -104,6 +104,11 @@ function pairedMinutes(punches) {
   return elapsed === null ? null : Math.floor(elapsed / 60000);
 }
 
+export function personalDepartureExcused(day) {
+  return Boolean(day.attendedWithPermission || day.periods?.some(period => period.departureExcused) ||
+    day.teamCard?.rows?.some(row => row.departureExcused));
+}
+
 export function teamShiftBlocks(rows, workedByShift) {
   // One block per shift (like the live card): split by scheduled start, ordered by start time.
   const shifts = [...rows.reduce((map, r) => {
@@ -117,6 +122,7 @@ export function teamShiftBlocks(rows, workedByShift) {
     const key = head?.scheduledStart ?? list[0].shiftStart;
     const minutes = workedByShift ? workedByShift[key] ?? null : pairedMinutes(sorted);
     return {first, last, head, minutes, arrivalExcused: !first && list.some(row => row.arrivalExcused),
+      departureExcused: !last && list.some(row => row.departureExcused || row.shiftStatus === 'excused'),
       period: head?.periodName ?? list.find(r => r.periodName)?.periodName};
   });
 }

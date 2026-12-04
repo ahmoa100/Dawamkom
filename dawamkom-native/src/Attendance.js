@@ -1,6 +1,6 @@
 import React from 'react';
 import {useLanguage} from './language';
-import {personalAttendanceCard, teamMatchesStatus, teamPeople, teamShiftBlocks, teamStatusFilters} from './attendance-model.mjs';
+import {personalAttendanceCard, personalDepartureExcused, teamMatchesStatus, teamPeople, teamShiftBlocks, teamStatusFilters} from './attendance-model.mjs';
 import {requestLabel} from './labels';
 import {ActivityIndicator, Alert, Animated, Pressable, StyleSheet, Text, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -172,7 +172,8 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
   const diff = worked - required;
   const tiles = [
     [translate("أول حضور", "First clock-in", "首次上班打卡"), ins.length ? clock(Date.parse(ins[0].time), timeFormat, language) : translate("لا يوجد سجل", "No record", "暂无记录")],
-    [translate("آخر انصراف", "Last clock-out", "最后下班打卡"), outs.length ? clock(Date.parse(outs.at(-1).time), timeFormat, language) : translate("لا يوجد سجل", "No record", "暂无记录")],
+    [translate("آخر انصراف", "Last clock-out", "最后下班打卡"), outs.length ? clock(Date.parse(outs.at(-1).time), timeFormat, language) :
+      personalDepartureExcused(day) ? permission : translate("لا يوجد سجل", "No record", "暂无记录")],
     [translate("مدة العمل", "Time worked", "工作时长"), timed ? recordedDuration(worked, language) : '—'],
     [translate("الفرق", "Difference", "差额"), showDiff ? (diff < 0 ? '−' : '') + recordedDuration(Math.abs(diff), language) : '—', showDiff && diff < 0],
   ];
@@ -195,6 +196,12 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
         <View style={[st.tile, row]}>
           <Text style={t(12, 400, c.muted)}>{translate('انصراف', 'Clock-out', '下班')}</Text>
           <Text style={t(12, 700, c.text)}>{clock(Date.parse(p.checkoutTime), timeFormat, language)}</Text>
+        </View>
+      </View>}
+      {periods.length > 1 && p.departureExcused && <View style={[st.tiles, row]}>
+        <View style={[st.tile, row]}>
+          <Text style={t(12, 400, c.muted)}>{translate('انصراف', 'Clock-out', '下班')}</Text>
+          <Text style={t(12, 700, c.text)}>{permission}</Text>
         </View>
       </View>}
     </React.Fragment>)}
@@ -413,7 +420,7 @@ function TeamCard({person, worked, workedByShift, timeFormat}) {
       {multi && <Text numberOfLines={1} style={[t(12, 400, c.muted, {lineHeight: 18}), {marginTop: i ? 12 : 8}]}>{[b.period, hours(b)].filter(Boolean).join(' · ')}</Text>}
       <View style={[st.dl, row]}>
         {cell(translate("حضور", "Clock-in", "上班"), b.first ? clock(Date.parse(b.first.time), timeFormat, language) : b.arrivalExcused ? translate('استئذان', 'Permission', '已获准') : '–')}
-        {cell(translate("انصراف", "Clock-out", "下班"), b.last ? clock(Date.parse(b.last.time), timeFormat, language) : '–')}
+        {cell(translate("انصراف", "Clock-out", "下班"), b.last ? clock(Date.parse(b.last.time), timeFormat, language) : b.departureExcused ? translate('استئذان', 'Permission', '已获准') : '–')}
         {cell(translate("إجمالي", "Total", "合计"), multi ? (b.minutes != null ? teamDuration(b.minutes, language) : '–') : (b.first && dayTotal ? teamDuration(dayTotal, language) : '–'))}
       </View>
     </View>)}

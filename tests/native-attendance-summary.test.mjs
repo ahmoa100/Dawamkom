@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {attendanceState, teamPeople, teamShiftBlocks} from '../dawamkom-native/src/attendance-model.mjs';
+import {attendanceState, personalDepartureExcused, teamPeople, teamShiftBlocks} from '../dawamkom-native/src/attendance-model.mjs';
 import {captureHome, offlineHome} from '../dawamkom-native/src/offline-home.mjs';
 
 const day = '2026-12-03';
@@ -52,6 +52,28 @@ test('team shift totals follow the server and pair only observed intervals on ol
   assert.deepEqual(teamShiftBlocks(rows).map(b => b.minutes), [300, 120]);
 });
 
+test('approved early departure fills only an empty checkout in the matching shift', () => {
+  const morning = {scheduledStart:at('10:00'),scheduledEnd:at('13:00')};
+  const evening = {scheduledStart:at('14:00'),scheduledEnd:at('22:00')};
+  const punch = (shift,kind,time,flags={})=>({...shift,kind,time:new Date(at(time)).toISOString(),...flags});
+  for (const [arrival,permission] of [['13:51','19:00'],['13:51','21:38'],['13:39','21:00']]) {
+    const rows = [punch(evening,'in',arrival,{shiftStatus:'excused',approvedDepartureAt:at(permission),departureExcused:true})];
+    const [block] = teamShiftBlocks(rows);
+    assert.equal(block.departureExcused,true);
+    assert.equal(block.last,undefined);
+    assert.equal(block.minutes,null);
+    assert.equal(personalDepartureExcused({periods:[{departureExcused:true}]}),true);
+    assert.equal(personalDepartureExcused({attendedWithPermission:true}),true);
+    assert.equal(teamShiftBlocks([...rows,punch(evening,'out',permission)])[0].departureExcused,false);
+  }
+  const split = teamShiftBlocks([punch(morning,'in','10:00'),punch(morning,'out','13:00'),
+    punch(evening,'in','13:51',{shiftStatus:'excused'})]);
+  assert.deepEqual(split.map(block=>block.departureExcused),[false,true]);
+  assert.equal(split[0].minutes,180);
+  assert.equal(teamShiftBlocks([punch(evening,'in','13:51')])[0].departureExcused,false);
+  assert.equal(personalDepartureExcused({periods:[{arrivalExcused:true}]}),false);
+});
+
 test('the approved-arrival card is complete and keeps the recorded checkout and the morning minutes', () => {
   const morning = {staffId:'s',scheduledStart:at('10:00'),scheduledEnd:at('13:00'),shiftStatus:'complete'};
   const afternoon = {staffId:'s',scheduledStart:at('17:00'),scheduledEnd:at('22:00'),shiftStatus:'complete'};
@@ -64,6 +86,7 @@ test('the approved-arrival card is complete and keeps the recorded checkout and 
   assert.equal(worker.completedWithArrivalPermission,true);
   const periods = teamShiftBlocks(worker.rows,{[at('10:00')]:179});
   assert.deepEqual(periods.map(period=>[period.arrivalExcused,period.minutes]),[[false,179],[true,null]]);
+  assert.ok(periods.every(period=>!period.departureExcused));
   assert.equal(periods[1].last.time,punches[2].time);
   assert.equal(periods[1].first,undefined);
   const [otherMissing] = teamPeople({punches,statusByStaff:{s:'Incomplete record'}},'','ar');
