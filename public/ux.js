@@ -570,7 +570,8 @@ function confirmDiscard(replay) {
   dialog.append(title,note,keep,discard);dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();keep.focus();
 }
 document.addEventListener('click',event=>{
-  const target=event.target.closest?.('a,button');if(!target||target.matches('[data-close-time-picker],[data-remove-phrase]'))return;
+  const target=event.target.closest?.('a,button');
+  if(!target||target.matches('[data-close-time-picker],[data-remove-phrase],[data-stage-remove],[data-stage-rule-remove]'))return;
   const leaving=target.matches('a[href^="#"],a[href^="/support"],a[href^="/privacy"], [data-attendance-tab], [data-organization-tab], [data-profile-tab]')||
     (target.type!=='submit'&&(target.textContent.trim()==='×'||target.getAttribute('aria-label')===words('Close','إغلاق')||(target.getAttribute('aria-label')===words('Back','رجوع')&&target.closest('dialog'))||/close|cancel/i.test(target.id+' '+Object.keys(target.dataset).join(' '))));
   if(leaving&&dirtyForms().length){event.preventDefault();event.stopImmediatePropagation();confirmDiscard(()=>target.isConnected&&target.click());}

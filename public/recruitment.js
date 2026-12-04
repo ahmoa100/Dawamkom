@@ -1813,7 +1813,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       drawer('معايير الترشيح',form(picker.html),
         async (_,element)=>update({operation:'scorecard',campaignId,scorecard:picker.read(element)}));
     } else if (action==='stages') {
-      const orderLocked=campaign().members.length>0;
+      const editingCampaign=campaign();
+      const occupiedStages=new Set(editingCampaign.members.map(member=>member.stage));
       const eligibleEvaluators=new Set((data.stageEvaluators??[]).map(person=>person.id));
       const evaluatorOptions=Object.fromEntries(stageAssignees().map(({id,name})=>
         [id,eligibleEvaluators.has(id)?name:name+' · يحتاج صلاحية التوظيف']));
@@ -1840,7 +1841,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       };
       const row = stage => '<div class="recruitment-stage-edit" data-stage="'+esc(stage.id)+'">'+
         '<span class="recruitment-stage-number"></span><input data-stage-name aria-label="اسم المرحلة" required maxlength="70" value="'+esc(stage.id?stageName(stage):'')+'">'+
-        (orderLocked?'':'<button type="button" class="button secondary compact recruitment-stage-handle" data-stage-handle aria-label="إعادة ترتيب المرحلة" title="اسحب لتغيير الترتيب"><span aria-hidden="true">⠿</span></button>')+
+        '<button type="button" class="button secondary compact recruitment-stage-handle" data-stage-handle aria-label="إعادة ترتيب المرحلة" aria-keyshortcuts="ArrowUp ArrowDown" title="اسحب لتغيير الترتيب"><span aria-hidden="true">⠿</span></button>'+
         '<button type="button" class="button secondary compact" data-stage-remove aria-label="حذف المرحلة">×</button>'+stageTools(stage)+'</div>';
       const readStages = element => [...element.querySelectorAll('[data-stage]')].map(stage=>{
         const input=stage.querySelector('[data-stage-name]');
@@ -1858,20 +1859,25 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           throw Error('أدخل الحد الأعلى لكل معيار في مرحلة «'+label+'» من ١ إلى ١٠٠ نقطة.');
         return {id:stage.dataset.stage,label,evaluatorId:stage.querySelector('[data-stage-evaluator]').value,criteria};
       });
-      const editingCampaignId=campaignId;
       const dialog = drawer('تعديل مسار الترشيح','<form class="stage-editor-form"><div class="stage-editor-body">'+
-        (orderLocked?'<p class="hint">ترتيب المراحل ثابت بعد إضافة مرشح.</p>':'')+
-        '<div data-stages>'+campaign().stages.map(row).join('')+'</div></div>'+
+        '<p class="hint">اسحب المقبض لإعادة ترتيب المراحل.</p>'+
+        '<div data-stages>'+editingCampaign.stages.map(row).join('')+'</div></div>'+
         '<footer class="stage-editor-footer"><p role="alert"></p><div>'+
         '<button type="button" class="button secondary" data-stage-new>+ إضافة مرحلة</button>'+submit('حفظ')+'</div></footer></form>',
         null,
         (_,element)=>{
           const stages=readStages(element);
           if(!stages.length || stages.length>12)throw Error('أضف من مرحلة واحدة إلى 12 مرحلة.');
-          return {operation:'stages',campaignId:editingCampaignId,stages};
+          return {operation:'stages',campaignId:editingCampaign.id,stages};
         });
       dialog.id='recruitment-stage-editor';
       const list = dialog.querySelector('[data-stages]');
+      const scrollArea=list.parentElement;
+      const feedback=dialog.querySelector('[role=alert]');
+      const stagesChanged=()=>{
+        feedback.textContent='';
+        list.dispatchEvent(new Event('input',{bubbles:true}));
+      };
       const updateStageTools=stage=>{
         const evaluator=stage.querySelector('[data-stage-evaluator]');
         const rules=[...stage.querySelectorAll('[data-stage-rule]')];
@@ -1898,8 +1904,9 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         if (stage.compareDocumentPosition(target)&Node.DOCUMENT_POSITION_FOLLOWING) target.after(stage);
         else target.before(stage);
         renumber();
+        stagesChanged();
       };
-      let held, dropTarget;
+      let held, dropTarget, scrollFrame;
       const highlight = target => {
         dropTarget?.classList.remove('recruitment-stage-drop');
         dropTarget=target;
@@ -1909,6 +1916,20 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         const target=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-stage]');
         return target?.parentElement===list && target!==held.stage ? target : null;
       };
+      const autoScroll=()=>{
+        scrollFrame=undefined;
+        if(!held?.position)return;
+        const {clientX,clientY}=held.position;
+        const area=scrollArea.getBoundingClientRect();
+        if(clientX<area.left||clientX>area.right||clientY<area.top||clientY>area.bottom)return;
+        const direction=clientY<area.top+32?-1:clientY>area.bottom-32?1:0;
+        if(!direction)return;
+        const before=scrollArea.scrollTop;
+        scrollArea.scrollTop+=direction*8;
+        if(scrollArea.scrollTop===before)return;
+        highlight(targetAt(held.position));
+        scrollFrame=requestAnimationFrame(autoScroll);
+      };
       list.addEventListener('pointerdown',event=>{
         const handle=event.target.closest('[data-stage-handle]');
         if (!handle || held || event.button!==0) return;
@@ -1916,7 +1937,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         list.setPointerCapture(event.pointerId);
       });
       list.addEventListener('pointermove',event=>{
-        if (held?.pointer===event.pointerId) highlight(targetAt(event));
+        if(held?.pointer!==event.pointerId)return;
+        held.position=event;
+        highlight(targetAt(event));
+        if(scrollFrame===undefined)scrollFrame=requestAnimationFrame(autoScroll);
       });
       list.addEventListener('pointerup',event=>{
         if (held?.pointer!==event.pointerId) return;
@@ -1927,6 +1951,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       });
       list.addEventListener('lostpointercapture',()=>{
         held=null;
+        cancelAnimationFrame(scrollFrame);
+        scrollFrame=undefined;
         highlight(null);
       });
       list.addEventListener('keydown',event=>{
@@ -1944,13 +1970,25 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           list.insertAdjacentHTML('beforeend',row({id:''}));
           list.lastElementChild.querySelector('[data-stage-name]').focus();
           renumber();
+          stagesChanged();
           return;
         }
         const stage=event.target.closest('[data-stage]');
         if(!stage)return;
         if(event.target.closest('[data-stage-remove]')){
+          if(occupiedStages.has(stage.dataset.stage)){
+            feedback.textContent='انقل المرشحين من هذه المرحلة قبل حذفها.';
+            return;
+          }
+          if(list.children.length===1){
+            feedback.textContent='لازم تبقى مرحلة واحدة على الأقل.';
+            return;
+          }
+          const next=stage.nextElementSibling??stage.previousElementSibling;
           stage.remove();
           renumber();
+          stagesChanged();
+          next.querySelector('[data-stage-remove]').focus({preventScroll:true});
           return;
         }
         const toggle=event.target.closest('[data-stage-toggle]');

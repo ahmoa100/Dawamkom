@@ -223,10 +223,6 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
         };
       });
       require(campaign.members.every(item => ids.has(item.stage)), 'انقل المتقدمين من المرحلة قبل حذفها.');
-      if (campaign.members.length) {
-        const previousIds = campaign.stages.map(stage => stage.id).filter(id => ids.has(id));
-        require(previousIds.every((id,index) => edited[index]?.id === id), 'ترتيب المراحل ثابت بعد إضافة مرشح.');
-      }
       campaign.stages = edited;
     } else if (body.operation === 'add' || body.operation === 'add-contacts-to-stage') {
       const direct = body.operation === 'add-contacts-to-stage';

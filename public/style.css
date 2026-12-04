@@ -2946,7 +2946,6 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .stage-editor-footer .button { min-block-size:42px; margin:0; }
 .recruitment-stage-edit { display:grid; grid-template-columns:2ch minmax(0,1fr) auto auto; align-items:center; gap:8px; padding:10px; border:1px solid var(--line); border-radius:9px; margin-block-end:8px; }
 .recruitment-stage-edit:has([data-stage-toggle][aria-expanded=true]) { border-color:var(--ui-positive); }
-.recruitment-stage-edit:not(:has([data-stage-handle])) { grid-template-columns:2ch minmax(0,1fr) auto; }
 .recruitment-stage-tools, .recruitment-stage-config { grid-column:2 / -1; min-inline-size:0; }
 .recruitment-stage-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .recruitment-stage-tools > .hint { margin:0; flex:1; min-inline-size:10ch; font-size:.75rem; }

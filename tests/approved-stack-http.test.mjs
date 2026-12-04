@@ -1930,6 +1930,15 @@ test('HTTP recruitment stage evaluators record separate scores that follow the c
  assert.deepEqual(data.campaigns[0].members[0].reviews,member.reviews);
  assert.equal((await call(route,'other')).status,403);
  assert.equal((await save({...review,stage:'decision',stageScores:{specialty:42}},'other')).status,403);
+ const reordered=[reassigned[2],reassigned[0],reassigned[1]];
+ assert.equal((await save({operation:'stages',stages:reordered})).status,200);
+ assert.deepEqual(data.campaigns[0].stages,reordered);
+ assert.deepEqual(data.campaigns[0].members[0],member);
+ assert.equal((await save({operation:'stages',stages:reordered.slice(1)})).status,400);
+ assert.deepEqual(read().recruitment.campaigns[0].stages,reordered);
+ assert.equal((await save({operation:'stages',stages:reordered.slice(0,2)})).status,200);
+ assert.deepEqual(data.campaigns[0].stages,reordered.slice(0,2));
+ assert.deepEqual(data.campaigns[0].members[0],member);
 },(workspace,{today})=>{
  workspace.rolePermissions.Manager={administrator:true,values:{recruitmentView:true,recruitmentEdit:true}};
  workspace.rolePermissions.HR.values.recruitmentView=true;
