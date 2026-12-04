@@ -6,6 +6,9 @@
 .flow-bar { background:var(--panel); border-bottom:1px solid var(--line); display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 16px; }
 .flow-views { display:flex; border:1px solid var(--line); border-radius:9px; padding:2px; gap:2px; margin-inline-end:auto; }
 .flow-views button { border:0; background:transparent; padding:5px 14px; }
+.flow-search,.flow-schedule-controls select { padding:7px 9px; border:1px solid var(--line); border-radius:8px; background:var(--control); color:var(--fg); }
+.flow-search { width:min(155px,100%); }
+.flow-search::placeholder { color:var(--muted); }
 .flow-bar button[aria-pressed=true] { background:var(--active); color:var(--fg); font-weight:650; }
 #taskFlow .primary,.flow-drawer .primary { background:var(--fg); color:var(--page); border-color:transparent; font-weight:650; }
 .flow-content { min-height:0; min-width:0; overflow:auto; flex:1; padding:18px 16px; }
@@ -40,6 +43,50 @@ dialog.flow-drawer { position:fixed; inset-block:0; inset-inline:auto 0; margin:
 .flow-drawer .flow-form :is(input,textarea,select) { font:inherit; margin:0; border:1px solid var(--line); border-radius:7px; padding:9px; width:100%; min-width:0; background:var(--control); color:var(--fg); }
 .flow-drawer .flow-error:empty { display:none; }
 .flow-error { color:var(--fg); border-inline-start:3px solid #dd865d; }
+.flow-schedule-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-block-end:14px; }
+.flow-schedule-range { margin-inline:6px auto; color:var(--muted); font-size:.87rem; }
+.flow-schedule-calendar { border:1px solid var(--line); border-radius:12px; overflow:hidden; background:var(--panel); }
+.flow-schedule-scroll { overflow:auto; }
+.flow-schedule-grid {
+  --label-width:176px; --axis-height:38px;
+  position:relative; display:grid; grid-template-columns:var(--label-width) minmax(700px,1fr); isolation:isolate;
+  min-inline-size:calc(var(--label-width) + 700px);
+}
+.flow-schedule-label {
+  position:sticky; z-index:3; inset-inline-start:0; min-width:0; display:flex; align-items:center; gap:8px;
+  padding:5px 10px; background:var(--panel); border:0; border-radius:0; border-inline-end:1px solid var(--line);
+  border-block-end:1px solid var(--line); text-align:start; font-size:.88rem;
+}
+.flow-schedule-label i { width:8px; height:8px; border-radius:50%; flex:none; }
+.flow-schedule-name,.flow-schedule-name small { display:block; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.flow-schedule-name small { font-size:.74rem; color:var(--muted); line-height:1.15; }
+.flow-schedule-task-label:is(:hover,:focus-visible) { background:var(--control); }
+.flow-schedule-heading,.flow-schedule-axis { background:var(--control); }
+.flow-schedule-axis { height:var(--axis-height); position:relative; border-block-end:1px solid var(--line); }
+.flow-schedule-tick {
+  position:absolute; inset-block:0; display:grid; place-items:center; padding-inline:2px;
+  border-inline-start:1px solid var(--line); font-size:.76rem; white-space:nowrap;
+}
+.flow-schedule-tick:first-child { border-inline-start:0; }
+.flow-schedule-track { position:relative; box-sizing:border-box; border-block-end:1px solid var(--line); }
+.flow-schedule-ticks,.flow-schedule-dependencies {
+  position:absolute; inset-block:var(--axis-height) 0; inset-inline:var(--label-width) 0; pointer-events:none;
+}
+.flow-schedule-ticks i { position:absolute; inset-block:0; border-inline-start:1px solid var(--line); opacity:.54; }
+.flow-schedule-ticks i.flow-schedule-today { border-color:var(--focus); border-inline-start-width:2px; opacity:.8; }
+.flow-schedule-dependencies { width:calc(100% - var(--label-width)); height:calc(100% - var(--axis-height)); z-index:1; }
+.flow-schedule-dependencies path { stroke:var(--muted); stroke-width:1.4; fill:none; vector-effect:non-scaling-stroke; }
+#taskFlow[dir=rtl] .flow-schedule-dependencies { transform:scaleX(-1); }
+button.flow-schedule-bar {
+  position:absolute; z-index:2; block-size:24px; min-inline-size:5px; border:1px solid var(--bar-color); border-radius:5px;
+  padding:2px 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:start; font-size:.78rem; font-weight:650;
+  background:color-mix(in srgb,var(--bar-color) 32%,var(--panel)); color:var(--fg);
+}
+button.flow-schedule-bar:is(:hover,:focus-visible) { background:color-mix(in srgb,var(--bar-color) 45%,var(--panel)); }
+.flow-schedule-message { color:var(--muted); padding:14px; }
+.flow-unscheduled { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin-block-start:12px; }
+.flow-unscheduled h3 { font-size:.86rem; color:var(--muted); margin-inline-end:4px; }
+.flow-unscheduled button { max-width:100%; overflow-wrap:anywhere; }
 @media(max-width:720px) {
   .flow-drawer[open] { display:flex; flex-direction:column; overflow:hidden; }
   .flow-drawer-head { flex:none; }
@@ -51,4 +98,6 @@ dialog.flow-drawer { position:fixed; inset-block:0; inset-inline:auto 0; margin:
   .flow-content { padding:10px; }
   .flow-list .flow-card { display:grid; gap:6px; }
   .flow-add,.flow-bar button { min-height:40px; }
+  .flow-views button { padding-inline:8px; }
+  .flow-schedule-grid { --label-width:122px; }
 }

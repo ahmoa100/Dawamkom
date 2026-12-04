@@ -1,6 +1,7 @@
-// The board and list are two views of the same tasks and use the board's existing sharing rules.
+import {renderTaskSchedule,stageColor} from './task-flow-schedule.js';
+
 export function createTaskFlow({root,label,board,people,actor,save,refresh,invite,newProject}) {
-  let mode='board', mine=false, dragging=null, openedBoard;
+  let mode='board', mine=false, query='', dragging=null, openedBoard, schedule={};
   const el=(tag,cls,text)=>{
     const node=document.createElement(tag);
     if(cls)node.className=cls;
@@ -42,7 +43,7 @@ export function createTaskFlow({root,label,board,people,actor,save,refresh,invit
     drawer.showModal();
   }
   function dataFor(task){
-    return {title:task?.text??'',description:'',assigneeId:'',due:'',priority:'',...task?.flowTask};
+    return {title:task?.text??'',description:'',assigneeId:'',start:'',due:'',predecessorId:null,priority:'',...task?.flowTask};
   }
   function details(b,task,stageId){
     const values=dataFor(task), form=el('form','flow-form');
@@ -62,8 +63,15 @@ export function createTaskFlow({root,label,board,people,actor,save,refresh,invit
     const choices=members(b).map(p=>[p.id,p.name]);
     if(values.assigneeId&&!choices.some(([id])=>id===values.assigneeId))choices.push([values.assigneeId,displayPerson(values.assigneeId)]);
     field('assigneeId',label('المسؤول','Assignee'),select([['',label('غير مسندة','Unassigned')],...choices],values.assigneeId));
-    const due=el('input');due.type='date';due.value=values.due;
+    const start=el('input');start.type='date';start.value=values.start;
+    field('start',label('تاريخ البدء','Start date'),start);
+    const due=el('input');due.type='date';due.value=values.due;due.min=start.value;
     field('due',label('تاريخ الاستحقاق','Due date'),due);
+    start.addEventListener('input',()=>{due.min=start.value;});
+    const predecessors=b.items.filter(item=>item.type==='note'&&item.id!==task?.id);
+    field('predecessorId',label('المهمة السابقة','Predecessor'),select(
+      [['',label('بدون تبعية','No dependency')],...predecessors.map(item=>[item.id,dataFor(item).title])],
+      values.predecessorId??''));
     field('priority',label('الأولوية','Priority'),select(Object.entries(priorityNames()),values.priority));
     const description=el('textarea');description.rows=4;description.maxLength=4000;description.value=values.description;
     field('description',label('الوصف','Description'),description);
@@ -80,7 +88,8 @@ export function createTaskFlow({root,label,board,people,actor,save,refresh,invit
       if(!payload.title.trim()){title.setCustomValidity(label('اكتب اسم المهمة','Enter a task name'));title.reportValidity();return;}
       submit.disabled=true;error.textContent='';
       try{
-        await save({...payload,stageId:Number(stage.value),operation:'flow-task',id:b.id,taskId:task?.id,creationKey,version});
+        await save({...payload,predecessorId:payload.predecessorId?Number(payload.predecessorId):null,
+          stageId:Number(stage.value),operation:'flow-task',id:b.id,taskId:task?.id,creationKey,version});
         drawer.close();
       }catch(failure){
         error.textContent=failure.message;
@@ -136,7 +145,7 @@ export function createTaskFlow({root,label,board,people,actor,save,refresh,invit
   }
   function draw(b){
     const changedBoard=openedBoard!==b?.id;
-    if(changedBoard){mine=false;message.textContent='';if(drawer.open)drawer.close();}
+    if(changedBoard){mine=false;query='';schedule={};message.textContent='';if(drawer.open)drawer.close();}
     openedBoard=b?.id;
     root.dir=label('rtl','ltr');
     root.replaceChildren(message);
@@ -149,20 +158,38 @@ export function createTaskFlow({root,label,board,people,actor,save,refresh,invit
     const stages=sections(b);
     const bar=el('div','flow-bar'), views=el('div','flow-views');
     views.setAttribute('role','group');views.setAttribute('aria-label',label('طريقة عرض المهام','Task view'));
-    for(const [key,name] of [['board',label('لوحة','Board')],['list',label('قائمة','List')]]){
+    for(const [key,name] of [['board',label('كانبان','Kanban')],['list',label('قائمة','List')],
+      ['timeline',label('الخط الزمني','Timeline')],['gantt',label('مخطط جانت','Gantt')]]){
       const tab=action(name,()=>{mode=key;draw(b);root.querySelector('[data-view="'+key+'"]').focus();});
       tab.dataset.view=key;tab.setAttribute('aria-pressed',String(mode===key));views.append(tab);
     }
     const filter=action(label('مهامي','My tasks'),()=>{mine=!mine;draw(b);root.querySelector('.flow-filter').focus();},'flow-filter');
     filter.setAttribute('aria-pressed',String(mine));
-    bar.append(views,filter);
+    const search=el('input','flow-search');
+    search.type='search';search.placeholder=label('بحث عن مهمة','Search tasks');
+    search.setAttribute('aria-label',search.placeholder);search.value=query;
+    search.addEventListener('input',()=>{query=search.value;drawTasks(b,stages,content);});
+    bar.append(views,search,filter);
     if(b.access==='owner')bar.append(action(label('مشاركة','Share'),()=>share(board())));
     if(stages.length&&editable(b))bar.append(action(label('+ مهمة','+ Task'),()=>details(board(),null,stages[0].id),'primary'));
-    const content=el('div','flow-content '+(mode==='list'?'flow-list':'flow-columns'));
-    const tasks=b.items.filter(i=>i.type==='note'&&(!mine||i.flowTask?.assigneeId===actor()?.id));
+    const content=el('div','flow-content');
+    root.append(bar,content);
+    drawTasks(b,stages,content);
+  }
+  function drawTasks(b,stages,content){
+    const tasks=b.items.filter(i=>i.type==='note'&&(!mine||i.flowTask?.assigneeId===actor()?.id)&&
+      dataFor(i).title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+    content.replaceChildren();
+    if(mode==='timeline'||mode==='gantt'){
+      content.className='flow-content flow-calendar-content';
+      content.append(renderTaskSchedule({mode,stages,tasks:tasks.map(task=>({...task,data:dataFor(task)})),
+        label,openTask:task=>details(b,task,task.sectionId),state:schedule,el,action}));
+      return;
+    }
+    content.className='flow-content '+(mode==='list'?'flow-list':'flow-columns');
     for(const [index,stage] of stages.entries()){
       const group=el('section','flow-stage');
-      group.dataset.stage=stage.id;group.style.setProperty('--stage-color',['#a38dd5','#d9a54f','#64a4c5','#68ad87'][index%4]);
+      group.dataset.stage=stage.id;group.style.setProperty('--stage-color',stageColor(index));
       const head=el('header','flow-stage-head'), included=tasks.filter(t=>t.sectionId===stage.id);
       head.append(el('h3','',stage.text),el('span','flow-count',String(included.length)));
       if(editable(b)){
@@ -179,10 +206,10 @@ export function createTaskFlow({root,label,board,people,actor,save,refresh,invit
         };
       }
       group.append(head,...included.map(task=>card(b,task)));
-      if(!included.length)group.append(el('p','flow-no-tasks',mine?label('لا توجد مهام مسندة إليك','No tasks assigned to you'):label('لا توجد مهام','No tasks')));
+      if(!included.length)group.append(el('p','flow-no-tasks',query.trim()?label('لا توجد مهام مطابقة','No matching tasks')
+        :mine?label('لا توجد مهام مسندة إليك','No tasks assigned to you'):label('لا توجد مهام','No tasks')));
       content.append(group);
     }
-    root.append(bar,content);
   }
   return {draw};
 }

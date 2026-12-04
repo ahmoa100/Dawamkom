@@ -95,6 +95,7 @@ const files = new Map([
   ['/board-editing.js', ['board-editing.js', 'text/javascript']],
   ['/board-library.js', ['board-library.js', 'text/javascript']],
   ['/task-flow.js', ['task-flow.js', 'text/javascript']],
+  ['/task-flow-schedule.js', ['task-flow-schedule.js', 'text/javascript']],
   ['/task-flow.css', ['task-flow.css', 'text/css']],
   ['/board-connectors.js', ['board-connectors.js', 'text/javascript']],
   ['/team-boards.js', ['team-boards.js', 'text/javascript']],
@@ -3576,14 +3577,29 @@ export async function handleRequest(req, res, punchBatch) {
           if(!stage||(!creating&&!task))return send(400,{error:'اختر المهمة والمرحلة من هذا المسار.'});
           if(creating && board.items.length>=200)return send(400,{error:'وصل المسار إلى الحد الأقصى للعناصر.'});
           const {title,description,assigneeId,due,priority}=body;
+          const start=body.start===undefined?(task?.flowTask?.start??''):body.start;
+          const predecessorId=body.predecessorId===undefined?(task?.flowTask?.predecessorId??null):body.predecessorId;
           if(typeof title!=='string'||!title.trim()||title.length>4000||typeof description!=='string'||description.length>4000||
             typeof due!=='string'||(due&&!validDate(due))||!['','low','normal','high'].includes(priority)||
             typeof assigneeId!=='string'||(assigneeId && assigneeId!==task?.flowTask?.assigneeId &&
             !(boardPeople.some(p=>p.id===assigneeId)&&boardAccess(board,assigneeId)!=='none')))
             return send(400,{error:'تحقق من بيانات المهمة واختر المسؤول من أعضاء المسار.'});
+          if(typeof start!=='string'||(start&&(!validDate(start)||(due&&start>due))))
+            return send(400,{error:'يجب أن يكون تاريخ البدء صالحًا وألا يأتي بعد الاستحقاق.'});
+          if(predecessorId!==null){
+            const tasks=new Map(board.items.filter(item=>item.type==='note').map(item=>[item.id,item]));
+            if(!Number.isSafeInteger(predecessorId)||!tasks.has(predecessorId))
+              return send(400,{error:'اختر المهمة السابقة من هذا المسار.'});
+            const visited=new Set(task?[task.id]:[]);
+            for(let id=predecessorId;tasks.has(id);id=tasks.get(id).flowTask?.predecessorId){
+              if(visited.has(id))return send(400,{error:'لا يمكن إنشاء تبعية دائرية بين المهام.'});
+              visited.add(id);
+            }
+          }
           const item=task??{id:Math.max(0,...board.items.map(i=>i.id))+1,type:'note',x:stage.x+boardGrid,y:stage.y+3*boardGrid};
           item.text=title.trim();item.sectionId=stage.id;
-          item.flowTask={description,assigneeId,due,priority,creationKey:creating?body.creationKey:task.flowTask?.creationKey};
+          item.flowTask={description,assigneeId,due,priority,creationKey:creating?body.creationKey:task.flowTask?.creationKey,
+            ...(start?{start}:{}),...(predecessorId!==null?{predecessorId}:{})};
           if(creating)board.items.push(item);
           board.version++;
         }else if(body.operation==='save'){

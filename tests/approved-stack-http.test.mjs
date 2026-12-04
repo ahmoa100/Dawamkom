@@ -1973,6 +1973,35 @@ test('task flows persist stage and task fields with project access, conflict and
  assert.equal((await mutate('owner',{operation:'save',version:2,items:[]})).status,400);
 }));
 
+test('task flow schedules validate dates and dependencies and survive legacy edits',async()=>fixture(async({call,base})=>{
+ const api='/api/team-boards?space=workflow',id='4afede41-ed46-4e8f-bbec-ebcd836eb609';
+ const mutate=data=>call(api,'owner',{id,...data});
+ const project=(await mutate({operation:'create',name:'Schedule'})).data.boards[0];
+ const [first,second]=project.items.filter(item=>item.type==='section');
+ const item={operation:'flow-task',stageId:first.id,title:'Prepare release',description:'',assigneeId:'',priority:'',due:'2026-12-14'};
+ const firstTask=(await mutate({...item,version:0,creationKey:'19ee0547-a6d4-4a6f-9780-a277be12d6ab'})).data.boards[0].items.at(-1);
+ const planned={...item,version:1,creationKey:'15ee0547-a6d4-4a6f-9780-a277be12d6ab',title:'Roll out release',
+   start:'2026-12-11',predecessorId:firstTask.id};
+ for(const invalid of [{start:'2026-12-15'},{start:'2026-02-31'},{predecessorId:second.id},{predecessorId:9999}])
+   assert.equal((await mutate({...planned,...invalid})).status,400);
+ const secondTask=(await mutate(planned)).data.boards[0].items.at(-1);
+ assert.equal(secondTask.flowTask.start,planned.start);
+ assert.equal(secondTask.flowTask.predecessorId,firstTask.id);
+ assert.equal((await mutate({...item,version:2,taskId:firstTask.id,predecessorId:secondTask.id})).status,400);
+ assert.equal((await mutate({...item,version:2,taskId:firstTask.id,predecessorId:firstTask.id})).status,400);
+ assert.equal((await mutate({...item,version:2,taskId:secondTask.id,stageId:second.id})).status,200);
+ const moved=(await call(api,'owner')).data.boards[0].items.at(-1);
+ assert.equal(moved.sectionId,second.id);
+ assert.equal(moved.flowTask.start,planned.start);
+ assert.equal(moved.flowTask.predecessorId,firstTask.id);
+ const cleared=(await mutate({...item,version:3,taskId:secondTask.id,start:'',predecessorId:null})).data.boards[0].items.at(-1);
+ assert.equal(cleared.flowTask.start,undefined);
+ assert.equal(cleared.flowTask.predecessorId,undefined);
+ const module=await fetch(new URL('/task-flow-schedule.js',base));
+ assert.equal(module.status,200);
+ assert.match(module.headers.get('content-type'),/javascript/);
+}));
+
 test('team board arrows retain edge bindings, survive legacy edits and cannot point outside the board',async()=>fixture(async({call})=>{
  const route='/api/team-boards',id='4afede41-ed46-4e8f-bbec-ebcd836eb609';
  await call(route,'owner',{operation:'create',id,name:'روابط'});
