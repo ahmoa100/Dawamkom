@@ -25,3 +25,4 @@
 !ops/
 !ops/mysql-lightsail-bridge.mjs
 !recruitment.mjs
+!recruitment-column-suggestions.mjs
