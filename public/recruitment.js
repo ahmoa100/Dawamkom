@@ -121,6 +121,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   let city='', ownerFilter='', contactId='', cardTab='info', contactPage=0;
   let boardId='', boardQuery='', boardSource='all', suggestionsOpen=false;
   let boardFilters={};
+  const stageScales=new Map();
   const boardFilterLabels={city:'المدينة',language:'مستوى اللغة الإنجليزية',availability:'التفرغ'};
   const pageSize=10;
   const sources = ()=>data.sources;
@@ -392,7 +393,9 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         return '<button type="button" class="recruitment-person'+(item.id===boardId?' is-selected':'')+
           '" data-recruit="board-card" data-id="'+esc(item.id)+'" aria-pressed="'+(item.id===boardId)+'"'+
           (movable?' data-candidate-drag':'')+'><strong>'+esc(item.name)+'</strong><small>'+esc(sources()[item.source]??'أخرى')+'</small></button>';
-      }).join('')+(members.length?'':'<p class="hint">'+(total?'لا يوجد مرشحون مطابقون.':'لا يوجد مرشحون.')+'</p>')+'</div></section>';
+      }).join('')+(members.length?'':'<p class="hint">'+(total?'لا يوجد مرشحون مطابقون.':'لا يوجد مرشحون.')+'</p>')+
+      '</div><button type="button" class="recruitment-stage-resize" data-stage-resize aria-label="تغيير عرض المراحل" '+
+      'aria-keyshortcuts="ArrowLeft ArrowRight Home" title="اسحب لتغيير عرض المراحل"></button></section>';
     }).join('');
   };
   const boardPanel = current => {
@@ -425,13 +428,18 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       [['minAge','العمر من'],['maxAge','العمر إلى']].map(([key,label])=>'<label>'+label+
         '<input type="number" min="0" step="1" data-board-filter="'+key+'" value="'+esc(boardFilters[key]??'')+'"></label>').join('')+
       button('مسح المحددات','clear-board-filters')+'</div>';
+    const scale=stageScales.get(current.id)??1;
     return '<div class="recruitment-split"><section class="recruitment-workspace"><div class="recruitment-toolbar recruitment-filters">'+
       '<p class="hint">'+esc(current.branch==='all'?'كل الفروع':data.branches.find(branch=>branch.id===current.branch)?.name||'—')+'</p>'+
       '<label>المصدر<select data-board-source>'+options(sourceOptions(),boardSource)+'</select></label>'+
       field('boardQuery','بحث عن مرشح',false,'search')+
       (data.access.edit?button(suggestionsOpen?'إخفاء الأسماء المقترحة':'إضافة مرشح','show-suggestions',true)+button('تعديل المراحل','stages'):
         button(suggestionsOpen?'إخفاء الأسماء المقترحة':'عرض الأسماء المقترحة','show-suggestions'))+
-      '</div>'+opportunity+filters+'<div class="recruitment-board">'+boardMembers(current)+'</div></section>'+boardPanel(current)+'</div>';
+      '</div>'+opportunity+filters+
+      '<button type="button" class="button secondary compact recruitment-stage-fit" data-recruit="fit-stages"'+
+        (scale===1?' hidden':'')+'>ملاءمة المراحل للعرض</button>'+
+      '<div class="recruitment-board" role="region" aria-label="مراحل الترشيح" style="--stage-count:'+
+        Math.max(current.stages.length,1)+';--stage-scale:'+scale+'">'+boardMembers(current)+'</div></section>'+boardPanel(current)+'</div>';
   };
   function draw() {
     const home = '<div class="settings-grid recruitment-home">'+[
@@ -877,7 +885,35 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       }catch(e){if(current===revision)error.textContent=e.message;}
     };
   };
-  let drag, reordering = false, suppressCandidateClick = false;
+  let drag, stageSizing, reordering = false, suppressCandidateClick = false;
+  const stageSizeFit = board => {
+    const css=getComputedStyle(board);
+    const count=board.children.length;
+    return {
+      width:Math.max(1,(board.clientWidth-(count-1)*parseFloat(css.columnGap))/Math.max(count,1)),
+      min:parseFloat(css.getPropertyValue('--stage-min')),
+      max:parseFloat(css.getPropertyValue('--stage-max')),
+      direction:css.direction==='rtl'?-1:1,
+    };
+  };
+  const setStageScale = (board, scale) => {
+    stageScales.set(campaignId,scale);
+    board.style.setProperty('--stage-scale',scale);
+    host.querySelector('[data-recruit="fit-stages"]').hidden=scale===1;
+  };
+  const setStageWidth = (board, target, current, fit) => {
+    const width=Math.min(fit.max,Math.max(fit.min,target));
+    if(Math.abs(width-current)>.5) setStageScale(board,width/fit.width);
+  };
+  host.onkeydown=event=>{
+    const handle=event.target.closest('[data-stage-resize]');
+    if(!handle || !['ArrowLeft','ArrowRight','Home'].includes(event.key)) return;
+    event.preventDefault();
+    const board=handle.closest('.recruitment-board');
+    if(event.key==='Home') { setStageScale(board,1); return; }
+    const fit=stageSizeFit(board), width=handle.parentElement.getBoundingClientRect().width;
+    setStageWidth(board,width+(event.key==='ArrowLeft'?-1:1)*fit.direction*12,width,fit);
+  };
   const clearStageDrag = () => {
     drag?.preview?.remove();
     drag?.column.classList.remove('recruitment-stage-lifted');
@@ -886,8 +922,18 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   };
   const stageAt = event => document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-board-stage]');
   host.onpointerdown = event => {
-    if (event.button !== 0 || drag) return;
+    if (event.button !== 0 || drag || stageSizing) return;
     suppressCandidateClick=false;
+    const resize=event.target.closest('[data-stage-resize]');
+    if (resize) {
+      const column=resize.parentElement;
+      const board=column.parentElement;
+      stageSizing={board,column,pointer:event.pointerId,x:event.clientX,scroll:Math.abs(board.scrollLeft),
+        ordinal:[...board.children].indexOf(column)+1,width:column.getBoundingClientRect().width,fit:stageSizeFit(board)};
+      resize.setPointerCapture(event.pointerId);
+      board.classList.add('is-stage-resizing');
+      return;
+    }
     const grip = event.target.closest('[data-stage-grip], [data-candidate-drag]');
     if (!grip || reordering) return;
     const stage=grip.closest('[data-board-stage]');
@@ -896,6 +942,13 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     grip.setPointerCapture(event.pointerId);
   };
   host.onpointermove = event => {
+    if (stageSizing?.pointer===event.pointerId) {
+      const {board,column,x,scroll,ordinal,width,fit}=stageSizing;
+      // Moving one separator shifts every stage before it by the same amount.
+      const delta=(event.clientX-x)*fit.direction+Math.abs(board.scrollLeft)-scroll;
+      setStageWidth(board,width+delta/ordinal,column.getBoundingClientRect().width,fit);
+      return;
+    }
     if (drag?.pointer !== event.pointerId || (!drag.preview && Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<5)) return;
     if (!drag.preview) {
       suppressCandidateClick=Boolean(drag.candidateId);
@@ -915,9 +968,19 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     host.querySelector('.stage-drop-target')?.classList.remove('stage-drop-target');
     if (target && target.dataset.boardStage!==drag.id) target.classList.add('stage-drop-target');
   };
-  host.onpointercancel = event => { if (drag?.pointer===event.pointerId) clearStageDrag(); };
+  const clearStageSizing = event => {
+    if (stageSizing?.pointer!==event.pointerId) return false;
+    stageSizing.board.classList.remove('is-stage-resizing');
+    stageSizing=undefined;
+    return true;
+  };
+  host.onpointercancel = event => {
+    clearStageSizing(event);
+    if (drag?.pointer===event.pointerId) clearStageDrag();
+  };
   host.onlostpointercapture = host.onpointercancel;
   host.onpointerup = async event => {
+    if (clearStageSizing(event)) return;
     if (drag?.pointer !== event.pointerId) return;
     const {id,candidateId}=drag, target=drag.preview && stageAt(event);
     clearStageDrag();
@@ -954,6 +1017,11 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     else if(action==='close-card'){contactId='';boardId='';draw();}
     else if(action==='edit-contact'){const item=person(contactId);if(item)editIntake(item);}
     else if(action==='contact-campaigns'){mode='campaigns';campaignId='';draw();}
+    else if(action==='fit-stages'){
+      const board=host.querySelector('.recruitment-board');
+      setStageScale(board,1);
+      board.querySelector('[data-stage-resize]')?.focus({preventScroll:true});
+    }
     else if(action==='clear-board-filters'){boardFilters={};boardSource='all';boardQuery='';draw();}
     else if(action==='stage-bulk'){
       const current=campaign(), kind=control.dataset.kind;
