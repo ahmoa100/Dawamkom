@@ -705,11 +705,18 @@ test('HTTP team punches carry the earliest timed approval only for its matched s
     const rows = result.data.punches;
     const permitted = rows.find(row => row.staffId === 's' && row.shiftStart === punches[2].shiftStart);
     assert.equal(permitted.approvedDepartureAt,Date.parse(nextDay+'T02:30:00+03:00'));
+    assert.equal(permitted.departureExcused,true);
     assert.equal(permitted.shiftStatus,'excused');
     assert.equal(result.data.statusByStaff.s,'Present with permission');
     assert.equal(result.data.workedMinutesByStaff.s,180);
     for (const row of rows.filter(row => row !== permitted)) assert.ok(!('approvedDepartureAt' in row));
     assert.equal(rows.find(row => row.staffId === 'hr').shiftStatus,'excused');
+    assert.equal(rows.find(row => row.staffId === 'hr').departureExcused,true);
+    const calendar = await call('/api/employee/calendar?month='+day.slice(0,7),'s');
+    assert.equal(calendar.status,200);
+    const personal = calendar.data.days.find(row => row.date === day);
+    assert.deepEqual(personal.periods.map(period=>Boolean(period.departureExcused)),[false,true]);
+    assert.equal(personal.workedMinutes,180);
     assert.deepEqual(read().punches,punches);
   }, workspace => {
     workspace.workPeriods = [regular,overnight];
@@ -2378,6 +2385,7 @@ test('the team and employee APIs agree on approved arrival without changing reco
   assert.equal(afternoon.kind,'out');
   assert.equal(personal.start,'17:00');
   assert.equal(personal.checkoutTime,afternoon.time);
+  assert.ok(day.periods.every(period=>!period.departureExcused));
   assert.equal(day.status,'complete');
   assert.deepEqual(day.missingPunchKinds,[]);
   assert.equal(day.workedMinutes,179);

@@ -569,6 +569,7 @@ function openPunchShift(windows, lastPunch) {
 function attendanceCardPunch(shift,punch) {
   const flags={kind:punch.kind,shiftStatus:shift.status,shiftClosed:shift.closed};
   if(shift.arrivalExcused)flags.arrivalExcused=true;
+  if(shift.departureExcused)flags.departureExcused=true;
   if(punch===shift.arrival&&shift.period&&!shift.flexible&&
     Date.parse(punch.time)>shift.start+(shift.period.arrival?.grace??0)*60000)flags.lateArrival=true;
   return flags;
@@ -600,7 +601,9 @@ function employeeCalendar(workspace, employee, firstDay, today, now) {
       periods:ranges.map(({period,start})=>{
         const shift = result.shifts.find(item => item.start === start);
         return {name:period.name,nameEn:period.nameEn,duration:period.duration,start:period.start,end:period.end,
-          flexible:isFlexiblePeriod(period), ...(shift?.arrivalExcused ? {arrivalExcused:true,checkoutTime:shift.departure.time} : {})};
+          flexible:isFlexiblePeriod(period),
+          ...(shift?.arrivalExcused ? {arrivalExcused:true,checkoutTime:shift.departure.time} : {}),
+          ...(shift?.departureExcused ? {departureExcused:true} : {})};
       }),
       workedMinutes:result.workedMinutes,
       punches: records.map(entry => {
@@ -634,7 +637,8 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
     for (const shift of day.shifts) {
       const period = shift.period;
       const times = {shiftStart:shift.start,periodName:period?.name ?? null,periodNameEn:period?.nameEn,
-        scheduledStart:period?.start && period?.end ? shift.start : null,scheduledEnd:period?.start && period?.end ? shift.end : null};
+        scheduledStart:period?.start && period?.end ? shift.start : null,scheduledEnd:period?.start && period?.end ? shift.end : null,
+        ...(shift.departureExcused ? {departureExcused:true} : {})};
       if (period) scheduledShifts.push({...metadata,...times});
       if (!shift.records.length) {
         if (attendanceCardAbsent(day,shift,now)) absentShifts.push({...metadata,...times,shiftStatus:'absent',shiftClosed:shift.closed});

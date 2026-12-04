@@ -532,6 +532,9 @@ function renderCalendarDay() {
  const arrival = punches.find(punch => punch.kind === 'in');
  const departure = punches.findLast(punch => punch.kind === 'out');
  const periods = day.periods ?? [];
+ const permission = L('استئذان','Permission');
+ const departureExcused = periods.some(period => period.departureExcused) ||
+   day.teamCard?.rows?.some(row => row.departureExcused) || day.attendedWithPermission;
  const scheduledMinutes = period => period.duration ?? periodDurationMinutes(period);
  const required = periods.reduce((total, period) => total + scheduledMinutes(period), 0);
  const worked = day.workedMinutes ?? 0;
@@ -545,14 +548,16 @@ function renderCalendarDay() {
  const shifts = periods.map(period => '<div class="employee-calendar-shift"><strong>' +
    esc(employeePeriodName(period)) + '</strong><bdi>' + esc(shiftTime(period.start) + ' — ' + shiftTime(period.end)) +
    '</bdi><small>' + esc(duration(scheduledMinutes(period))) + '</small></div>' + (period.arrivalExcused ?
-     '<div class="employee-day-summary"><div><span>' + L('حضور','Clock-in') + '</span><bdi>' + L('استئذان','Permission') +
+     '<div class="employee-day-summary"><div><span>' + L('حضور','Clock-in') + '</span><bdi>' + permission +
      '</bdi></div><div><span>' + L('انصراف','Clock-out') + '</span><bdi>' + esc(time({time:period.checkoutTime})) +
+     '</bdi></div></div>' : periods.length > 1 && period.departureExcused ?
+     '<div class="employee-day-summary"><div><span>' + L('انصراف','Clock-out') + '</span><bdi>' + permission +
      '</bdi></div></div>' : '')).join('');
  const tile = (label, value, tone = '') => '<div><span>' + label + '</span><bdi class="' + tone + '">' +
    esc(value) + '</bdi></div>';
  details.insertAdjacentHTML('beforeend', shifts + '<div class="employee-day-summary">' +
    tile(L('أول حضور','First clock-in'), time(arrival)) +
-   tile(L('آخر انصراف','Last clock-out'), time(departure)) +
+   tile(L('آخر انصراف','Last clock-out'), !departure && departureExcused ? permission : time(departure)) +
    tile(L('مدة العمل','Time worked'), arrival && departure ? duration(worked) : '—') +
    tile(L('الفرق','Difference'), required && day.date <= session.today && day.status !== 'pending' && day.status !== 'off' ?
      (difference < 0 ? '−' : difference > 0 ? '+' : '') + duration(Math.abs(difference)) : '—',
@@ -914,6 +919,8 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
     for (const [key,{shift,rows}] of grouped) {
       const total = formatWorked(multiple ? summary.workedMinutesByShift?.[staffId]?.[key] : dayWorked);
       const ordered = rows.filter(row=>row.time).sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));
+      const checkout = ordered.findLast(row=>row.kind==='out');
+      const departureExcused = shift.departureExcused || rows.some(row=>row.departureExcused || row.shiftStatus==='excused');
       const label = key===null ? L('بصمات غير مرتبطة بفترة','Punches without a shift') : (employeeLanguage !== 'ar' && shift.periodNameEn) || shift.periodName || L('فترة الدوام','Shift');
       const periodStatus = rows.some(row => row.shiftStatus === 'working') ? titles.working :
         rows.some(row => row.shiftStatus === 'excused') ? L('حاضر باستئذان','Present with permission') :
@@ -924,7 +931,7 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
         (multiple?'<small>'+esc([label,shiftTime(shift),periodStatus].filter(Boolean).join(' · '))+'</small>':'')+
         '<dl class="manager-attendance-total"><div><dt>'+L('حضور','Clock-in')+'</dt><dd>'+
         esc(rows.some(row=>row.arrivalExcused) ? L('استئذان','Permission') : format(ordered.find(row=>row.kind==='in')?.time))+'</dd></div><div><dt>'+L('انصراف','Clock-out')+'</dt><dd>'+
-        esc(format(ordered.findLast(row=>row.kind==='out')?.time))+'</dd></div>'+
+        esc(!checkout && departureExcused ? L('استئذان','Permission') : format(checkout?.time))+'</dd></div>'+
         '<div><dt>'+L('إجمالي','Total')+'</dt><dd>'+esc(total)+'</dd></div></dl></section>');
     }
     if (multiple) {
