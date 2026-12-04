@@ -10,6 +10,8 @@ import './date-controls.js';
 import {updateStaffFinancialFields} from './staff-financial.js';
 import {openEmployeeImport} from './employee-import.js';
 import {rolePermissionGroups,permissionsFor,payrollNoticeEligible,eligibleRequestApprover,approvalRoleStep,eligibleApprovalRoles,hasAdministration} from './role-permissions.js';
+import {ticketWorkflowActions} from './ticket-workflow.js';
+import {runTicketWorkflowAction,ticketStageLabel,ticketPhaseLabel,ticketTime,ticketWorkflowButtons,ticketWorkflowSummary,ticketEventLabel,ticketNoticeLabel,ticketInputIso} from './ticket-workflow-view.js';
 import {followUpItems,followUpReminderDeferred,pendingFollowUpCount,eligibleFollowUpAssignees,canManageTicketClosure} from './follow-up.js';
 import {documentDisplayName,uploadDocuments} from './document-reader.js';
 import {officialHolidays,holidaySettings,holidayOccurrences,officialHolidaysOn,holidayDefaultDays} from './official-holidays.js';
@@ -984,6 +986,7 @@ async function refreshManagementAlerts() {
       id:'team-board:'+board.id+':'+(board.noticeId||board.at),page:'tasks',boardId:board.id,
       label:language==='ar'?'إشارة إليك في لوحة':'Board mention',detail:board.name,at:board.at,
     })));
+    managementAlerts.push(...(snapshot.ticketWorkflowNotices??[]).map(item=>({id:'ticket-workflow-'+item.itemId+'-'+item.id,page:'followup',ticketWorkflowId:item.itemId,comment:{itemId:item.itemId},label:ticketNoticeLabel(item,followUpLabel),at:item.at,detail:item.name})));
     managementAlerts.push(...(snapshot.followUpCommentAlerts??[]).map(item=>({
       id:'follow-up-comment-'+item.itemId+'-'+item.commentId,page:'followup',
       label:followUpPerson(item.by)+followUpLabel(' أضاف تعليقًا',' added a comment'),detail:item.name,at:item.at,
@@ -4133,20 +4136,97 @@ function followUpFields(item){
 }
 const followUpDate = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',dateStyle:'short'});
 let lastFollowUpRenderDate;
-function followup(){
+function automaticFollowUps(){
  const today=lastFollowUpRenderDate=followUpDate.format(Date.now());
- const L=followUpLabel,items=followUpItems(state,today).filter(item=>!followUpReminderDeferred(item)),people=[...new Map([...(state.followUpAssigneeChoices??[]),...state.staff].filter(p=>p.status==='Active'&&permissionsFor(state,p.role).tasks).map(p=>[p.id,p])).values()];
+ const L=followUpLabel,items=followUpItems(state,today).filter(item=>item.kind!=='ticket'&&!followUpReminderDeferred(item)),people=[...new Map([...(state.followUpAssigneeChoices??[]),...state.staff].filter(p=>p.status==='Active'&&permissionsFor(state,p.role).tasks).map(p=>[p.id,p])).values()];
  if(followUpAssignee!=='all'&&!people.some(p=>p.id===followUpAssignee))followUpAssignee='all';
  const matches=(item,key)=>key==='all'||key==='new'&&item.status==='new'||key==='overdue'&&item.overdue&&!item.reminderPending||key==='soon'&&item.status!=='completed'&&!item.reminderPending&&(item.reminderActive||(item.kind==='ticket'?item.days>=0&&item.days<=7:!!item.expiresOn&&item.days>=0))||key==='in-progress'&&item.status==='in-progress'||key==='completed'&&item.status==='completed';
  const visible=items.filter(i=>matches(i,followUpFilter)&&(followUpKind==='all'||(followUpKind==='assigned'?Boolean(i.assignment?.assigneeId):!i.assignment?.assigneeId))&&(followUpAssignee==='all'||i.assignment?.assigneeId===followUpAssignee));
  const bulkItems=visible.filter(i=>i.status!=='completed').map(i=>({itemId:i.id,expectedVersion:i.assignment?.version??0}));
- return title(L('مركز المتابعة','Follow-up centre'), '')+
- '<div class="schedule-tabs follow-up-tabs" dir="'+(language==='ar'?'rtl':'ltr')+'">'+[['new',L('بانتظار الإجراء','Awaiting action')],['in-progress',L('قيد التنفيذ','In progress')],['soon',L('قريبة الاستحقاق','Due soon')],['overdue',L('متأخرة','Overdue')],['completed',L('مكتملة','Completed')],['all',L('الكل','All')]].map(([key,label])=>'<button type="button" data-follow-up-filter="'+key+'" aria-pressed="'+(followUpFilter===key)+'">'+label+' <bdi>'+items.filter(i=>matches(i,key)).length+'</bdi></button>').join('')+'</div>'+
- '<section class="card"><div class="follow-up-toolbar">'+(canManageFollowUpUI()?'<div class="follow-up-create-actions"><button type="button" class="button primary" data-create-follow-up>'+L('فتح تذكرة','Open ticket')+'</button><button type="button" class="button secondary compact" data-follow-up-bulk="'+esc(JSON.stringify(bulkItems))+'"'+(!bulkItems.length||!canManageFollowUpUI()?' disabled':'')+'>'+L('إسناد الكل','Assign all')+'</button></div>':'')+'<label class="follow-up-kind">'+L('التصنيف','Category')+'<select data-follow-up-kind><option value="all">'+L('كل التصنيفات','All categories')+'</option>'+[['assigned',L('مسند','Assigned')],['unassigned',L('غير مسند','Unassigned')]].map(([k,label])=>'<option value="'+k+'"'+(followUpKind===k?' selected':'')+'>'+label+'</option>').join('')+'</select></label><div class="follow-up-assignees" role="group" aria-label="'+L('المهام بحسب المسؤول','Tasks by assignee')+'">'+[['all',L('الكل','All')],...people.map(p=>[p.id,staffName(p)])].map(([id,name])=>'<button type="button" class="button secondary compact" data-follow-up-assignee="'+esc(id)+'" aria-pressed="'+(followUpAssignee===id)+'">'+esc(name)+' <bdi>'+items.filter(i=>matches(i,followUpFilter)&&(id==='all'||i.assignment?.assigneeId===id)).length+'</bdi></button>').join('')+'</div></div>'+
+ return '<div class="schedule-tabs follow-up-tabs" dir="'+(language==='ar'?'rtl':'ltr')+'">'+[['new',L('بانتظار الإجراء','Awaiting action')],['in-progress',L('قيد التنفيذ','In progress')],['soon',L('قريبة الاستحقاق','Due soon')],['overdue',L('متأخرة','Overdue')],['completed',L('مكتملة','Completed')],['all',L('الكل','All')]].map(([key,label])=>'<button type="button" data-follow-up-filter="'+key+'" aria-pressed="'+(followUpFilter===key)+'">'+label+' <bdi>'+items.filter(i=>matches(i,key)).length+'</bdi></button>').join('')+'</div>'+
+ '<section class="card"><div class="follow-up-toolbar">'+(canManageFollowUpUI()?'<div class="follow-up-create-actions"><button type="button" class="button secondary compact" data-follow-up-bulk="'+esc(JSON.stringify(bulkItems))+'"'+(!bulkItems.length||!canManageFollowUpUI()?' disabled':'')+'>'+L('إسناد الكل','Assign all')+'</button></div>':'')+'<label class="follow-up-kind">'+L('التصنيف','Category')+'<select data-follow-up-kind><option value="all">'+L('كل التصنيفات','All categories')+'</option>'+[['assigned',L('مسند','Assigned')],['unassigned',L('غير مسند','Unassigned')]].map(([k,label])=>'<option value="'+k+'"'+(followUpKind===k?' selected':'')+'>'+label+'</option>').join('')+'</select></label><div class="follow-up-assignees" role="group" aria-label="'+L('المهام بحسب المسؤول','Tasks by assignee')+'">'+[['all',L('الكل','All')],...people.map(p=>[p.id,staffName(p)])].map(([id,name])=>'<button type="button" class="button secondary compact" data-follow-up-assignee="'+esc(id)+'" aria-pressed="'+(followUpAssignee===id)+'">'+esc(name)+' <bdi>'+items.filter(i=>matches(i,followUpFilter)&&(id==='all'||i.assignment?.assigneeId===id)).length+'</bdi></button>').join('')+'</div></div>'+
  (visible.length?'<div class="table-wrap"><table class="follow-up-table"><thead><tr>'+[L('رقم التذكرة','Ticket number'),L('الموضوع','Subject'),L('التصنيف','Category'),L('الفرع','Branch'),L('تاريخ الاستحقاق','Expiry date'),L('موعد الإنجاز','Completion deadline'),L('المدة المتبقية','Remaining'),L('المسؤول','Assignee'),L('الحالة','Status'),L('آخر تعليق','Last comment'),L('الإجراء','Action')].map(label=>'<th>'+label+'</th>').join('')+'</tr></thead><tbody>'+visible.map(item=>'<tr data-follow-up-open="'+esc(item.id)+'"><td><bdi>'+esc(item.number)+'</bdi></td><td><button type="button" class="table-action" data-follow-up-open="'+esc(item.id)+'">'+(item.reminderActive?'<span class="follow-up-unassigned" role="img" aria-label="'+L('حان موعد التذكير','Reminder due')+'" title="'+L('حان موعد التذكير','Reminder due')+'">!</span>':!item.reminderPending&&!item.assignment?.assigneeId&&item.status!=='completed'?'<span class="follow-up-unassigned" role="img" aria-label="'+L('بانتظار الإسناد','Pending assignment')+'" title="'+L('بانتظار الإسناد','Pending assignment')+'">!</span>':'')+esc(item.name)+'</button>'+(item.fields?.length?'<small>'+esc(followUpFields(item))+'</small>':'')+'</td><td>'+followUpKindLabel(item.kind)+'</td><td>'+esc(state.locations.find(l=>l.id===item.branchId)?.name||L('المنشأة','Company'))+'</td><td><bdi>'+esc(dateText(item.expiresOn)||'—')+'</bdi></td><td><bdi>'+esc(dateText(item.dueOn)||'—')+'</bdi></td><td>'+esc(item.days==null?'—':item.days<0?L('منتهي منذ ','Expired ')+Math.abs(item.days)+L(' يوم',' days ago'):item.days+L(' يوم',' days'))+'</td><td>'+esc(item.assignment?.assigneeId?followUpPerson(item.assignment.assigneeId):L('غير مسند','Unassigned'))+'</td><td><span class="follow-up-status '+(item.overdue&&!item.reminderPending?'overdue':item.status)+'">'+(item.overdue&&!item.reminderPending?L('متأخرة · ','Overdue · '):'')+(item.assignment?.delivery?.state==='pending'?L('بانتظار اعتماد التسليم','Awaiting delivery approval'):followUpStatus(item.status))+'</span></td><td>'+lastFollowUpComment(item,L)+'</td><td>'+rowActionMenu('follow-up-actions-'+item.id,'<button type="button" class="button secondary compact" data-follow-up-open="'+esc(item.id)+'">'+L('إسناد','Assign')+'</button>'+
  (item.status!=='completed'&&canManageFollowUpUI()&&(item.kind!=='document'||state.isCompanyOwner||item.assignment?.assigneeId===accountIdentity?.id)?
  '<button type="button" class="button secondary compact" data-follow-up-reminder="'+esc(item.id)+'">'+L('تاريخ التذكير','Reminder date')+'</button>':'')+
  (canManageFollowUpUI()&&Boolean(accountIdentity?.id)&&item.status==='new'&&item.assignment?.assigneeId===accountIdentity.id?'<button type="button" class="button primary compact" data-follow-up-receive="'+esc(item.id)+'" data-version="'+(item.assignment?.version??0)+'">'+L('استلام','Receive')+'</button>':'')+(item.kind==='ticket'&&(!item.recurring||item.status==='completed')&&canManageFollowUpUI()?'<button type="button" class="button secondary compact" data-delete-follow-up="'+esc(item.id)+'">'+L('حذف','Delete')+'</button>':'') )+'</td></tr>').join('')+'</tbody></table></div>':'<p class="empty">'+L('لا يوجد','No items')+'</p>')+'</section>';
+}
+let ticketSubview='tickets',ticketFilter='all',ticketSearch='',activeTicket=null;
+const ticketFilters=['all','new','in-progress','review','overdue','waiting','completed','cancelled'];
+function manualTickets(){
+ return followUpItems(state,state.today).filter(item=>item.kind==='ticket');
+}
+function followup(){
+ const L=followUpLabel;
+ lastFollowUpRenderDate=followUpDate.format(Date.now());
+ const subsections=[['tickets',L('التذاكر','Tickets')],['automatic',L('متابعات آلية','Automatic follow-ups')]];
+ const markup=ticketSubview==='tickets'?manualTicketParts():null;
+ return title(L('مركز المتابعة','Follow-up centre'),'')+
+ '<div class="schedule-tabs" role="group">'+subsections.map(([key,label])=>'<button type="button" data-ticket-view="'+key+'" aria-pressed="'+(ticketSubview===key)+'">'+label+'</button>').join('')+'</div>'+
+ (markup?'<div class="ticket-wf-layout"><section class="card ticket-wf-list"><div class="ticket-wf-head"><input type="search" data-ticket-search aria-label="'+L('البحث في التذاكر','Search tickets')+'" placeholder="'+L('ابحث بالعنوان أو رقم التذكرة','Search by title or ticket number')+'" value="'+esc(ticketSearch)+'">'+
+ (canManageFollowUpUI()?'<button type="button" class="button primary" data-create-follow-up>＋ '+L('فتح تذكرة','Open ticket')+'</button>':'')+
+ '</div><div data-ticket-queue>'+markup.queue+'</div></section><section class="card ticket-wf-detail" data-ticket-detail>'+markup.detail+'</section></div>':automaticFollowUps());
+}
+function manualTicketParts(){
+ const L=followUpLabel,query=ticketSearch.trim().toLowerCase();
+ const items=manualTickets().filter(item=>!query||[item.name,item.number,followUpPerson(item.assignment.assigneeId)].some(value=>String(value).toLowerCase().includes(query)));
+ const matches=(item,filter)=>filter==='all'||(filter==='overdue'?item.ticketWorkflow.overdue:item.ticketWorkflow.stage===filter);
+ const visible=items.filter(item=>matches(item,ticketFilter));
+ const selected=visible.find(item=>item.id===activeTicket)??visible[0];
+ activeTicket=selected?.id??null;
+ const filters='<div class="ticket-wf-filters" role="group">'+ticketFilters.map(key=>{
+  const label=key==='all'?L('الكل','All'):key==='overdue'?L('متأخرة','Overdue'):ticketStageLabel(key,L);
+  return '<button type="button" class="button secondary compact" data-ticket-filter="'+key+'" aria-pressed="'+(key===ticketFilter)+'">'+label+' <bdi>'+items.filter(item=>matches(item,key)).length+'</bdi></button>';
+ }).join('')+'</div>';
+ const queue=filters+(visible.length?visible.map(item=>{
+  const w=item.ticketWorkflow;
+  const person=item.assignment.assigneeId?followUpPerson(item.assignment.assigneeId):L('غير مسند','Unassigned');
+  return '<button type="button" class="ticket-wf-row" data-ticket-select="'+esc(item.id)+'" aria-current="'+(item===selected)+'"><span class="ticket-wf-row-name"><bdi>'+esc(item.number)+'</bdi> '+esc(item.name)+'</span><span class="ticket-wf-pill '+w.stage+'">'+ticketStageLabel(w.stage,L)+'</span>'+
+   '<small>'+esc(person)+' · '+esc(state.locations.find(branch=>branch.id===item.branchId)?.name??L('المنشأة','Company'))+'</small>'+
+   (w.overdue?'<span class="ticket-wf-pill danger">'+L('تأخر ','Overdue · ')+ticketPhaseLabel(w.phase,L)+'</span>':'')+'</button>';
+ }).join(''):'<p class="empty">'+L('ما فيه تذاكر في هذا العرض.','No tickets in this view.')+'</p>');
+ if(!selected)return {queue,detail:'<p class="empty">'+L('اختر تذكرة لعرض تفاصيلها.','Select a ticket to view its details.')+'</p>'};
+ const r=selected.assignment,w=selected.ticketWorkflow;
+ const actor=state.isCompanyOwner?'account-administrator':accountIdentity?.id;
+ const actions=ticketWorkflowActions(r,actor,state.isCompanyOwner||canManageFollowUpUI()&&state.locations.some(branch=>branch.id===selected.branchId));
+ const history=(r.events??[]).slice(-6).reverse();
+ const details='<div class="ticket-wf-heading"><h2>'+esc(selected.name)+'</h2><span class="ticket-wf-pill '+w.stage+'">'+ticketStageLabel(w.stage,L)+'</span></div>'+
+ '<p class="hint"><bdi>'+esc(selected.number)+'</bdi> · '+esc(followUpPerson(r.assigneeId)||L('غير مسند','Unassigned'))+' · '+(w.priority==='high'?L('أولوية عالية','High priority'):L('أولوية عادية','Normal priority'))+'</p>'+
+ ticketWorkflowSummary(w,L)+'<div class="actions ticket-wf-actions">'+ticketWorkflowButtons(actions,L)+
+ '<button class="button secondary" type="button" data-follow-up-open="'+esc(selected.id)+'">'+L('التعليقات والتفاصيل','Comments and details')+'</button></div>'+
+ '<h3>'+L('سجل التغييرات','Activity history')+'</h3><ol class="ticket-wf-history">'+history.map(event=>'<li><strong>'+esc(ticketEventLabel(event.type,L)??L('نشاط التذكرة','Ticket activity'))+'</strong> <small><bdi>'+esc(ticketTime(event.at,L))+'</bdi></small>'+(event.note?'<p dir="auto">'+esc(event.note)+'</p>':'')+'</li>').join('')+'</ol>';
+ return {queue,detail:details};
+}
+let refreshingTicketWorkflow=false;
+async function refreshVisibleTicketWorkflow(){
+ const queue=document.querySelector('[data-ticket-queue]'),before=state;
+ if(!queue||!before||document.hidden||refreshingTicketWorkflow||document.querySelector('dialog[open]'))return;
+ refreshingTicketWorkflow=true;
+ try{
+  const response=await fetch(companyPrefix+'/api/follow-up/workflow',{cache:'no-store',signal:AbortSignal.timeout(8000)});
+  if(!response.ok)return;
+  const data=await response.json();
+  if(state!==before||!queue.isConnected||document.querySelector('dialog[open]')||queue.querySelector('button:disabled'))return;
+  state={...state,today:data.today,followUpAssignments:[...(state.followUpAssignments??[]).filter(record=>record.snapshot?.kind!=='ticket'),...data.tickets]};
+  paintManualTickets();
+ }catch{ /* Wait for the next refresh when the workspace is unreachable. */ }
+ finally{refreshingTicketWorkflow=false;}
+}
+function paintManualTickets(){
+ const queue=document.querySelector('[data-ticket-queue]'),detail=document.querySelector('[data-ticket-detail]');
+ if(!queue||!detail)return;
+ const markup=manualTicketParts();
+ queue.innerHTML=markup.queue;detail.innerHTML=markup.detail;
+}
+function submitWorkflowAction(button){
+ const item=manualTickets().find(entry=>entry.id===activeTicket);
+ if(!item)return;
+ const operation=button.dataset.ticketOperation;
+ const write=async payload=>{
+  await save('follow-up/update',{...payload,itemId:item.id,expectedVersion:item.assignment.version});
+  ticketFilter='all';paintManualTickets();
+ };
+ if(['ticket-approve','ticket-receive','ticket-resume'].includes(operation))void run(button,()=>write({operation}));
+ else void runTicketWorkflowAction(operation,item.ticketWorkflow,followUpLabel,write);
 }
 const canManageFollowUpUI=()=>Boolean(state.isCompanyOwner||(accountIdentity&&permissionsFor(state,state.staff.find(p=>p.id===accountIdentity.id)?.role).tasks));
 async function readFollowUpFile(file) {
@@ -4175,6 +4255,9 @@ function openFollowUpTicket(firstTicket,previousDialog) {
     </select></label>
     <div class="fields"><label>${L('إسناد إلى','Assign to')}<select name="assigneeId" required></select></label>
     <label>${L('موعد الإنجاز','Completion deadline')}<input name="dueOn" type="date" min="${esc(state.today)}" required></label></div>
+    <label>${L('المطلوب لإنجاز التذكرة','Completion criteria')}<textarea name="criteria" maxlength="2000" rows="2" required></textarea></label>
+    <div class="fields"><label>${L('الأولوية','Priority')}<select name="priority"><option value="normal">${L('عادية','Normal')}</option><option value="high">${L('عالية','High')}</option></select></label>
+    <label>${L('وقت التسليم بتوقيت الرياض','Delivery time in Riyadh')}<input name="dueTime" type="time" value="17:00" required></label></div>
     <label class="follow-up-recurring-toggle"${firstTicket?' hidden':''}><input type="checkbox" name="recurring"${firstTicket?' disabled':''}> ${L('مهمة مستمرة','Recurring task')}</label>
     <label class="follow-up-recurring-toggle"${firstTicket?' hidden':''}><input type="checkbox" name="linked"${firstTicket?' disabled':''}> ${L('مهمة مرتبطة بأخرى','Linked task')}</label>
     <fieldset data-recurrence hidden disabled><div class="fields">
@@ -4208,7 +4291,7 @@ function openFollowUpTicket(firstTicket,previousDialog) {
   firstOn.onchange=()=>{if(firstOn.value&&(!dueOn.value||dueOn.value<firstOn.value))dueOn.value=firstOn.value;};
   const people=[...new Map([...state.staff,...(state.followUpAssigneeChoices??[])].map(p=>[p.id,p])).values()];
   const loadAssignees=()=>{
-    const choices=branchId.value?eligibleFollowUpAssignees({...state,staff:people},{branchId:branchId.value}):[];
+    const choices=branchId.value?eligibleFollowUpAssignees({...state,staff:people},{kind:'ticket',branchId:branchId.value}):[];
     assigneeId.replaceChildren(new Option(L('اختر المسؤول','Choose assignee'),''),...choices.map(p=>new Option(staffName(p),p.id)));
   };
   branchId.onchange=loadAssignees;
@@ -4227,10 +4310,11 @@ function openFollowUpTicket(firstTicket,previousDialog) {
       if(files.length>3)throw Error(L('اختر ثلاثة مرفقات كحد أقصى.','Choose up to three attachments.'));
       const attachments=await Promise.all(files.map(readFollowUpFile));
       const ticket={requestId,name:fields.get('name'),branchId:fields.get('branchId'),
-        assigneeId:fields.get('assigneeId'),dueOn:fields.get('dueOn'),text:fields.get('text'),mentionIds:selectedMentions(),attachments,
+        assigneeId:fields.get('assigneeId'),dueOn:fields.get('dueOn'),dueAt:ticketInputIso(fields.get('dueOn')+'T'+fields.get('dueTime')),criteria:fields.get('criteria'),priority:fields.get('priority'),text:fields.get('text'),mentionIds:selectedMentions(),attachments,
         ...(fields.has('recurring')?{recurrence:{frequency:fields.get('frequency'),firstOn:fields.get('firstOn')}}:{})};
       if(fields.has('linked')){openFollowUpTicket(ticket,dialog);return;}
       const result=await save('follow-up/create',firstTicket?{...firstTicket,nextTicket:ticket}:ticket);
+      activeTicket='ticket:'+(firstTicket?.requestId??requestId);ticketFilter='all';ticketSearch='';
       followUpFilter='new';followUpAssignee=followUpKind='all';
       render();dialog.close();previousDialog?.close();
       say((fields.has('recurring')?L('تمت جدولة المهمة المستمرة ','Recurring task scheduled '):L('تم فتح التذكرة ','Ticket opened '))+result.ticketNumber);
@@ -4273,19 +4357,19 @@ function followUpConversation(id, item, record) {
   const day=followUpLocalDay.format(new Date(c.at));
   const separator=day&&day!==previousDay?'<p class="follow-up-message-date"><bdi>'+esc(dateText(day))+'</bdi></p>':'';
   previousDay=day;
-  return separator+'<article tabindex="-1" data-follow-up-comment="'+esc(c.id)+'" class="follow-up-message'+(c.by===actor?' is-mine':'')+'"><strong>'+esc(c.by===actor?L('أنت','You'):followUpPerson(c.by))+'</strong><div class="follow-up-bubble">'+(c.text?'<p dir="auto">'+esc(c.text)+'</p>':'')+(c.attachment?followUpAttachmentLinks(id,c,L):'')+'<time><bdi>'+esc(followUpMessageClock(c.at))+'</bdi></time>'+(c.by===actor&&!item.autoCompleted?'<button type="button" class="button secondary compact" data-delete-comment="'+esc(c.id)+'">'+L('حذف الرسالة','Delete message')+'</button>':'')+'</div></article>';
+  return separator+'<article tabindex="-1" data-follow-up-comment="'+esc(c.id)+'" class="follow-up-message'+(c.by===actor?' is-mine':'')+'"><strong>'+esc(c.by===actor?L('أنت','You'):followUpPerson(c.by))+'</strong><div class="follow-up-bubble">'+(c.text?'<p dir="auto">'+esc(c.text)+'</p>':'')+(c.attachment?followUpAttachmentLinks(id,c,L):'')+'<time><bdi>'+esc(followUpMessageClock(c.at))+'</bdi></time>'+(c.by===actor&&!item.autoCompleted&&!['completed','cancelled'].includes(item.status)?'<button type="button" class="button secondary compact" data-delete-comment="'+esc(c.id)+'">'+L('حذف الرسالة','Delete message')+'</button>':'')+'</div></article>';
  }).join('');
  previousDay=undefined;
  const history=(record.events??[]).slice().reverse().map(event=>{
   const values=event.type==='details'?[['الحالة','Status',event.from?.status,event.to?.status,followUpStatus],['المسؤول','Assignee',event.from?.assigneeId,event.to?.assigneeId,followUpPerson],['موعد الإنجاز','Deadline',event.from?.dueOn,event.to?.dueOn,dateText],['موعد التذكير','Reminder date',event.from?.reminderOn,event.to?.reminderOn,dateText]]:[];
   const changes=values.filter(([, ,before,after])=>before!==after).map(([ar,en,before,after,format])=>'<div class="follow-up-change"><strong>'+L(ar,en)+'</strong><span><bdi>'+esc(before?format(before):'—')+'</bdi> ← <bdi>'+esc(after?format(after):'—')+'</bdi></span></div>').join('');
-  const title=event.type==='close-ticket'||event.type==='approve-close'?L('تم تسليم المهمة وإغلاق التذكرة','Task submitted and ticket closed'):event.type==='request-close'?L('طُلب إغلاق التذكرة','Closure requested'):event.type==='reject-close'?L('رُفض طلب الإغلاق','Closure request declined'):event.type==='comment'?L('أضيف تعليق أو مرفق','Comment or attachment added'):event.type==='details'?L('حُدّثت المهمة','Task updated'):event.type==='delivery-submitted'?L('سُلّمت المهمة','Task submitted'):event.type==='delivery-approved'?L('اعتُمد التسليم','Delivery approved'):L('نشاط المهمة','Task activity');
+  const title=ticketEventLabel(event.type,L)??(event.type==='close-ticket'||event.type==='approve-close'?L('تم تسليم المهمة وإغلاق التذكرة','Task submitted and ticket closed'):event.type==='request-close'?L('طُلب إغلاق التذكرة','Closure requested'):event.type==='reject-close'?L('رُفض طلب الإغلاق','Closure request declined'):event.type==='comment'?L('أضيف تعليق أو مرفق','Comment or attachment added'):event.type==='details'?L('حُدّثت المهمة','Task updated'):event.type==='delivery-submitted'?L('سُلّمت المهمة','Task submitted'):event.type==='delivery-approved'?L('اعتُمد التسليم','Delivery approved'):L('نشاط المهمة','Task activity'));
   const day=followUpLocalDay.format(new Date(event.at));
   const separator=day&&day!==previousDay?'<p class="follow-up-message-date"><bdi>'+esc(dateText(day))+'</bdi></p>':'';
   previousDay=day;
-  return separator+'<article class="follow-up-timeline-event"><strong>'+title+'</strong><small>'+esc(followUpPerson(event.by))+' · <bdi>'+esc(followUpTime(event.at))+'</bdi></small>'+changes+(event.note?'<p dir="auto">'+esc(event.note)+'</p>':'')+'</article>';
+  return separator+'<article class="follow-up-timeline-event"><strong>'+title+'</strong><small>'+esc(event.by==='system'?L('النظام','System'):followUpPerson(event.by))+' · <bdi>'+esc(followUpTime(event.at))+'</bdi></small>'+changes+(event.note?'<p dir="auto">'+esc(event.note)+'</p>':'')+'</article>';
  }).join('');
- return '<section class="follow-up-conversation"><div class="follow-up-conversation-tabs" role="group"><button type="button" data-follow-tab="chat" aria-pressed="true">'+L('التعليقات والمرفقات','Comments and attachments')+'</button><button type="button" data-follow-tab="history" aria-pressed="false">'+L('سجل التغييرات','Activity history')+'</button></div><div data-follow-pane="chat"><div class="follow-up-messages">'+(chat||'<p class="hint">'+L('لا توجد تعليقات بعد.','No comments yet.')+'</p>')+'</div>'+(!item.autoCompleted?'<form data-comment class="follow-up-compose"><div class="follow-up-compose-row"><button type="button" class="button secondary compact" data-follow-attach aria-label="'+L('إرفاق ملف','Attach a file')+'">＋</button><input type="file" name="file" accept="application/pdf,image/png,image/jpeg" hidden><textarea name="text" maxlength="2000" rows="1" aria-label="'+L('اكتب تعليقًا','Write a comment')+'" placeholder="'+L('اكتب تعليقًا','Write a comment')+'"></textarea><button type="submit" class="button primary compact">'+L('إرسال','Send')+'</button></div><small data-follow-file-name hidden></small>'+(recipient&&recipient!==actor?'<small>'+L('سيصل إشعار إلى ','Notification goes to ')+esc(followUpPerson(recipient))+'</small>':'')+'</form>':'')+'</div><div data-follow-pane="history" class="follow-up-timeline" hidden>'+(history||'<p class="hint">'+L('لا توجد تغييرات بعد.','No changes yet.')+'</p>')+'</div></section>';
+ return '<section class="follow-up-conversation"><div class="follow-up-conversation-tabs" role="group"><button type="button" data-follow-tab="chat" aria-pressed="true">'+L('التعليقات والمرفقات','Comments and attachments')+'</button><button type="button" data-follow-tab="history" aria-pressed="false">'+L('سجل التغييرات','Activity history')+'</button></div><div data-follow-pane="chat"><div class="follow-up-messages">'+(chat||'<p class="hint">'+L('لا توجد تعليقات بعد.','No comments yet.')+'</p>')+'</div>'+(!item.autoCompleted&&!['completed','cancelled'].includes(item.status)?'<form data-comment class="follow-up-compose"><div class="follow-up-compose-row"><button type="button" class="button secondary compact" data-follow-attach aria-label="'+L('إرفاق ملف','Attach a file')+'">＋</button><input type="file" name="file" accept="application/pdf,image/png,image/jpeg" hidden><textarea name="text" maxlength="2000" rows="1" aria-label="'+L('اكتب تعليقًا','Write a comment')+'" placeholder="'+L('اكتب تعليقًا','Write a comment')+'"></textarea><button type="submit" class="button primary compact">'+L('إرسال','Send')+'</button></div><small data-follow-file-name hidden></small>'+(recipient&&recipient!==actor?'<small>'+L('سيصل إشعار إلى ','Notification goes to ')+esc(followUpPerson(recipient))+'</small>':'')+'</form>':'')+'</div><div data-follow-pane="history" class="follow-up-timeline" hidden>'+(history||'<p class="hint">'+L('لا توجد تغييرات بعد.','No changes yet.')+'</p>')+'</div></section>';
 }
 function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
  const item=followUpItems(state,state.today).find(i=>i.id===id);if(!item)return;
@@ -4298,7 +4382,7 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
   document.body.append(dialog);dialog.querySelector('button').onclick=closeDrawer;dialog.onclose=()=>dialog.remove();dialog.showModal();return;
  }
  dialog.innerHTML='<header><h2 id="follow-up-dialog-title">'+esc(item.name)+'</h2><button type="button" class="button secondary compact" data-dismiss aria-label="'+esc(t('Close'))+'">×</button></header><p>'+followUpKindLabel(item.kind)+' · '+esc(state.locations.find(l=>l.id===item.branchId)?.name||L('المنشأة','Company'))+'</p><p>'+L('تاريخ الاستحقاق: ','Expiry date: ')+'<bdi>'+esc(dateText(item.expiresOn)||'—')+'</bdi></p>'+(item.fields?.length?'<p>'+esc(followUpFields(item))+'</p>':'')+(item.kind==='ticket'?'<p><bdi>'+esc(item.number)+'</bdi></p>':item.kind==='document'&&!state.isCompanyOwner?'<p class="hint">'+L('المستند الأصلي محفوظ لدى مسؤول الحساب.','The original document is held by the account administrator.')+'</p>':'<a href="'+(item.staffId?'#staff/'+encodeURIComponent(item.staffId)+'/personal':'#documents')+'" data-source>'+L('فتح البيانات الأصلية','Open source information')+'</a>')+
- (item.autoCompleted?'<p class="follow-up-resolved">'+L('اكتملت تلقائيًا بعد تحديث البيانات الأصلية.','Completed automatically after the source information was updated.')+'</p>':!options?.canManage?'':'<form data-details><div class="fields follow-up-detail-fields"><label>'+L('إسناد','Assign')+'<select name="assigneeId"><option value="">'+L('غير مسند','Unassigned')+'</option>'+(r.assigneeId&&!people.some(p=>p.id===r.assigneeId)?'<option value="'+esc(r.assigneeId)+'" disabled selected>'+esc(followUpPerson(r.assigneeId))+' — '+L('غير مخول حاليًا','No longer eligible')+'</option>':'')+people.map(p=>'<option value="'+esc(p.id)+'"'+(r.assigneeId===p.id?' selected':'')+'>'+esc(staffName(p))+'</option>').join('')+'</select></label><label>'+L('موعد الإنجاز','Completion deadline')+'<input type="date" name="dueOn" value="'+esc(item.dueOn||item.expiresOn||'')+'"></label><label>'+L('موعد التذكير','Reminder date')+'<input type="date" name="reminderOn" data-calendar-only="true" value="'+esc(r.reminderOn||'')+'"></label></div><p class="hint">'+L('موعد الإنجاز مستقل عن تاريخ انتهاء المستند.','The completion deadline is separate from the document expiry date.')+'</p><p class="hint">'+L('تختفي المهمة من مركز المتابعة حتى تاريخ التذكير المحدد.','The task is hidden from Follow-up until the selected reminder date.')+'</p>'+button(t('Save'))+'</form>')+
+ (item.autoCompleted?'<p class="follow-up-resolved">'+L('اكتملت تلقائيًا بعد تحديث البيانات الأصلية.','Completed automatically after the source information was updated.')+'</p>':!options?.canManage||item.kind==='ticket'&&['review','waiting','cancelled','completed'].includes(item.ticketWorkflow.stage)?'':'<form data-details><div class="fields follow-up-detail-fields"><label>'+L('إسناد','Assign')+'<select name="assigneeId"><option value="">'+L('غير مسند','Unassigned')+'</option>'+(r.assigneeId&&!people.some(p=>p.id===r.assigneeId)?'<option value="'+esc(r.assigneeId)+'" disabled selected>'+esc(followUpPerson(r.assigneeId))+' — '+L('غير مخول حاليًا','No longer eligible')+'</option>':'')+people.map(p=>'<option value="'+esc(p.id)+'"'+(r.assigneeId===p.id?' selected':'')+'>'+esc(staffName(p))+'</option>').join('')+'</select></label><label>'+L('موعد الإنجاز','Completion deadline')+'<input type="date" name="dueOn" value="'+esc(item.dueOn||item.expiresOn||'')+'"></label><label>'+L('موعد التذكير','Reminder date')+'<input type="date" name="reminderOn" data-calendar-only="true" value="'+esc(r.reminderOn||'')+'"></label></div><p class="hint">'+L('موعد الإنجاز مستقل عن تاريخ انتهاء المستند.','The completion deadline is separate from the document expiry date.')+'</p><p class="hint">'+(item.kind==='ticket'?L('تظل التذكرة ظاهرة حتى موعد التذكير.','The ticket stays visible until the reminder date.'):L('تختفي المهمة من مركز المتابعة حتى تاريخ التذكير المحدد.','The task is hidden from Follow-up until the selected reminder date.'))+'</p>'+button(t('Save'))+'</form>')+
  followUpConversation(id,item,r)+'</section>';
  document.body.append(dialog);dialog.querySelector('[data-dismiss]').onclick=closeDrawer;const source=dialog.querySelector('[data-source]');if(source)source.onclick=closeDrawer;dialog.addEventListener('close',()=>dialog.remove());
  for(const tab of dialog.querySelectorAll('[data-follow-tab]'))tab.onclick=()=>{
@@ -4344,7 +4428,7 @@ function renderFollowUpDialog(id,options,focusReminder=false,commentId=null){
   action.onclick=()=>run(action,()=>submit({operation:deliver?'submit-delivery':'approve-delivery'}));
   details.append(action);
  }
- if(item.kind==='ticket'&&item.status!=='completed'&&details){
+ if(item.kind==='ticket'&&item.status!=='completed'&&details&&!r.ticketWorkflow){
   const addAction=(operation,label)=>{
    const control=document.createElement('button');
    control.type='button';control.className='button secondary';control.textContent=label;
@@ -4408,6 +4492,10 @@ document.addEventListener('click',event=>{
   };
   document.body.append(dialog);dialog.showModal();return;
  }
+ const ticketView=event.target.closest('[data-ticket-view]');if(ticketView){ticketSubview=ticketView.dataset.ticketView;render();return;}
+ const workflowFilter=event.target.closest('[data-ticket-filter]');if(workflowFilter){ticketFilter=workflowFilter.dataset.ticketFilter;paintManualTickets();return;}
+ const workflowRow=event.target.closest('[data-ticket-select]');if(workflowRow){activeTicket=workflowRow.dataset.ticketSelect;paintManualTickets();return;}
+ const workflowAction=event.target.closest('[data-ticket-operation]');if(workflowAction&&workflowAction.closest('[data-ticket-detail]')){submitWorkflowAction(workflowAction);return;}
  if(event.target.closest('[data-create-follow-up]')){openFollowUpTicket();return;}
  const receive=event.target.closest('[data-follow-up-receive]');if(receive){void run(receive,async()=>{await save('follow-up/receive',{itemId:receive.dataset.followUpReceive,expectedVersion:Number(receive.dataset.version)});await refreshManagementAlerts();});return;}
  const bulk=event.target.closest('[data-follow-up-bulk]');if(bulk){openBulkFollowUp(JSON.parse(bulk.dataset.followUpBulk));return;}
@@ -4417,6 +4505,7 @@ document.addEventListener('click',event=>{
  if(event.target.closest('.row-actions-trigger') || (event.target.closest('.row-actions-menu') && !event.target.closest('button')))return;
  const trigger=event.target.closest('[data-follow-up-open]');if(trigger)openFollowUp(trigger.dataset.followUpOpen);
 });
+document.addEventListener('input',event=>{if(event.target.matches('[data-ticket-search]')){ticketSearch=event.target.value;paintManualTickets();}});
 document.addEventListener('change',event=>{if(event.target.matches('[data-follow-up-kind]')){followUpKind=event.target.value;render();}});
 const workspaceSpaces = {tasks:'boards','tasks/workflow':'workflow'};
 const workspaceUrl = page => companyPrefix+'/team-boards?space='+workspaceSpaces[page];
@@ -5101,6 +5190,8 @@ function refreshVisibleRequests() {
 }
 window.setInterval(refreshVisibleRequests, 5000);
 window.setInterval(()=>{if(!document.hidden && route()==='followup' && !document.querySelector('dialog[open]') && lastFollowUpRenderDate!==followUpDate.format(Date.now())) render();},30000);
+window.setInterval(refreshVisibleTicketWorkflow,20000);
+window.addEventListener('focus',refreshVisibleTicketWorkflow);
 window.setInterval(refreshManagementAlerts, 30000);
 $('#management-notifications').onclick = async () => {
   drawManagementAlerts();
@@ -5157,7 +5248,10 @@ $('#management-notification-list').onclick = async event => {
       const response=await fetch(companyPrefix+'/api/state',{cache:'no-store'});
       if(!response.ok)throw new Error();
       state=await response.json();
-      openFollowUp(comment.itemId,false,comment.commentId);
+      if(opened.ticketWorkflowId){
+        ticketSubview='tickets';ticketFilter='all';ticketSearch='';activeTicket=opened.ticketWorkflowId;
+        if(route()==='followup')render();else location.hash='#followup';
+      }else openFollowUp(comment.itemId,false,comment.commentId);
     } catch {
       store.read.delete(control.dataset.managementAlert);store.save();drawManagementAlerts();
       say(followUpLabel('تعذّر فتح التعليق. حاول مرة أخرى.','Could not open the comment. Try again.'),true);

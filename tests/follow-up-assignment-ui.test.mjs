@@ -11,7 +11,7 @@ test('follow-up assignment filters separate assigned tasks and mark pending unas
  const menu=src.slice(src.indexOf('const rowActionMenu ='),src.indexOf('document.addEventListener',src.indexOf('const rowActionMenu =')));
  const context={permissionsFor,followUpReminderDeferred,t:value=>value,language:'en',accountIdentity:null,dateText:v=>v??'',state:{today:'2026-11-21',locations:[],staff:[{id:'admin',name:'Administrator',status:'Active',role:'Manager'}]},followUpItems:()=>items,isAdministrator:()=>true,staffName:p=>p.name,esc:s=>String(s??''),title:(a,b)=>a+b,card:(a,b)=>a+b};
  vm.createContext(context);vm.runInContext(menu+code,context);
- const render=filter=>vm.runInContext(`followUpKind='${filter}';followup()`,context);
+ const render=filter=>vm.runInContext(`followUpKind='${filter}';automaticFollowUps()`,context);
  assert.equal(vm.runInContext('followUpFilter',context),'new');
  const initial=render('all');assert.doesNotMatch(initial,/Finished task/);
  assert.equal([...initial.matchAll(/popovertarget="follow-up-actions-/g)].length,2);

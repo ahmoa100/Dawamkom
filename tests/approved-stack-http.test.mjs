@@ -522,7 +522,7 @@ test('HTTP creates a scoped, numbered follow-up ticket with attachments and idem
  const session=await call('/api/employee/session','hr');
  assert.ok(session.data.assignedTasks.some(task=>task.id===saved.itemId));
  const mobile='/api/employee/follow-up/tickets';
- assert.equal((await call(mobile,'s')).status,403);
+ assert.deepEqual((await call(mobile,'s')).data.tickets,[]);
  assert.ok((await call(mobile,'hr')).data.tickets.some(t=>t.id===saved.itemId&&t.editable));
  assert.ok(!(await call(mobile,'other')).data.tickets.some(t=>t.id===saved.itemId));
  const details=await call(mobile+'?itemId='+encodeURIComponent(saved.itemId),'hr');
@@ -2388,4 +2388,52 @@ test('the team and employee APIs agree on approved arrival without changing reco
   workspace.punches=[['in','10:00:25','10:00'],['out','13:00:00','10:00'],['out','22:00:00','17:00']].map(([kind,time,start])=>({
     staffId:'s',date:yesterday,kind,time:yesterday+'T'+time+'+03:00',shiftStart:Date.parse(yesterday+'T'+start+':00+03:00'),
   }));
+}));
+
+test('tracked ticket allows an ordinary assignee to receive and deliver, then a scoped manager reviews',async()=>fixture(async({call,read,today})=>{
+ const path='/api/employee/follow-up/tickets', id='da8dec6a-993f-4a44-93e8-123b0b16c485';
+ const itemId='ticket:'+id, dueOn=new Date(Date.parse(today)+86400000*5).toISOString().slice(0,10);
+ const dueAt=new Date(dueOn+'T16:00:00+03:00').toISOString();
+ const payload={requestId:id,name:'Scoped workflow',branchId:'a',assigneeId:'s',dueOn,dueAt,criteria:'Confirm the updated list',priority:'high'};
+ const create=await call('/api/follow-up/create','m',payload);
+ assert.equal(create.status,200,create.data.error);
+ const list=async who=>(await call(path,who)).data;
+ const get=async who=>(await list(who)).tickets.find(ticket=>ticket.id===itemId);
+ const change=(who,operation,expectedVersion,values={})=>call(path,who,{itemId,operation,expectedVersion,...values});
+ const state=()=>read().followUpAssignments.find(r=>r.itemId===itemId);
+ const expect=async (reply,status=200)=>{const result=await reply;assert.equal(result.status,status,result.data.error);return result;};
+ assert.equal((await list('s')).canManage,false);
+ assert.deepEqual((await list('s')).branches,[]);
+ assert.equal((await get('s')).ticketWorkflow.stage,'new');
+ assert.equal(await get('other'),undefined);
+ assert.equal((await call(path+'?itemId='+encodeURIComponent(itemId),'other')).status,404);
+ assert.equal((await call('/api/employee/session','s')).data.ticketWorkflowNotices.find(n=>n.itemId===itemId).type,'assigned');
+ await expect(change('s','ticket-submit',1,{note:'Too early'}),400);
+ await expect(change('s','ticket-receive',1));
+ await expect(change('s','ticket-submit',1,{note:'Stale version'}),400);
+ await expect(change('s','ticket-request-extension',2,{note:'Needs input',dueAt:new Date(Date.parse(dueAt)+86400000).toISOString()}));
+ assert.equal(state().ticketWorkflow.dueAt,dueAt);
+ await expect(change('m','ticket-approve-extension',3,{note:'Adjusted with the vendor'}));
+ await expect(change('m','ticket-defer',4,{note:'Vendor response pending',hours:3}));
+ assert.equal((await get('s')).ticketWorkflow.stage,'waiting');
+ assert.equal((await get('m')).ticketWorkflow.overdue,false);
+ await expect(change('m','ticket-resume',5));
+ await expect(change('s','ticket-submit',6,{note:'List attached in the discussion'}));
+ assert.equal((await get('m')).ticketWorkflow.stage,'review');
+ assert.equal((await get('m')).ticketWorkflow.submission.onTime,true);
+ assert.equal((await call('/api/employee/session','m')).data.ticketWorkflowNotices.find(n=>n.itemId===itemId).type,'submitted');
+ await expect(change('s','ticket-approve',7),400);
+ await expect(change('m','approve-delivery',7),400);
+ await expect(change('m','ticket-return',7,{note:'Confirm both branches',dueAt}));
+ assert.equal((await get('s')).ticketWorkflow.stage,'in-progress');
+ await expect(change('s','ticket-submit',8,{note:'Both branches confirmed'}));
+ await expect(change('m','ticket-approve',9));
+ assert.equal((await get('s')).ticketWorkflow.stage,'completed');
+ await expect(change('m','ticket-reopen',10,{note:'New list version',dueAt}));
+ await expect(change('m','ticket-cancel',11,{note:'Merged with another ticket'}));
+ assert.equal((await get('s')).ticketWorkflow.stage,'cancelled');
+ assert.equal(state().ticketWorkflow.cancellation.reason,'Merged with another ticket');
+ assert.deepEqual(state().events.slice(-3).map(e=>e.type),['ticket-approve','ticket-reopen','ticket-cancel']);
+ await expect(change('m','delete',12),403);
+ assert.equal(state().status,'cancelled');
 }));

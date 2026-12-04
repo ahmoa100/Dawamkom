@@ -107,6 +107,7 @@ ${passwordRules('employee-password-rules', true)}
 <div id="employee-profile-all-panel" class="employee-profile-directory">
 <div class="employee-account-shortcuts"><button type="button" data-employee-page="profile-leaves" class="employee-account-leave"><span class="employee-card-icon" aria-hidden="true">${cardIcons.leave}</span><strong id="employee-account-leave-balance">—</strong><small>رصيد الإجازات</small></button></div>
 <h3 class="employee-section-label">بياناتي</h3><div class="employee-account-menu">
+<button type="button" data-staff-followup hidden><span class="employee-card-icon" aria-hidden="true" data-ticket-profile-icon></span><span><strong>مركز المتابعة</strong></span><span aria-hidden="true">‹</span></button>
 <button type="button" data-employee-page="profile-personal" data-profile-searchable="personal"><span class="employee-card-icon" aria-hidden="true">${cardIcons.person}</span><span><strong>المعلومات الشخصية</strong><small>الهوية والتواصل وبيانات العمل</small></span><span aria-hidden="true">‹</span></button>
 <button type="button" data-employee-page="profile-leaves" data-profile-searchable="leave"><span class="employee-card-icon" aria-hidden="true">${cardIcons.leave}</span><span><strong>الإجازات</strong><small>الرصيد والحالية والسابقة</small></span><span aria-hidden="true">‹</span></button></div></div>
 <h3 class="employee-section-label">تفضيلاتي</h3>

@@ -3186,3 +3186,44 @@ html #main:has(> .team-board-frame){flex:1;min-height:0;width:100%;margin:0;padd
   margin-block-start:6px;padding-inline:10px;
   background:color-mix(in srgb,currentColor 6%,transparent);border-radius:8px;font-weight:700;
 }
+
+/* Follow-up centre ticket workflow */
+.ticket-wf-layout{display:grid;grid-template-columns:minmax(320px,1fr) minmax(340px,1.15fr);gap:14px;align-items:start;margin-top:14px}
+.ticket-wf-layout .card{margin:0;min-width:0}
+.ticket-wf-list.card{padding:0;overflow:hidden}
+.ticket-wf-head,.ticket-wf-heading{display:flex;justify-content:space-between;align-items:start;gap:10px}
+.ticket-wf-head{padding:14px 16px;align-items:center}
+.ticket-wf-head input{min-width:0;flex:1}
+.ticket-wf-head .button{white-space:nowrap}
+.ticket-wf-filters{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 12px}
+.ticket-wf-filters .button[aria-pressed=true],[data-ticket-view][aria-pressed=true]{outline:1px solid var(--ui-positive,var(--muted));outline-offset:-1px;color:var(--ui-positive,var(--muted))}
+.ticket-wf-row{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;text-align:start;padding:12px 16px;background:transparent;color:inherit;border:0;border-top:1px solid var(--line);border-radius:0;cursor:pointer}
+.ticket-wf-row:hover,.ticket-wf-row[aria-current=true]{background:color-mix(in srgb,var(--forest) 15%,transparent)}
+.ticket-wf-row[aria-current=true]{border-inline-start:3px solid var(--ui-positive,var(--muted));padding-inline-start:13px}
+.ticket-wf-row:focus-visible{outline:2px solid var(--forest);outline-offset:-2px}
+.ticket-wf-row-name{font-weight:800;overflow-wrap:anywhere}
+.ticket-wf-row-name bdi{color:var(--ui-positive,var(--muted));font-size:.85em;margin-inline-end:4px}
+.ticket-wf-row small,.ticket-wf-history small,.ticket-wf-dates small{color:var(--muted)}
+.ticket-wf-pill{display:inline-block;border-radius:20px;padding:4px 9px;font-size:.8rem;font-weight:700;white-space:nowrap;justify-self:start;align-self:start;color:inherit;border:1px solid var(--line);background:color-mix(in srgb,var(--forest) 9%,transparent)}
+.ticket-wf-pill.review{color:#5b3d81;background:#eee4fa;border-color:transparent}
+.ticket-wf-pill.waiting{color:#714315;background:#fce9cf;border-color:transparent}
+.ticket-wf-pill.in-progress,.ticket-wf-pill.completed{color:#15523d;background:#d7f2e6;border-color:transparent}
+.ticket-wf-pill.danger,.ticket-wf-message.danger{color:#812b38;background:#fde1e5;border-color:transparent}
+.ticket-wf-message.good{color:#15523d;background:#d7f2e6;border-color:transparent}
+.ticket-wf-heading h2{margin:0;overflow-wrap:anywhere}
+.ticket-wf-criteria,.ticket-wf-dates>div,.ticket-wf-message{padding:9px 11px;border:1px solid var(--line);border-radius:9px;overflow-wrap:anywhere}
+.ticket-wf-criteria,.ticket-wf-message{margin:10px 0}
+.ticket-wf-criteria p,.ticket-wf-history p{margin:4px 0 0}
+.ticket-wf-dates{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.ticket-wf-dates>div>*{display:block}
+.ticket-wf-dates .current{border-color:var(--ui-positive,var(--muted));background:color-mix(in srgb,var(--forest) 12%,transparent)}
+.ticket-wf-actions{flex-wrap:wrap;gap:7px;margin-block:14px}
+.ticket-wf-history{list-style:none;padding:0;margin:0}
+.ticket-wf-history li{border-inline-start:2px solid var(--line);padding:.5rem .8rem}
+.ticket-wf-history bdi{white-space:nowrap}
+.employee-ticket-workflow{margin-block:12px}
+.employee-ticket-workflow .ticket-wf-pill{margin:0}
+.ticket-wf-mobile-search{display:block;margin-block:10px}
+.ticket-wf-action-dialog{padding:16px}
+@media(max-width:860px){.ticket-wf-layout{grid-template-columns:1fr}}
+@media(max-width:425px){.ticket-wf-dates{gap:4px}.ticket-wf-dates>div{padding:6px;font-size:.8rem}}

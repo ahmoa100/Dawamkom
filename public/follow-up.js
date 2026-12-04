@@ -2,6 +2,7 @@ import {effectiveNotificationSettings,documentReminderDays} from './notification
 import {documentAlerts} from './document-alerts.js';
 import {hasAdministration,hasRolePermission} from './role-permissions.js';
 import {automaticInsurance} from './payroll-model.js';
+import {initializeTicketWorkflow,ticketWorkflowView,applyTicketAction,ticketOperations,resetTicketWorkflow} from './ticket-workflow.js';
 import {isAdministrator,managesBranch} from './branch-roles.js';
 function currentItems(workspace,today,viewer=null){
  if(viewer&&!hasAdministration(workspace,viewer))return [];
@@ -38,14 +39,15 @@ function validMentionIds(workspace, ids = [], kind = 'ticket') {
  if(ids.some(id=>!eligible.has(id)))throw Error('Choose active administrators for mentions.');
  return [...new Set(ids)];
 }
-const visibleItem=(workspace,item,viewer,record)=>!viewer||(hasAdministration(workspace,viewer)&&(item.kind==='ticket'?managesBranch(viewer,item.branchId)||(hasRolePermission(workspace,viewer,'tasks')&&record.mentionIds?.includes(viewer.id)):item.kind==='document'?record.assigneeId===viewer.id:workspace.staff.some(p=>p.id===item.staffId&&p.status!=='Removed'&&managesBranch(viewer,p.branchId))));
+const visibleItem=(workspace,item,viewer,record)=>!viewer||
+ (item.kind==='ticket'&&viewer.status==='Active'&&record.assigneeId===viewer.id)||(hasAdministration(workspace,viewer)&&(item.kind==='ticket'?managesBranch(viewer,item.branchId)||(hasRolePermission(workspace,viewer,'tasks')&&record.mentionIds?.includes(viewer.id)):item.kind==='document'?record.assigneeId===viewer.id:workspace.staff.some(p=>p.id===item.staffId&&p.status!=='Removed'&&managesBranch(viewer,p.branchId))));
 export function followUpTicketNumber(id) {
  let hash=2166136261;
  for(const char of id)hash=Math.imul(hash^char.codePointAt(0),16777619);
  const code=(hash>>>0)%(1000*26**3),letters=Math.floor(code/1000);
  return String(code%1000).padStart(3,'0')+String.fromCharCode(65+Math.floor(letters/676),65+Math.floor(letters/26)%26,65+letters%26);
 }
-export function followUpItems(workspace,today,viewer=null){
+export function followUpItems(workspace,today,viewer=null,now=Date.now()){
  const current=currentItems(workspace,today,viewer),records=workspace.followUpAssignments??[];
  const items=current.map(item=>({...item,assignment:records.find(r=>r.itemId===item.id)??null}));
  for(const record of records){
@@ -65,11 +67,12 @@ export function followUpItems(workspace,today,viewer=null){
   const reminderOn=item.assignment?.reminderOn??(dueOn&&item.expiresOn&&dueOn>item.expiresOn?dueOn:null);
   const reminderPending=Boolean((reminderOn&&today<reminderOn)||(item.documentReminderOn&&today<item.documentReminderOn));
   const reminderActive=!!reminderOn&&!reminderPending&&status!=='completed';
-  return {...item,days,reminderOn,reminderPending,reminderActive,number:item.number??followUpTicketNumber(item.id),status,dueOn,overdue:status!=='completed'&&!!(dueOn?dueOn<today:item.expiresOn&&item.expiresOn<today)};
+  const ticketWorkflow=ticketWorkflowView(item.assignment,now);
+  return {...item,days,ticketWorkflow,reminderOn,reminderPending,reminderActive,number:item.number??followUpTicketNumber(item.id),status,dueOn,overdue:ticketWorkflow&&(item.assignment.ticketWorkflow||ticketWorkflow.stage==='review')?ticketWorkflow.overdue:status!=='completed'&&!!(dueOn?dueOn<today:item.expiresOn&&item.expiresOn<today)};
  }).sort((a,b)=>Number(a.status==='completed')-Number(b.status==='completed')||Number(b.overdue)-Number(a.overdue)||(order[a.category]??3)-(order[b.category]??3)||(a.days??0)-(b.days??0));
 }
 export function eligibleFollowUpAssignees(workspace,item,viewer=null){
- return (workspace.staff??[]).filter(person=>person.status==='Active'&&hasRolePermission(workspace,person,'tasks')&&(!item.branchId||managesBranch(person,item.branchId))&&(!viewer||item.kind!=='document'||person.id===viewer.id));
+ return (workspace.staff??[]).filter(person=>person.status==='Active'&&(item.kind==='ticket'&&person.branchId===item.branchId||hasRolePermission(workspace,person,'tasks')&&(!item.branchId||managesBranch(person,item.branchId)))&&(!viewer||item.kind!=='document'||person.id===viewer.id));
 }
 export function publicFollowUpRecords(records=[]){return records.filter(r=>!r.waitsForTicket).map(r=>({...r,comments:(r.comments??[]).map(c=>({...c,...(c.attachment?{attachment:{name:c.attachment.name,mime:c.attachment.mime}}:{})}))}));}
 function followUpAttachment(file){
@@ -105,7 +108,8 @@ export function materializeRecurringFollowUps(workspace,today,now=new Date().toI
   const dueOn=isoDay(Date.parse(occurrence)+deadlineOffset*dayMs);
   const eligible=new Set(followUpMentionChoices(workspace).map(person=>person.id));
   const mentionIds=(series.mentionIds??[]).filter(id=>eligible.has(id));
-  const record=createFollowUpTicket(workspace,{requestId:id,name,branchId,assigneeId,dueOn,text,mentionIds},null,occurrence,now,occurrence);
+  const dueAt=series.ticketDetails?.time?new Date(dueOn+'T'+series.ticketDetails.time+'+03:00').toISOString():null;
+  const record=createFollowUpTicket(workspace,{requestId:id,name,branchId,assigneeId,dueOn,text,mentionIds,...series.ticketDetails,...(dueAt?{dueAt}:{})},null,occurrence,now,occurrence);
   record.snapshot.recurring=true;
   series.nextOn=nextRecurringDay(occurrence,frequency,Number(firstOn.slice(8)));
   changed=true;
@@ -145,10 +149,11 @@ export function createFollowUpTicket(workspace,body,viewer,today,now=new Date().
  const used=new Set([...followUpItems(workspace,today).map(item=>item.number),...records.map(record=>record.snapshot?.number).filter(Boolean)]);
  let index=0;
  do{snapshot.number=followUpTicketNumber(id+':'+index++);}while(used.has(snapshot.number));
+ const ticketWorkflow=initializeTicketWorkflow(body,recurrence?Math.max(Date.parse(now),Date.parse(recurrence.firstOn+'T09:00:00+03:00')):Date.parse(now),{recurring:Boolean(occurrence||recurrence)});
  const event={at:now,by:actor};
  const comments=files.length?files.map((file,index)=>({...event,id:'initial-'+index,text:index===0?text:'',...(index===0?mentions:{}),attachment:file})):
   text?[{...event,id:'initial-0',text,...mentions}]:[];
- const record={itemId:id,snapshot,version:1,status:'new',assigneeId,dueOn,createdBy:actor,assignedBy:actor,assignedAt:now,comments,...mentions,
+ const record={itemId:id,snapshot,...(ticketWorkflow?{ticketWorkflow}:{}),version:1,status:'new',assigneeId,dueOn,createdBy:actor,assignedBy:actor,assignedAt:now,comments,...mentions,
   events:[{...event,type:'details',from:{assigneeId:null,dueOn:null,status:'new'},to:{assigneeId,dueOn,status:'new'}}]};
  if(body.nextTicket!=null){
   const next=body.nextTicket;
@@ -165,7 +170,7 @@ export function createFollowUpTicket(workspace,body,viewer,today,now=new Date().
   const {frequency,firstOn}=recurrence;
   (workspace.recurringFollowUps??=[]).push({id:requestId,frequency,firstOn,branchId,assigneeId,name,text,...mentions,
    deadlineOffset:(Date.parse(dueOn)-Date.parse(firstOn))/dayMs,
-   nextOn:nextRecurringDay(firstOn,frequency,Number(firstOn.slice(8)))});
+   nextOn:nextRecurringDay(firstOn,frequency,Number(firstOn.slice(8))),...(ticketWorkflow?{ticketDetails:{criteria:ticketWorkflow.criteria,priority:ticketWorkflow.priority,time:new Date(Date.parse(ticketWorkflow.dueAt)+10_800_000).toISOString().slice(11,23)}}:{})});
  }
  return record;
 }
@@ -177,7 +182,7 @@ export function followUpCommentRecipient(record, actor) {
 }
 
 export function followUpCommentAlerts(workspace, today, viewer, owner=false) {
- if(!owner && (!viewer || !hasRolePermission(workspace,viewer,'tasks')))return [];
+ if(!owner && !viewer)return [];
  const recipient=owner?'account-administrator':viewer.id;
  const result=[];
  for(const item of followUpItems(workspace,today,owner?null:viewer)){
@@ -202,8 +207,10 @@ export function canManageTicketClosure(record, actor) {
 }
 
 export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().toISOString()){
- if(viewer&&!hasRolePermission(workspace,viewer,'tasks'))throw Error('Follow-up centre permission is required.');
- const item=followUpItems(workspace,today,viewer).find(i=>i.id===body.itemId);
+ const item=followUpItems(workspace,today,viewer,Date.parse(now)).find(i=>i.id===body.itemId);
+ const manager=!viewer||hasRolePermission(workspace,viewer,'tasks');
+ const assigned=Boolean(viewer&&item?.kind==='ticket'&&item.assignment?.assigneeId===viewer.id);
+ if(!manager&&!(assigned&&(ticketOperations.has(body.operation)||['comment','delete-comment'].includes(body.operation))))throw Error('Follow-up centre permission is required.');
  if(!item)throw Error('Follow-up item not found or outside your branch permissions.');
  const records=workspace.followUpAssignments??[],old=records.find(r=>r.itemId===item.id);
  if(viewer&&item.kind==='document'&&old?.assigneeId!==viewer.id)throw Error('Only the assigned administrator can update this company document follow-up.');
@@ -213,14 +220,20 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
  const actor=viewer?.id??'account-administrator',event={at:now,by:actor};
  const mentionOnly=viewer&&item.kind==='ticket'&&!managesBranch(viewer,item.branchId)&&viewer.id!==old?.assigneeId;
  if(mentionOnly&&!['comment','delete-comment'].includes(body.operation))throw Error('Mentioned administrators can only comment.');
- if(body.operation==='details'){
+ if(ticketOperations.has(body.operation)){
+  if(item.kind!=='ticket')throw Error('Choose a ticket.');
+  applyTicketAction(record,body,actor,manager&&(!viewer||managesBranch(viewer,item.branchId)),Date.parse(now));
+ }else if(item.kind==='ticket'&&record.ticketWorkflow&&['submit-delivery','approve-delivery','close-ticket','request-close','cancel-close','approve-close','reject-close'].includes(body.operation)){
+  throw Error('Use the ticket workflow to submit or approve this ticket.');
+ }else if(body.operation==='details'){
   if(item.kind==='ticket'&&body.status!==item.status&&[item.status,body.status].includes('completed'))
    throw Error('Ticket closure requires an approved request.');
+  if(item.kind==='ticket'&&record.ticketWorkflow&&((record.status!==body.status&&old?.assigneeId===body.assigneeId)||['review','waiting','cancelled','completed'].includes(item.ticketWorkflow.stage)))throw Error('Use the ticket workflow to change this ticket.');
   if(old?.closureRequest&&old.assigneeId!==body.assigneeId)throw Error('Resolve the closure request before reassigning the ticket.');
 
   if(old?.assigneeId && item.status!=='completed' && body.status==='completed')
    throw Error('The assignee must submit this task for approval before it can be closed.');
-  if(body.assigneeId&&old?.assigneeId!==body.assigneeId&&body.status!=='completed')body={...body,status:'new'};
+  if((body.assigneeId||record.ticketWorkflow)&&old?.assigneeId!==body.assigneeId&&body.status!=='completed')body={...body,status:'new'};
   if(viewer&&item.kind==='document'&&body.assigneeId!==viewer.id)throw Error('Only the account administrator can reassign company document follow-ups.');
   if(!['new','in-progress','completed'].includes(body.status))throw Error('Choose a valid follow-up status.');
   if(body.dueOn!==null&&(!/^\d{4}-\d{2}-\d{2}$/.test(body.dueOn??'')||!Number.isFinite(Date.parse(body.dueOn))||new Date(body.dueOn).toISOString().slice(0,10)!==body.dueOn))throw Error('Choose a valid due date.');
@@ -233,6 +246,7 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
   const person=eligibleFollowUpAssignees(workspace,item,viewer).find(p=>p.id===body.assigneeId);
   if(body.assigneeId!==null&&!person)throw Error('Choose an active administrator authorized for this branch.');
   if(old?.assigneeId!==body.assigneeId){delete record.delivery;record.assignedAt=now;record.assignedBy=actor;delete record.receivedAt;delete record.receivedBy;record.history=[...(old?.history??[]),...(old?[{assigneeId:old.assigneeId,assignedAt:old.assignedAt,assignedBy:old.assignedBy}]:[])];}
+  resetTicketWorkflow(record,now,body.dueOn,old?.assigneeId!==body.assigneeId);
   Object.assign(record,{assigneeId:body.assigneeId,dueOn:body.dueOn,status:body.status});
   if(body.reminderOn!==undefined)record.reminderOn=body.reminderOn;
   record.completedAt=body.status==='completed'?(old?.completedAt??now):null;
@@ -286,7 +300,7 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
  }else if(body.operation!=='comment')throw Error('Choose a valid follow-up operation.');
  const comment=body.operation==='comment'?body:body.operation==='details'?body.comment:null;
  if(comment!=null){
-  if(item.kind==='ticket'&&item.status==='completed')throw Error('This ticket is closed.');
+  if(item.kind==='ticket'&&['completed','cancelled'].includes(item.status))throw Error('This ticket is closed.');
   const text=typeof comment.text==='string'?comment.text.trim():'';
   if(text.length>2000||(!text&&!comment.attachment))throw Error('Enter a comment up to 2000 characters or attach a file.');
   if(record.comments.length>=100)throw Error('The comment limit for this follow-up has been reached.');
@@ -302,6 +316,7 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
    if(successor.waitsForTicket!==item.id)return successor;
    const {waitsForTicket,...opened}=successor;
    opened.assignedAt=now;
+   resetTicketWorkflow(opened,now,opened.dueOn,true);
    if(!eligibleFollowUpAssignees(workspace,opened.snapshot).some(person=>person.id===opened.assigneeId))
     opened.assigneeId=null;
    return opened;
@@ -319,13 +334,17 @@ export function deleteFollowUpTicket(workspace,{itemId,expectedVersion},viewer,t
  if(item&&viewer&&!managesBranch(viewer,item.branchId))return 404;
  if(!item)return 404;
  if(item.assignment.version!==expectedVersion)return 409;
- if(item.recurring&&item.status!=='completed')return 403;
+ if(item.assignment.ticketWorkflow||item.recurring&&item.status!=='completed')return 403;
  workspace.followUpAssignments=workspace.followUpAssignments.filter(record=>record.itemId!==item.id&&record.waitsForTicket!==item.id);
  return 200;
 }
 export function receiveFollowUp(workspace,{itemId,expectedVersion},viewer,today,now=new Date().toISOString()){
+ const item=viewer&&followUpItems(workspace,today,viewer,Date.parse(now)).find(i=>i.id===itemId);
+ if(item?.kind==='ticket'&&(item.assignment.ticketWorkflow||!hasRolePermission(workspace,viewer,'tasks'))){
+  if(item.status==='in-progress'&&item.assignment.receivedAt&&item.assignment.assigneeId===viewer.id)return item.assignment;
+  return updateFollowUp(workspace,{itemId,expectedVersion,operation:'ticket-receive'},viewer,today,now);
+ }
  if(viewer&&!hasRolePermission(workspace,viewer,'tasks'))throw Error('Follow-up centre permission is required.');
- const item=viewer&&hasAdministration(workspace,viewer)&&followUpItems(workspace,today,viewer).find(i=>i.id===itemId);
  if(!item||item.assignment?.assigneeId!==viewer.id)throw Error('Only the assigned administrator can receive this task.');
  if(item.status==='completed')throw Error('This task is already completed.');
  if(item.status==='in-progress'&&item.assignment.receivedAt)return item.assignment;
@@ -345,5 +364,5 @@ export function assignFollowUpBatch(workspace,{items,assigneeId},viewer=null,tod
  return items.length;
 }
 
-export const followUpReminderDeferred = item => item.status!=='completed' && Boolean((item.assignment?.reminderOn || item.documentReminderOn) && item.reminderPending);
-export const pendingFollowUpCount=(workspace,today,viewer=null)=>followUpItems(workspace,today,viewer).filter(item=>item.status!=='completed'&&!followUpReminderDeferred(item)).length;
+export const followUpReminderDeferred = item => item.kind!=='ticket' && item.status!=='completed' && Boolean((item.assignment?.reminderOn || item.documentReminderOn) && item.reminderPending);
+export const pendingFollowUpCount=(workspace,today,viewer=null)=>followUpItems(workspace,today,viewer).filter(item=>!['completed','cancelled'].includes(item.status)&&!followUpReminderDeferred(item)).length;

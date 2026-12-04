@@ -7,6 +7,7 @@ import {documentSuggestionTextLimit,suggestDocument} from './document-suggestion
 import { recruitmentCriteria, recruitmentState, updateRecruitment, recruitmentSources } from './recruitment.mjs';
 import {hasAdministration,hasRolePermission,hasDocumentWalletAccess,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
 import {enrichmentPatch} from './public/employee-enrichment.js';
+import {advanceTicketWorkflows,ticketOperations,ticketWorkflowActions,ticketNotices} from './public/ticket-workflow.js';
 import {followUpItems,followUpCommentAlerts,followUpReminderDeferred,eligibleFollowUpAssignees,followUpMentionChoices,assignFollowUp,assignFollowUpBatch,receiveFollowUp,updateFollowUp,publicFollowUpRecords,createFollowUpTicket,deleteFollowUpTicket,materializeRecurringFollowUps,canManageTicketClosure} from './public/follow-up.js';
 import {claimAttendanceSummaryMessages,finishAttendanceSummaryMessage} from './attendance-summary-mail.mjs';
 import {residencyAlerts} from './public/residency-alerts.js';
@@ -133,6 +134,8 @@ for(const file of readdirSync(new URL('./public/vendor/document-reader/',import.
  files.set('/vendor/document-reader/'+file,['vendor/document-reader/'+file,extension]);
 }
 files.set('/follow-up.js',['follow-up.js','text/javascript']);
+files.set('/ticket-workflow.js',['ticket-workflow.js','text/javascript']);
+files.set('/ticket-workflow-view.js',['ticket-workflow-view.js','text/javascript']);
 files.set('/employee-template.js',['employee-template.js','text/javascript']);
 files.set('/employee-import.js',['employee-import.js','text/javascript']);
 files.set('/role-permissions.js',['role-permissions.js','text/javascript']);
@@ -2331,8 +2334,8 @@ function canReadEmployeeFollowUpThread(item, employee) {
 function employeeFollowUpThread(workspace, item, employee) {
   const record = item.assignment;
   const canRead = canReadEmployeeFollowUpThread(item, employee);
-  const canReply = canRead && !item.autoCompleted && (item.kind !== 'ticket' || item.status !== 'completed');
-  const result = {name:item.name, number:item.number, ticketStatus:item.status, dueOn:item.dueOn,
+  const canReply = canRead && !item.autoCompleted && (item.kind !== 'ticket' || !['completed','cancelled'].includes(item.status));
+  const result = {name:item.name, number:item.number, ticketStatus:item.status, dueOn:item.dueOn,ticketWorkflow:item.ticketWorkflow,
     version:record?.version ?? 0, viewerId:employee.id, canReadThread:canRead, canReply, events:[], comments:[],
     mentionChoices:canReply && item.kind === 'ticket' ? publicTicketMentionChoices(workspace) : []};
   if (!canRead || !record) return result;
@@ -2340,6 +2343,7 @@ function employeeFollowUpThread(workspace, item, employee) {
   function names(id, prefix) {
     const person = people.get(id);
     const owner = id === 'account-administrator';
+    if(id==='system')return {[prefix+'Name']:'النظام',[prefix+'NameEn']:'System'};
     return {[prefix+'Name']:owner ? 'مسؤول الحساب' : person?.nameAr || person?.name || person?.nameEn || null,
       [prefix+'NameEn']:owner ? 'Account administrator' : person?.nameEn || person?.name || person?.nameAr || null};
   }
@@ -2364,6 +2368,21 @@ function employeeFollowUpThread(workspace, item, employee) {
 
 function followUpMailSettings(workspace, branchId) {
   return {enabled:true,reassignments:true,...workspace.followUpMailSettings,...workspace.branchFollowUpMailSettings?.[branchId]};
+}
+
+function visibleTicketNotices(workspace,today,viewer){
+  const actor=viewer?.id??'account-administrator';
+  return followUpItems(workspace,today,viewer).flatMap(item=>{
+    const record=item.assignment;
+    if(!record?.ticketWorkflow)return [];
+    const notices=ticketNotices(record,actor);
+    if(item.ticketWorkflow.stage==='new'&&record.assigneeId===actor)
+      notices.push({id:'assigned:'+record.assignedAt,type:'assigned',at:record.assignedAt});
+    if(item.ticketWorkflow.stage==='review'&&item.ticketWorkflow.submission?.reviewer===actor)
+      notices.push({id:'submitted:'+item.ticketWorkflow.submission.at,type:'submitted',at:item.ticketWorkflow.submission.at});
+    return notices.map(notice=>({id:notice.id,type:notice.type,phase:notice.phase,at:notice.at,itemId:item.id,name:item.name}));
+  })
+    .sort((a,b)=>b.at.localeCompare(a.at)).slice(0,100);
 }
 
 async function notifyFollowUpAssignments(previous, workspace, companyPrefix) {
@@ -3110,10 +3129,11 @@ export async function handleRequest(req, res, punchBatch) {
     }
     if(req.method==='GET'&&['/api/follow-up/attachment','/api/employee/follow-up/attachment'].includes(path)){
       const own=path.startsWith('/api/employee/');
-      if(own&&(!employee||!hasRolePermission(workspace,employee,'tasks')))return send(403,{error:'Follow-up centre permission is required.'});
+      if(own&&!employee)return send(403,{error:'Follow-up centre permission is required.'});
       const items=own?followUpItems(workspace,date(),employee):followUpItems(visibleWorkspace(demo?.state??workspace),date());
       const item=items.find(i=>i.id===url.searchParams.get('itemId'));
-      if(own&&item&&!canReadEmployeeFollowUpThread(item,employee))return send(404,{error:'Attachment not found.'});
+      if(own&&!item&&!hasRolePermission(workspace,employee,'tasks'))return send(403,{error:'Follow-up centre permission is required.'});
+      if(own&&item&&(!canReadEmployeeFollowUpThread(item,employee)||item.kind!=='ticket'&&!hasRolePermission(workspace,employee,'tasks')))return send(404,{error:'Attachment not found.'});
       const attachment=item?.assignment?.comments?.find(c=>c.id===url.searchParams.get('commentId'))?.attachment;
       if(!attachment)return send(404,{error:'Attachment not found.'});
       const preview=url.searchParams.get('view')==='inline'&&['application/pdf','image/png','image/jpeg'].includes(attachment.mime);
@@ -3142,6 +3162,7 @@ export async function handleRequest(req, res, punchBatch) {
       return send(200, { teamBoardInvites:boardNotices(signedIntoCompany?'account-owner':employee?.id), payrollAlerts:payrollAlerts(source,employee), documentAlerts:documentAlerts(demo?.state??workspace,date(),signedIntoCompany?null:employee),requests: current.requests.map(item=>requestSummary(item,source)), leaveTypes: current.leaveTypes,
         residencyAlerts: residencyAlerts(current,date(),signedIntoCompany?null:employee),
         followUpCommentAlerts:followUpCommentAlerts(source,date(),employee,signedIntoCompany),
+        ticketWorkflowNotices:visibleTicketNotices(source,date(),signedIntoCompany?null:employee),
         followUpAlerts:followUpItems(current,date()).filter(i=>i.status!=='completed'&&(signedIntoCompany?i.overdue&&!followUpReminderDeferred(i)||i.assignment?.closureRequest:i.assignment?.assigneeId===employee?.id&&!followUpReminderDeferred(i)||i.assignment?.mentionIds?.includes(employee?.id)||(canManageTicketClosure(i.assignment,employee?.id)&&i.assignment?.closureRequest))).map(i=>({id:i.id,name:i.name,overdue:i.overdue,dueOn:i.dueOn,at:i.assignment?.closureRequest?.at??i.assignment?.assignedAt,version:i.assignment?.version??0,mentioned:!signedIntoCompany&&i.assignment?.mentionIds?.includes(employee?.id),closureRequested:Boolean(i.assignment?.closureRequest&&(signedIntoCompany||canManageTicketClosure(i.assignment,employee?.id))),receivable:!signedIntoCompany&&hasRolePermission(workspace,employee,'tasks')&&i.assignment?.assigneeId===employee?.id&&i.status==='new'})),
         ...deviceRequestInbox(current, employee, signedIntoCompany), deviceReviewerId: employee?.id,
         reviewerId: eligibleApprover(reviewer,source) ? reviewer.id : undefined, companyReviewer: signedIntoCompany,
@@ -3309,6 +3330,8 @@ export async function handleRequest(req, res, punchBatch) {
         punchedOutToday: lastPunch?.kind === 'out' && lastPunch.date === today && (!shift || Date.parse(lastPunch.time) >= shift.start),
         documentAlerts:documentAlerts(workspace,today,employee),
         followUpCommentAlerts:followUpCommentAlerts(workspace,today,employee),
+        ticketWorkflowNotices:visibleTicketNotices(workspace,today,employee),
+        canUseFollowUp:true,
         teamBoardInvites:boardNotices(employee.id),
         offlinePunchPolicy: req.headers['x-dawamkom-offline-attendance'] === '1' && queuedPunchEnabled(employee) ? {
           staffId:employee.id, today, serverNow:now, expiresAt:midnight + dayMilliseconds,
@@ -3338,23 +3361,36 @@ export async function handleRequest(req, res, punchBatch) {
         hasLocations: punchFromAnywhere || punchLocations(workspace, employee.id, punchDay).length > 0,
         nextPunch });
     }
+    if(req.method==='GET'&&path==='/api/follow-up/workflow'){
+      const source=demo?.state??workspace,owner=signedIntoCompany||Boolean(demo)||(!partner&&!hostedDemo);
+      if(!owner&&(!employee||!hasRolePermission(source,employee,'tasks')))return send(403,{error:'Follow-up centre permission is required.'});
+      const today=date(),viewer=owner?null:employee;
+      const records=followUpItems(source,today,viewer).filter(item=>item.kind==='ticket').map(item=>item.assignment);
+      return send(200,{today,tickets:publicFollowUpRecords(records)});
+    }
     if(req.method==='GET'&&path==='/api/employee/follow-up/tickets'){
-      if(!employee||!hasRolePermission(workspace,employee,'tasks'))return send(403,{error:'Follow-up centre permission is required.'});
-      const branches=workspace.locations.filter(branch=>managesBranch(employee,branch.id)).map(({id,name})=>({id,name}));
+      if(!employee)return send(403,{error:'Follow-up centre permission is required.'});
+      const canManage=hasRolePermission(workspace,employee,'tasks');
+      const branches=workspace.locations.filter(branch=>canManage&&managesBranch(employee,branch.id)).map(({id,name})=>({id,name}));
       const assignees=item=>eligibleFollowUpAssignees(workspace,item,employee).map(p=>({id:p.id,name:p.nameAr||p.name,nameEn:p.nameEn||p.name}));
-      const items=followUpItems(workspace,date(),employee);
+      const items=followUpItems(workspace,date(),employee).filter(item=>canManage||item.kind==='ticket'&&item.assignment?.assigneeId===employee.id);
       const itemId=url.searchParams.get('itemId');
       if(itemId){
         const item=items.find(candidate=>candidate.id===itemId);
         if(!item)return send(404,{error:'Follow-up item not found.'});
         return send(200,employeeFollowUpThread(workspace,item,employee));
       }
-      const tickets=items.filter(item=>!followUpReminderDeferred(item)).map(({id,number,name,branchId,kind,status,dueOn,overdue,autoCompleted,assignment,recurring})=>({
-        id,number,name,branchId,kind,status,dueOn,overdue,recurring,canClose:kind!=='ticket',editable:!autoCompleted&&(kind==='ticket'?managesBranch(employee,branchId):(kind!=='document'||assignment?.assigneeId===employee.id)),
+      const names=new Map(workspace.staff.map(p=>[p.id,p]));
+      const tickets=items.filter(item=>!followUpReminderDeferred(item)).map(({id,number,name,branchId,kind,status,dueOn,overdue,autoCompleted,assignment,recurring,ticketWorkflow})=>({
+        id,number,name,branchId,kind,status,dueOn,overdue,recurring,ticketWorkflow,tracked:Boolean(assignment?.ticketWorkflow),
+        branchName:workspace.locations.find(branch=>branch.id===branchId)?.name,
+        assigneeName:names.get(assignment?.assigneeId)?.nameAr||names.get(assignment?.assigneeId)?.name,
+        workflowActions:kind==='ticket'?ticketWorkflowActions(assignment,employee.id,canManage&&managesBranch(employee,branchId)):[],
+        canClose:kind!=='ticket',editable:canManage&&!autoCompleted&&(kind==='ticket'?managesBranch(employee,branchId)&&!['review','waiting','cancelled','completed'].includes(ticketWorkflow.stage):(kind!=='document'||assignment?.assigneeId===employee.id)),
         closureRequested:Boolean(assignment?.closureRequest),closureNote:assignment?.closureRequest?.note??assignment?.completedClosure?.note,canCloseTicket:kind==='ticket'&&status!=='completed'&&managesBranch(employee,branchId)&&canManageTicketClosure(assignment,employee.id)&&!assignment?.closureRequest,canRequestClose:kind==='ticket'&&status!=='completed'&&assignment?.assigneeId===employee.id&&!assignment.closureRequest,canCancelClose:assignment?.closureRequest?.by===employee.id,canDecideClose:Boolean(assignment?.closureRequest&&managesBranch(employee,branchId)&&canManageTicketClosure(assignment,employee.id)),
         assigneeId:assignment?.assigneeId??null,version:assignment?.version??0,canReceive:status==='new'&&assignment?.assigneeId===employee.id,
       }));
-      return send(200,{tickets,branches:branches.map(branch=>({...branch,assignees:assignees({branchId:branch.id})})),mentionChoices:publicTicketMentionChoices(workspace),today:date()});
+      return send(200,{tickets,canManage,branches:branches.map(branch=>({...branch,assignees:assignees({kind:'ticket',branchId:branch.id})})),mentionChoices:canManage?publicTicketMentionChoices(workspace):[],today:date()});
     }
     if(req.method==='GET'&&path==='/api/employee/follow-up/options'){
       if(!employee||!hasRolePermission(workspace,employee,'tasks'))return send(403,{error:'Follow-up centre permission is required.'});
@@ -3958,7 +3994,9 @@ export async function handleRequest(req, res, punchBatch) {
         return send(202, pendingReply);
       }
       if(path==='/api/employee/follow-up/tickets'){
-        if(!employee||!hasRolePermission(workspace,employee,'tasks'))return send(403,{error:'Follow-up centre permission is required.'});
+        if(!employee)return send(403,{error:'Follow-up centre permission is required.'});
+        const canManage=hasRolePermission(workspace,employee,'tasks');
+        if(!canManage&&!ticketOperations.has(body.operation)&&body.operation!=='comment')return send(403,{error:'Follow-up centre permission is required.'});
         if(body.operation==='delete'){
           const status=deleteFollowUpTicket(next,body,employee,date());
           if(status!==200)return send(status,{error:followUpDeleteError[status]});
@@ -3968,7 +4006,7 @@ export async function handleRequest(req, res, punchBatch) {
         let record;
         try{
           if(body.operation==='create')record=createFollowUpTicket(next,body,employee,date());
-          else if(['details','comment','submit-delivery','approve-delivery','close-ticket','request-close','cancel-close','approve-close','reject-close'].includes(body.operation)&&Number.isSafeInteger(body.expectedVersion))record=updateFollowUp(next,body,employee,date());
+          else if((ticketOperations.has(body.operation)||['details','comment','submit-delivery','approve-delivery','close-ticket','request-close','cancel-close','approve-close','reject-close'].includes(body.operation))&&Number.isSafeInteger(body.expectedVersion))record=updateFollowUp(next,body,employee,date());
           else return send(400,{error:'Choose a valid follow-up operation.'});
         }catch(error){return send(400,{error:error.message});}
         await saveWorkspace(next);
@@ -4581,18 +4619,25 @@ async function runAttendanceReminders() {
     const jobs = [];
     const recurringMail = [];
     const today = date();
-    let recurringChanged = false;
+    let recurringChanged = false, ticketChanged = false;
     for (const [index, company] of partners.entries()) {
       const current = company.workspace;
       if (company.suspended || !company.account?.passwordHash || !current) continue;
       const events = attendanceReminders(current, now);
       const recurringDue = current.recurringFollowUps?.some(series => series.nextOn <= today);
-      if (!events.length && !recurringDue) continue;
+      const hasTrackedTickets=current.followUpAssignments?.some(record=>record.ticketWorkflow&&!['completed','cancelled'].includes(record.status));
+      if (!events.length && !recurringDue && !hasTrackedTickets) continue;
       const workspace = {...current};
+      if(hasTrackedTickets){
+        workspace.followUpAssignments=current.followUpAssignments.map(record=>record.ticketWorkflow?structuredClone(record):record);
+        const changed=advanceTicketWorkflows(workspace,now,(manager,branchId)=>manager?.status==='Active'&&hasRolePermission(workspace,manager,'tasks')&&managesBranch(manager,branchId));
+        ticketChanged ||= changed;
+        if(!changed&&!events.length&&!recurringDue)continue;
+      }
       const queuedCompany = {...company,workspace};
       if (recurringDue) {
         workspace.recurringFollowUps = current.recurringFollowUps.map(series => ({...series}));
-        workspace.followUpAssignments = [...(current.followUpAssignments ?? [])];
+        workspace.followUpAssignments ??= [...(current.followUpAssignments ?? [])];
         if (materializeRecurringFollowUps(workspace,today)) {
           recurringChanged = true;
           recurringMail.push({previous: current, workspace});
@@ -4609,7 +4654,7 @@ async function runAttendanceReminders() {
       }
       nextPartners[index] = queuedCompany;
     }
-    if (!jobs.length && !recurringChanged) return;
+    if (!jobs.length && !recurringChanged && !ticketChanged) return;
     await persistPlatform(nextPartners, platformProfile);
     for (const {previous,workspace} of recurringMail) void notifyFollowUpAssignments(previous,workspace);
     // Only send after the S3 conditional write succeeds. No duplicate push after a restart or write conflict.

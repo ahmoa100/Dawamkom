@@ -2,6 +2,7 @@ import {attachTicketMentions} from './ticket-mentions.js';
 import {beginSaveControl,ticketClosureDialog} from './background-save.js';
 import {employeeText} from './employee-chinese.js';
 import {employeeActionDialog,enableCommentDismiss,escapeHtml as esc} from './employee-experience.js';
+import {runTicketWorkflowAction,ticketStageLabel,ticketPhaseLabel,ticketWorkflowButtons,ticketWorkflowSummary,ticketEventLabel,ticketInputIso} from './ticket-workflow-view.js';
 import {dateText,notificationDateText} from './date-format.js';
 
 const route='follow-up/tickets';
@@ -19,7 +20,7 @@ export async function showEmployeeFollowUp(api, language, itemId) {
   dialog.append(notice,content);
   dialog.showModal();
   const labels={new:L('بانتظار الإجراء','Awaiting action'),'in-progress':L('قيد التنفيذ','In progress'),completed:L('مكتملة','Completed')};
-  let data,filter='all';
+  let data,filter='all',search='';
   function confirmAction(message){
     clearTimeout(noticeTimer);
     notice.textContent=message;notice.hidden=false;
@@ -42,15 +43,22 @@ export async function showEmployeeFollowUp(api, language, itemId) {
     }
   };
   const render=()=>{
-    const tickets=data.tickets.filter(t=>filter==='all'||t.status===filter);
-    content.innerHTML=`<div class="employee-follow-up-tools"><label>${L('الحالة','Status')}<select>${Object.entries({all:L('الكل','All'),...labels}).map(([key,label])=>`<option value="${key}"${key===filter?' selected':''}>${label}</option>`).join('')}</select></label>
-      <button type="button" class="button primary" data-new ${data.branches.some(b=>b.assignees.length)?'':'disabled'}>${L('فتح تذكرة','Open ticket')}</button></div>
-      <div class="employee-follow-up-list">${tickets.length?tickets.map(ticket=>`<button class="card" type="button" data-ticket="${esc(ticket.id)}"><span class="employee-card-top"><bdi>${esc(ticket.number)}</bdi><span class="badge ${ticket.overdue?'red':ticket.status==='completed'?'green':'neutral'}">${ticket.overdue?L('متأخرة','Overdue'):labels[ticket.status]}</span></span>
-      <strong>${esc(ticket.name)}</strong><small>${esc(data.branches.find(b=>b.id===ticket.branchId)?.name??L('المنشأة','Company'))} · ${esc(dateText(ticket.dueOn)||'—')}</small>
-      ${ticket.closureRequested?`<small>${L('طلب إقفال','Closure requested')}</small>`:''}
+    const workflowLabels={...labels,review:ticketStageLabel('review',L),waiting:ticketStageLabel('waiting',L),cancelled:ticketStageLabel('cancelled',L),overdue:L('متأخرة','Overdue')};
+    const tickets=data.tickets.filter(t=>(filter==='all'||(filter==='overdue'?t.overdue:(t.ticketWorkflow?.stage??t.status)===filter))&&(!search||[t.name,t.number].some(value=>String(value).toLowerCase().includes(search.toLowerCase()))));
+    content.innerHTML=`<div class="employee-follow-up-tools"><label>${L('الحالة','Status')}<select>${Object.entries({all:L('الكل','All'),...workflowLabels}).map(([key,label])=>`<option value="${key}"${key===filter?' selected':''}>${label}</option>`).join('')}</select></label>
+      ${data.canManage?'<button type="button" class="button primary" data-new'+(data.branches.some(b=>b.assignees.length)?'':' disabled')+'>'+L('فتح تذكرة','Open ticket')+'</button>':''}</div>
+      <label class="ticket-wf-mobile-search">${L('البحث في التذاكر','Search tickets')}<input type="search" data-search value="${esc(search)}"></label>
+      <div class="employee-follow-up-list">${tickets.length?tickets.map(ticket=>`<button class="card" type="button" data-ticket="${esc(ticket.id)}"><span class="employee-card-top"><bdi>${esc(ticket.number)}</bdi><span class="badge ${ticket.overdue?'red':ticket.status==='completed'?'green':'neutral'}">${ticket.ticketWorkflow?ticketStageLabel(ticket.ticketWorkflow.stage,L):ticket.overdue?L('متأخرة','Overdue'):labels[ticket.status]}</span></span>
+      <strong>${esc(ticket.name)}</strong><small>${esc(ticket.branchName??data.branches.find(b=>b.id===ticket.branchId)?.name??L('المنشأة','Company'))} · ${esc(dateText(ticket.dueOn)||'—')}</small>
+      ${ticket.ticketWorkflow?.overdue?'<small class="ticket-wf-message danger">'+L('تأخر ','Overdue · ')+ticketPhaseLabel(ticket.ticketWorkflow.phase,L)+'</small>':!ticket.ticketWorkflow&&ticket.closureRequested?`<small>${L('طلب إقفال','Closure requested')}</small>`:''}
       </button>`).join(''):`<p>${L('لا توجد تذاكر في هذه القائمة.','No tickets in this list.')}</p>`}</div>`;
     content.querySelector('select').onchange=event=>{filter=event.target.value;render();};
-    content.querySelector('[data-new]').onclick=()=>edit();
+    const create=content.querySelector('[data-new]');if(create)create.onclick=()=>edit();
+    const input=content.querySelector('[data-search]');input.oninput=()=>{
+      const caret=input.selectionStart;search=input.value.trimStart();render();
+      const next=content.querySelector('[data-search]');next.focus();
+      if(caret!=null)next.setSelectionRange(caret,caret);
+    };
     for(const button of content.querySelectorAll('[data-ticket]'))button.onclick=()=>edit(data.tickets.find(t=>t.id===button.dataset.ticket));
   };
   function edit(ticket) {
@@ -64,11 +72,14 @@ export async function showEmployeeFollowUp(api, language, itemId) {
     form.innerHTML=`${creating?`<label>${L('الموضوع','Subject')}<input name="subject" maxlength="180" required></label><label>${L('الفرع','Branch')}<select name="branchId" required>${branches.map(b=>`<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select></label>`:''}
       <label>${L('إسناد إلى','Assign to')}<select name="assigneeId" ${creating?'required':''}></select></label>
       <label>${L('موعد الإنجاز','Completion deadline')}<input name="dueOn" type="date" value="${esc(ticket?.dueOn??'')}" ${creating?`min="${esc(data.today)}" required`:''}></label>
-      ${creating?`<label>${L('تعليق','Comment')}<textarea name="text" maxlength="2000" rows="3"></textarea></label>
+      ${creating?`<label>${L('المطلوب لإنجاز التذكرة','Completion criteria')}<textarea name="criteria" maxlength="2000" rows="2" required></textarea></label>
+        <label>${L('الأولوية','Priority')}<select name="priority"><option value="normal">${L('عادية','Normal')}</option><option value="high">${L('عالية','High')}</option></select></label>
+        <label>${L('وقت التسليم بتوقيت الرياض','Delivery time in Riyadh')}<input name="dueTime" type="time" value="17:00" required></label>
+        <label>${L('تعليق','Comment')}<textarea name="text" maxlength="2000" rows="3"></textarea></label>
         <div class="employee-ticket-attachments"><label>${L('مرفقات اختيارية، حتى 3 ملفات بحجم 2 ميجابايت لكل ملف','Optional attachments, up to 3 files of 2 MB each')}<input name="files" type="file" accept="application/pdf,image/png,image/jpeg" multiple></label>
         <button type="button" class="button secondary" data-camera>${L('الكاميرا','Camera')}</button><input name="camera" type="file" accept="image/*" capture="environment" hidden></div><small data-camera-file aria-live="polite"></small>`:
         `<label>${L('الحالة','Status')}<select name="status">${Object.entries(labels).filter(([key])=>key!=='completed'||ticket.canClose!==false||ticket.status===key).map(([key,label])=>`<option value="${key}"${key===ticket.status?' selected':''}>${label}</option>`).join('')}</select></label>`}
-      <p role="status"></p><div class="actions"><button type="submit" class="button primary">${creating?L('إرسال','Send'):L('حفظ','Save')}</button><button type="button" class="button secondary" data-cancel>${L('إلغاء','Cancel')}</button>${ticket?.kind==='ticket'&&(!ticket.recurring||ticket.status==='completed')?`<button type="button" class="button secondary" data-delete>${L('حذف التذكرة','Delete ticket')}</button>`:''}</div>`;
+      <p role="status"></p><div class="actions"><button type="submit" class="button primary">${creating?L('إرسال','Send'):L('حفظ','Save')}</button><button type="button" class="button secondary" data-cancel>${L('إلغاء','Cancel')}</button>${ticket?.kind==='ticket'&&!ticket.ticketWorkflow&&(!ticket.recurring||ticket.status==='completed')?`<button type="button" class="button secondary" data-delete>${L('حذف التذكرة','Delete ticket')}</button>`:''}</div>`;
     const {branchId,assigneeId}=form.elements;
     const selectedMentions=creating?attachTicketMentions(form.elements.text,()=>data.mentionChoices??[],mentionName):null;
     const initAssignees=()=>{
@@ -100,7 +111,7 @@ export async function showEmployeeFollowUp(api, language, itemId) {
         const fields=new FormData(form);
         const files=creating?[...form.elements.files.files]:[];
         if(creating&&form.elements.camera.files[0])files.push(await fitCameraImage(form.elements.camera.files[0],L));
-        const payload=creating?{operation:'create',requestId,branchId:fields.get('branchId'),name:fields.get('subject'),text:fields.get('text'),mentionIds:selectedMentions(),attachments:await readFiles(files,L)}:
+        const payload=creating?{operation:'create',requestId,branchId:fields.get('branchId'),name:fields.get('subject'),dueAt:ticketInputIso(fields.get('dueOn')+'T'+fields.get('dueTime')),criteria:fields.get('criteria'),priority:fields.get('priority'),text:fields.get('text'),mentionIds:selectedMentions(),attachments:await readFiles(files,L)}:
           {operation:'details',itemId:ticket.id,expectedVersion:ticket.version,status:fields.get('status')};
         const result=await api(route,{...payload,assigneeId:assigneeId.value||null,dueOn:fields.get('dueOn')||null});
         if(!result.ok)throw Error(result.error);
@@ -115,7 +126,27 @@ export async function showEmployeeFollowUp(api, language, itemId) {
       summary.textContent=L('المسؤول وموعد الإنجاز والحالة','Assignee, deadline and status');
       fields.append(summary,form);editor.append(fields);
     }
-    if(ticket){
+    if(ticket?.ticketWorkflow){
+      const summary=document.createElement('section');summary.className='employee-ticket-workflow';
+      summary.innerHTML='<p class="ticket-wf-pill '+esc(ticket.ticketWorkflow.stage)+'">'+ticketStageLabel(ticket.ticketWorkflow.stage,L)+'</p>'+ticketWorkflowSummary(ticket.ticketWorkflow,L)+'<div class="actions ticket-wf-actions">'+ticketWorkflowButtons(ticket.workflowActions??[],L)+'</div><p role="status"></p>';
+      editor.querySelector('header').after(summary);
+      for(const control of summary.querySelectorAll('[data-ticket-operation]'))control.onclick=async()=>{
+        const send=async payload=>{
+          const result=await api(route,{...payload,itemId:ticket.id,expectedVersion:ticket.version});
+          if(!result.ok)throw Error(result.error);
+          editor.close();filter='all';await load();
+          const current=data.tickets.find(item=>item.id===ticket.id);
+          if(current&&dialog.open)edit(current);
+        };
+        const operation=control.dataset.ticketOperation;
+        if(!['ticket-approve','ticket-resume','ticket-receive'].includes(operation)){
+          runTicketWorkflowAction(operation,ticket.ticketWorkflow,L,send);return;
+        }
+        const finish=beginSaveControl(control);if(!finish)return;
+        try{await send({operation});}catch(error){summary.querySelector('[role=status]').textContent=error.message;}
+        finally{finish();}
+      };
+    }else if(ticket){
       const actions=document.createElement('div'),feedback=document.createElement('p');
       actions.className='actions';feedback.setAttribute('role','status');
       const addAction=(allowed,operation,label)=>{
@@ -224,7 +255,7 @@ export async function showEmployeeFollowUpThread({dialog,api,language,itemId,foc
     const changes=changedFields.filter(([key])=>event.from&&event.to&&Object.hasOwn(event.from,key)&&Object.hasOwn(event.to,key)&&event.from[key]!==event.to[key])
       .map(([,label,format])=>'<div class="follow-up-change"><strong>'+esc(label)+'</strong><span><bdi>'+esc(format(event.from)||'—')+
         '</bdi> '+(language==='ar'?'←':'→')+' <bdi>'+esc(format(event.to)||'—')+'</bdi></span></div>').join('');
-    return '<article class="follow-up-timeline-event"><strong>'+esc(titles[event.type]||L('نشاط المهمة','Task activity'))+
+    return '<article class="follow-up-timeline-event"><strong>'+esc(ticketEventLabel(event.type,L)||titles[event.type]||L('نشاط المهمة','Task activity'))+
       '</strong><small>'+esc(person(event,'actor'))+' · <bdi>'+esc(notificationDateText(event.at))+'</bdi></small>'+changes+
       (event.note?'<p dir="auto">'+esc(event.note)+'</p>':'')+'</article>';
   }
@@ -239,7 +270,7 @@ export async function showEmployeeFollowUpThread({dialog,api,language,itemId,foc
         [L('رقم التذكرة','Ticket number'),result.number],
         [L('الفرع','Branch'),result.branchName],
         [L('المسؤول','Assignee'),result.assigneeId?person(result,'assignee'):L('غير مسند','Unassigned')],
-        [L('الحالة','Status'),statuses[result.ticketStatus]],
+        [L('الحالة','Status'),result.ticketWorkflow?ticketStageLabel(result.ticketWorkflow.stage,L):statuses[result.ticketStatus]],
         [L('موعد الإنجاز','Deadline'),dateText(result.dueOn)],
       ];
       section.innerHTML='<dl class="employee-ticket-facts">'+fields.filter(([,value])=>value).map(([key,value])=>

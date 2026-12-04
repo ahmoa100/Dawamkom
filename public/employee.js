@@ -4,6 +4,7 @@ import {employeeText} from './employee-chinese.js';
 import {escapeHtml as esc,attendanceStaffName,requestCounts,filterRequests,availableLeave,cardIcons,requestIcon,iconBox,requestCardMarkup,recordedDuration,employeeActionDialog,enableCommentDismiss} from './employee-experience.js';
 import {enableCardSharing,attendanceCardImage,downloadSeparateFiles} from './card-sharing.js';
 import {renderDocumentWallet} from './document-wallet.js';
+import {ticketNoticeLabel} from './ticket-workflow-view.js';
 import {showEmployeeFollowUp, showEmployeeFollowUpThread} from './employee-follow-up.js';
 import {futureAnnualLeave} from './leave-balance.js';
 import {documentAlertPresenter} from './document-alert-popup.js';
@@ -199,7 +200,7 @@ const defaultShortcuts = ['Missed punch','leave','Attendance excuse',walletShort
 const shortcutTypes = () => [...new Set([
   ...defaultShortcuts.filter(type => type === walletShortcut ? (session.canViewDocuments || session.canManageDocuments) :
     type === 'leave' ? session.leaveTypes.length : session.attendanceTypes.includes(type)),
-  ...(session.canManageFollowUp ? [followUpShortcut] : []), ...session.leaveTypes, ...session.attendanceTypes,
+  ...(session.canUseFollowUp ? [followUpShortcut] : []), ...session.leaveTypes, ...session.attendanceTypes,
 ])];
 const shortcutLabel = type => type === walletShortcut ? tr('محفظة المستندات') :
   type === followUpShortcut ? (L('مركز المتابعة', 'Follow-up centre')) :
@@ -423,7 +424,11 @@ function showEmployeeView(page, attendanceScope = selectedAttendanceScope, repla
   document.body.classList.toggle('mobile-attendance-card', mobileAttendanceCard());
   $('#manager-preview-more').hidden = !preview;
   $('[data-manager-more=documents]').hidden = !(session?.canViewDocuments || session?.canManageDocuments);
-  $('[data-manager-more=followup]').hidden = !session?.canManageFollowUp;
+  $('[data-manager-more=followup]').hidden = !session?.canUseFollowUp;
+  const employeeFollowUp=$('[data-staff-followup]');
+  employeeFollowUp.hidden=preview||!session?.canUseFollowUp;
+  employeeFollowUp.querySelector('strong').textContent=L('مركز المتابعة','Follow-up centre');
+  employeeFollowUp.querySelector('[data-ticket-profile-icon]').innerHTML=cardIcons.request;
   $('#employee-bottom-nav [data-employee-page=profile]').hidden = preview;
   $('#employee-home-tabs').hidden = preview || page !== 'home' || !session?.ok || !session.canReviewTeam;
   void updatePunchAreaWatch();
@@ -2119,13 +2124,14 @@ $('#employee-home-tabs').addEventListener('click', event => {
 });
 
 dashboard.addEventListener('click', event => {
+  if(event.target.closest('[data-staff-followup]')&&session?.canUseFollowUp){void showEmployeeFollowUp(api,employeeLanguage);return;}
   const more = event.target.closest('[data-manager-more]');
   if(more?.dataset.managerMore==='boards'){openTeamBoard();return;}
   if (more && managerPreview()) {
     switch(more.dataset.managerMore) {
       case 'settings': showEmployeeView('profile'); break;
       case 'documents': if(session.canViewDocuments || session.canManageDocuments) $('#employee-document-wallet').click(); break;
-      case 'followup': if(session.canManageFollowUp) void showEmployeeFollowUp(api,employeeLanguage); break;
+      case 'followup': if(session.canUseFollowUp) void showEmployeeFollowUp(api,employeeLanguage); break;
       case 'tasks': {
         const tasks=$('#employee-assigned-tasks');
         if (!tasks.hidden) {
@@ -2229,6 +2235,7 @@ function employeeNotices(latest) {
   title:notice.closure?L('طلب إقفال','Closure requested'):L('تمت الإشارة إليك في تذكرة','You were mentioned in a ticket'),
   body:notice.name,date:notice.at,open:()=>showEmployeeFollowUp(api,employeeLanguage,notice.id),
  });
+ for(const notice of latest.ticketWorkflowNotices??[])items.push({id:'ticket-workflow:'+notice.itemId+':'+notice.id,action:notice.type!=='reminder',title:ticketNoticeLabel(notice,L),body:notice.name,date:notice.at,ticketWorkflowId:notice.itemId});
  for(const comment of latest.followUpCommentAlerts??[])items.push({
   id:'task-comment:'+comment.itemId+':'+comment.commentId,action:false,
   title:L('تعليق جديد على مهمة','New task comment'),body:comment.name,
@@ -2299,6 +2306,7 @@ async function openEmployeeNotices(documentsOnly = false) {
     if(!item.open){
      const description=document.createElement('p');description.textContent=item.body;detail.append(description);
      if(item.date){const date=document.createElement('p');date.textContent=dateText(item.date);detail.append(date);}
+     if(item.ticketWorkflowId){dialog.close();void showEmployeeFollowUp(api,employeeLanguage,item.ticketWorkflowId);return;}
      if(item.task&&session.canManageFollowUp){
       const actions=document.createElement('div');actions.className='employee-task-actions';
       if(item.task.status==='new')actions.append(receiveTaskButton(item.task,()=>detail.close()));
@@ -2392,8 +2400,9 @@ async function refreshVisibleSession(afterPunch = false) {
     }
     publishOfflineAttendance(latest);
     const changed = JSON.stringify([current.homeRequests, current.ownRequests]) !== JSON.stringify([latest.homeRequests, latest.ownRequests]);
-    const tasksChanged=JSON.stringify([current.assignedTasks,current.followUpCommentAlerts,current.teamBoardInvites])!==JSON.stringify([latest.assignedTasks,latest.followUpCommentAlerts,latest.teamBoardInvites]);
+    const tasksChanged=JSON.stringify([current.assignedTasks,current.followUpCommentAlerts,current.ticketWorkflowNotices,current.teamBoardInvites])!==JSON.stringify([latest.assignedTasks,latest.followUpCommentAlerts,latest.ticketWorkflowNotices,latest.teamBoardInvites]);
     current.followUpCommentAlerts=latest.followUpCommentAlerts;
+    current.ticketWorkflowNotices=latest.ticketWorkflowNotices;current.canUseFollowUp=latest.canUseFollowUp;
     const documentsChanged=JSON.stringify(current.documentAlerts)!==JSON.stringify(latest.documentAlerts);
     current.documentAlerts=latest.documentAlerts;documentNotices.update(latest.documentAlerts,location.pathname+'|'+current.email);
     const teamChanged = JSON.stringify([current.canReviewTeam, current.teamRequests, current.deviceRequests,current.teamSummary,current.teamRequestHistory]) !==
