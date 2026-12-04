@@ -3188,7 +3188,22 @@ html #main:has(> .team-board-frame){flex:1;min-height:0;width:100%;margin:0;padd
 }
 
 /* Follow-up centre ticket workflow */
-.ticket-wf-layout{display:grid;grid-template-columns:minmax(320px,1fr) minmax(340px,1.15fr);gap:14px;align-items:start;margin-top:14px}
+html:has(.ticket-wf-layout){scrollbar-gutter:stable}
+.ticket-wf-shell{container:ticket-workflow / inline-size;margin-top:14px}
+.ticket-wf-layout{
+  --ticket-split-gutter:14px;--ticket-list-min:320px;--ticket-detail-min:340px;
+  --ticket-default-detail-share:.53488372;
+  --ticket-panel-span:calc(100% - var(--ticket-split-gutter));
+  display:grid;align-items:start;
+  grid-template-columns:minmax(0,1fr) var(--ticket-split-gutter)
+    clamp(var(--ticket-detail-min),calc(var(--ticket-panel-span)*var(--ticket-detail-share,var(--ticket-default-detail-share))),calc(var(--ticket-panel-span) - var(--ticket-list-min)));
+}
+.ticket-wf-divider{position:relative;display:grid;place-items:center;align-self:stretch;cursor:col-resize;touch-action:none}
+.ticket-wf-divider::before{content:"";position:absolute;inset-block:0;inset-inline-start:calc(50% - .5px);width:1px;background:var(--line)}
+.ticket-wf-divider::after{content:"";width:4px;height:34px;border-radius:4px;background:var(--muted);z-index:1}
+.ticket-wf-divider:is(:hover,:focus-visible,[data-resizing])::before,.ticket-wf-divider:is(:hover,:focus-visible,[data-resizing])::after{background:var(--ui-positive,var(--muted))}
+.ticket-wf-divider:focus-visible{outline:2px solid var(--ui-positive,var(--muted));outline-offset:-2px}
+.ticket-wf-layout:has([data-resizing]){user-select:none;cursor:col-resize}
 .ticket-wf-layout .card{margin:0;min-width:0}
 .ticket-wf-list.card{padding:0;overflow:hidden}
 .ticket-wf-head,.ticket-wf-heading{display:flex;justify-content:space-between;align-items:start;gap:10px}
@@ -3225,5 +3240,8 @@ html #main:has(> .team-board-frame){flex:1;min-height:0;width:100%;margin:0;padd
 .employee-ticket-workflow .ticket-wf-pill{margin:0}
 .ticket-wf-mobile-search{display:block;margin-block:10px}
 .ticket-wf-action-dialog{padding:16px}
-@media(max-width:860px){.ticket-wf-layout{grid-template-columns:1fr}}
+@container ticket-workflow (max-width:720px){
+  .ticket-wf-layout{grid-template-columns:minmax(0,1fr);gap:14px}
+  .ticket-wf-divider{display:none}
+}
 @media(max-width:425px){.ticket-wf-dates{gap:4px}.ticket-wf-dates>div{padding:6px;font-size:.8rem}}

@@ -4151,6 +4151,7 @@ function automaticFollowUps(){
  (canManageFollowUpUI()&&Boolean(accountIdentity?.id)&&item.status==='new'&&item.assignment?.assigneeId===accountIdentity.id?'<button type="button" class="button primary compact" data-follow-up-receive="'+esc(item.id)+'" data-version="'+(item.assignment?.version??0)+'">'+L('استلام','Receive')+'</button>':'')+(item.kind==='ticket'&&(!item.recurring||item.status==='completed')&&canManageFollowUpUI()?'<button type="button" class="button secondary compact" data-delete-follow-up="'+esc(item.id)+'">'+L('حذف','Delete')+'</button>':'') )+'</td></tr>').join('')+'</tbody></table></div>':'<p class="empty">'+L('لا يوجد','No items')+'</p>')+'</section>';
 }
 let ticketSubview='tickets',ticketFilter='all',ticketSearch='',activeTicket=null;
+let ticketDetailShare=null;
 const ticketFilters=['all','new','in-progress','review','overdue','waiting','completed','cancelled'];
 function manualTickets(){
  return followUpItems(state,state.today).filter(item=>item.kind==='ticket');
@@ -4162,9 +4163,74 @@ function followup(){
  const markup=ticketSubview==='tickets'?manualTicketParts():null;
  return title(L('مركز المتابعة','Follow-up centre'),'')+
  '<div class="schedule-tabs" role="group">'+subsections.map(([key,label])=>'<button type="button" data-ticket-view="'+key+'" aria-pressed="'+(ticketSubview===key)+'">'+label+'</button>').join('')+'</div>'+
- (markup?'<div class="ticket-wf-layout"><section class="card ticket-wf-list"><div class="ticket-wf-head"><input type="search" data-ticket-search aria-label="'+L('البحث في التذاكر','Search tickets')+'" placeholder="'+L('ابحث بالعنوان أو رقم التذكرة','Search by title or ticket number')+'" value="'+esc(ticketSearch)+'">'+
+ (markup?'<div class="ticket-wf-shell"><div class="ticket-wf-layout"'+(ticketDetailShare==null?'':' style="--ticket-detail-share:'+ticketDetailShare+'"')+'><section class="card ticket-wf-list"><div class="ticket-wf-head"><input type="search" data-ticket-search aria-label="'+L('البحث في التذاكر','Search tickets')+'" placeholder="'+L('ابحث بالعنوان أو رقم التذكرة','Search by title or ticket number')+'" value="'+esc(ticketSearch)+'">'+
  (canManageFollowUpUI()?'<button type="button" class="button primary" data-create-follow-up>＋ '+L('فتح تذكرة','Open ticket')+'</button>':'')+
- '</div><div data-ticket-queue>'+markup.queue+'</div></section><section class="card ticket-wf-detail" data-ticket-detail>'+markup.detail+'</section></div>':automaticFollowUps());
+ '</div><div data-ticket-queue>'+markup.queue+'</div></section>'+
+ '<div class="ticket-wf-divider" data-ticket-divider role="separator" tabindex="0" aria-orientation="vertical" aria-controls="ticket-wf-detail-panel" aria-label="'+L('عرض تفاصيل التذكرة','Ticket details width')+'"></div>'+
+ '<section id="ticket-wf-detail-panel" class="card ticket-wf-detail" data-ticket-detail>'+markup.detail+'</section></div></div>':automaticFollowUps());
+}
+function mountTicketDivider(divider){
+ const layout=divider.parentElement,detail=divider.nextElementSibling;
+ let drag=null;
+ const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
+ function geometry(){
+  if(!divider.offsetWidth)return null;
+  const styles=getComputedStyle(layout);
+  const available=layout.getBoundingClientRect().width-divider.offsetWidth;
+  const minDetail=parseFloat(styles.getPropertyValue('--ticket-detail-min'));
+  const maxDetail=available-parseFloat(styles.getPropertyValue('--ticket-list-min'));
+  const defaultShare=parseFloat(styles.getPropertyValue('--ticket-default-detail-share'));
+  const initial=clamp(available*defaultShare,minDetail,maxDetail);
+  return {available,min:Math.max(minDetail,initial*.7),max:Math.min(maxDetail,initial*1.3),
+   direction:styles.direction==='rtl'?1:-1};
+ }
+ function announce(width,{available,min,max}){
+  const percent=value=>String(Math.round(100*value/available));
+  divider.setAttribute('aria-valuemin',percent(min));
+  divider.setAttribute('aria-valuemax',percent(max));
+  divider.setAttribute('aria-valuenow',percent(width));
+ }
+ function resize(width,bounds){
+  const next=clamp(width,bounds.min,bounds.max);
+  ticketDetailShare=next/bounds.available;
+  layout.style.setProperty('--ticket-detail-share',ticketDetailShare);
+  announce(next,bounds);
+ }
+ function describe(){
+  const bounds=geometry();
+  if(bounds)announce(detail.getBoundingClientRect().width,bounds);
+ }
+ divider.addEventListener('pointerdown',event=>{
+  if(!event.isPrimary||event.button!==0)return;
+  const bounds=geometry();
+  if(!bounds)return;
+  event.preventDefault();
+  divider.focus({preventScroll:true});
+  divider.setPointerCapture(event.pointerId);
+  divider.setAttribute('data-resizing','');
+  drag={x:event.clientX,width:detail.getBoundingClientRect().width};
+ });
+ divider.addEventListener('pointermove',event=>{
+  if(!drag||!divider.hasPointerCapture(event.pointerId))return;
+  const bounds=geometry();
+  if(bounds)resize(drag.width+(event.clientX-drag.x)*bounds.direction,bounds);
+ });
+ divider.addEventListener('lostpointercapture',()=>{
+  drag=null;
+  divider.removeAttribute('data-resizing');
+ });
+ divider.addEventListener('keydown',event=>{
+  const move={ArrowLeft:-16,ArrowRight:16};
+  if(!Object.hasOwn(move,event.key)&&!['Home','End'].includes(event.key))return;
+  const bounds=geometry();
+  if(!bounds)return;
+  event.preventDefault();
+  const current=detail.getBoundingClientRect().width;
+  const next=event.key==='Home'?bounds.min:event.key==='End'?bounds.max:current+move[event.key]*bounds.direction;
+  resize(next,bounds);
+ });
+ divider.addEventListener('focus',describe);
+ describe();
 }
 function manualTicketParts(){
  const L=followUpLabel,query=ticketSearch.trim().toLowerCase();
@@ -4670,6 +4736,8 @@ function render() {
       (page === 'reports/catalog' ? reportLinks(reportTypes) : followUp ? attendanceFollowUp() : page === 'reports/attendance' ?
         '<div id="attendance-report-result"></div>' + attendanceReportDialog() : page === 'reports/absence' ?
         '<div id="absence-report-result"></div>' + absenceReportDialog() : page === 'reports/issued' ? issuedReports() : '') : views[page]();
+  const ticketDivider = $('#main [data-ticket-divider]');
+  if (ticketDivider) mountTicketDivider(ticketDivider);
   if (page === 'settings') mountSettingsSearch();
   if (page === 'recruitment') void mountRecruitment({companyPrefix, bindSideDrawer});
   if (page === 'payroll' && state.canViewPayroll !== false) mountPayroll({ state, language, esc, t, save, say, companyPrefix, downloadReport, render, bindSideDrawer });
