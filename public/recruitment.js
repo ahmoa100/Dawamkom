@@ -115,7 +115,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const endpoint = companyPrefix+'/api/recruitment';
   let data;
   const api = async body => {
-    const response = await (body ? saveInBackground : fetch)(endpoint, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {cache:'no-store',signal:AbortSignal.timeout(8000)});
+    const response = await (body ? saveInBackground : fetch)(endpoint, body ? {
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
+      ...(body.operation==='import'?{signal:AbortSignal.timeout(30000)}:{}),
+    } : {cache:'no-store',signal:AbortSignal.timeout(8000)});
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'تعذر حفظ التغيير.');
     return result;
@@ -713,23 +716,86 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const openImport = () => {
     let source = '';
     const batchSize=100;
+    let rows=[], revision=0, importing=false;
+    const checked=new Set(), settled=new Set();
+    let drawPreview=()=>{};
     const dialog=drawer('إضافة من ملف',form(
-      '<label>مصدر جهات الاتصال<select name="source" required>'+options({'':'اختر المصدر',tamheer:sources().tamheer,jadarat:sources().jadarat,other:sources().other})+'</select></label>'+
+      '<fieldset class="recruit-import-controls"><label>مصدر جهات الاتصال<select name="source" required>'+
+      options({'':'اختر المصدر',tamheer:sources().tamheer,jadarat:sources().jadarat,other:sources().other})+'</select></label>'+
       '<div data-import-upload hidden><p data-import-template hidden><a href="/recruitment-contacts-template.xlsx" class="button secondary" data-download-template download="قالب جهات الاتصال.xlsx">تنزيل قالب Excel لجهات الاتصال</a></p>'+
       '<label>رفع الملف<input type="file" accept=".xlsx,.csv,.tsv" required></label></div>'+
-      '<div data-import-sheets></div><div data-import-heading-row hidden></div><div data-import-mapping></div><div data-import-results></div>'
-    ),async ()=>{
-      const chosen=[...(dialog.recruitmentSelected??[])].map(index=>rows[index]);
-      if(!chosen.length||chosen.length>batchSize) throw new Error('حدد من ١ إلى ١٠٠ اسم للحفظ.');
-      await update({operation:'import',source,rows:chosen});
-    });
+      '<div data-import-sheets></div><div data-import-heading-row hidden></div><div data-import-mapping></div>'+
+      '<div data-import-results></div></fieldset><p role="status" data-import-progress hidden></p>'
+    ),saveImport);
     const sourcePicker=dialog.querySelector('[name=source]'), upload=dialog.querySelector('[data-import-upload]');
     const template=dialog.querySelector('[data-import-template]');
     const file=dialog.querySelector('[type=file]'), sheetHost=dialog.querySelector('[data-import-sheets]'),
       headingHost=dialog.querySelector('[data-import-heading-row]'), mappingHost=dialog.querySelector('[data-import-mapping]'),
       results=dialog.querySelector('[data-import-results]'),
       error=dialog.querySelector('[role=alert]'), save=dialog.querySelector('[type=submit]');
-    let rows=[], revision=0;
+    const controls=dialog.querySelector('.recruit-import-controls');
+    const dismiss=dialog.querySelector('[data-close]');
+    const progress=dialog.querySelector('[data-import-progress]');
+    const numbers=new Intl.NumberFormat('ar-SA');
+    const preventDismissDuringImport=event=>{
+      if(!importing||(event.type==='click'&&event.target!==dialog))return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    dialog.addEventListener('cancel',preventDismissDuringImport,true);
+    dialog.addEventListener('click',preventDismissDuringImport,true);
+
+    function settle(index) {
+      checked.delete(index);
+      settled.add(index);
+    }
+    async function reconcileImport() {
+      data=await api();
+      const existing=new Set(data.candidates.map(item=>phoneKey(item.phone)));
+      for(const index of checked) if(existing.has(phoneKey(rows[index].phone))) settle(index);
+    }
+    async function saveImport() {
+      if(!checked.size) throw new Error('حدد جهات الاتصال للحفظ.');
+      const total=checked.size;
+      const showProgress=()=>{progress.textContent='تم التأكد من '+numbers.format(total-checked.size)+' من '+numbers.format(total)+' جهة اتصال';};
+      importing=true;
+      revision++;
+      controls.disabled=dismiss.disabled=true;
+      error.textContent='';
+      progress.hidden=false;
+      showProgress();
+      let retrying=false;
+      try {
+        await reconcileImport();
+        showProgress();
+        while(checked.size){
+          const batch=[...checked].slice(0,batchSize);
+          try {
+            await update({operation:'import',source,rows:batch.map(index=>rows[index])});
+            for(const index of batch) settle(index);
+            retrying=false;
+          } catch(failure) {
+            const previousVersion=data.version;
+            const previousCount=checked.size;
+            await reconcileImport().catch(()=>{});
+            if(!checked.size) break;
+            if(retrying||data.version===previousVersion&&checked.size===previousCount) throw failure;
+            retrying=true;
+          }
+          showProgress();
+        }
+      } catch(failure) {
+        throw new Error('المتبقي '+numbers.format(checked.size)+' جهة اتصال. '+failure.message+' يمكنك إعادة محاولة حفظ المتبقي.');
+      } finally {
+        showProgress();
+        importing=false;
+        controls.disabled=dismiss.disabled=false;
+        if(checked.size) {
+          drawPreview();
+          if(host.isConnected)draw();
+        }
+      }
+    }
     save.disabled=true;
     sourcePicker.onchange=()=>{
       source=sourcePicker.value;
@@ -780,22 +846,29 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
             candidate.city=/^(نعم|yes)$/i.test(candidate.city)?'تبوك':'';
           }
           const key=phoneKey(candidate.phone);
-          if(!candidate.name||key.length<8||key.length>15){invalid++;continue;}
+          if(!candidate.name||key.length<8||key.length>15||
+            Object.entries(candidate).some(([field,value])=>value.length>(field==='phone'?40:200))){
+            invalid++;continue;
+          }
           if(existing.has(key)){duplicates++;continue;}
           existing.add(key);
           rows.push(candidate);
         }
         const perPage=batchSize;
         let page=0;
-        const checked=new Set();
+        checked.clear();
+        settled.clear();
         const drawPage=()=>{
-          results.innerHTML=(recognizedTemplate?'<p>تم التعرّف على قالب '+esc(sources()[source])+'.</p>':'')+'<p>'+rows.length+' جاهز · '+duplicates+' مكرر · '+invalid+' يحتاج تصحيح</p>'+
+          results.innerHTML=(recognizedTemplate?'<p>تم التعرّف على قالب '+esc(sources()[source])+'.</p>':'')+'<p>'+
+            (rows.length-settled.size)+' جاهز · '+duplicates+' مكرر · '+invalid+' يحتاج تصحيح</p>'+
             (rows.length?'<div class="recruitment-toolbar"><button type="button" class="button secondary compact" data-import-bulk></button>'+
               '<small role="status" data-import-selection></small></div>':'')+
             (rows.length>perPage?'<div class="recruitment-toolbar"><button type="button" data-prev '+(!page?'disabled':'')+'>السابق</button><span>'+(page+1)+' / '+Math.ceil(rows.length/perPage)+'</span><button type="button" data-next '+((page+1)*perPage>=rows.length?'disabled':'')+'>التالي</button></div>':'')+
             '<div class="recruit-import-preview">'+rows.slice(page*perPage,(page+1)*perPage).map((item,i)=>{
               const index=page*perPage+i;
-              return '<label><input type="checkbox" value="'+index+'" data-import-row'+(checked.has(index)?' checked':'')+'> '+esc(item.name)+' · '+esc(item.phone)+'</label>';
+              return '<label><input type="checkbox" value="'+index+'" data-import-row'+
+                (checked.has(index)?' checked':'')+(settled.has(index)?' disabled':'')+'> '+esc(item.name)+' · '+esc(item.phone)+
+                (settled.has(index)?' · موجود في النظام':'')+'</label>';
             }).join('')+'</div>';
           results.querySelector('[data-prev]')?.addEventListener('click',()=>{page--;drawPage();});
           results.querySelector('[data-next]')?.addEventListener('click',()=>{page++;drawPage();});
@@ -803,35 +876,32 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           if(!inputs.length)return;
           const bulk=results.querySelector('[data-import-bulk]');
           const selection=results.querySelector('[data-import-selection]');
-          const allChecked=()=>inputs.every(input=>input.checked);
-          const setRow=(input, selected)=>{
-            input.checked=selected;
-            const index=Number(input.value);
-            if(selected)checked.add(index);
-            else checked.delete(index);
-          };
+          const available=rows.length-settled.size;
+          const allChecked=()=>available>0&&checked.size===available;
           const syncSelection=()=>{
-            const all=allChecked();
-            const scope=rows.length>perPage?'الصفحة':'الكل';
-            const wouldExceedLimit=checked.size+inputs.filter(input=>!input.checked).length>batchSize;
-            bulk.textContent=(all?'إلغاء تحديد ':'تحديد ')+scope;
-            bulk.disabled=!all&&wouldExceedLimit;
-            selection.textContent='المحدد '+checked.size+(rows.length>perPage?' · حتى ١٠٠ لكل دفعة':'');
-            save.disabled=!checked.size||checked.size>batchSize;
+            bulk.textContent=allChecked()?'إلغاء تحديد الكل':'تحديد الكل';
+            bulk.disabled=!available;
+            selection.textContent='المحدد '+numbers.format(checked.size)+' من '+numbers.format(available);
+            save.disabled=!checked.size;
           };
           bulk.onclick=()=>{
-            const select=!allChecked();
-            for(const input of inputs)setRow(input,select);
+            if(allChecked())checked.clear();
+            else rows.forEach((_,index)=>{if(!settled.has(index))checked.add(index);});
+            for(const input of inputs)input.checked=checked.has(Number(input.value));
             syncSelection();
           };
           for(const input of inputs)input.onchange=()=>{
-            setRow(input,input.checked);
+            const index=Number(input.value);
+            if(input.checked)checked.add(index);
+            else checked.delete(index);
             syncSelection();
           };
           syncSelection();
         };
-        save.disabled=true;drawPage();
-        dialog.recruitmentSelected=checked;
+        progress.hidden=true;
+        save.disabled=true;
+        drawPreview=drawPage;
+        drawPage();
       };
       const manuallyEdited=new Set();
       mappingHost.onchange=event=>{
@@ -875,8 +945,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         showHeadings();
       };
       showHeadings();
-      const revisionAtStart=revision;
       suggest.onclick=async()=>{
+        const revisionAtStart=revision;
         const columns=unmatchedHeadings();
         if(!columns.length) return;
         suggest.disabled=true;
@@ -916,6 +986,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     };
     file.onchange=async()=>{
       const current=++revision, chosen=file.files[0];save.disabled=true;error.textContent='';results.replaceChildren();mappingHost.replaceChildren();sheetHost.replaceChildren();
+      checked.clear();settled.clear();progress.hidden=true;
       headingHost.hidden=true;headingHost.replaceChildren();
       if(!chosen)return;
       try{

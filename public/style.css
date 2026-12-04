@@ -2944,6 +2944,7 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .recruitment-filter-tools { grid-template-columns: repeat(2,minmax(0,1fr)); }
 @media(max-width:1000px) { .recruitment-home { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 .recruitment-home button.settings-tile { min-height:76px; padding:12px; text-align:start; font:inherit; color:inherit; }
+.recruit-import-controls { min-inline-size:0; margin:0; padding:0; border:0; display:grid; gap:inherit; }
 .recruit-import-preview { max-height:260px; overflow:auto; }
 .recruit-import-suggestions { display:grid; justify-items:start; gap:6px; }
 .recruit-import-suggestions [hidden] { display:none; }
