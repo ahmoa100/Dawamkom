@@ -50,8 +50,8 @@ workflows:
     artifacts:
       - $CM_BUILD_DIR/artifacts/verification.txt
       - $CM_BUILD_DIR/artifacts/Dawamkom-unsigned.xcarchive.zip
-  ios-testflight-41:
-    name: Dawamkom iOS 1.1.3 (41) signed archive
+  ios-testflight-42:
+    name: Dawamkom iOS 1.1.3 (42) signed archive
     instance_type: mac_mini_m2
     max_build_duration: 45
     working_directory: dawamkom-native
@@ -74,7 +74,7 @@ workflows:
           set -euo pipefail
           npm ci --no-audit --no-fund
           ./node_modules/.bin/expo prebuild --platform ios --no-install
-          /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 41' ios/dwamkm/Info.plist
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 42' ios/dwamkm/Info.plist
           cd ios
           pod install
       - name: Match the App Store profile to the Xcode target
@@ -89,16 +89,16 @@ workflows:
           test "$#" -eq 1
           test -s "$1"
           mkdir -p "$CM_BUILD_DIR/artifacts"
-          cp "$1" "$CM_BUILD_DIR/artifacts/Dawamkom-1.1.3-41.ipa"
+          cp "$1" "$CM_BUILD_DIR/artifacts/Dawamkom-1.1.3-42.ipa"
           unpacked="$(mktemp -d)"
           unzip -q "$1" -d "$unpacked"
           app="$unpacked/Payload/dwamkm.app"
           /usr/bin/codesign --verify --deep --strict "$app"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = net.dawamkom.app
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" = 1.1.3
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 41
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 42
           test -s "$app/main.jsbundle"
-          shasum -a 256 "$CM_BUILD_DIR/artifacts/Dawamkom-1.1.3-41.ipa" | tee "$CM_BUILD_DIR/artifacts/sha256.txt"
+          shasum -a 256 "$CM_BUILD_DIR/artifacts/Dawamkom-1.1.3-42.ipa" | tee "$CM_BUILD_DIR/artifacts/sha256.txt"
     artifacts:
-      - $CM_BUILD_DIR/artifacts/Dawamkom-1.1.3-41.ipa
+      - $CM_BUILD_DIR/artifacts/Dawamkom-1.1.3-42.ipa
       - $CM_BUILD_DIR/artifacts/sha256.txt

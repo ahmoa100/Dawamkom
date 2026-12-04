@@ -63,7 +63,10 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
   const cancellable = options.cancellableLeaves ?? [];
   const noCancellable = cancellation && !cancellable.length;
   const chosenLeave = cancellable.find(item => item.id === v.leaveRequestId);
-  const needsNote = !shiftChange && (!isCorrection || v.correctionReason === 'Other');
+  const showsNote = !isCorrection || v.correctionReason === 'Other';
+  const requiresNote = showsNote && !leave;
+  const noteLabel = leave ? translate("ملاحظات", "Notes", "备注") :
+    isCorrection ? translate("الوصف", "Description", "说明") : translate("السبب", "Reason", "原因");
   const periods = options.availablePeriods ?? [];
   const first = periods.find(p => p.id === v.periodId);
   const secondVisible = shiftChange && first && duration(first) < 480;
@@ -126,13 +129,13 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
       ['leaveRequestId', cancellation && !v.leaveRequestId], ['excuseType', excuse && !v.excuseType],
       ['excuseTime', excuse && false], ['date', !v.date || (isCorrection && v.date > session.today)],
       ['end', (leave || shiftChange) && (!v.end || v.end < v.date)], ['reason', excuse && !v.reason],
-      ['correctionReason', isCorrection && !v.correctionReason], ['note', needsNote && !v.note.trim()],
+      ['correctionReason', isCorrection && !v.correctionReason], ['note', requiresNote && !v.note.trim()],
     ];
     const bad = checks.find(([, wrong]) => wrong);
-    if (bad) { setStatus({text: translate("تحقّق من ", "Check ", "请检查") + (bad[0] === 'punchSiteId' ? siteLabel : fieldNames[bad[0]]) + translate(" وأدخل قيمة صحيحة.", " and enter a valid value.", "并输入有效值。"), field: bad[0]}); return; }
+    if (bad) { setStatus({text: translate("تحقّق من ", "Check ", "请检查") + (bad[0] === 'punchSiteId' ? siteLabel : bad[0] === 'note' ? noteLabel : fieldNames[bad[0]]) + translate(" وأدخل قيمة صحيحة.", " and enter a valid value.", "并输入有效值。"), field: bad[0]}); return; }
     const values = {type, date: v.date};
     if (leave || shiftChange) values.end = v.end;
-    if (needsNote) values.note = v.note;
+    if (showsNote) values.note = v.note.trim();
     if (siteChange) values.punchSiteId = v.punchSiteId;
     if (shiftChange) { values.periodId = v.periodId; if (secondVisible && v.secondPeriodId) values.secondPeriodId = v.secondPeriodId; }
     if (cancellation) values.leaveRequestId = v.leaveRequestId;
@@ -260,9 +263,9 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
           <Select label={translate("السبب", "Reason", "原因")} value={v.correctionReason} placeholder={translate("اختر السبب", "Choose a reason", "选择原因")} invalid={invalid('correctionReason')} onChange={correctionReason => set({correctionReason})}
             options={(session.correctionReasons ?? []).map(value => ({value, label: optionLabels[value] ?? value}))}/>
         </Field>
-        <Field label={isCorrection ? translate("الوصف", "Description", "说明") : translate("السبب", "Reason", "原因")} hidden={!needsNote}>
+        <Field label={noteLabel} hidden={!showsNote}>
           {status.field === 'note' && message}
-          <TextArea value={v.note} onChangeText={note => set({note})} placeholder={translate("اكتب الوصف…", "Enter a description…", "输入说明…")} invalid={invalid('note')}/>
+          <TextArea value={v.note} onChangeText={note => set({note})} placeholder={leave ? translate("اختياري", "Optional", "选填") : translate("اكتب الوصف…", "Enter a description…", "输入说明…")} invalid={invalid('note')}/>
         </Field>
         {excuse || isCorrection || type === 'Sick leave' ? <Pressable accessibilityRole="button" onPress={attach} style={st.upload}>
           <Text style={t(14, 650)}>{v.attachment ? v.attachment.name : translate("اضغط لإرفاق ملف", "Tap to attach a file", "点击添加附件")}</Text>
