@@ -102,6 +102,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     require(Array.isArray(rows)&&rows.length>=1&&rows.length<=100,'اختر من ١ إلى ١٠٠ متقدم في كل دفعة حفظ.');
     const existing = new Map();
     for (const item of data.candidates) {
+      if (item.removedFromContactsOn) continue;
       const key = candidatePhone(item.phone ?? item.number);
       if (!existing.has(key)) existing.set(key, item);
     }
@@ -113,7 +114,8 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     require(access.edit && candidate && validScore('english',body.level),'اختر مستوى اللغة الإنجليزية بعد الاختبار.');
     candidate.englishAssessment = {value:body.level,by:actor,date:today,at:new Date().toISOString()};
   } else if (body.operation === 'intake') {
-    require(access.edit && candidate && intakeStatuses.includes(body.intakeStatus) && typeof body.doNotContact==='boolean',
+    const intakeStatus = body.intakeStatus ?? candidate?.intakeStatus ?? 'pool';
+    require(access.edit && candidate && !candidate.removedFromContactsOn && intakeStatuses.includes(intakeStatus) && typeof body.doNotContact==='boolean',
       'تحقق من حالة التسجيل والصلاحيات.');
     const previousSource=candidate.source, source=eligibleSource(previousSource);
     const note=field(body.contactNote??'',500);
@@ -121,15 +123,20 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       require(body.contactOwnerId==='' || contactOwners.some(owner=>owner.id===body.contactOwnerId),'اختر مسؤول توظيف متاحًا.');
       candidate.contactOwnerId=body.contactOwnerId;
     }
-    const changed=candidate.intakeStatus!==body.intakeStatus || Boolean(candidate.doNotContact)!==body.doNotContact;
-    candidate.intakeStatus=body.intakeStatus;
+    const changed=(candidate.intakeStatus??'pool')!==intakeStatus || Boolean(candidate.doNotContact)!==body.doNotContact;
+    candidate.intakeStatus=intakeStatus;
     candidate.doNotContact=body.doNotContact;
     candidate.source=source;
     if (note || changed || source!==previousSource) {
-      candidate.contactHistory=[...(candidate.contactHistory??[]),{date:today,by:actor,note,status:body.intakeStatus,doNotContact:body.doNotContact,
+      candidate.contactHistory=[...(candidate.contactHistory??[]),{date:today,by:actor,note,status:intakeStatus,doNotContact:body.doNotContact,
         ...(source!==previousSource?{previousSource,source}:{})}].slice(-100);
       if (note) candidate.lastContactOn=today;
     }
+  } else if (body.operation === 'delete-contact') {
+    require(access.edit && candidate && !candidate.removedFromContactsOn,'جهة الاتصال غير متاحة أو لا تملك صلاحية حذفها.');
+    const usedInCampaign = data.campaigns.some(item => item.members.some(entry=>entry.candidateId===candidate.id));
+    if (usedInCampaign) candidate.removedFromContactsOn=today;
+    else data.candidates=data.candidates.filter(item=>item.id!==candidate.id);
   } else if (body.operation === 'source') {
     require(access.edit,'تحتاج صلاحية تعديل التوظيف.');
     const label=field(body.label,60,true);
@@ -184,7 +191,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       require(campaign.deadline >= today, 'انتهت فترة الترشيح.');
       require(Array.isArray(body.members) && body.members.length > 0 && body.members.length <= 100, 'حدد الأسماء التي تريد إضافتها.');
       for (const row of body.members) {
-        require(row && data.candidates.some(item => item.id === row.id && !item.excluded && !item.doNotContact && (item.intakeStatus??'pool')==='pool') &&
+        require(row && data.candidates.some(item => item.id === row.id && !item.removedFromContactsOn && !item.excluded && !item.doNotContact && (item.intakeStatus??'pool')==='pool') &&
           campaign.stages.some(stage => stage.id === row.stage), 'تحقق من المتقدم والمرحلة.');
         if (!campaign.members.some(item => item.candidateId === row.id))
           campaign.members.push({ candidateId: row.id, stage: row.stage, priority: 'medium', outcome: 'active', reviews: [] });

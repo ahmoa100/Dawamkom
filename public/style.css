@@ -3203,6 +3203,9 @@ button[data-save-pending]::after {
 .recruitment-inspector > header { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-block-end: 1px solid var(--line); }
 .recruitment-inspector-body { display: grid; gap: 10px; padding: 12px; overflow-wrap: anywhere; }
 .recruitment-inspector-body :is(h2,p,dl) { margin: 0; }
+.recruitment-contact-actions { display:grid; gap:8px; }
+.recruitment-contact-delete { color:var(--danger,var(--text)); }
+.recruitment-result-count { margin-block:6px 10px; font-weight:700; }
 .recruitment-inspector .recruitment-tabs { gap: 4px; }
 .recruitment-inspector .recruitment-tabs button { padding-inline: 7px; }
 .recruitment-inspector-actions { display: grid; gap: 8px; }

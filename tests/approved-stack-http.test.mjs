@@ -1890,6 +1890,31 @@ test('recruitment normalizes Saudi phones, rejects duplicates across tabs and ro
  ]};
 }));
 
+test('contact deletion requires edit access and preserves earlier campaign membership',async()=>fixture(async({call,read,today})=>{
+ const route='/api/recruitment';
+ const send=async(body,who='owner')=>{
+  const {data}=await call(route,'owner');
+  return call(route,who,{version:data.version,...body});
+ };
+ const remove=id=>({operation:'delete-contact',candidateId:id});
+ assert.equal((await send(remove('retained'),'m')).status,403);
+ assert.equal((await send({operation:'intake',candidateId:'retained',doNotContact:false,contactNote:'تم التواصل'})).status,200);
+ assert.equal(read().recruitment.candidates[0].intakeStatus,'pool');
+ assert.equal((await send(remove('retained'))).status,200);
+ assert.equal(read().recruitment.candidates[0].removedFromContactsOn,today);
+ assert.deepEqual(read().recruitment.campaigns[0].members.map(member=>member.candidateId),['retained']);
+ assert.equal((await send({operation:'add',campaignId:'campaign',members:[{id:'retained',stage:'hr'}]})).status,400);
+ assert.equal((await send(remove('unassigned'))).status,200);
+ assert.deepEqual(read().recruitment.candidates.map(contact=>contact.id),['retained']);
+ assert.equal((await send(remove('retained'))).status,400);
+},(workspace,{today})=>{
+ workspace.recruitment={version:0,candidates:[
+  {id:'retained',name:'Campaign contact',phone:'966501234567',source:'jadarat',intakeStatus:'pool'},
+  {id:'unassigned',name:'Unassigned contact',phone:'966501234568',source:'other'},
+ ],campaigns:[{id:'campaign',deadline:today,stages:[{id:'hr'}],
+  members:[{candidateId:'retained',stage:'hr',outcome:'hired',reviews:[]}]}]};
+}));
+
 test('recruitment distinguishes imported language from a verified assessment across campaigns',async()=>fixture(async({call,read,today})=>{
  const route='/api/recruitment';
  let data=(await call(route,'owner')).data;

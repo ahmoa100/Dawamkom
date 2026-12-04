@@ -134,9 +134,12 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const sources = ()=>data.sources;
   const sourceOptions=()=>({all:'الكل',...sources()});
   const contactSources = item => sources()[item.source] ?? 'أخرى';
+  const activeContacts = () => data.candidates.filter(item=>!item.removedFromContactsOn);
+  const numbers = new Intl.NumberFormat('ar-SA');
+  const resultCount = count => 'النتائج · '+numbers.format(count);
   const contactsByPhone = () => {
     const index = new Map();
-    for (const item of data.candidates) {
+    for (const item of activeContacts()) {
       const key = phoneKey(item.phone);
       if (!index.has(key)) index.set(key, item);
     }
@@ -175,7 +178,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const person = id => data.candidates.find(item => item.id === id);
   const history = id => data.campaigns.flatMap(item => item.members.filter(member => member.candidateId === id).map(member => ({campaign:item,member})));
   const isActive = id => history(id).some(({campaign:old,member})=>member.outcome==='active' && old.deadline >= data.today);
-  const poolPeople = () => data.candidates.filter(item =>
+  const poolPeople = () => activeContacts().filter(item =>
     (contactSource==='all' || contactSource===item.source) &&
     (!city || item.city===city) && (!ownerFilter || (item.contactOwnerId||'unassigned')===ownerFilter) &&
     (poolFilter==='all' || (poolFilter==='active' ? isActive(item.id) :
@@ -353,27 +356,29 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       button('×','close-card')+'</header><div class="recruitment-inspector-body"><h2>'+esc(item.name)+'</h2>'+
       '<p><span class="recruitment-status">'+esc(contactStatus(item))+'</span></p>'+englishAssessmentLine(item)+tabs(panels,cardTab,'card-tab')+
       (data.access.edit?button('تقييم اللغة الإنجليزية','contact-english-assessment'):'')+
-      contents[cardTab]+(data.access.edit?button('تعديل حالة التواصل','edit-contact'):'')+
-      ((data.access.edit&&data.campaigns.length)?button('عرض الترشيحات','contact-campaigns',true):'')+
+      contents[cardTab]+'<div class="recruitment-contact-actions">'+(data.access.edit?button('تعديل','edit-contact'):'')+
+      button('عرض الترشيحات','contact-campaigns',true)+
+      (data.access.edit?'<button type="button" class="button secondary recruitment-contact-delete" data-recruit="delete-contact">حذف</button>':'')+'</div>'+
       '</div></aside>';
   };
   const poolTable = () => {
     const people=poolPeople();
     const pages=Math.max(1,Math.ceil(people.length/pageSize));
     contactPage=Math.min(contactPage,pages-1);
-    return '<div class="table-wrap"><table class="recruitment-contact-table"><thead><tr><th>الاسم</th><th>المصدر</th><th>المدينة</th><th>حالة التواصل</th><th>المسؤول</th><th>آخر تواصل</th></tr></thead><tbody>'+
+    return '<p class="recruitment-result-count hint" role="status">'+resultCount(people.length)+'</p>'+
+      '<div class="table-wrap"><table class="recruitment-contact-table"><thead><tr><th>الاسم</th><th>المصدر</th><th>المدينة</th><th>حالة التواصل</th><th>المسؤول</th><th>آخر تواصل</th></tr></thead><tbody>'+
       people.slice(contactPage*pageSize,(contactPage+1)*pageSize).map(item=>'<tr data-recruit="contact-card" data-id="'+
       esc(item.id)+'"'+(item.id===contactId?' class="is-selected"':'')+'><td>'+
       '<button type="button" class="table-action" aria-expanded="'+(item.id===contactId)+'"'+englishDescription(item)+'>'+esc(item.name)+englishMarker(item)+'</button></td><td>'+
       esc(contactSources(item))+'</td><td>'+esc(item.city||'—')+'</td><td><span class="recruitment-status">'+esc(contactStatus(item))+
       '</span></td><td>'+esc(ownerName(item.contactOwnerId)||'—')+'</td><td><bdi>'+esc(item.lastContactOn?dateText(item.lastContactOn):'—')+'</bdi></td></tr>').join('')+
       '</tbody></table></div>'+(people.length?'':'<p class="empty">لا توجد جهات اتصال مطابقة.</p>')+
-      '<div class="recruitment-pagination"><span>'+people.length+' جهة اتصال</span><div>'+
+      '<div class="recruitment-pagination"><div>'+
       '<button type="button" class="button secondary compact" data-recruit="contact-page" data-id="-1"'+(!contactPage?' disabled':'')+'>السابق</button> '+(contactPage+1)+' / '+pages+' '+
       '<button type="button" class="button secondary compact" data-recruit="contact-page" data-id="1"'+(contactPage>=pages-1?' disabled':'')+'>التالي</button></div></div>';
   };
   const pool = () => {
-    const cities=Object.fromEntries([...new Set(data.candidates.map(item=>item.city).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar')).map(value=>[value,value]));
+    const cities=Object.fromEntries([...new Set(activeContacts().map(item=>item.city).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar')).map(value=>[value,value]));
     return '<div class="recruitment-split"><section class="recruitment-workspace"><div class="recruitment-toolbar recruitment-pool-toolbar">'+
       tabs(sourceOptions(),contactSource,'contact-source')+
       (data.access.edit?button('+ إضافة تبويب','add-contact-source'):'')+
@@ -418,8 +423,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     advance:['نقل للمرحلة التالية','M20 12H4m6 6-6-6 6-6'],
   };
   const canMove = ({member,item})=>member.outcome==='active'&&!item.excluded;
-  const boardMembers = current => {
-    const groups=boardGroups(current);
+  const boardResultCount = groups => [...groups.values()].reduce((total,group)=>total+group.length,0);
+  const boardMembers = (current,groups) => {
     const totals=new Map();
     for(const member of current.members) totals.set(member.stage,(totals.get(member.stage)??0)+1);
     return current.stages.map((stage,index)=>{
@@ -467,7 +472,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         (next&&record.outcome==='active'?button('نقل للمرحلة التالية','board-next'):'')+'</div>':'')+'</div></aside>';
   };
   const campaignView = current => {
-    const matches = suggestionsOpen ? data.candidates.map(item => suggested(item,current)).filter(Boolean).sort((a,b)=>b.matched.length-a.matched.length) : [];
+    const matches = suggestionsOpen ? activeContacts().map(item => suggested(item,current)).filter(Boolean).sort((a,b)=>b.matched.length-a.matched.length) : [];
     const opportunity = !suggestionsOpen ? '' : '<div class="recruitment-opportunity"><section class="card"><h2>معايير الفرصة</h2>'+(data.access.edit?button('معايير الترشيح','scorecard',true):'')+'<p>الفرع · '+esc(current.branch==='all'?'كل الفروع':data.branches.find(branch=>branch.id===current.branch)?.name)+'</p><p>تاريخ الإغلاق · '+esc(dateText(current.deadline))+'</p><p>'+esc(current.criteria || 'جميع المتقدمين المتاحين')+'</p>'+ (current.requirements??[]).map(rule=>'<p>'+esc(scoreText(rule.category,rule.minimum)+(rule.required?' · أساسي':' · تفضيل'))+'</p>').join('')+'</section>'+
       '<section class="card"><h2>أسماء مقترحة من القاعدة</h2><div class="table-wrap"><table><thead><tr><th>الاسم</th><th>المصدر</th><th>سبب الاقتراح</th><th>المرحلة المقترحة</th><th>مرحلة الدخول</th></tr></thead><tbody>'+
       matches.map(({item,stage,matched,missing}) => '<tr><td>'+(data.access.edit?'<input type="checkbox" data-pick="'+esc(item.id)+'" aria-label="تحديد '+esc(item.name)+'"'+(selected.has(item.id)?' checked':'')+'> ':'')+
@@ -484,6 +489,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         '<input type="number" min="0" step="1" data-board-filter="'+key+'" value="'+esc(boardFilters[key]??'')+'"></label>').join('')+
       button('مسح المحددات','clear-board-filters')+'</div>';
     const scale=stageScales.get(current.id)??1;
+    const groups=boardGroups(current);
     return '<div class="recruitment-split"><section class="recruitment-workspace"><div class="recruitment-toolbar recruitment-filters">'+
       '<p class="hint">'+esc(current.branch==='all'?'كل الفروع':data.branches.find(branch=>branch.id===current.branch)?.name||'—')+'</p>'+
       '<label>المصدر<select data-board-source>'+options(sourceOptions(),boardSource)+'</select></label>'+
@@ -491,13 +497,14 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       (data.access.edit?button(suggestionsOpen?'إخفاء الأسماء المقترحة':'إضافة مرشح','show-suggestions',true)+button('تعديل المراحل','stages'):
         button(suggestionsOpen?'إخفاء الأسماء المقترحة':'عرض الأسماء المقترحة','show-suggestions'))+
       '</div>'+opportunity+filters+
+      '<p class="recruitment-result-count hint" data-board-result-count role="status">'+resultCount(boardResultCount(groups))+'</p>'+
       '<button type="button" class="button secondary compact recruitment-stage-fit" data-recruit="fit-stages"'+
         (scale===1?' hidden':'')+'>ملاءمة المراحل للعرض</button>'+
       '<div class="recruitment-board" role="region" aria-label="مراحل الترشيح" style="--stage-count:'+
-        Math.max(current.stages.length,1)+';--stage-scale:'+scale+'">'+boardMembers(current)+'</div></section>'+boardPanel(current)+'</div>';
+        Math.max(current.stages.length,1)+';--stage-scale:'+scale+'">'+boardMembers(current,groups)+'</div></section>'+boardPanel(current)+'</div>';
   };
   function draw() {
-    const contactCount = new Intl.NumberFormat('ar-SA').format(data.candidates.length);
+    const contactCount = numbers.format(activeContacts().length);
     const home = '<div class="settings-grid recruitment-home">'+[
       ['pool','جهات الاتصال','جدارات · تمهير · أخرى'],
       ['campaigns','الترشيحات','إنشاء ترشيح ومتابعة مراحله'],
@@ -534,7 +541,9 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       boardInput.value=boardQuery;
       boardInput.oninput=()=>{
         boardQuery=boardInput.value;
-        host.querySelector('.recruitment-board').innerHTML=boardMembers(current);
+        const groups=boardGroups(current);
+        host.querySelector('[data-board-result-count]').textContent=resultCount(boardResultCount(groups));
+        host.querySelector('.recruitment-board').innerHTML=boardMembers(current,groups);
       };
     }
     const add = host.querySelector('[data-recruit=add]');
@@ -685,12 +694,11 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     }};
   };
   const editIntake = item => {
-      const dialog=drawer('حالة التواصل',form('<label>حالة التواصل<select name="intakeStatus">'+options(intakeStatuses,item.intakeStatus??'pool')+
-        '</select></label><label>المسؤول<select name="contactOwnerId">'+options({'':'غير مسند',...Object.fromEntries((data.contactOwners??[]).map(owner=>[owner.id,owner.name]))},item.contactOwnerId??'')+
+      const dialog=drawer('تعديل',form('<label>المسؤول<select name="contactOwnerId">'+options({'':'غير مسند',...Object.fromEntries((data.contactOwners??[]).map(owner=>[owner.id,owner.name]))},item.contactOwnerId??'')+
         '</select></label><label>ملاحظة التواصل<textarea name="contactNote" maxlength="500"></textarea></label>'+
         '<label><input type="checkbox" name="doNotContact"'+(item.doNotContact?' checked':'')+'> عدم التواصل</label>'+eligibilityMarkup),async values=>{
           await update({
-            operation:'intake',candidateId:item.id,intakeStatus:values.get('intakeStatus'),doNotContact:values.has('doNotContact'),
+            operation:'intake',candidateId:item.id,doNotContact:values.has('doNotContact'),
             contactOwnerId:values.get('contactOwnerId'),contactNote:values.get('contactNote'),tamheerEligible:eligibility.read(),
           });
           const destination=person(item.id).source;
@@ -1282,6 +1290,15 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     else if(action==='card-tab'){cardTab=id;draw();}
     else if(action==='close-card'){contactId='';boardId='';draw();}
     else if(action==='edit-contact'){const item=person(contactId);if(item)editIntake(item);}
+    else if(action==='delete-contact'&&data.access.edit){
+      const item=person(contactId);
+      if(!item)return;
+      const retained=history(item.id).length?' سيبقى سجل ترشيحاته محفوظًا.':'';
+      drawer('حذف جهة الاتصال',form('<p>هل تريد حذف «'+esc(item.name)+'» من جهات الاتصال؟'+retained+'</p>'),async()=>{
+        await update({operation:'delete-contact',candidateId:item.id});
+        contactId='';
+      }).querySelector('button[type=submit]').textContent='حذف';
+    }
     else if(action==='contact-english-assessment'||action==='board-english-assessment'){
       const item=person(action==='contact-english-assessment'?contactId:boardId);
       if(item&&data.access.edit)editEnglishAssessment(item);
@@ -1332,7 +1349,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       const stage=current.stages.find(item=>item.id===id);
       if(!stage)return;
       const alreadyAdded=new Set(current.members.map(member=>member.candidateId));
-      const contacts=data.candidates.filter(item=>!alreadyAdded.has(item.id)&&!item.excluded&&
+      const contacts=activeContacts().filter(item=>!alreadyAdded.has(item.id)&&!item.excluded&&
         !item.doNotContact&&(item.intakeStatus??'pool')==='pool');
       const chosen=new Set();
       const dialog=drawer('إضافة مرشحين إلى '+stageName(stage),form(
