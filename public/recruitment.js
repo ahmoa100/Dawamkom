@@ -311,8 +311,9 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const pages=Math.max(1,Math.ceil(people.length/pageSize));
     contactPage=Math.min(contactPage,pages-1);
     return '<div class="table-wrap"><table class="recruitment-contact-table"><thead><tr><th>الاسم</th><th>المصدر</th><th>المدينة</th><th>حالة التواصل</th><th>المسؤول</th><th>آخر تواصل</th></tr></thead><tbody>'+
-      people.slice(contactPage*pageSize,(contactPage+1)*pageSize).map(item=>'<tr class="'+(item.id===contactId?'is-selected':'')+'"><td>'+
-      '<button type="button" class="table-action" data-recruit="contact-card" data-id="'+esc(item.id)+'">'+esc(item.name)+'</button></td><td>'+
+      people.slice(contactPage*pageSize,(contactPage+1)*pageSize).map(item=>'<tr data-recruit="contact-card" data-id="'+
+      esc(item.id)+'"'+(item.id===contactId?' class="is-selected"':'')+'><td>'+
+      '<button type="button" class="table-action" aria-expanded="'+(item.id===contactId)+'">'+esc(item.name)+'</button></td><td>'+
       esc(sources()[item.source])+'</td><td>'+esc(item.city||'—')+'</td><td><span class="recruitment-status">'+esc(contactStatus(item))+
       '</span></td><td>'+esc(ownerName(item.contactOwnerId)||'—')+'</td><td><bdi>'+esc(item.lastContactOn?dateText(item.lastContactOn):'—')+'</bdi></td></tr>').join('')+
       '</tbody></table></div>'+(people.length?'':'<p class="empty">لا توجد جهات اتصال مطابقة.</p>')+
@@ -1012,7 +1013,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     if (!control) return;
     const {recruit:action,id} = control.dataset;
     if(action==='contact-page'){contactPage+=Number(id);draw();}
-    else if(action==='contact-card'){contactId=id;cardTab='info';draw();}
+    else if(action==='contact-card'){
+      contactId=id;cardTab='info';draw();
+      if(event.detail===0) host.querySelector('.recruitment-contact-table tr.is-selected button')?.focus({preventScroll:true});
+    }
     else if(action==='card-tab'){cardTab=id;draw();}
     else if(action==='close-card'){contactId='';boardId='';draw();}
     else if(action==='edit-contact'){const item=person(contactId);if(item)editIntake(item);}

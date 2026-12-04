@@ -3189,7 +3189,32 @@ button[data-save-pending]::after {
 .recruitment-inspector-actions { display: grid; gap: 8px; }
 .recruitment-contact-fields > div { display: flex; justify-content: space-between; gap: 10px; padding-block: 6px; border-block-end: 1px solid var(--line); }
 .recruitment-contact-fields dd { margin: 0; }
-.recruitment-contact-table tr.is-selected > td { background: color-mix(in srgb, var(--mint) 18%, var(--dark-surface)); }
+#recruitment-pool-table .table-wrap > .recruitment-contact-table thead th {
+  background: var(--ui-raised, var(--dark-raised));
+  color: var(--ui-ink, var(--text));
+}
+#recruitment-pool-table .table-wrap > .recruitment-contact-table tr[data-recruit="contact-card"] > td {
+  background: var(--contact-row-background, var(--ui-surface, var(--card)));
+  cursor: pointer;
+}
+.recruitment-contact-table tr:is(:hover, :focus-within) {
+  --contact-row-background: var(--ui-hover, var(--dark-raised));
+}
+.recruitment-contact-table tr.is-selected {
+  --contact-row-background: color-mix(in srgb, var(--ui-positive, var(--mint)) 16%, var(--ui-surface, var(--card)));
+}
+.recruitment-contact-table .table-action {
+  border: 0;
+  padding: 3px 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-align: start;
+  cursor: pointer;
+}
+.recruitment-contact-table tr:hover .table-action,
+.recruitment-contact-table .table-action:focus-visible { text-decoration: underline; }
 .recruitment-status { display: inline-block; width: fit-content; padding: 2px 8px; border-radius: 8px; background: color-mix(in srgb, var(--mint) 23%, var(--dark-surface)); color: var(--text); }
 .recruitment-pagination { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-block: 8px; }
 
