@@ -3584,3 +3584,39 @@ html:has(.ticket-wf-layout){scrollbar-gutter:stable}
 .candidate-timeline-main li { display:flex; justify-content:space-between; gap:6px; }
 .candidate-timeline-main li bdi { flex:none; }
 @media(max-width:800px) { .recruitment-split:has(.candidate-profile) { grid-template-columns:minmax(0,1fr); } }
+
+.candidate-compact-review {
+  position:sticky;
+  inset-block-start:10px;
+  align-self:start;
+  display:grid;
+  grid-template-rows:auto minmax(0,1fr) auto;
+  max-block-size:calc(100dvh - 46px);
+  overflow:hidden;
+}
+.candidate-compact-review > .recruitment-inspector-body { overflow:auto; min-block-size:0; overscroll-behavior:contain; gap:12px; }
+.candidate-compact-review > footer {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  padding:9px 12px 12px;
+  border-block-start:1px solid var(--line);
+}
+.candidate-compact-review > footer > button { flex:1 0 auto; min-block-size:40px; margin:0; }
+.candidate-english-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; color:var(--muted); font-size:.8rem; }
+.candidate-english-row .button { margin:0; }
+.candidate-compact-scorecard { border:1px solid var(--line); border-radius:9px; }
+.candidate-compact-scorecard > summary, .candidate-compact-score > summary { display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; }
+.candidate-compact-scorecard > summary { padding:10px; font-size:.86rem; }
+.candidate-compact-scorecard > summary strong::before,
+.candidate-compact-score > summary span::before { content:"›"; display:inline-block; margin-inline-end:6px; transform:scaleX(-1); }
+.candidate-compact-scorecard[open] > summary strong::before,
+.candidate-compact-score[open] > summary span::before { transform:rotate(90deg); }
+.candidate-compact-scorecard summary bdi { flex:none; color:var(--muted); font-size:.75rem; }
+.candidate-compact-score { border-block-start:1px solid var(--line); }
+.candidate-compact-score > summary { padding:7px 10px; font-size:.8rem; }
+.candidate-compact-score > :is(p,ul) { font-size:.75rem; margin:0 12px 8px; padding:0; }
+.candidate-compact-score > ul { list-style:none; }
+@media(max-width:800px) {
+  .candidate-compact-review { position:relative; inset-block-start:auto; max-block-size:min(760px,84dvh); }
+}
