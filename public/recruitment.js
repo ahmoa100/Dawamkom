@@ -1397,13 +1397,12 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       const stage=current.stages.find(item=>item.id===id);
       if(!stage)return;
       const alreadyAdded=new Set(current.members.map(member=>member.candidateId));
-      const contacts=activeContacts().filter(item=>!alreadyAdded.has(item.id)&&!item.excluded&&
-        !item.doNotContact&&(item.intakeStatus??'pool')==='pool');
+      const contacts=activeContacts().filter(item=>!alreadyAdded.has(item.id)&&!item.excluded&&!item.doNotContact);
       const chosen=new Set();
       const dialog=drawer('إضافة مرشحين إلى '+stageName(stage),form(
-        '<label>البحث في جهات الاتصال<input type="search" data-stage-contact-search autofocus></label>'+
+        '<label>البحث بالاسم أو رقم الجوال<input type="search" data-stage-contact-search autofocus></label>'+
         '<div data-stage-contact-results></div><p role="status" data-stage-contact-count></p>'),
-        async()=>update({operation:'add',campaignId:current.id,members:[...chosen].map(id=>({id,stage:stage.id}))}));
+        async()=>update({operation:'add-contacts-to-stage',campaignId:current.id,stage:stage.id,contactIds:[...chosen]}));
       dialog.querySelector('button[type=submit]').textContent='إضافة المحددين';
       const search=dialog.querySelector('[data-stage-contact-search]');
       const results=dialog.querySelector('[data-stage-contact-results]');
@@ -1416,7 +1415,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         const matches=contacts.filter(item=>matchesQuery(item,search.value));
         results.innerHTML=matches.slice(0,50).map(item=>'<label><input type="checkbox" value="'+esc(item.id)+
           '"'+(chosen.has(item.id)?' checked':'')+'> '+esc(item.name)+(item.phone?' · '+esc(item.phone):'')+'</label>').join('')+
-          (!matches.length?'<p class="hint">لا توجد جهات اتصال متاحة.</p>':
+          (!matches.length?'<p class="hint">'+(search.value.trim()?'لا توجد نتائج مطابقة.':'لا توجد جهات اتصال متاحة للإضافة.')+'</p>':
             matches.length>50?'<p class="hint">استخدم البحث لعرض بقية النتائج.</p>':'');
         refresh();
       };

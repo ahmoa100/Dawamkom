@@ -204,11 +204,14 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
         require(previousIds.every((id,index) => edited[index]?.id === id), 'ترتيب المراحل ثابت بعد إضافة مرشح.');
       }
       campaign.stages = edited;
-    } else if (body.operation === 'add') {
+    } else if (body.operation === 'add' || body.operation === 'add-contacts-to-stage') {
+      const direct = body.operation === 'add-contacts-to-stage';
+      const selected = direct ? body.contactIds : body.members;
       require(campaign.deadline >= today, 'انتهت فترة الترشيح.');
-      require(Array.isArray(body.members) && body.members.length > 0 && body.members.length <= 100, 'حدد الأسماء التي تريد إضافتها.');
-      for (const row of body.members) {
-        require(row && data.candidates.some(item => item.id === row.id && !item.removedFromContactsOn && !item.excluded && !item.doNotContact && (item.intakeStatus??'pool')==='pool') &&
+      require(Array.isArray(selected) && selected.length > 0 && selected.length <= 100, 'حدد الأسماء التي تريد إضافتها.');
+      const rows = direct ? selected.map(id => ({ id, stage: body.stage })) : selected;
+      for (const row of rows) {
+        require(row && data.candidates.some(item => item.id === row.id && !item.removedFromContactsOn && !item.excluded && !item.doNotContact && (direct || (item.intakeStatus??'pool')==='pool')) &&
           campaign.stages.some(stage => stage.id === row.stage), 'تحقق من المتقدم والمرحلة.');
         if (!campaign.members.some(item => item.candidateId === row.id))
           campaign.members.push({ candidateId: row.id, stage: row.stage, priority: 'medium', outcome: 'active', reviews: [] });

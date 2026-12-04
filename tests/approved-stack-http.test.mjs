@@ -1788,6 +1788,26 @@ test('HTTP burst punches persist once per employee before acknowledgment and res
  }
 }));
 
+test('HTTP recruitment adds picked contacts directly to a stage without changing intake status',async()=>fixture(async({call})=>{
+ const path='/api/recruitment';
+ const add={operation:'add-contacts-to-stage',campaignId:'campaign',stage:'hr',version:0};
+ const mixed=await call(path,'owner',{...add,contactIds:['new','blocked']});
+ assert.equal(mixed.status,400);
+ assert.deepEqual((await call(path,'owner')).data.campaigns[0].members,[]);
+ assert.equal((await call(path,'m',{...add,contactIds:['new']})).status,403);
+ assert.equal((await call(path,'owner',{...add,stage:'missing',contactIds:['new']})).status,400);
+ const result=await call(path,'owner',{...add,contactIds:['new','completed']});
+ assert.equal(result.status,200);
+ assert.deepEqual(result.data.campaigns[0].members.map(item=>[item.candidateId,item.stage]),[['new','hr'],['completed','hr']]);
+ assert.deepEqual(result.data.candidates.map(item=>item.intakeStatus),['contact','form','pool']);
+},(workspace,{today})=>{
+ workspace.recruitment={version:0,candidates:[
+  {id:'new',name:'New Contact',source:'jadarat',phone:'966501234567',intakeStatus:'contact'},
+  {id:'completed',name:'Completed Form',source:'tamheer',phone:'966501234568',intakeStatus:'form'},
+  {id:'blocked',name:'Blocked Contact',source:'other',phone:'966501234569',intakeStatus:'pool',doNotContact:true},
+ ],campaigns:[{id:'campaign',title:'Stage selection',deadline:today,members:[],stages:[{id:'hr'}]}]};
+}));
+
 test('HTTP recruitment persists candidate history and campaign stages behind explicit grants',async()=>fixture(async({call,today})=>{
  const path='/api/recruitment';
  let data=(await call(path,'owner')).data;
