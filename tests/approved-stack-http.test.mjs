@@ -1817,6 +1817,37 @@ test('HTTP recruitment moves selected candidates atomically and returns only the
  }]};
 }));
 
+test('HTTP recruitment removes selected campaign members atomically and retains contacts and prior evaluations',async()=>fixture(async({call,read})=>{
+ const path='/api/recruitment';
+ const selected={operation:'remove-candidates',campaignId:'campaign',version:0,candidateIds:['one','two']};
+ const before=read().recruitment;
+ assert.equal((await call(path,'m',selected)).status,403);
+ assert.equal((await call(path,'hr',selected)).status,400);
+ assert.equal((await call(path,'owner',{...selected,candidateIds:['one','missing']})).status,400);
+ assert.equal((await call(path,'owner',{...selected,candidateIds:['one','one']})).status,400);
+ assert.deepEqual(read().recruitment,before);
+ const saved=await call(path,'owner',selected);
+ assert.equal(saved.status,200);
+ assert.deepEqual(saved.data.campaigns[0].members.map(item=>item.candidateId),['stay']);
+ assert.deepEqual(saved.data.candidates.map(item=>item.id),['one','two','stay']);
+ assert.equal(saved.data.candidates[0].englishAssessment.value,12);
+ assert.equal(saved.data.campaigns[0].removedMembers[0].removedBy.includes('company:'),true);
+ assert.equal((await call(path,'owner',selected)).status,400);
+ const readded=await call(path,'owner',{operation:'add-contacts-to-stage',campaignId:'campaign',version:1,stage:'language',contactIds:['one']});
+ assert.equal(readded.status,200);
+ const member=readded.data.campaigns[0].members.find(item=>item.candidateId==='one');
+ assert.equal(member.stage,'language');
+ assert.deepEqual(member.reviews,before.campaigns[0].members[0].reviews);
+ assert.equal(member.removalHistory.length,1);
+},(workspace,{today})=>{
+ Object.assign(workspace.rolePermissions.HR.values,{recruitmentView:true,recruitmentEdit:true});
+ workspace.recruitment={version:0,candidates:['one','two','stay'].map(id=>({id,name:id})),campaigns:[{
+  id:'campaign',title:'Fixture campaign',deadline:today,stages:[{id:'hr'},{id:'language'}],
+  members:['one','two','stay'].map(id=>({candidateId:id,stage:'hr',priority:'medium',outcome:id==='two'?'hired':'active',
+   reviews:id==='one'?[{stage:'hr',by:'Fixture',date:today,scores:{english:12},englishScale:'levels-20'}]:[]})),
+ }]};
+}));
+
 test('HTTP recruitment stage evaluators record separate scores that follow the candidate',async()=>fixture(async({call,read})=>{
  const route='/api/recruitment';
  let data=(await call(route,'owner')).data;

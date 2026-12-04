@@ -48,7 +48,7 @@ export function recruitmentEnglishAssessments(data) {
       ...(scale===englishLevelScale?{scale}:{}),
     });
   };
-  for (const campaign of data.campaigns) for (const member of campaign.members) {
+  for (const campaign of data.campaigns) for (const member of [...campaign.members,...(campaign.removedMembers??[])]) {
     for (const review of member.reviews) record(member.candidateId,review.scores?.english,review,review.englishScale);
   }
   for (const candidate of data.candidates) {
@@ -159,7 +159,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     }
   } else if (body.operation === 'delete-contact') {
     require(access.edit && candidate && !candidate.removedFromContactsOn,'جهة الاتصال غير متاحة أو لا تملك صلاحية حذفها.');
-    const usedInCampaign = data.campaigns.some(item => item.members.some(entry=>entry.candidateId===candidate.id));
+    const usedInCampaign = data.campaigns.some(item => [...item.members,...(item.removedMembers??[])].some(entry=>entry.candidateId===candidate.id));
     if (usedInCampaign) candidate.removedFromContactsOn=today;
     else data.candidates=data.candidates.filter(item=>item.id!==candidate.id);
   } else if (body.operation === 'source') {
@@ -232,9 +232,24 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       for (const row of rows) {
         require(row && data.candidates.some(item => item.id === row.id && !item.removedFromContactsOn && !item.excluded && !item.doNotContact && (direct || (item.intakeStatus??'pool')==='pool')) &&
           campaign.stages.some(stage => stage.id === row.stage), 'تحقق من المتقدم والمرحلة.');
-        if (!campaign.members.some(item => item.candidateId === row.id))
-          campaign.members.push({ candidateId: row.id, stage: row.stage, priority: 'medium', outcome: 'active', reviews: [] });
+        if (!campaign.members.some(item => item.candidateId === row.id)) {
+          const index=campaign.removedMembers?.findIndex(item=>item.candidateId===row.id)??-1;
+          if(index>=0){
+            const [archived]=campaign.removedMembers.splice(index,1);
+            const {removedAt,removedBy,...member}=archived;
+            campaign.members.push({...member,stage:row.stage,removalHistory:[...(member.removalHistory??[]).slice(-19),{at:removedAt,by:removedBy}]});
+          } else campaign.members.push({ candidateId: row.id, stage: row.stage, priority: 'medium', outcome: 'active', reviews: [] });
+        }
       }
+    } else if (body.operation === 'remove-candidates') {
+      const ids=new Set(Array.isArray(body.candidateIds)?body.candidateIds:[]);
+      const selected=campaign.members.filter(item=>ids.has(item.candidateId));
+      require(ids.size>0&&ids.size===body.candidateIds.length&&selected.length===ids.size,
+        'تغيّرت قائمة المرشحين. حدّث القائمة وحاول مرة أخرى.');
+      require(access.decide||selected.every(item=>item.outcome==='active'), 'تحتاج صلاحية القرار لإزالة مرشحين لديهم قرار مسجّل.');
+      const removedAt=new Date().toISOString();
+      (campaign.removedMembers??=[]).push(...selected.map(item=>({...item,removedAt,removedBy:actorId})));
+      campaign.members=campaign.members.filter(item=>!ids.has(item.candidateId));
     } else if (body.operation === 'advance-visible' || body.operation === 'move-candidates') {
       const advance=body.operation==='advance-visible';
       const stageIndex=campaign.stages.findIndex(stage=>stage.id===body.stage);
