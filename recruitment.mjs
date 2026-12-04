@@ -143,7 +143,10 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     const intakeStatus = body.intakeStatus ?? candidate?.intakeStatus ?? 'pool';
     require(access.edit && candidate && !candidate.removedFromContactsOn && intakeStatuses.includes(intakeStatus) && typeof body.doNotContact==='boolean',
       'تحقق من حالة التسجيل والصلاحيات.');
-    const previousSource=candidate.source, source=eligibleSource(previousSource);
+    const previousSource=candidate.source;
+    require(body.source===undefined || (typeof body.source==='string' && Object.hasOwn(sources,body.source)),
+      'اختر تبويبًا متاحًا لجهة الاتصال.');
+    const source=eligibleSource(body.source??previousSource);
     const note=field(body.contactNote??'',500);
     if (body.contactOwnerId!==undefined) {
       require(body.contactOwnerId==='' || contactOwners.some(owner=>owner.id===body.contactOwnerId),'اختر مسؤول توظيف متاحًا.');

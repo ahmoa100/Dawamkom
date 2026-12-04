@@ -2103,6 +2103,19 @@ test('recruitment normalizes Saudi phones, rejects duplicates across tabs and ro
  const repeated=[{...newContact,phone:'0501234571'},{...newContact,phone:'+966 50 123 4571'}];
  assert.equal((await save(added.data,{operation:'import',source,rows:repeated})).status,400);
  assert.deepEqual(read().recruitment,beforeDuplicate);
+ const edit={operation:'intake',candidateId:'legacy-saudi',doNotContact:false};
+ assert.equal((await save(added.data,{...edit,source:'unavailable-tab'})).status,400);
+ const relocated=await save(added.data,{...edit,source,contactNote:'تمت المراجعة'});
+ assert.equal(relocated.status,200);
+ const originals=relocated.data.candidates.filter(contact=>contact.phone==='966501234567');
+ assert.equal(originals.length,1);
+ assert.equal(originals[0].id,'legacy-saudi');
+ assert.equal(originals[0].source,source);
+ assert.equal(originals[0].contactHistory.at(-1).previousSource,'tamheer');
+ assert.equal(originals[0].contactHistory.at(-1).note,'تمت المراجعة');
+ const returned=await save(relocated.data,{...edit,source:'jadarat'});
+ assert.equal(returned.status,200);
+ assert.equal(returned.data.candidates.find(contact=>contact.id==='legacy-saudi').source,'jadarat');
 },workspace=>{
  workspace.recruitment={version:2,campaigns:[],candidates:[
   {id:'legacy-saudi',name:'Original legacy name',phone:'050 123 4567',number:'501234567',source:'jadarat'},

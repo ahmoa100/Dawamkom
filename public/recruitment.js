@@ -827,17 +827,30 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     return {html,read:dialog=>[...dialog.querySelectorAll('[data-criterion]:checked')].map(input=>({id:input.dataset.criterion}))};
   };
   const editIntake = item => {
-      const dialog=drawer('تعديل',form('<label>المسؤول<select name="contactOwnerId">'+options({'':'غير مسند',...Object.fromEntries((data.contactOwners??[]).map(owner=>[owner.id,owner.name]))},item.contactOwnerId??'')+
-        '</select></label><label>ملاحظة التواصل<textarea name="contactNote" maxlength="500"></textarea></label>'+
-        '<label><input type="checkbox" name="doNotContact"'+(item.doNotContact?' checked':'')+'> عدم التواصل</label>'+eligibilityMarkup),async values=>{
-          await update({
-            operation:'intake',candidateId:item.id,doNotContact:values.has('doNotContact'),
-            contactOwnerId:values.get('contactOwnerId'),contactNote:values.get('contactNote'),tamheerEligible:eligibility.read(),
-          });
-          const destination=person(item.id).source;
-          if(mode==='pool'&&contactSource!=='all'&&destination!==item.source){contactSource=destination;contactPage=0;}
+    const owners=Object.fromEntries((data.contactOwners??[]).map(owner=>[owner.id,owner.name]));
+    const source=Object.hasOwn(sources(),item.source)?item.source:'other';
+    const dialog=drawer('تعديل جهة الاتصال','<form class="recruitment-contact-edit-form">'+
+      '<div class="recruitment-contact-edit-body"><p class="recruitment-contact-edit-name">'+esc(item.name)+'</p>'+
+      '<label>المسؤول<select name="contactOwnerId">'+options({'':'غير مسند',...owners},item.contactOwnerId??'')+'</select></label>'+
+      '<label>ملاحظة التواصل<textarea name="contactNote" maxlength="500" rows="3"></textarea></label>'+
+      '<label class="recruitment-contact-opt-out"><span>عدم التواصل</span><input type="checkbox" name="doNotContact"'+(item.doNotContact?' checked':'')+'></label>'+
+      '<div class="recruitment-contact-tab"><label>تبويب جهة الاتصال<select name="source" required>'+options(sources(),source)+'</select></label>'+
+      eligibilityMarkup+'</div></div>'+
+      '<footer class="recruitment-contact-edit-footer"><p role="alert"></p>'+submit('حفظ')+'</footer></form>',async values=>{
+        await update({
+          operation:'intake',candidateId:item.id,doNotContact:values.has('doNotContact'),
+          contactOwnerId:values.get('contactOwnerId'),contactNote:values.get('contactNote'),source:values.get('source'),
         });
-      const eligibility=bindTamheerEligibility(dialog,item.source);
+        const destination=person(item.id).source;
+        if(mode==='pool'&&contactSource!=='all'&&destination!==item.source){contactSource=destination;contactPage=0;}
+      });
+    dialog.id='recruitment-contact-edit';
+    const tab=dialog.querySelector('[name=source]');
+    const eligibility=bindTamheerEligibility(dialog,source);
+    tab.addEventListener('change',()=>eligibility.reset(tab.value));
+    dialog.querySelector('[data-tamheer-control] [role=switch]').addEventListener('input',()=>{
+      tab.value=eligibility.read()?'tamheer':'jadarat';
+    });
   };
   const editEnglishAssessment = item => {
     const assessment=item.englishAssessment;

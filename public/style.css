@@ -3097,6 +3097,37 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .recruitment-other-sources { color:var(--muted); font-weight:600; }
 .recruitment-eligibility > div { display:flex; align-items:center; gap:10px; }
 .recruitment-eligibility .leave-switch { flex:none; cursor:pointer; }
+#recruitment-contact-edit.side-drawer { padding:0; overflow:hidden; inline-size:min(440px,100%); }
+#recruitment-contact-edit[open] { display:flex; flex-direction:column; }
+#recruitment-contact-edit > header { margin:0; padding:14px 20px; border-block-end:1px solid var(--line); }
+#recruitment-contact-edit > header h2 { font-size:1.1rem; }
+#recruitment-contact-edit .recruitment-contact-edit-form {
+  flex:1; min-block-size:0; grid-template-rows:auto minmax(0,1fr) auto; gap:0;
+}
+.recruitment-contact-edit-form > .ux-unsaved { grid-row:1; margin:0; padding:8px 20px 0; color:var(--ui-warning,var(--muted)); }
+.recruitment-contact-edit-body {
+  grid-row:2; display:grid; align-content:start; gap:16px; min-block-size:0;
+  overflow:auto; overscroll-behavior:contain; padding:16px 20px 24px;
+}
+.recruitment-contact-edit-name { margin:0; font-weight:700; overflow-wrap:anywhere; }
+.recruitment-contact-edit-body label { margin:0; min-inline-size:0; }
+.recruitment-contact-edit-body :is(select,textarea) { margin:0; min-inline-size:0; }
+.recruitment-contact-edit-body textarea { resize:vertical; }
+.recruitment-contact-edit-body .recruitment-contact-opt-out {
+  display:flex; justify-content:space-between; align-items:center; gap:12px; min-block-size:44px;
+  padding-inline:12px; border:1px solid var(--line); border-radius:8px; cursor:pointer;
+}
+.recruitment-contact-opt-out input { flex:none; inline-size:18px; block-size:18px; min-block-size:0; margin:0; cursor:pointer; }
+.recruitment-contact-tab { display:grid; gap:12px; padding:12px; border:1px solid var(--line); border-radius:8px; }
+.recruitment-contact-tab .recruitment-eligibility > div { flex-wrap:wrap; font-size:.875rem; }
+.recruitment-contact-tab .recruitment-eligibility > div > span { margin-inline-end:auto; font-weight:650; }
+.recruitment-contact-tab .leave-switch { inline-size:42px; block-size:24px; }
+.recruitment-contact-tab .leave-switch span { inline-size:16px; block-size:16px; }
+.recruitment-contact-tab .recruitment-eligibility small { display:block; margin-block-start:6px; }
+.recruitment-contact-edit-footer { grid-row:3; padding:12px 20px; border-block-start:1px solid var(--line); }
+.recruitment-contact-edit-footer p { margin:0 0 8px; color:var(--ui-danger); }
+.recruitment-contact-edit-footer p:empty { display:none; }
+.recruitment-contact-edit-footer .button { min-block-size:42px; min-inline-size:96px; margin:0; }
 @media(max-width:520px) { .recruit-import-setup { grid-template-columns:minmax(0,1fr); } }
 @media(max-width:700px) { .recruitment-home,.recruitment-filter-tools { grid-template-columns:minmax(0,1fr); } }
 
