@@ -1956,8 +1956,9 @@ function updateRequestFields() {
   $('#employee-cancel-leave').hidden = !cancellation;
   requestForm.elements.leaveRequestId.disabled = !cancellation;
   requestForm.elements.leaveRequestId.required = cancellation;
-  const needsNote = !shiftChange && (!correction || requestForm.elements.correctionReason.value === 'Other');
-  $('#employee-request-note span').textContent = tr(correction ? 'الوصف' : 'السبب');
+  const showsNote = !correction || requestForm.elements.correctionReason.value === 'Other';
+  $('#employee-request-note span').textContent = leave ? L('ملاحظات','Notes','备注') : tr(correction ? 'الوصف' : 'السبب');
+  requestForm.elements.note.placeholder = leave ? L('اختياري','Optional','选填') : L('اكتب الوصف…','Enter a description…','输入说明…');
   $('#employee-request-date-label').textContent = tr(shiftChange ? 'من' : cancellation ? 'تاريخ العودة للدوام' : leave ? 'بدء' : 'التاريخ');
   $('#employee-request-end-label').textContent = tr(shiftChange ? 'إلى' : 'انتهاء');
   $('#employee-request-dates').classList.toggle('employee-request-date-range', shiftChange);
@@ -1969,7 +1970,7 @@ function updateRequestFields() {
     ['employee-request-end', 'end', leave || shiftChange, leave || shiftChange], ['employee-excuse-type', 'excuseType', excuse, excuse], ['employee-excuse-time', 'excuseTime', excuse, excuse],
     ['employee-excuse-reason', 'reason', excuse, excuse],
     ['employee-attachment', 'attachment', excuse || correction || type === 'Sick leave', false],
-    ['employee-correction-reason', 'correctionReason', correction, correction], ['employee-request-note', 'note', needsNote, needsNote],
+    ['employee-correction-reason', 'correctionReason', correction, correction], ['employee-request-note', 'note', showsNote, showsNote && !leave],
   ]) {
     $('#' + id).hidden = !visible;
     requestForm.elements[name].disabled = !visible;
@@ -2674,11 +2675,13 @@ requestForm.onsubmit = event => {
   const message = $('#employee-request-status');
   message.textContent = '';
   for (const control of requestForm.querySelectorAll('[aria-invalid]')) control.removeAttribute('aria-invalid');
-  const invalid = [...requestForm.elements].find(control => control.willValidate && !control.validity.valid);
+  const invalid = [...requestForm.elements].find(control => control.willValidate &&
+    (!control.validity.valid || (control.name==='note' && control.required && !control.value.trim())));
   if (invalid) {
     const names = {date:['تاريخ الطلب','request date'],end:['تاريخ الانتهاء','end date'],
       correctionReason:['سبب تصحيح البصمة','correction reason'],proposedIn:['وقت الحضور المقترح','proposed clock-in time'],
-      proposedOut:['وقت الانصراف المقترح','proposed clock-out time'],note:['وصف الطلب','request description'],
+      proposedOut:['وقت الانصراف المقترح','proposed clock-out time'],note:requestForm.elements.type.value==='Missed punch'
+        ? ['وصف الطلب','request description'] : ['سبب الطلب','request reason'],
       type:['نوع الطلب','request type'],periodId:['الفترة المطلوبة','requested shift'],punchSiteId:['مكان التحضير','attendance location'],
       leaveRequestId:['الإجازة المطلوب إلغاؤها','leave to cancel'],excuseType:['نوع الاستئذان','permission type'],excuseTime:['وقت الاستئذان','permission time'],
       reason:['السبب','reason'],loanAmount:['مبلغ السلفة','loan amount'],repaymentInstallments:['طريقة السداد','repayment plan']};

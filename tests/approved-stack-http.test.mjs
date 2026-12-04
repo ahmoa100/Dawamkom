@@ -1596,6 +1596,25 @@ test('HTTP self-request from an administrator skips only the unassigned direct m
  w.approvalChains['Missed punch']=['direct-manager','role:HR'];
 }));
 
+test('leave notes are optional and updated attendance forms require a reason',async()=>fixture(async({call,read,today,yesterday})=>{
+ const route='/api/employee/requests';
+ const annual=await call(route,'s',{type:'Annual leave',date:today,end:today});
+ assert.equal(annual.status,200,JSON.stringify(annual.data));
+ assert.equal((await call(route,'s',{type:'Training leave',date:yesterday,end:yesterday,note:'   '})).status,200);
+ const excuse={type:'Attendance excuse',date:today,excuseType:'Late arrival',excuseTime:'09:30',reason:'Personal'};
+ assert.equal((await call(route,'s',{...excuse,note:'  '})).status,400);
+ assert.equal((await call(route,'s',{...excuse,note:'مراجعة موعد'})).status,200);
+ const shift={type:'Shift change',date:today,end:today,periodId:'day'};
+ assert.equal((await call(route,'s',{...shift,note:'  '})).status,400);
+ assert.equal((await call(route,'s',{...shift,note:'تغطية الفترة'})).status,200);
+ assert.equal(read().requests.find(item=>item.type==='Annual leave').note,'');
+ assert.equal(read().requests.find(item=>item.type==='Training leave').note,'');
+ assert.equal(read().requests.find(item=>item.type==='Shift change').note,'تغطية الفترة');
+},workspace=>{
+ workspace.leaveTypes.push('Training leave');
+ workspace.leaveSettings['Training leave']={maxDays:3,active:true};
+}));
+
 test('HTTP account owner can compose requests for self and staff across company branches',async()=>fixture(async({call,read,today})=>{
  const endpoint='/api/employee/request-applicants';
  const directory=await call(endpoint,'owner');

@@ -1729,7 +1729,11 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       demand(leave || type === 'Leave cancellation' || attendanceTypes.includes(type), 'Choose a request type.');
       demand(employeeRequestEnabled(next,applicant,type),'This request type is disabled.');
       const correction = type === 'Missed punch' && body.correctionReason != null;
-      demand(validDate(start) && note.length <= 1000 && (note || type === 'Shift change' || (correction && body.correctionReason !== 'Other')), 'Enter a valid date and a reason.');
+      // Older iOS builds submit shift changes without a note field.
+      const legacyShiftForm = type === 'Shift change' && !Object.hasOwn(body,'note');
+      demand(validDate(start) && note.length <= 1000 &&
+        (leave || note || legacyShiftForm || (correction && body.correctionReason !== 'Other')),
+        'Enter a valid date and a reason.');
       if(type==='Missed punch')demand(!reachedCorrectionMonthlyLimit(next,applicant,start),'You have reached the monthly limit for approved punch corrections.');
       if (type === 'Missed punch') {
         demand(!next.requests.some(item => item.staffId === employeeId && item.type === type &&

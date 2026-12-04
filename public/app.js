@@ -348,7 +348,7 @@ async function openDesktopRequest(profilePerson) {
     select('periodId',L('الفترة','Shift'))+select('secondPeriodId',L('الفترة الثانية','Second shift'))+select('punchSiteId',L('مكان التحضير المطلوب','Requested attendance location'))+select('leaveRequestId',L('الإجازة المعتمدة','Approved leave'))+
     input('loanAmount',L('المبلغ','Amount'),'number')+input('repaymentInstallments',L('عدد الدفعات','Installments'),'number')+
     select('excuseType',L('نوع الاستئذان','Permission type'))+input('excuseTime',L('وقت الاستئذان','Permission time'),'time')+select('reason',t('Reason'))+select('correctionReason',L('سبب التصحيح','Correction reason'))+
-    '<div data-correction-times></div><label>'+L('ملاحظة','Note')+'<textarea name="note" maxlength="1000"></textarea></label>'+
+    '<div data-correction-times></div><label><span data-request-note-label></span><textarea name="note" maxlength="1000"></textarea></label>'+
     input('attachment',L('مرفق اختياري (حتى 2 ميجابايت)','Optional attachment (up to 2 MB)'),'file')+
     '<p role="status"></p><button type="submit" class="button primary">'+t('Submit request')+'</button></form>';
   const form=dialog.querySelector('form'), fields=form.elements, status=dialog.querySelector('[role=status]');
@@ -401,6 +401,9 @@ async function openDesktopRequest(profilePerson) {
     show('loanAmount',loan,true);show('repaymentInstallments',loan,true);
     show('excuseType',excuse,true);show('excuseTime',excuse,true);show('reason',excuse,true);
     show('correctionReason',type==='Missed punch',true);show('leaveRequestId',type==='Leave cancellation',true);
+    form.querySelector('[data-request-note-label]').textContent=leave?L('ملاحظات','Notes'):t('Reason');
+    fields.note.placeholder=leave?L('اختياري','Optional'):'';
+    show('note',Boolean(type),Boolean(shift||excuse));
     if(!fields.end.value)fields.end.value=fields.date.value;
     status.textContent='';void loadTimes();
   };
@@ -435,6 +438,11 @@ async function openDesktopRequest(profilePerson) {
     event.preventDefault();
     if(submit.disabled)return;
     const body=Object.fromEntries([...new FormData(form)].filter(([key,value])=>!['branch','person','attachment'].includes(key)&&value!==''));
+    if (fields.note.required && !fields.note.value.trim()) {
+      status.textContent=L('ادخل سبب الطلب.','Enter a reason for the request.');
+      fields.note.focus();
+      return;
+    }
     body.onBehalfOf=applicant;
     if(periods.length>1){
       body.periodCorrections=periods.map((period,i)=>({periodId:period.id,shiftStart:period.start,shiftEnd:period.end,
