@@ -2369,6 +2369,11 @@ test('the team and employee APIs agree on approved arrival without changing reco
   const personal=day.periods.find(period=>period.arrivalExcused);
   const afternoon=team.punches.find(row=>row.staffId==='s'&&row.arrivalExcused);
   assert.equal(team.statusByStaff.s,'Present');
+  assert.equal(day.teamCard.status,team.statusByStaff.s);
+  assert.equal(day.teamCard.hasScheduledShift,true);
+  assert.equal(day.teamCard.allScheduledShiftsRecorded,true);
+  const cardFlags=({kind,shiftStatus,shiftClosed,arrivalExcused,lateArrival})=>JSON.stringify({kind,shiftStatus,shiftClosed,arrivalExcused,lateArrival});
+  assert.deepEqual(day.teamCard.rows.map(cardFlags).sort(),team.punches.filter(row=>row.staffId==='s').map(cardFlags).sort());
   assert.equal(afternoon.shiftStatus,'complete');
   assert.equal(afternoon.kind,'out');
   assert.equal(personal.start,'17:00');

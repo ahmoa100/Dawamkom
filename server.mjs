@@ -566,6 +566,15 @@ function openPunchShift(windows, lastPunch) {
   const time = Date.parse(lastPunch.time);
   return windows.find(shift => time >= shift.arrivalStart && time <= shift.arrivalEnd)?.start ?? null;
 }
+function attendanceCardPunch(shift,punch) {
+  const flags={kind:punch.kind,shiftStatus:shift.status,shiftClosed:shift.closed};
+  if(shift.arrivalExcused)flags.arrivalExcused=true;
+  if(punch===shift.arrival&&shift.period&&!shift.flexible&&
+    Date.parse(punch.time)>shift.start+(shift.period.arrival?.grace??0)*60000)flags.lateArrival=true;
+  return flags;
+}
+const attendanceCardAbsent = (day,shift,now) => !day.leave&&!day.holidays.length&&now>shift.arrivalEnd;
+
 function employeeCalendar(workspace, employee, firstDay, today, now) {
   const readDay = attendanceReader(workspace,employee);
   const correctedDates = new Set(workspace.requests
@@ -580,7 +589,11 @@ function employeeCalendar(workspace, employee, firstDay, today, now) {
       ['Incomplete record','Insufficient hours','Absent'].includes(status) ? 'issue' : 'pending';
     const shortfallMinutes = result.shifts.reduce((sum,shift)=>sum+(shift.status==='shortfall'?shift.shortfall:0),0);
     const punchPeriods = new Map(result.shifts.flatMap(group => group.records.map(record => [record,group.period?.name])));
-    days.push({ date:day, status:calendarStatus, ...(status === 'Working' ? {working:true} : {}), ...(result.withPermission && !off ? {attendedWithPermission:true} : {}),
+    const cardRows=result.shifts.flatMap(shift=>shift.records.length?shift.records.map(punch=>attendanceCardPunch(shift,punch)):
+      attendanceCardAbsent(result,shift,now)?[{shiftStatus:'absent',shiftClosed:shift.closed}]:[]);
+    const teamCard={status,rows:cardRows,leaveTypes:result.leaveTypes,hasScheduledShift:!employee.attendanceExempt&&ranges.length>0,
+      allScheduledShiftsRecorded:result.shifts.every(shift=>!shift.period||shift.records.length>0)};
+    days.push({ date:day, status:calendarStatus, teamCard, ...(status === 'Working' ? {working:true} : {}), ...(result.withPermission && !off ? {attendedWithPermission:true} : {}),
       correctionApproved:correctedDates.has(day), missingPunchKinds:off ? [] : result.missingKinds, leave:isLeave,
       ...(shortfallMinutes && status==='Insufficient hours' ? {shortfallMinutes} : {}),
       officialHoliday:holidays.map(h=>h.name),
@@ -624,18 +637,14 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
         scheduledStart:period?.start && period?.end ? shift.start : null,scheduledEnd:period?.start && period?.end ? shift.end : null};
       if (period) scheduledShifts.push({...metadata,...times});
       if (!shift.records.length) {
-        if (!day.leave && !day.holidays.length && now > shift.arrivalEnd) absentShifts.push({...metadata,...times,shiftStatus:'absent',shiftClosed:shift.closed});
+        if (attendanceCardAbsent(day,shift,now)) absentShifts.push({...metadata,...times,shiftStatus:'absent',shiftClosed:shift.closed});
         continue;
       }
       if (shift.arrival) arrivals.add(person.id);
       if (shift.elapsed > 0) (workedMinutesByShift[person.id] ??= Object.create(null))[shift.start] = Math.floor(shift.elapsed/60000);
       for (const punch of shift.records) {
-        const row = {...metadata,...times,kind:punch.kind,time:punch.time,shiftClosed:shift.closed,
-          shiftStatus:shift.status};
+        const row = {...metadata,...times,...attendanceCardPunch(shift,punch),time:punch.time};
         if (shift.approvedDepartureAt !== undefined) row.approvedDepartureAt = shift.approvedDepartureAt;
-        if (shift.arrivalExcused) row.arrivalExcused = true;
-        if (punch === shift.arrival && period && !shift.flexible &&
-            Date.parse(punch.time) > shift.start+(period.arrival?.grace ?? 0)*60000) row.lateArrival = true;
         if (shift.closed && shift.shortfall && !shift.excused) row.shortfallMinutes = shift.shortfall;
         teamPunches.push(row);
       }

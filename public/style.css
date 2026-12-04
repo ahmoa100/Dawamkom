@@ -1552,7 +1552,8 @@ dialog.document-expiry-notice li{padding-block:10px;line-height:1.7}
 .employee-request-filters{display:flex;flex-wrap:wrap;gap:8px}.employee-request-filters button{display:flex;align-items:center;gap:8px;min-height:44px;padding:7px 12px;border:1px solid var(--line);border-radius:10px;background:var(--portal-control);color:inherit;font:inherit;font-size:12px;cursor:pointer}.employee-request-filters button[aria-pressed="true"]{border-color:var(--portal-accent);background:var(--portal-surface);color:var(--portal-accent)}.employee-request-filters b{font-variant-numeric:tabular-nums}
 .employee-new-request{display:block;position:sticky;bottom:calc(72px + env(safe-area-inset-bottom));width:100%;margin-block:12px;box-shadow:0 2px 12px #0003;font-size:17px}
 .employee-empty-state{color:var(--muted);font-size:13px;padding:12px 0;list-style:none}
-#employee-calendar-details{background:transparent;border:0;padding:0;margin-top:20px}#employee-calendar-details>.employee-section-heading{margin-bottom:10px}#employee-calendar-details h3{font-size:15px}.employee-daily-punches{padding:0 14px;border:1px solid var(--line);border-radius:15px;background:var(--portal-surface)}.employee-daily-punch{display:flex;align-items:center;gap:10px;padding-block:15px}.employee-daily-punch strong{font-size:14px}.employee-daily-punch small{font-size:11px}.employee-daily-punch bdi{font-size:18px;font-variant-numeric:tabular-nums;white-space:nowrap}.employee-punch-dot{width:7px;height:7px;flex-shrink:0;border-radius:50%;background:#73c9a6}.employee-daily-punch.departure .employee-punch-dot{background:#ef7883}.employee-daily-total{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid var(--line);padding-block:13px;font-size:13px}.employee-daily-total strong{color:var(--portal-accent)}.employee-day-period{font-size:12px;margin:8px 0}.employee-correction-link{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;border:0;min-height:44px;font:inherit;font-size:12px;background:transparent;color:var(--portal-accent);cursor:pointer}.employee-correction-link .employee-card-icon{width:25px;height:25px;background:none}.employee-correction-link svg{width:23px;height:23px}
+#employee-calendar-details{background:transparent;border:0;padding:0;margin-top:20px}#employee-calendar-details>.employee-section-heading{margin-bottom:10px}#employee-calendar-details h3{font-size:15px}
+#employee-calendar-details.attendance-status-card{background:var(--attendance-card-fill,var(--portal-surface));border:1px solid var(--attendance-card-border,var(--line));border-radius:15px;padding:12px}.employee-daily-punches{padding:0 14px;border:1px solid var(--line);border-radius:15px;background:var(--portal-surface)}.employee-daily-punch{display:flex;align-items:center;gap:10px;padding-block:15px}.employee-daily-punch strong{font-size:14px}.employee-daily-punch small{font-size:11px}.employee-daily-punch bdi{font-size:18px;font-variant-numeric:tabular-nums;white-space:nowrap}.employee-punch-dot{width:7px;height:7px;flex-shrink:0;border-radius:50%;background:#73c9a6}.employee-daily-punch.departure .employee-punch-dot{background:#ef7883}.employee-daily-total{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid var(--line);padding-block:13px;font-size:13px}.employee-daily-total strong{color:var(--portal-accent)}.employee-day-period{font-size:12px;margin:8px 0}.employee-correction-link{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;border:0;min-height:44px;font:inherit;font-size:12px;background:transparent;color:var(--portal-accent);cursor:pointer}.employee-correction-link .employee-card-icon{width:25px;height:25px;background:none}.employee-correction-link svg{width:23px;height:23px}
 .employee-account-heading{margin-bottom:20px}.employee-profile-heading{display:flex;gap:13px;align-items:center;margin-bottom:20px}.employee-profile-heading h3{font-size:22px;margin:0 0 5px}.employee-profile-heading p{margin:0 0 5px;font-size:14px}.employee-profile-heading small{display:block;color:var(--muted);font-size:12px;line-height:1.5}.employee-profile-avatar{width:60px;height:60px;flex-shrink:0;background:var(--portal-control);color:var(--portal-accent)}
 .employee-account-shortcuts{display:grid;grid-template-columns:1fr 1fr;gap:12px}.employee-account-shortcuts>button,.employee-account-salary{border:1px solid var(--line);border-radius:15px;background:var(--portal-surface);color:inherit;min-width:0}.employee-account-shortcuts>button,.employee-account-salary>button:first-child{display:grid;justify-items:start;gap:7px;padding:12px;width:100%;border:0;color:inherit;background:transparent;font:inherit;cursor:pointer;text-align:start}.employee-account-shortcuts>button{border:1px solid var(--line);background:var(--portal-surface)}.employee-account-shortcuts strong{font-size:19px;overflow-wrap:anywhere}.employee-account-shortcuts small{font-size:12px;color:var(--muted)}.employee-account-shortcuts .employee-card-icon{background:transparent;width:25px;height:25px}.employee-salary-details-link{border:0;background:transparent;color:var(--portal-accent);font:inherit;font-size:12px;padding:0 12px 9px;cursor:pointer;min-height:28px}
 .employee-section-label{font-size:12px!important;font-weight:500;color:var(--muted);margin:20px 0 9px}.employee-account-menu{padding:0 12px;border:1px solid var(--line);border-radius:14px;background:var(--portal-surface)}.employee-account-menu>button{display:flex;align-items:center;gap:9px;min-height:62px;width:100%;text-align:start;font:inherit;border:0;border-bottom:1px solid var(--line);background:none;color:inherit;cursor:pointer;padding:10px 0}.employee-account-menu>button:last-child{border:0}.employee-account-menu>button>span:nth-child(2){flex:1}.employee-account-menu strong,.employee-account-menu small{display:block}.employee-account-menu strong{font-size:14px}.employee-account-menu small{font-size:11px;color:var(--muted);margin-top:4px}
@@ -1844,14 +1845,14 @@ html[data-theme="dark"] .employee-portal.mobile-attendance-card .employee-attend
 .manager-preview #manager-preview-attendance-date:not(:empty) { margin-block:8px 10px; }
 .manager-preview #manager-preview-attendance-date .employee-team-attendance-dates { align-items:end; }
 .manager-preview .employee-team-attendance-filters .button { border-radius:10px; }
-.manager-preview .manager-preview-person { padding:12px; margin-block:10px; background:var(--portal-surface); border:1px solid var(--line); border-radius:15px; }
+.manager-preview .manager-preview-person { padding:12px; margin-block:10px; background:var(--attendance-card-fill,var(--portal-surface)); border:1px solid var(--attendance-card-border,var(--line)); border-radius:15px; }
 .manager-preview .manager-preview-person header { display:flex; align-items:center; gap:8px; }
 .manager-preview .manager-preview-person header > div { flex:1; }
 .manager-preview .manager-preview-person header > span:first-child { display:grid; place-items:center; min-width:34px; height:34px; border-radius:50%; background:var(--portal-control); }
 .manager-preview .manager-preview-person small { display:block; margin-top:3px; color:var(--muted); font-size:11px; }
-.manager-preview .manager-preview-person [data-status] { font-size:10px; border-radius:20px; background:#503b1f; color:#ffd293; padding:4px 7px; }
-.manager-preview .manager-preview-person [data-status=present] { background:#244838; color:#a6e6bf; }
-.manager-preview .manager-preview-person [data-status=absent] { background:#542e28; color:#ffc0ab; }
+.attendance-status-card [data-status] { font-size:10px; border-radius:20px; background:#503b1f; color:#ffd293; padding:4px 7px; }
+.attendance-status-card [data-status=present] { background:#244838; color:#a6e6bf; }
+.attendance-status-card [data-status=absent] { background:#542e28; color:#ffc0ab; }
 .manager-preview .manager-preview-person dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; margin:10px 0 0; }
 .manager-preview .manager-preview-person dl > div { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:6px 8px; background:var(--portal-background); border-radius:10px; }
 .manager-preview .manager-preview-person dt { color:var(--muted); font-size:11px; }
@@ -2120,17 +2121,17 @@ html[lang="ar"] .manager-preview #manager-preview-summary .employee-team-metrics
 .ux-theme-segments input { position:absolute; opacity:0; }
 .ux-theme-segments label:has(input:checked) { font-weight:700; }
 .ux-theme-segments label:has(input:focus-visible) { outline:2px solid var(--mint); border-radius:6px; }
-.manager-preview .manager-preview-person:is([data-attendance-tone=present],[data-attendance-tone=late],[data-attendance-tone=incomplete],[data-attendance-tone=shortfall],[data-attendance-tone=absent]) {
-  background: color-mix(in srgb,var(--attendance-tone) 13%,var(--portal-surface));
-  border-color: color-mix(in srgb,var(--attendance-tone) 36%,var(--line));
+.attendance-status-card:is([data-attendance-tone=present],[data-attendance-tone=late],[data-attendance-tone=incomplete],[data-attendance-tone=shortfall],[data-attendance-tone=absent]) {
+  --attendance-card-fill:color-mix(in srgb,var(--attendance-tone) 13%,var(--portal-surface));
+  --attendance-card-border:color-mix(in srgb,var(--attendance-tone) 36%,var(--line));
 }
-.manager-preview-person[data-attendance-tone=present] { --attendance-tone:#71c998; }
-.manager-preview-person[data-attendance-tone=late] { --attendance-tone:#e6af51; }
-.manager-preview-person[data-attendance-tone=shortfall] { --attendance-tone:#e6af51; }
-.manager-preview-person[data-attendance-tone=incomplete] { --attendance-tone:#e48e67; }
-.manager-preview-person[data-attendance-tone=absent] { --attendance-tone:#e17279; }
-.manager-preview .manager-preview-person [data-status=incomplete] { background:#633f32; color:#ffd0b4; }
-.manager-preview .manager-preview-person :is([data-status=working],[data-status=between],[data-status=pending]) { background:transparent; color:inherit; }
+.attendance-status-card[data-attendance-tone=present] { --attendance-tone:#71c998; }
+.attendance-status-card[data-attendance-tone=late] { --attendance-tone:#e6af51; }
+.attendance-status-card[data-attendance-tone=shortfall] { --attendance-tone:#e6af51; }
+.attendance-status-card[data-attendance-tone=incomplete] { --attendance-tone:#e48e67; }
+.attendance-status-card[data-attendance-tone=absent] { --attendance-tone:#e17279; }
+.attendance-status-card [data-status=incomplete] { background:#633f32; color:#ffd0b4; }
+.attendance-status-card :is([data-status=working],[data-status=between],[data-status=pending],[data-status=neutral]) { background:transparent; color:inherit; }
 .manager-preview .manager-preview-person [data-status] .manager-attendance-shortfall { color:inherit; font-size:inherit; text-align:center; }
 .manager-preview .manager-preview-person .manager-attendance-total { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .manager-preview .manager-preview-person .manager-attendance-total > div { flex-wrap:wrap; column-gap:4px; row-gap:2px; }

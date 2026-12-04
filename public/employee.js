@@ -524,8 +524,10 @@ function sampleCalendar(month, today) {
 function renderCalendarDay() {
  const details=$('#employee-calendar-details'),day=attendanceCalendar.days.find(item=>item.date===attendanceDay);if(!day)return;
  const heading=dateFormatter(employeeLanguage,{day:'numeric',month:'long',calendar:'gregory',timeZone:'UTC'}).format(Date.parse(day.date));
- const badgeTone=day.working?'neutral':day.missingPunchKinds?.length||day.shortfallMinutes>0?'amber':day.status==='complete'?'green':day.status==='issue'?'red':'neutral';
- details.innerHTML='<header class="employee-section-heading"><h3>'+esc(L('ملخص ','Summary · ')+heading)+'</h3><span class="badge '+badgeTone+'">'+esc(attendanceDayLabel(day))+'</span></header>';
+ const {tone,label}=personalAttendanceCard(day);
+ details.classList.add('attendance-status-card');
+ details.dataset.attendanceTone=tone;
+ details.innerHTML='<header class="employee-section-heading"><h3>'+esc(L('ملخص ','Summary · ')+heading)+'</h3><span data-status="'+tone+'">'+esc(label)+'</span></header>';
  const punches = [...(day.punches ?? [])].sort((a,b) => Date.parse(a.time) - Date.parse(b.time));
  const arrival = punches.find(punch => punch.kind === 'in');
  const departure = punches.findLast(punch => punch.kind === 'out');
@@ -799,6 +801,49 @@ function showPresentStaff(L, panel) {
   void select(panel && selectedTeamAttendanceDay && selectedTeamAttendanceDay <= today ? selectedTeamAttendanceDay : today);
 }
 
+function teamAttendanceCardTone(rows,dayStatus){
+    const punches = rows.filter(row => row.kind === 'in' || row.kind === 'out');
+    if (!punches.length) return 'absent';
+    if (dayStatus === 'Working' || punches.some(row=>row.shiftStatus==='working')) return 'working';
+    if (dayStatus === 'Between shifts') return 'between';
+    if (dayStatus === 'Awaiting clock-in') return 'pending';
+    if (dayStatus === 'Insufficient hours') return 'shortfall';
+    if (dayStatus === 'Incomplete record') return 'incomplete';
+    if (dayStatus === 'Present with permission' || dayStatus === 'Present' && punches.some(row=>row.arrivalExcused)) return 'present';
+    if (!dayStatus && rows.some(row => row.shiftClosed && (row.shiftStatus === 'absent' || row.shiftStatus === 'incomplete'))) return 'incomplete';
+    if (!dayStatus && punches.some(row=>row.shiftStatus==='shortfall')) return 'shortfall';
+    if (!dayStatus && punches.some(row=>row.shiftStatus==='pending')) return 'pending';
+    if (punches.some(row => row.shiftStatus === 'excused')) return 'present';
+    if (punches.some(row => row.lateArrival)) return 'late';
+    return punches.some(row => row.kind === 'in') ? 'present' : 'incomplete';
+}
+
+const teamAttendanceCardLabels=L=>({present:L('حاضر','Present'),working:L('في العمل','At work'),between:L('بين الفترات','Between shifts'),pending:L('قيد الانتظار','Pending'),shortfall:L('نقص ساعات','Insufficient hours'),late:L('متأخر','Late'),absent:L('لم يسجل بعد','No clock-in'),incomplete:L('غير مكتمل','Incomplete')});
+function teamAttendanceCardLabel(tone,rows,allScheduledShiftsRecorded,L){
+ if(tone==='present'){
+  if(rows.some(row=>row.arrivalExcused))return L('مكتمل','Complete');
+  if(rows.some(row=>row.shiftStatus==='excused'))return L('حاضر باستئذان','Present with permission');
+  if(allScheduledShiftsRecorded&&rows.length&&rows.every(row=>row.shiftStatus==='complete'))return L('مكتمل','Complete');
+ }
+ return teamAttendanceCardLabels(L)[tone];
+}
+
+function personalAttendanceCard(day){
+ if(day.date>session?.today||day.officialHoliday?.length||(day.leave&&!day.teamCard?.rows.some(row=>row.kind)))
+  return {tone:'neutral',label:attendanceDayLabel(day)};
+ const card=day.teamCard;
+ if(card?.rows.length){
+  const tone=teamAttendanceCardTone(card.rows,card.status);
+  return {tone,label:teamAttendanceCardLabel(tone,card.rows,card.allScheduledShiftsRecorded,L)};
+ }
+ if(day.status==='complete')return {tone:'present',label:day.attendedWithPermission?L('حاضر باستئذان','Present with permission'):L('مكتمل','Complete')};
+ if(day.status==='issue'){
+  const tone=day.shortfallMinutes>0?'shortfall':day.punches?.length?'incomplete':'absent';
+  return {tone,label:teamAttendanceCardLabels(L)[tone]};
+ }
+ return {tone:'neutral',label:attendanceDayLabel(day)};
+}
+
 function renderManagerTeamCards(content, summary, L, filter, filters, branchId) {
   const people = new Map();
   for (const row of [...(summary.punches ?? []), ...(summary.absentShifts ?? [])]) {
@@ -808,26 +853,9 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
     person.name ||= attendanceStaffName(row,employeeLanguage);
     person.rows.push(row);
   }
-  const status = person => {
-    const punches = person.rows.filter(row => row.kind === 'in' || row.kind === 'out');
-    if (!punches.length) return 'absent';
-    const dayStatus = summary.statusByStaff?.[punches[0].staffId];
-    if (dayStatus === 'Working' || punches.some(row=>row.shiftStatus==='working')) return 'working';
-    if (dayStatus === 'Between shifts') return 'between';
-    if (dayStatus === 'Awaiting clock-in') return 'pending';
-    if (dayStatus === 'Insufficient hours') return 'shortfall';
-    if (dayStatus === 'Incomplete record') return 'incomplete';
-    if (dayStatus === 'Present with permission' || dayStatus === 'Present' && punches.some(row=>row.arrivalExcused)) return 'present';
-    if (!dayStatus && person.rows.some(row => row.shiftClosed && (row.shiftStatus === 'absent' || row.shiftStatus === 'incomplete'))) return 'incomplete';
-    if (!dayStatus && punches.some(row=>row.shiftStatus==='shortfall')) return 'shortfall';
-    if (!dayStatus && punches.some(row=>row.shiftStatus==='pending')) return 'pending';
-    if (punches.some(row => row.shiftStatus === 'excused')) return 'present';
-    if (punches.some(row => row.lateArrival)) return 'late';
-    return punches.some(row => row.kind === 'in') ? 'present' : 'incomplete';
-  };
   const counts={all:people.size};
   for(const person of people.values()){
-    person.status=status(person);
+    person.status=teamAttendanceCardTone(person.rows,summary.statusByStaff?.[person.rows[0]?.staffId]);
     counts[person.status]=(counts[person.status]??0)+1;
   }
   for (const button of filters.querySelectorAll('[data-attendance-filter]')){
@@ -836,7 +864,7 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
     button.textContent=button.dataset.label+' '+count;
     button.hidden=['between','pending','shortfall'].includes(key)&&count===0&&filter!==key;
   }
-  const titles={present:L('حاضر','Present'),working:L('في العمل','At work'),between:L('بين الفترات','Between shifts'),pending:L('قيد الانتظار','Pending'),shortfall:L('نقص ساعات','Insufficient hours'),late:L('متأخر','Late'),absent:L('لم يسجل بعد','No clock-in'),incomplete:L('غير مكتمل','Incomplete')};
+  const titles=teamAttendanceCardLabels(L);
   const format=time=>time ? employeeClock().format(Date.parse(time)) : '—';
   const schedules = new Map();
   for (const shift of summary.scheduledShifts ?? []) {
@@ -870,15 +898,10 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
     const shiftTime = shift => Number.isFinite(shift.scheduledStart)&&Number.isFinite(shift.scheduledEnd)
       ? employeeClock().format(shift.scheduledStart)+' – '+employeeClock().format(shift.scheduledEnd) : '';
     const card=document.createElement('article');
-    card.className='manager-preview-person';
+    card.className='manager-preview-person attendance-status-card';
     card.dataset.staffId=staffId;
     card.dataset.attendanceTone = state;
-    let badge = titles[state];
-    if (state === 'present') {
-      if (person.rows.some(row => row.arrivalExcused)) badge = L('مكتمل','Complete');
-      else if (person.rows.some(row => row.shiftStatus === 'excused')) badge = L('حاضر باستئذان','Present with permission');
-      else if (person.rows.every(row => row.shiftStatus === 'complete') && grouped.every(([,period]) => period.rows.length)) badge = L('مكتمل','Complete');
-    }
+    const badge=teamAttendanceCardLabel(state,person.rows,grouped.every(([,period])=>period.rows.length),L);
     card.innerHTML='<header><span aria-hidden="true">'+esc(person.name.match(/\p{L}/u)?.[0] ?? '—')+'</span><div><strong dir="auto">'+esc(person.name || L('اسم الموظف غير متوفر','Employee name unavailable'))+'</strong>'+
       (multiple?'':'<small>'+esc(shiftTime(grouped[0][1].shift))+'</small>')+'</div><span data-status="'+state+'">'+esc(badge)+
       (shortfall ? '<small class="manager-attendance-shortfall">'+esc(shortfall)+'</small>' : '')+'</span></header>';
