@@ -1823,6 +1823,51 @@ test('HTTP recruitment persists candidate history and campaign stages behind exp
  workspace.rolePermissions['Recruitment viewer']={administrator:true,values:{recruitmentView:true}};
 }));
 
+test('recruitment distinguishes imported language from a verified assessment across campaigns',async()=>fixture(async({call,read,today})=>{
+ const route='/api/recruitment';
+ let data=(await call(route,'owner')).data;
+ const save=async(body,who='owner')=>{
+  const result=await call(route,who,{version:data.version,...body});
+  if(result.status===200)data=result.data;
+  return result;
+ };
+ const raw={name:'Example Candidate',phone:'0501234560',language:'متقدم',intakeStatus:'pool'};
+ assert.equal((await save({operation:'import',source:'jadarat',rows:[{...raw,englishAssessment:{value:6}}]})).status,200);
+ const candidateId=data.candidates[0].id;
+ assert.equal(data.candidates[0].englishAssessment,undefined);
+ const assessment={operation:'english-assessment',candidateId,level:4};
+ assert.equal((await save(assessment,'other')).status,403);
+ assert.equal((await save({...assessment,level:7})).status,400);
+ assert.equal((await save(assessment,'hr')).status,200);
+ assert.equal(data.candidates[0].language,raw.language);
+ assert.equal(data.candidates[0].intakeStatus,'pool');
+ assert.equal(data.candidates[0].englishAssessment.value,4);
+ assert.equal(data.candidates[0].englishAssessment.date,today);
+ assert.equal(data.candidates[0].englishAssessment.by,'hr');
+ const newerVersion=data.version;
+ assert.equal((await save({...assessment,version:newerVersion-1,level:6})).status,400);
+
+ for(const title of ['First opening','Second opening']){
+  assert.equal((await save({operation:'campaign',source:'other',job:'Teacher',title,branch:'a',deadline:today,criteria:''})).status,200);
+  assert.equal((await save({operation:'add',campaignId:data.campaigns.at(-1).id,members:[{id:candidateId,stage:'hr'}]})).status,200);
+ }
+ const campaignId=data.campaigns[0].id;
+ assert.equal((await save({operation:'review',campaignId,candidateId,stage:'hr',priority:'high',outcome:'active',
+  rating:'',note:'',scores:{english:2}})).status,200);
+ assert.equal(data.candidates[0].englishAssessment.value,2);
+ assert.equal(data.campaigns[0].members[0].reviews[0].scores.english,2);
+ assert.equal((await save({operation:'delete-campaign',campaignId})).status,200);
+ assert.equal(data.campaigns[0].title,'Second opening');
+ assert.equal(data.candidates[0].englishAssessment.value,2);
+ assert.equal(read().recruitment.candidates[0].language,raw.language);
+},workspace=>{
+ workspace.rolePermissions.HR.values.recruitmentView=true;
+ workspace.rolePermissions.HR.values.recruitmentEdit=true;
+ workspace.staffRoles.push('Recruitment viewer');
+ workspace.staff.find(person=>person.id==='other').role='Recruitment viewer';
+ workspace.rolePermissions['Recruitment viewer']={administrator:true,values:{recruitmentView:true}};
+}));
+
 test('recruitment sends only eligible headings to Gemini and keeps import decisions local',async()=>fixture(async({call,read})=>{
  const path='/api/recruitment/column-suggestions', before=read();
  const get=who=>call('/api/recruitment',who);

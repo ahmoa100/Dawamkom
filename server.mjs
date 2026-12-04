@@ -4,7 +4,7 @@ import {monthlyEmployeeSummary} from './monthly-employee-mail.mjs';
 import {documentAlerts} from './public/document-alerts.js';
 import {documentMaxBytes,documentDisplayName} from './public/document-reader.js';
 import {documentSuggestionTextLimit,suggestDocument} from './document-suggestions.mjs';
-import { recruitmentCriteria, recruitmentState, updateRecruitment, recruitmentSources } from './recruitment.mjs';
+import { recruitmentCriteria, recruitmentEnglishAssessments, recruitmentState, updateRecruitment, recruitmentSources } from './recruitment.mjs';
 import { recruitmentSuggestionHeaders, suggestRecruitmentColumns } from './recruitment-column-suggestions.mjs';
 import {hasAdministration,hasRolePermission,hasDocumentWalletAccess,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
 import {enrichmentPatch} from './public/employee-enrichment.js';
@@ -3038,7 +3038,12 @@ export async function handleRequest(req, res, punchBatch) {
       .map(({id,name,nameAr})=>({id,name:nameAr||name}));
     const recruitmentPayload = source => {
       const data = recruitmentState(source);
-      return {...data, criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates:data.candidates.map(({number,accommodation,...candidate})=>recruitmentAccess.edit?{...candidate,accommodation}:candidate),
+      const assessments = recruitmentEnglishAssessments(data);
+      const candidates = data.candidates.map(({number,accommodation,...candidate})=>({
+        ...candidate,englishAssessment:assessments.get(candidate.id),
+        ...(recruitmentAccess.edit?{accommodation}:{}),
+      }));
+      return {...data, criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates,
         access:recruitmentAccess, importSuggestionsAvailable:Boolean(recruitmentSuggestionKey),
         contactOwners:recruitmentContactOwners(source), branches:(source.locations??[]).map(({id,name})=>({id,name}))};
     };

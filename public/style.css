@@ -3216,6 +3216,19 @@ button[data-save-pending]::after {
 .recruitment-contact-table tr:hover .table-action,
 .recruitment-contact-table .table-action:focus-visible { text-decoration: underline; }
 .recruitment-status { display: inline-block; width: fit-content; padding: 2px 8px; border-radius: 8px; background: color-mix(in srgb, var(--mint) 23%, var(--dark-surface)); color: var(--text); }
+.recruitment-language-pending {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #f1cc63;
+  color: #33250a;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  vertical-align: middle;
+}
 .recruitment-pagination { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-block: 8px; }
 
 .recruitment-board-column { position:relative; container-type:inline-size; display:flex; flex-direction:column; min-block-size:300px; padding:8px; }

@@ -26,6 +26,24 @@ const stages = ['hr', 'language', 'manager', 'decision'];
 
 export const recruitmentState = workspace => workspace.recruitment ?? { version: 0, candidates: [], campaigns: [] };
 
+export function recruitmentEnglishAssessments(data) {
+  const latest = new Map();
+  const record = (candidateId, value, assessment) => {
+    if (!validScore('english',value)) return;
+    const previous = latest.get(candidateId);
+    if (previous && (previous.at ?? previous.date) > (assessment.at ?? assessment.date)) return;
+    latest.set(candidateId,{value,by:assessment.by,date:assessment.date,at:assessment.at});
+  };
+  for (const campaign of data.campaigns) for (const member of campaign.members) {
+    for (const review of member.reviews) record(member.candidateId,review.scores?.english,review);
+  }
+  for (const candidate of data.candidates) {
+    const assessment = candidate.englishAssessment;
+    if (assessment) record(candidate.id,assessment.value,assessment);
+  }
+  return latest;
+}
+
 export function updateRecruitment(data, body, actor, today, branches, access, actorId = actor, contactOwners = []) {
   const require = (condition, message) => { if (!condition) throw new Error(message); };
   const field = (value, limit, required = false) => {
@@ -67,6 +85,9 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       require(row && typeof row==='object' && !Array.isArray(row),'سجل غير صالح.');
       addCandidate(row,body.source,existing);
     }
+  } else if (body.operation === 'english-assessment') {
+    require(access.edit && candidate && validScore('english',body.level),'اختر مستوى اللغة الإنجليزية بعد الاختبار.');
+    candidate.englishAssessment = {value:body.level,by:actor,date:today,at:new Date().toISOString()};
   } else if (body.operation === 'intake') {
     require(access.edit && candidate && intakeStatuses.includes(body.intakeStatus) && typeof body.doNotContact==='boolean',
       'تحقق من حالة التسجيل والصلاحيات.');
@@ -167,8 +188,12 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       require(criteriaScores && typeof criteriaScores === 'object' && !Array.isArray(criteriaScores) &&
         Object.entries(criteriaScores).every(([id,value]) => campaign.scorecard?.some(row => row.id === id) &&
           Number.isInteger(value) && value >= 0 && value <= 10),'أدخل درجة بين ٠ و١٠.');
-      if (note || rating || Object.keys(scores).length || Object.keys(criteriaScores).length) member.reviews.push({ stage: member.stage, label: campaign.stages.find(stage => stage.id === member.stage)?.label,
-        note, rating, scores, criteriaScores, actorId, by: actor, date: today, at: new Date().toISOString() });
+      if (note || rating || Object.keys(scores).length || Object.keys(criteriaScores).length) {
+        const at = new Date().toISOString();
+        member.reviews.push({stage:member.stage,label:campaign.stages.find(stage => stage.id === member.stage)?.label,
+          note,rating,scores,criteriaScores,actorId,by:actor,date:today,at});
+        if (scores.english) candidate.englishAssessment = {value:scores.english,by:actor,date:today,at};
+      }
       member.stage = body.stage;
       member.priority = body.priority;
       member.outcome = body.outcome;
