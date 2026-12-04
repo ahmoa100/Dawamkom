@@ -83,8 +83,14 @@ try {
     await page.goto(base+'#recruitment');
     await page.locator('[data-recruit=mode][data-id=pool]').click();
     const toolbar=page.locator('.recruitment-pool-toolbar');
-    assert.equal(await toolbar.getByRole('button',{name:/تمهير|جدارات|أخرى|^\+$/}).count(),0);
-    assert.equal(await toolbar.getByText('الكل',{exact:true}).count(),1);
+    const sourceTab=label=>toolbar.getByRole('button',{name:label,exact:true});
+    assert.equal(await sourceTab('الكل').getAttribute('aria-pressed'),'true');
+    for (const label of ['جدارات','تمهير','أخرى']) {
+      await sourceTab(label).click();
+      assert.equal(await sourceTab(label).getAttribute('aria-pressed'),'true');
+    }
+    assert.equal(await sourceTab('+ إضافة تبويب').count(),1);
+    await sourceTab('الكل').click();
     await toolbar.locator('[data-recruit=import]').click();
     const drawer=page.locator('dialog.recruitment-drawer[open]');
     const source=drawer.locator('[name=source]');
