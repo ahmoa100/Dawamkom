@@ -29,7 +29,7 @@ import { employeeGreetings } from './employee-greetings.js';
 import { canResumeSetupGuide, mountSetupGuide, restartSetupGuide, setupGuideSaved } from './setup-guide.js';
 import { leaveDeductedDays, leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, futureAnnualLeave, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview } from './leave-balance.js';
 import ar from './ar.js';
-import { downloadReport } from './report-files.js';
+import { runReportJob } from './report-files.js';
 import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
 import { correctionPeriods, periodPunches } from './punch-correction.js';
 import { staffRoles as roleOptions, terminationReasons, settlementItems, employmentSettlement, estimatedTerminationWages } from './staff-options.js';
@@ -113,11 +113,11 @@ function say(message, error = false) {
 const activationLinks=new Map();
 let activationExpiryTimer;
 const recentInvitations = new Map();
-async function save(action, body, { refreshView = true } = {}) {
+async function save(action, body, { refreshView = true, signal } = {}) {
   const originalHash = location.hash;
   const openDialogs = new Set(document.querySelectorAll('dialog[open]'));
   const response = await saveInBackground(companyPrefix + '/api/' + action, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
   });
   const result = await response.json().catch(() => null);
   if (!result) {
@@ -132,7 +132,11 @@ async function save(action, body, { refreshView = true } = {}) {
     if(person)activationLinks.set((invitation.staffId?'staff:':'partner:')+person.id,{url:invitation.url,expiresAt:person.activationLinkExpiresAt});
   }
   if(result.invitation?.staffId)recentInvitations.set(result.invitation.staffId,result.invitation.delivery??"link-ready");
-  state = result;
+  if (result.issuedReport) {
+    const report = result.issuedReports.find(item=>item.id===result.issuedReport.id);
+    if (report) state = {...state,issuedReports:[report,...(state.issuedReports??[]).filter(item=>item.id!==report.id)]
+      .sort((first,second)=>second.createdAt.localeCompare(first.createdAt))};
+  } else state = result;
   if (refreshView && location.hash === originalHash &&
       [...document.querySelectorAll('dialog[open]')].every(dialog => openDialogs.has(dialog))) render();
   return result;
@@ -849,45 +853,84 @@ setInterval(()=>{
 },1000);
 let requestDirectory;
 let rejectionTarget;
-async function openApprovedLeaveCancellation(id) {
+function openApprovedLeaveCancellation(id) {
+  if ($('dialog[data-leave-cancellation][open]')) return;
   const dialog = document.createElement('dialog');
   dialog.className = 'catalog-dialog';
+  dialog.dataset.leaveCancellation = '';
+  dialog.setAttribute('aria-label', t('Cancel leave'));
   dialog.innerHTML = '<form><h2>' + t('Cancel leave') + '</h2><label>' + t('Cancellation reason') +
-    '<textarea name="reason" maxlength="2000" required autofocus></textarea></label><p role="status" data-payroll-impact hidden></p><div class="actions">' +
-    '<button type="submit" class="button primary">' + t('Confirm cancellation') + '</button>' +
+    '<textarea name="reason" maxlength="2000" required autofocus></textarea></label><p role="status" data-payroll-impact></p><p role="alert" data-cancellation-error hidden></p><div class="actions">' +
+    '<button type="submit" class="button primary" disabled>' + t('Confirm cancellation') + '</button>' +
+    '<button type="button" class="button secondary" data-retry-payroll-impact hidden>' + t('Retry') + '</button>' +
     '<button type="button" class="button secondary" data-close-cancellation>' + t('Close') + '</button></div></form>';
   document.body.append(dialog);
-  dialog.onclose = () => dialog.remove();
-  dialog.querySelector('[data-close-cancellation]').onclick = () => dialog.close();
-  dialog.querySelector('form').onsubmit = event => {
+  const closed = new AbortController();
+  const form = dialog.querySelector('form');
+  const submit = form.querySelector('[type="submit"]');
+  const notice = dialog.querySelector('[data-payroll-impact]');
+  const retry = dialog.querySelector('[data-retry-payroll-impact]');
+  const errorNotice = dialog.querySelector('[data-cancellation-error]');
+  const close = dialog.querySelector('[data-close-cancellation]');
+  const clientCancellationId = crypto.randomUUID();
+  let checked = false;
+  dialog.onclose = () => { closed.abort(); dialog.remove(); };
+  close.onclick = () => dialog.close();
+  form.onsubmit = async event => {
     event.preventDefault();
     event.stopPropagation();
-    const reason = new FormData(event.currentTarget).get('reason').trim();
-    run(event.submitter, async () => {
-      await save('decision', { id, status: 'Cancelled', cancellationReason: reason });
-      dialog.close();
-    });
-  };
-  dialog.showModal();
-  const submit = dialog.querySelector('[type="submit"]');
-  const notice = dialog.querySelector('[data-payroll-impact]');
-  submit.disabled = true;
-  try {
-    const response = await fetch(companyPrefix + '/api/leave-cancellation/payroll-impact?id=' + encodeURIComponent(id));
-    if (!response.ok) throw new Error();
-    const {months} = await response.json();
-    if (months.length) {
-      notice.className = 'hint';
-      notice.textContent = t('Approved payroll contains an unpaid leave deduction for this employee. Review whether it covers this leave. Approved payroll stays locked and any refund requires a separate adjustment.') +
-        ' ' + months.join('، ');
-      notice.hidden = false;
+    const reason = form.elements.reason.value.trim();
+    if (!checked) return;
+    if (!reason) {
+      errorNotice.textContent = L('اكتب سبب الإلغاء.', 'Enter a cancellation reason.');
+      errorNotice.hidden = false;
+      form.elements.reason.focus();
+      return;
     }
-    submit.disabled = false;
-  } catch {
-    notice.textContent = t('Could not check approved payroll. Close this window and try again.');
+    const finish = beginSaveControl(submit);
+    if (!finish) return;
+    errorNotice.hidden = true;
+    const savingLabel = submit.textContent;
+    submit.textContent = L('جارٍ إلغاء الإجازة…','Cancelling leave…');
+    try {
+      await save('decision', { id, status: 'Cancelled', cancellationReason: reason, clientCancellationId },
+        {signal:AbortSignal.timeout(20000)});
+      dialog.close();
+      say(L('تم إلغاء الإجازة.','Leave cancelled.'));
+    } catch (error) {
+      const message = error.name==='TimeoutError'||error instanceof TypeError||error.unconfirmedSave
+        ? L('تعذّر تأكيد الإلغاء. أعد المحاولة للتحقق من نفس الطلب.', 'Cancellation could not be confirmed. Retry to check the same request.') : t(error.message);
+      if (dialog.open) { errorNotice.textContent = message; errorNotice.hidden = false; }
+      else say(message,true);
+    } finally { submit.textContent = savingLabel; finish(); }
+  };
+  const check = async () => {
+    retry.hidden = true;
+    retry.disabled = true;
     notice.hidden = false;
-  }
-
+    notice.textContent = L('جارٍ التحقق من أثر الإلغاء على المسير المعتمد…','Checking the impact on approved payroll…');
+    try {
+      const signal = AbortSignal.any([closed.signal,AbortSignal.timeout(10000)]);
+      const response = await fetch(companyPrefix + '/api/leave-cancellation/payroll-impact?id=' + encodeURIComponent(id),{signal,cache:'no-store'});
+      if (!response.ok) throw Error();
+      const {months} = await response.json();
+      if (!dialog.open) return;
+      notice.className = 'hint';
+      notice.textContent = months.length
+        ? t('Approved payroll contains an unpaid leave deduction for this employee. Review whether it covers this leave. Approved payroll stays locked and any refund requires a separate adjustment.') + ' ' + months.join('، ')
+        : L('لم يظهر خصم مرتبط بإجازة غير مدفوعة في المسير المعتمد.','No unpaid leave deduction was found in approved payroll.');
+      checked = true;
+      submit.disabled = false;
+    } catch {
+      if (!dialog.open) return;
+      notice.textContent = L('تعذّر التحقق من المسير المعتمد. حاول مجددًا للتحقق قبل الإلغاء.','Could not check approved payroll. Retry the check before cancelling.');
+      retry.disabled = false;
+      retry.hidden = false;
+    }
+  };
+  retry.onclick = check;
+  dialog.showModal();
+  void check();
 }
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-cancel-approved-leave]');
@@ -3715,16 +3758,11 @@ function mountReportExport(panel, type, start, end) {
       const body = { type, start, end, language, format: option.dataset.reportFormat, rows };
       menu.open = false;
       menu.querySelector('summary').focus();
-      for (const button of options) if (button !== option) button.disabled = true;
-      const reportHash = location.hash;
-      run(option, async () => {
-        const result = await save('issued-reports', body);
-        const issued = result.issuedReports[0];
-        downloadReport({ ...body, title: issued.title });
-        if (location.hash === reportHash) location.hash = 'reports/issued';
-      }, 'Report added to issued history.').finally(() => {
-        for (const button of options) button.disabled = false;
-      });
+      void runReportJob({key:[companyPrefix,'issue',type,body.format,start,end,language].join(':'),language,
+        load:async ({clientExportId,signal})=>{
+          const result=await save('issued-reports',{...body,clientExportId},{refreshView:false,signal});
+          return result.issuedReport;
+        },onDownload:()=>say('Report added to issued history.')});
     };
   }
 }
@@ -3742,11 +3780,12 @@ function issuedReports() {
 }
 function mountIssuedReports() {
   for (const button of document.querySelectorAll('[data-download-report]')) {
-    button.onclick = () => run(button, async () => {
-      const response = await fetch(companyPrefix + '/api/issued-reports?id=' + encodeURIComponent(button.dataset.downloadReport));
-      if (!response.ok) throw new Error('Report not found.');
-      downloadReport(await response.json());
-    });
+    button.onclick = () => void runReportJob({key:companyPrefix+':report:'+button.dataset.downloadReport,language,
+      load:async ({signal})=>{
+        const response=await fetch(companyPrefix+'/api/issued-reports?id='+encodeURIComponent(button.dataset.downloadReport),{signal,cache:'no-store'});
+        if(!response.ok)throw Error(L('تعذّر تحميل التقرير.','Could not download the report.'));
+        return response.json();
+      },onDownload:()=>say(L('بدأ تنزيل التقرير.','Report download started.'))});
   }
 }
 function attendanceReportDialog() {
@@ -4748,7 +4787,7 @@ function render() {
   if (ticketDivider) mountTicketDivider(ticketDivider);
   if (page === 'settings') mountSettingsSearch();
   if (page === 'recruitment') void mountRecruitment({companyPrefix, bindSideDrawer});
-  if (page === 'payroll' && state.canViewPayroll !== false) mountPayroll({ state, language, esc, t, save, say, companyPrefix, downloadReport, render, bindSideDrawer });
+  if (page === 'payroll' && state.canViewPayroll !== false) mountPayroll({ state, language, esc, t, save, say, companyPrefix, render, bindSideDrawer });
   if(state.companyView) $('#main').insertAdjacentHTML('afterbegin','<aside class="card" style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px"><strong>'+t('Viewing as account administrator')+'</strong><form method="post" action="'+companyPrefix+'/logout"><button type="submit" class="button secondary compact">'+t('Return to super admin')+'</button></form></aside>');
   const attendanceReport = $('#attendance-report-dialog');
   if (attendanceReport) mountAttendanceReport(attendanceReport);

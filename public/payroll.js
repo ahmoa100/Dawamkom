@@ -1,4 +1,5 @@
 import {beginSaveControl} from './background-save.js';
+import {runReportJob} from './report-files.js';
 import {dateText,dateFormatter} from './date-format.js';
 import { normalizeSearch } from './ux-model.js';
 import { readPageFilter, writePageFilter, actionError } from './ux.js';
@@ -84,7 +85,7 @@ function drawer(entry,locked,language,esc,state) {
  return '<dialog class="payroll-drawer" id="payroll-person-dialog"><header><div><h2>'+esc(entry.nameEn||'—')+'</h2><p>'+L('الرقم الوظيفي: ','Employee number: ')+esc(entry.employeeNumber||'—')+'</p><button type="button" class="button secondary compact" data-payroll-payment="'+esc(entry.staffId)+'">'+L('بيانات الدفع','Payment details')+'</button></div><button type="button" class="button secondary compact" data-close-payroll-person aria-label="'+L('إغلاق','Close')+'">×</button></header><section class="card"><h3>'+L('صافي الراتب','Net salary')+'</h3><strong class="payroll-net">'+number(total.net)+' '+L('ر.س','SAR')+'</strong><dl class="payroll-details">'+[[L('الأجور والبدلات','Salary and allowances'),total.gross],[L('إجمالي الإضافات','Total additions'),total.additions],[L('إجمالي المستقطعات','Total deductions'),total.deductions]].map(([label,value])=>'<div><dt>'+label+'</dt><dd><bdi>'+number(value)+'</bdi></dd></div>').join('')+'</dl></section><section class="card"><h3>'+L('الأجور والبدلات','Salary and allowances')+'</h3>'+[['base',L('الراتب الأساسي','Basic salary')],['housing',L('بدل سكن','Housing allowance')],['other',L('أخرى','Other allowances')]].map(([key,label])=>'<button type="button" class="payroll-detail-line" data-payroll-salary="'+esc(entry.staffId)+'"><span>'+label+'</span><bdi>'+number(entry[key])+'</bdi><span>‹</span></button>').join('')+'</section><section class="card"><h3>'+L('الإضافات والخصومات','Additions and deductions')+'</h3>'+(!locked?'<label>'+L('إضافة أو خصم جديد','New addition or deduction')+'<select data-adjustment-category="'+esc(entry.staffId)+'"><option value="">'+L('اختر التصنيف','Choose category')+'</option>'+payrollCategories.map(category=>'<option value="'+category[0]+'">'+esc(labelFor(category,language))+'</option>').join('')+'</select></label>':'')+(showInsurance?'<button type="button" class="payroll-detail-line" data-payroll-insurance="'+esc(entry.staffId)+'"><span>'+L('التأمينات الاجتماعية','Social insurance')+'</span><bdi class="payroll-negative">'+number(total.insurance)+'</bdi><span>‹</span></button>':'')+items.map(item=>'<div class="payroll-adjustment-item"><strong>'+esc(labelFor(payrollCategories.find(category=>category[0]===item.category),language))+' · <bdi>'+number(item.amount)+'</bdi></strong><p>'+esc(item.description)+'</p>'+(item.attendanceDate?'<small class="hint">'+esc(dateText(item.attendanceDate))+(item.absenceResolved?' · '+L('مستبعد بعد تحديث الحضور','Excluded after attendance update'):'')+'</small>':'')+(item.attachment?'<a href="'+(location.pathname.startsWith('/company/')?location.pathname.replace(/\/$/,''):'')+'/api/payroll-attachment?month='+monthFromRoute()+'&staffId='+encodeURIComponent(entry.staffId)+'&id='+encodeURIComponent(item.id)+'">'+esc(item.attachment.name)+'</a>':'')+(!locked&&!item.system?'<button class="button secondary compact" type="button" data-edit-payroll-adjustment="'+esc(item.id)+'" data-staff="'+esc(entry.staffId)+'">'+L('تعديل','Edit')+'</button><button class="button secondary compact" type="button" data-remove-payroll-adjustment="'+esc(item.id)+'" data-staff="'+esc(entry.staffId)+'">'+L('حذف','Remove')+'</button>':'')+'</div>').join('')+'</section></dialog>';
 }
 export function mountPayroll(options) {
- const {state,language,esc,save,say,companyPrefix,downloadReport,render,bindSideDrawer}=options;
+ const {state,language,esc,save,say,companyPrefix,render,bindSideDrawer}=options;
  const ar=language==='ar',L=(a,b)=>ar?a:b,month=monthFromRoute();
  const main=document.querySelector('#main');
  if (revealedPayrollPage !== payrollPage()) revealedPayrollPage = '';
@@ -271,16 +272,19 @@ export function mountPayroll(options) {
  };
  const search=main.querySelector('#payroll-search');if(search){search.value=readPageFilter(payrollPreference('search'),'');search.oninput=()=>{const text=normalizeSearch(search.value);for(const row of main.querySelectorAll('[data-payroll-row]'))row.hidden=!normalizeSearch(row.dataset.payrollRow).includes(text);writePageFilter(payrollPreference('search'),search.value);};search.oninput();}
  main.querySelector('#approve-payroll')?.addEventListener('click',event=>{if(confirm(L('اعتماد المسير وإيقاف التعديل عليه؟ راجع جميع الرواتب والإضافات والخصومات أولًا.','Approve and lock this payroll? Review all salaries and adjustments first.')))void perform(event.currentTarget,async()=>{const origin=payrollPage();await action({operation:'approve',resolvedAbsenceIds:resolvedPayrollAbsenceIds(payrollEntries(state,month))});if(payrollPage()===origin){selectedEmployee=null;location.hash='payroll/'+nextPayrollMonth(month);}});});
- for(const button of main.querySelectorAll('[data-payroll-export]'))button.onclick=()=>perform(button,async()=>{
+ for(const button of main.querySelectorAll('[data-payroll-export]'))button.onclick=()=>{
   const bankTemplate=button.dataset.payrollExport==='bank';
   if(bankTemplate){
     const bankEntries=entries;
     if(!bankEntries.length){say(L('لا يوجد موظفون مؤهلون للتصدير البنكي بعد استثناء تمهير.','No employees are eligible for bank export after excluding Tamheer.'),true);return;}
   }
-  const result=await action({operation:'export',format:button.dataset.payrollExport==='bank'?'xlsx':button.dataset.payrollExport,
-    bankTemplate,bankId:button.dataset.payrollBank,language,branchId:payrollBranch(state)||undefined});
-  const response=await fetch(companyPrefix+'/api/issued-reports?id='+encodeURIComponent(result.payrollReportId));
-  if(!response.ok)throw Error(L('تعذر تحميل التقرير. النسخة محفوظة في السجل.','Download failed. The report remains in history.'));
-  await document.fonts.ready;downloadReport(await response.json());say(L('بدأ التحميل وحُفظت نسخة في سجل التقارير الصادرة.','Download started; a copy was saved in issued reports.'));
- });
+  const body={month,operation:'export',format:bankTemplate?'xlsx':button.dataset.payrollExport,
+    bankTemplate,bankId:button.dataset.payrollBank,language,branchId:payrollBranch(state)||undefined};
+  button.closest('details').open=false;
+  void runReportJob({key:[companyPrefix,'payroll',month,body.format,body.bankId,body.branchId].join(':'),language,
+    load:async ({clientExportId,signal})=>{
+      const result=await save('payroll',{...body,clientExportId},{refreshView:false,signal});
+      return result.issuedReport;
+    },onDownload:()=>say(L('بدأ التحميل وحُفظت نسخة في سجل التقارير الصادرة.','Download started; a copy was saved in issued reports.'))});
+ };
 }

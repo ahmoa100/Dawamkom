@@ -96,7 +96,7 @@ export function excelFile(report) {
   return new Blob(zip(files), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
 
-function pdfFile(report) {
+async function pdfFile(report) {
   const canvas = document.createElement('canvas');
   const width = 1684, height = 1190;
   canvas.width = width;
@@ -138,7 +138,9 @@ function pdfFile(report) {
           x += rtl ? -w : w;
         });
       });
-      pages.push(Uint8Array.from(atob(canvas.toDataURL('image/jpeg', 0.91).split(',')[1]), character => character.charCodeAt(0)));
+      const image = await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.91));
+      if (!image) throw new Error(report.language==='ar'?'تعذّر إنشاء صفحة من التقرير.':'Could not create a report page.');
+      pages.push(new Uint8Array(await image.arrayBuffer()));
     }
   }
   const parts = [], offsets = [0];
@@ -173,9 +175,9 @@ function pdfFile(report) {
   return new Blob(parts, { type: 'application/pdf' });
 }
 
-export function downloadReport(report) {
+export async function downloadReport(report) {
   if(report.format!=='csv'||!report.bank)report={...report,start:dateText(report.start),end:dateText(report.end),rows:report.rows.map(row=>row.map(cell=>dateText(cell)))};
-  const file = report.format === 'csv' ? new Blob([(report.bankTemplate&&report.bank?.id==='snb'?snbCsvReport:csvReport)(report.rows)],{type:'text/csv;charset=utf-8'}) : report.format === 'xlsx' ? excelFile(report) : pdfFile(report);
+  const file = report.format === 'csv' ? new Blob([(report.bankTemplate&&report.bank?.id==='snb'?snbCsvReport:csvReport)(report.rows)],{type:'text/csv;charset=utf-8'}) : report.format === 'xlsx' ? excelFile(report) : await pdfFile(report);
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;
@@ -189,4 +191,66 @@ export function downloadReport(report) {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const reportJobs = new Map();
+
+export function runReportJob({ key, language, load, onDownload }) {
+  const existing = reportJobs.get(key);
+  if (existing) return existing.start();
+  const text = (ar,en) => language === 'ar' ? ar : en;
+  const notice = document.createElement('aside');
+  notice.className = 'drawer-save-failure';
+  notice.dataset.reportJob = '';
+  const status = document.createElement('span');
+  status.setAttribute('role','status');
+  const retry = document.createElement('button');
+  const dismiss = document.createElement('button');
+  for (const control of [retry,dismiss]) {
+    control.type = 'button';
+    control.className = 'button secondary compact';
+  }
+  retry.textContent = text('إعادة المحاولة','Retry');
+  dismiss.textContent = text('إغلاق','Close');
+  notice.append(status,retry,dismiss);
+  let host = document.getElementById('drawer-save-failures');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'drawer-save-failures';
+    document.body.append(host);
+  }
+  host.append(notice);
+  const clientExportId = crypto.randomUUID();
+  let running = false, report;
+  const remove = () => { reportJobs.delete(key); notice.remove(); };
+  async function start() {
+    if (running) return;
+    running = true;
+    retry.hidden = dismiss.hidden = true;
+    status.textContent = text('جارٍ تجهيز تنزيل التقرير…','Preparing report download…');
+    status.setAttribute('role','status');
+    try {
+      if (!report) {
+        const file = await load({clientExportId,signal:AbortSignal.timeout(20000)});
+        if (!file || !Array.isArray(file.rows)) throw Error(text('بيانات التقرير غير متاحة.','Report data is unavailable.'));
+        report = file;
+      }
+      if (report.format === 'pdf' && document.fonts?.status === 'loading') {
+        await Promise.race([document.fonts.ready,new Promise(resolve=>setTimeout(resolve,1200))]);
+      }
+      await downloadReport(report);
+      remove();
+      onDownload?.();
+    } catch (error) {
+      status.setAttribute('role','alert');
+      status.textContent = error.name==='TimeoutError'||error instanceof TypeError||error.unconfirmedSave
+        ? text('تعذّر تأكيد تنزيل التقرير. يمكنك إعادة المحاولة.', 'The download could not be confirmed. You can retry.')
+        : error.message;
+      retry.hidden = dismiss.hidden = false;
+    } finally { running = false; }
+  }
+  retry.onclick = start;
+  dismiss.onclick = remove;
+  reportJobs.set(key,{start});
+  return start();
 }

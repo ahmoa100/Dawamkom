@@ -361,7 +361,7 @@ function employeeLeaveHistory(employee, ownRequests, leaveTypes, now) {
   }
   return rows;
 }
-const requestSummary = ({ attachment, ...item },workspace) => ({
+const requestSummary = ({ attachment, clientCancellationId, ...item },workspace) => ({
   ...item, status: requestStatus(item),
   approverId: item.status === 'Pending' ? currentApprover(item) : item.decidedBy,
   approverIds: item.status === 'Pending'&&workspace ? approvalStepMembers(workspace,item) : [],
@@ -1857,6 +1857,7 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
           leaveRequestId: request.id, date: request.date, originalDate: request.date,
           originalEnd: request.end ?? request.date, note, submittedOn: date(), submittedAt: now, decidedAt: now,
           approverId: reviewer.id,
+          ...(body.clientCancellationId ? {clientCancellationId:body.clientCancellationId} : {}),
         };
         applyLeaveCancellation(request, cancellation, request.date);
         request.cancellationReason = note;
@@ -2247,7 +2248,7 @@ const publicState = workspace => ({
   recurringFollowUps:undefined,
   documents: (workspace.documents ?? []).map(({ data, ...document }) => document),
   documentAiProvider,
-  issuedReports: (workspace.issuedReports ?? []).map(({ rows, ...report }) => report),
+  issuedReports: (workspace.issuedReports ?? []).map(({ rows, exportReceipt, ...report }) => report),
   requests: workspace.requests.map(item=>requestSummary(item,workspace)),
   staff: workspace.staff.map(({ account, leaveBalanceAdjustments, leaveSettlement, ...person }) => ({
     ...person, approvedDevice: canUseMultipleDevices(workspace,person) ? null : account?.browserDevice ?? null,
@@ -3218,7 +3219,9 @@ export async function handleRequest(req, res, punchBatch) {
     }
     if (req.method === 'GET' && path === '/api/issued-reports') {
       const report = visibleWorkspace(demo?.state ?? workspace).issuedReports?.find(item => item.id === url.searchParams.get('id'));
-      return report ? send(200, report) : send(404, { error: 'Report not found.' });
+      if(!report)return send(404, { error: 'Report not found.' });
+      const {exportReceipt,...document}=report;
+      return send(200,document);
     }
     if (req.method === 'GET' && path === '/api/requests') {
       const source = demo?.state ?? workspace;
@@ -4285,6 +4288,34 @@ export async function handleRequest(req, res, punchBatch) {
       try { authorizeBranchAction(workspace, branchManager, path, body); }
       catch (error) { return send(403, { error: error.message }); }
     }
+    let exportReceipt;
+    const issuingReport=path==='/api/issued-reports'||(path==='/api/payroll'&&body.operation==='export');
+    if(issuingReport&&Object.hasOwn(body,'clientExportId')){
+      if(!validAttemptId(body.clientExportId))return send(400,{error:'Invalid report identifier.'});
+      const actor=signedIntoCompany||demo?'account-owner':employee?.id??'workspace-admin';
+      exportReceipt={id:body.clientExportId,actor,fingerprint:hash(JSON.stringify(body))};
+      const prior=(source.issuedReports??[]).find(report=>
+        report.exportReceipt?.id===exportReceipt.id&&report.exportReceipt.actor===actor);
+      if(prior){
+        const visible=visibleWorkspace(source);
+        if(!visible.issuedReports?.some(report=>report.id===prior.id))return send(403,{error:'Report not found.'});
+        if(prior.exportReceipt.fingerprint!==exportReceipt.fingerprint)
+          return send(409,{error:'This report was already issued with different details.'});
+        const {exportReceipt:receipt,...issuedReport}=prior;
+        return send(200,{...publicState(visible),admin,isCompanyOwner:Boolean(signedIntoCompany),canManageCompany,
+          ...(path==='/api/payroll'?{payrollReportId:prior.id}:{}),issuedReport});
+      }
+    }
+    if(path==='/api/decision'&&body.status==='Cancelled'&&Object.hasOwn(body,'clientCancellationId')){
+      if(!validAttemptId(body.clientCancellationId))return send(400,{error:'Invalid request identifier.'});
+      const actor=signedIntoCompany?'account-owner':employee?.id;
+      const prior=actor&&source.requests.find(item=>item.type==='Leave cancellation'&&item.leaveRequestId===body.id&&
+        item.approverId===actor&&item.clientCancellationId===body.clientCancellationId);
+      if(prior){
+        if(prior.note!==string(body.cancellationReason))return send(409,{error:'This cancellation was already saved with a different reason.'});
+        return send(200,{...publicState(visibleWorkspace(source)),admin,isCompanyOwner:Boolean(signedIntoCompany),canManageCompany});
+      }
+    }
     if (path === '/api/leave-balances/adjust') {
       if (!partner || (!signedIntoCompany && !branchManager)) return send(403, {error:'Employee editing permission is required.'});
       const {operation, days, requestId} = body;
@@ -4422,6 +4453,8 @@ export async function handleRequest(req, res, punchBatch) {
       let payrollReportId;
       try { payrollReportId = mutatePayroll(next, body, { owner: signedIntoCompany || Boolean(demo) || (!partner && !hostedDemo), manager: branchManager }); }
       catch (error) { return send(400, { error: error.message }); }
+      const issuedReport=exportReceipt&&next.issuedReports?.find(report=>report.id===payrollReportId);
+      if(issuedReport)next.issuedReports[0]={...issuedReport,exportReceipt};
       if (demo) demo.state = next; else await saveWorkspace(next);
       if (!demo && body.operation === 'approve' && runtime.delivery) {
         const run = next.payrollRuns.find(item => item.month === body.month);
@@ -4437,7 +4470,9 @@ export async function handleRequest(req, res, punchBatch) {
           }
         }
       }
-      return send(200, { ...publicState(visibleWorkspace(next)), admin, isCompanyOwner: Boolean(signedIntoCompany), canManageCompany, payrollReportId });
+      const visible=visibleWorkspace(next);
+      return send(200, { ...publicState(visible), admin, isCompanyOwner: Boolean(signedIntoCompany), canManageCompany, payrollReportId,
+        issuedReport: visible.issuedReports?.some(report=>report.id===payrollReportId)?issuedReport:undefined });
     }
     const staffLink = path === '/api/staff/activation-link';
     if (!demo && !partner && path === '/api/staff/update' && workspace !== state) {
@@ -4483,6 +4518,11 @@ export async function handleRequest(req, res, punchBatch) {
       return send(200, { ...publicState(visibleWorkspace(currentWorkspace ?? next)), invitation: { ...invitation, staffId: person.id }, admin,
         isCompanyOwner: Boolean(signedIntoCompany), canManageCompany });
     }
+    let issuedReport;
+    if(path==='/api/issued-reports'&&exportReceipt){
+      issuedReport=next.issuedReports[0];
+      next.issuedReports[0]={...issuedReport,exportReceipt};
+    }
     if (demo) {
       demo.state = next;
     } else {
@@ -4497,7 +4537,7 @@ export async function handleRequest(req, res, punchBatch) {
         void notifyRequestDecision(recipient?.account, companyPrefix, request.id, request.status);
       }
     }
-    return send(200, { ...publicState(visibleWorkspace(next)), admin, isCompanyOwner: Boolean(signedIntoCompany), canManageCompany });
+    return send(200, { ...publicState(visibleWorkspace(next)), admin, isCompanyOwner: Boolean(signedIntoCompany), canManageCompany, issuedReport });
   } catch (error) {
     if (storageConflict(error)) return send(409, { error: 'تغيّرت البيانات أثناء الحفظ. أعد المحاولة.' });
     console.error(error);

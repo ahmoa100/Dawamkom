@@ -1649,6 +1649,40 @@ test('Desktop cancels an approved leave with a scoped and audited refund',async(
   date:new Date(Date.parse(yesterday)-2*86400000).toISOString().slice(0,10),end:yesterday,submittedOn:yesterday});
 }));
 
+test('A lost desktop leave cancellation response retries the same audit entry',async()=>fixture(async({call,read})=>{
+ const route='/api/decision';
+ const body={id:'approved-leave-retry',status:'Cancelled',cancellationReason:'Fictional cancellation',clientCancellationId:attemptId(910)};
+ const first=await call(route,'owner',body);
+ const retry=await call(route,'owner',body);
+ assert.equal(first.status,200);
+ assert.equal(retry.status,200);
+ const original=read().requests.find(item=>item.id===body.id);
+ assert.equal(original.status,'Cancelled');
+ assert.equal(read().requests.filter(item=>item.leaveRequestId===body.id&&item.type==='Leave cancellation').length,1);
+ const audit=retry.data.requests.find(item=>item.id===original.cancellationRequestId);
+ assert.equal(audit.clientCancellationId,undefined);
+ assert.equal((await call(route,'other',body)).status,403);
+ assert.equal((await call(route,'owner',{...body,cancellationReason:'Different reason'})).status,409);
+},(workspace,{yesterday})=>{
+ workspace.requests.push({id:'approved-leave-retry',type:'Annual leave',staffId:'s',status:'Approved',date:yesterday,end:yesterday});
+}));
+
+test('A repeated report export key returns the same report and keeps its receipt private',async()=>fixture(async({call,read,today})=>{
+ const route='/api/issued-reports';
+ const body={type:'attendance-records',format:'xlsx',language:'ar',start:today,end:today,
+  rows:[['الاسم','اليوم','الوقت'],['موظف تجريبي',today,'09:00']],clientExportId:attemptId(911)};
+ const pair=await Promise.all([call(route,'owner',body),call(route,'owner',body)]);
+ assert.deepEqual(pair.map(result=>result.status),[200,200]);
+ const [first,second]=pair.map(result=>result.data);
+ assert.equal(first.issuedReport.id,second.issuedReport.id);
+ assert.deepEqual(first.issuedReport.rows,body.rows);
+ assert.equal(read().issuedReports.length,1);
+ assert.equal(first.issuedReport.exportReceipt,undefined);
+ assert.equal(first.issuedReports[0].exportReceipt,undefined);
+ assert.equal((await call(route+'?id='+first.issuedReport.id,'owner')).data.exportReceipt,undefined);
+ assert.equal((await call(route,'owner',{...body,format:'pdf'})).status,409);
+}));
+
 test('Leave submission blocks overlapping pending and approved leave across types', async()=>fixture(async({call,today})=>{
  const shift = days => new Date(Date.parse(today)+days*86400000).toISOString().slice(0,10);
  for(const [start,end] of [[2,4],[6,8]]){

@@ -1575,7 +1575,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   };
   async function useCandidateList(kind,entries,title) {
     if(kind==='download'){
-      downloadReport({type:title,format:'xlsx',language:'ar',start:data.today,
+      await downloadReport({type:title,format:'xlsx',language:'ar',start:data.today,
         rows:[['الاسم','الجوال','البريد الإلكتروني','المصدر','المدينة','العمر','مستوى اللغة الإنجليزية','التفرغ'],
           ...entries.map(({item})=>[item.name,item.phone,item.email,contactSources(item),item.city,item.age,item.language,item.availability].map(value=>value??''))]});
       return 'بدأ تنزيل القائمة.';
