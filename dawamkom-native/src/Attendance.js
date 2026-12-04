@@ -408,7 +408,7 @@ function TeamCard({person, worked, workedByShift, timeFormat}) {
   const pill=attendanceCardLabel(person,translate,language);
   const dayTotal = worked ?? blocks.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
   const hours = b => b.head ? clock(b.head.scheduledStart, timeFormat, language) + ' - ' + clock(b.head.scheduledEnd, timeFormat, language) : null;
-  const cell = (dt, dd, wide) => <View style={[st.dd, row, wide && st.ddWide]}>
+  const cell = (dt, dd, wide) => <View style={[st.dd, row, wide && st.ddWide, language==='en' && !wide && st.ddStacked]}>
     <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{dt}</Text>
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[t(12, 700, c.text, {lineHeight: 18}), {flexShrink: 1}]}>{dd}</Text>
   </View>;
@@ -474,6 +474,7 @@ const useStyles = createThemedStyles((c, mode) => ({
   pill: {borderRadius: 20, paddingVertical: 4, paddingHorizontal: 7},
   dl: {flexDirection: 'row-reverse', gap: 7, marginTop: 10},
   dd: {flex: 1, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 4, backgroundColor: mode === 'light' ? '#F1F5F0' : c.page, borderRadius: 10, paddingVertical: 5, paddingHorizontal: 7},
+  ddStacked: {flexDirection:'column',alignItems:'flex-start',justifyContent:'flex-start',gap:2},
   ddWide: {flexGrow: 0, flexShrink: 0, flexBasis: '45%', minWidth: 132},
   shiftSplit: {marginTop: 12, borderTopWidth: 1, borderTopColor: mode === 'light' ? c.line : 'rgba(120,160,170,0.25)'},
 }));
