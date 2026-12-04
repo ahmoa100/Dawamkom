@@ -830,7 +830,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         status.textContent='جارٍ اقتراح المطابقة…';
         try {
           const response=await fetch(endpoint+'/column-suggestions',{
-            method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(8000),
+            method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(23000),
             body:JSON.stringify({headers:columns.map(({title})=>title)}),
           });
           const result=await response.json();

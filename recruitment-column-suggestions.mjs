@@ -32,7 +32,7 @@ export function recruitmentSuggestionHeaders(body) {
 export async function suggestRecruitmentColumns(headers, apiKey) {
   const response = await fetch(endpoint,{
     method:'POST', headers:{'Content-Type':'application/json','x-goog-api-key':apiKey},
-    signal:AbortSignal.timeout(6000),
+    signal:AbortSignal.timeout(20000),
     body:JSON.stringify({
       systemInstruction:{parts:[{text:instructions}]},
       contents:[{role:'user',parts:[{text:JSON.stringify({headers})}]}],
