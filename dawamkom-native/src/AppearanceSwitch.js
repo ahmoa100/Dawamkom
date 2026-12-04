@@ -8,9 +8,10 @@ export function PreferenceSwitch({title, icon, options, position, opacity = 1, d
   accessibilityRole = 'button', accessibilityLabel, checked, onPress}) {
   const {c} = useTheme();
   const st = useStyles();
-  const {type: t} = useLayout();
+  const {type: t, row} = useLayout();
   const {width: viewport, fontScale} = useWindowDimensions();
-  const width = Math.min(Math.ceil(72 * Math.max(1, fontScale)), Math.floor((viewport - (title ? 124 : 92)) / 2));
+  const reservedWidth = title ? 192 : 92;
+  const width = Math.min(Math.ceil(72 * Math.max(1, fontScale)), Math.floor((viewport - reservedWidth) / 2));
   const visual = React.useMemo(() => ({
     translateX: position.interpolate({inputRange: [0, 1], outputRange: [0, width]}),
     left: position.interpolate({inputRange: [0, 1], outputRange: [c.onAccent, c.text]}),
@@ -18,7 +19,9 @@ export function PreferenceSwitch({title, icon, options, position, opacity = 1, d
   }), [position, width, c]);
   return <Pressable accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel}
     aria-checked={checked} disabled={disabled} onPress={onPress}
-    style={[title ? st.row : st.compact, disabled && st.disabled]}>
+    style={[title ? [st.row, row] : st.compact, disabled && st.disabled]}>
+    <View style={title ? st.iconTile : undefined}><Icon name={icon} size={title ? 20 : 18} color={c.mint}/></View>
+    {title ? <Text style={t(14, 700, c.text, {flex: 1, minWidth: 0, lineHeight: 21})}>{title}</Text> : null}
     <View pointerEvents="none" style={st.border}>
       <View style={st.track}>
         <Animated.View style={[st.thumb, {width, opacity, transform: [{translateX: visual.translateX}]}]}/>
@@ -29,8 +32,6 @@ export function PreferenceSwitch({title, icon, options, position, opacity = 1, d
         </View>)}
       </View>
     </View>
-    {title ? <Text style={t(14, 700, c.text, {flex: 1, lineHeight: 21})}>{title}</Text> : null}
-    <View style={title ? st.iconTile : undefined}><Icon name={icon} size={title ? 20 : 18} color={c.mint}/></View>
   </Pressable>;
 }
 
@@ -65,13 +66,13 @@ export default function AppearanceSwitch() {
 }
 
 const useStyles = createThemedStyles((c, mode) => ({
-  // Keep physical positions fixed while the app moves between RTL and LTR.
-  row: {direction: 'ltr', flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingVertical: 8, gap: 12,
+  row: {alignItems: 'center', minHeight: 56, paddingVertical: 8, gap: 12,
     borderBottomWidth: 1, borderBottomColor: c.line},
-  compact: {direction: 'ltr', flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44},
+  compact: {direction: 'ltr', flexDirection: 'row-reverse', alignItems: 'center', gap: 8, minHeight: 44},
   disabled: {opacity: 0.55},
   iconTile: {width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center'},
   border: {padding: 2, borderWidth: 1, borderColor: c.line, borderRadius: 12, backgroundColor: mode === 'light' ? c.panel : c.inset},
+  // Keep the animated thumb and its options in the same physical order.
   track: {direction: 'ltr', flexDirection: 'row'},
   option: {minHeight: 44, paddingHorizontal: 4, justifyContent: 'center'},
   thumb: {position: 'absolute', top: 0, bottom: 0, left: 0, borderRadius: 9, backgroundColor: c.mint},
