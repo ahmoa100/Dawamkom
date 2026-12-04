@@ -2892,6 +2892,7 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .recruitment-stage-handle:active { cursor:grabbing; }
 .recruitment-stage-drop { outline:2px solid var(--mint); outline-offset:2px; border-radius:6px; }
 .recruitment-drawer section { margin-block:10px; }
+.recruitment-city-field { display:grid; gap:6px; }
 @media(max-width:760px) { .recruitment-opportunity { grid-template-columns:minmax(0,1fr); } }
 
 .recruitment-home { grid-template-columns: repeat(4,minmax(0,1fr)); }

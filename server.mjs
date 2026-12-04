@@ -100,6 +100,7 @@ const files = new Map([
   ['/board-connectors.js', ['board-connectors.js', 'text/javascript']],
   ['/team-boards.js', ['team-boards.js', 'text/javascript']],
   ['/recruitment.js', ['recruitment.js', 'text/javascript']],
+  ['/recruitment-saudi-cities.js', ['recruitment-saudi-cities.js', 'text/javascript']],
   ['/recruitment-contacts-template.xlsx', ['recruitment-contacts-template.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']],
   ['/payroll-model.js', ['payroll-model.js', 'text/javascript']],
   ['/device-interface.js', ['device-interface.js', 'text/javascript']],

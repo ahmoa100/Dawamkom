@@ -2,6 +2,7 @@ import {beginSaveControl, saveInBackground} from './background-save.js';
 import {xlsxRows, delimitedRows} from './employee-import.js';
 import { dateText } from './date-format.js';
 import { downloadReport } from './report-files.js';
+import { nationalityCodes } from './staff-options.js';
 
 const candidateLabels = {
   name:'الاسم',phone:'الجوال',email:'البريد الإلكتروني',city:'المدينة',nationality:'الجنسية',age:'العمر',
@@ -70,6 +71,22 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp
 const stageName = stage => stage?.label || stageNames[stage?.id] || stage?.id || '—';
 const options = (values, selected) => Object.entries(values).map(([id,label]) => '<option value="'+esc(id)+'"'+(id===selected?' selected':'')+'>'+esc(label)+'</option>').join('');
 const field = (name, label, required = false, type = 'text') => '<label>'+label+'<input name="'+name+'" type="'+type+'"'+(required?' required':'')+'></label>';
+const namedChoices = labels => Object.fromEntries(labels.map(label=>[label,label]));
+const emptyChoice = '<option value="">اختر</option>';
+const candidateSelect = (name, choices, label = candidateLabels[name]) =>
+  '<label>'+label+'<select name="'+name+'">'+emptyChoice+options(choices)+'</select></label>';
+const countChoices = max => namedChoices([
+  ...Array.from({length:max + 1},(_,number)=>String(number)),(max + 1)+' فأكثر',
+]);
+const yesNo = namedChoices(['نعم','لا']);
+const maritalChoices = gender => ({
+  single: gender==='أنثى'?'عزباء':gender==='ذكر'?'أعزب':'أعزب / عزباء',
+  married: gender==='أنثى'?'متزوجة':gender==='ذكر'?'متزوج':'متزوج / متزوجة',
+});
+const candidateNationalities = () => {
+  const names = new Intl.DisplayNames('ar',{type:'region'});
+  return namedChoices(nationalityCodes.map(code=>names.of(code)).sort(new Intl.Collator('ar').compare));
+};
 const button = (name, action, primary = false) => '<button type="button" class="button '+(primary?'primary':'secondary')+'" data-recruit="'+action+'">'+name+'</button>';
 const submit = name => '<button class="button primary" type="submit">'+name+'</button>';
 const lookup = text => String(text ?? '').normalize('NFKC').toLowerCase().replace(/[أإآ]/g,'ا').trim();
@@ -952,10 +969,53 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     } else if (action==='import') {
       openImport();
     } else if (action==='candidate') {
-      drawer('إضافة شخص',form(field('name','الاسم',true)+field('phone','الجوال',true,'tel')+
-        '<label>المصدر<select name="source">'+options(sources(),'jadarat')+'</select></label><label>حالة التسجيل<select name="intakeStatus">'+options(intakeStatuses,'contact')+'</select></label>'+Object.entries(candidateLabels).filter(([key])=>!['name','phone'].includes(key)).map(([key,label])=>field(key,label)).join('')),async values=>{
-        await update({operation:'candidate',...Object.fromEntries(values)});contactPage=0;query='';
+      control.disabled=true;
+      let saudiCities;
+      try {
+        ({saudiCities}=await import('./recruitment-saudi-cities.js'));
+      } catch {
+        const status=host.querySelector('[data-recruit-error]');
+        if(status) status.textContent='تعذر تحميل قائمة المدن. حاول مرة أخرى.';
+        return;
+      } finally {
+        control.disabled=false;
+      }
+      if(!control.isConnected) return;
+      const dialog=drawer('إضافة شخص',form(
+        field('name',candidateLabels.name,true)+field('phone',candidateLabels.phone,true,'tel')+
+        '<label>المصدر<select name="source">'+options(sources(),'jadarat')+'</select></label>'+
+        '<label>حالة التسجيل<select name="intakeStatus">'+options(intakeStatuses,'contact')+'</select></label>'+
+        field('email',candidateLabels.email)+
+        '<div class="recruitment-city-field">'+candidateSelect('city',namedChoices(saudiCities))+
+          '<input type="search" data-city-search aria-label="ابحث عن مدينة" placeholder="ابحث عن مدينة"></div>'+
+        candidateSelect('nationality',candidateNationalities())+field('age',candidateLabels.age)+
+        candidateSelect('gender',namedChoices(['أنثى','ذكر']))+candidateSelect('maritalStatus',maritalChoices(''))+
+        candidateSelect('drives',namedChoices(['نعم','لا','لدي سائق']))+
+        candidateSelect('children',countChoices(20))+candidateSelect('experience',countChoices(60))+
+        candidateSelect('employed',yesNo)+candidateSelect('mixedWork',yesNo)+
+        field('specialty',candidateLabels.specialty)+candidateSelect('language',namedChoices(['مبتدئ','متوسط','متقدم']))+
+        candidateSelect('accommodation',yesNo,'هل لدى المتقدم إعاقة؟')
+      ),async values=>{
+        const details=Object.fromEntries(values);
+        if(details.maritalStatus) details.maritalStatus=maritalChoices(details.gender)[details.maritalStatus];
+        await update({operation:'candidate',...details});contactPage=0;query='';
       });
+      const gender=dialog.querySelector('[name="gender"]');
+      const marital=dialog.querySelector('[name="maritalStatus"]');
+      gender.onchange=()=>{
+        for (const [value,label] of Object.entries(maritalChoices(gender.value))) {
+          marital.querySelector('option[value="'+value+'"]').textContent=label;
+        }
+      };
+      const city=dialog.querySelector('[name="city"]');
+      const citySearch=dialog.querySelector('[data-city-search]');
+      citySearch.oninput=()=>{
+        const term=lookup(citySearch.value);
+        const selected=city.value;
+        const matches=saudiCities.filter(name=>name===selected || lookup(name).includes(term));
+        city.innerHTML=emptyChoice+options(namedChoices(matches),selected);
+        if(!matches.length) city.options[0].textContent='لا توجد مدينة مطابقة';
+      };
     } else if (action==='campaign') {
       const picker = criterionPicker();
       picker.bind(drawer('ترشيح جديد',form(field('title','اسم الترشيح',true)+field('job','الوظيفة',true)+
