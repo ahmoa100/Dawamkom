@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   browser-checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
@@ -22,11 +22,11 @@ jobs:
           persist-credentials: false
       - name: Install browser test dependencies
         working-directory: tests/browser
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
+        run: npm ci
       - name: Run Dawamkom browser checks
         working-directory: tests/browser
+        env:
+          PLAYWRIGHT_BROWSER_EXECUTABLE: /usr/bin/google-chrome
         run: npm test
   deploy:
     needs: browser-checks
