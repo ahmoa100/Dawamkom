@@ -112,7 +112,7 @@ export function resetRecruitmentNavigation() {
 const selected = new Map();
 
 export function recruitmentMarkup() {
-  return '<h1>التوظيف</h1><div id="recruitment-page" aria-live="polite"><p class="hint">جارٍ التحميل…</p></div>';
+  return '<h1 class="recruitment-page-title">التوظيف</h1><div id="recruitment-page" aria-live="polite"><p class="hint">جارٍ التحميل…</p></div>';
 }
 
 export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
@@ -556,10 +556,13 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       members.map(({member,item})=>{
         const movable=data.access.edit&&canMove({member,item});
         const picking=selectingMove&&data.access.edit;
+        const source=esc(contactSources(item));
+        const name=esc(item.name);
         const card='<button type="button" class="recruitment-person" data-recruit="board-card" data-id="'+esc(item.id)+'"'+
           (selectingMove?'':' aria-expanded="false"')+
           englishDescription(item)+(movable&&!selectingMove&&!movePending?' data-candidate-drag':'')+
-          '><strong>'+esc(item.name)+englishMarker(item)+'</strong><small>'+esc(contactSources(item))+'</small></button>';
+          '><strong><span class="recruitment-candidate-name" title="'+name+'">'+name+'</span>'+englishMarker(item)+'</strong>'+
+          '<small title="'+source+'">'+source+'</small></button>';
         return picking?'<div class="recruitment-move-card"><input type="checkbox" data-board-move-pick value="'+esc(item.id)+
           '" aria-label="تحديد '+esc(item.name)+'"'+(moveSelection.has(item.id)?' checked':'')+'>'+card+'</div>':card;
       }).join('')+(members.length?'':'<p class="hint">'+(total?'لا يوجد مرشحون مطابقون.':'لا يوجد مرشحون.')+'</p>')+
@@ -675,7 +678,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     place();
     if(keyboard)panel.querySelector('button')?.focus({preventScroll:true});
   }
-  const campaignView = (current,filtersOpen) => {
+  const campaignView = (current,filtersOpen,breadcrumbs) => {
     const matches = suggestionsOpen ? activeContacts().map(item => suggested(item,current)).filter(Boolean).sort((a,b)=>b.matched.length-a.matched.length) : [];
     const opportunity = !suggestionsOpen ? '' : '<div class="recruitment-opportunity"><section class="card"><h2>معايير الفرصة</h2>'+(data.access.edit?button('معايير الترشيح','scorecard',true):'')+'<p>الفرع · '+esc(current.branch==='all'?'كل الفروع':data.branches.find(branch=>branch.id===current.branch)?.name)+'</p><p>تاريخ الإغلاق · '+esc(dateText(current.deadline))+'</p><p>'+esc(current.criteria || 'جميع المتقدمين المتاحين')+'</p>'+ (current.requirements??[]).map(rule=>'<p>'+esc(scoreText(rule.category,rule.minimum)+(rule.required?' · أساسي':' · تفضيل'))+'</p>').join('')+'</section>'+
       '<section class="card"><h2>أسماء مقترحة من القاعدة</h2><div class="table-wrap"><table><thead><tr><th>الاسم</th><th>المصدر</th><th>سبب الاقتراح</th><th>المرحلة المقترحة</th><th>مرحلة الدخول</th></tr></thead><tbody>'+
@@ -699,16 +702,18 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const firstStage=current.stages[0];
     const branch=current.branch==='all'?'كل الفروع':data.branches.find(item=>item.id===current.branch)?.name||'';
     return '<div class="recruitment-split"><section class="recruitment-workspace recruitment-campaign"><header class="recruitment-campaign-header">'+
-      '<div><h2>'+esc(current.title)+'</h2><p class="hint">'+[current.job,branch].filter(Boolean).map(esc).join(' · ')+'</p></div>'+
+      '<div class="recruitment-campaign-identity">'+breadcrumbs+'<div class="recruitment-campaign-title"><h1>'+esc(current.title)+'</h1>'+
+      '<p class="hint">'+[current.job,branch].filter(Boolean).map(esc).join(' · ')+'</p></div></div>'+
       '<div class="recruitment-campaign-actions">'+(data.access.edit?button('تعديل المراحل','stages')+
       (firstStage?'<button type="button" class="button primary" data-recruit="stage-add-contact" data-id="'+esc(firstStage.id)+'">+ إضافة مرشحين</button>':''):'')+'</div></header>'+
       '<div class="recruitment-campaign-toolbar"><label class="recruitment-campaign-search"><span class="recruitment-search-label">بحث عن مرشح</span>'+
       '<input type="search" name="boardQuery" placeholder="بحث بالاسم أو رقم الجوال"></label>'+
-      '<label class="recruitment-campaign-source">المصدر<select data-board-source>'+options(sourceOptions(),boardSource)+'</select></label>'+filters+
-      '</div>'+opportunity+'<div class="recruitment-campaign-summary"><p class="hint" data-board-result-count role="status">'+resultCount(boardResultCount(groups))+'</p>'+
-      (moveFeedback?.campaignId===current.id?'<span class="recruitment-move-feedback" role="'+(moveFeedback.failed?'alert':'status')+'">'+esc(moveFeedback.text)+'</span>':'')+
+      '<select class="recruitment-campaign-source" data-board-source aria-label="المصدر">'+options({...sourceOptions(),all:'كل المصادر'},boardSource)+'</select>'+filters+
+      '<p class="hint recruitment-campaign-count" data-board-result-count role="status">'+resultCount(boardResultCount(groups))+'</p>'+
       '<div class="recruitment-campaign-actions">'+button(suggestionsOpen?'إخفاء الأسماء المقترحة':'الأسماء المقترحة','show-suggestions')+
-      (data.access.edit&&!selectingMove?button('تحديد مرشحين','move-start'):'')+'</div></div>'+moveControls(current)+
+      (data.access.edit&&!selectingMove?button('تحديد مرشحين','move-start'):'')+'</div></div>'+opportunity+
+      (moveFeedback?.campaignId===current.id?'<p class="recruitment-move-feedback" role="'+(moveFeedback.failed?'alert':'status')+'">'+esc(moveFeedback.text)+'</p>':'')+
+      moveControls(current)+
       '<button type="button" class="button secondary compact recruitment-stage-fit" data-recruit="fit-stages"'+
         (scale===1?' hidden':'')+'>ملاءمة المراحل للعرض</button>'+
       '<div class="recruitment-board" role="region" aria-label="مراحل الترشيح" style="--stage-count:'+
@@ -731,8 +736,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const divider = '<span aria-hidden="true">‹</span>';
     const back = section ? '<nav class="recruitment-breadcrumbs" aria-label="مسار التوظيف">' +
       '<button type="button" data-recruit="home">التوظيف</button>' + divider +
-      (current ? '<button type="button" data-recruit="back">الترشيحات</button>' + divider +
-        '<span aria-current="page">'+esc(current.title)+'</span>' :
+      (current ? '<button type="button" data-recruit="back">الترشيحات</button>' :
         '<span aria-current="page">'+esc(section)+'</span>') +
       '</nav>' : '';
     const criteria = '<section class="card"><h2>معايير الاختيار</h2><p class="hint">درجة كل معيار من ١٠.</p>'+
@@ -741,8 +745,9 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         (data.access.edit?'<button type="button" class="button secondary compact" data-recruit="delete-criterion" data-id="'+esc(item.id)+
           '" aria-label="حذف معيار '+esc(item.label)+'">×</button>':'')+'</li>').join('')+'</ul>'+
       (data.access.edit?button('إضافة معيار','add-criterion',true)+button('تعديل الملاحظات','edit-criteria'):'')+'</section>';
-    host.innerHTML = back+
-      (mode==='landing'?home:mode==='criteria'?criteria:mode==='pool'?pool():current?campaignView(current,filtersOpen):list())+'<p role="alert" data-recruit-error></p>';
+    host.classList.toggle('is-campaign-board',Boolean(current));
+    host.innerHTML = (current?'':back)+
+      (mode==='landing'?home:mode==='criteria'?criteria:mode==='pool'?pool():current?campaignView(current,filtersOpen,back):list())+'<p role="alert" data-recruit-error></p>';
     const input = host.querySelector('[name=query]');
     if (input) {
       input.value = query;

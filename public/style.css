@@ -3371,47 +3371,50 @@ button[data-save-pending]::after {
 }
 .recruitment-pagination { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-block: 8px; }
 
-.recruitment-campaign-header,.recruitment-campaign-summary,.recruitment-campaign-actions {
-  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;
-}
-.recruitment-campaign-header { margin-block:0 16px; }
-.recruitment-campaign-header h2 { margin:0; font-size:clamp(1.3rem,2vw,1.65rem); overflow-wrap:anywhere; }
-.recruitment-campaign-header p,.recruitment-campaign-summary p { margin:0; }
-.recruitment-campaign-header p { margin-block-start:4px; }
+.recruitment-page-title:has(+ .is-campaign-board) { display:none; }
+.recruitment-campaign-header,.recruitment-campaign-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.recruitment-campaign-header { justify-content:space-between; margin-block-end:10px; }
+.recruitment-campaign-identity { min-inline-size:0; }
+.recruitment-campaign-identity .recruitment-breadcrumbs { gap:5px; font-size:.8rem; }
+.recruitment-campaign-title { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 10px; }
+.recruitment-campaign-title h1 { margin:0; font-size:1.25rem; line-height:1.4; overflow-wrap:anywhere; }
+.recruitment-campaign-title p { margin:0; font-size:.86rem; overflow-wrap:anywhere; }
 .recruitment-campaign-toolbar {
-  position:relative; z-index:4; display:grid; grid-template-columns:minmax(0,28rem) auto auto;
-  justify-content:start; align-items:center; gap:8px; padding:10px;
-  border:1px solid var(--line); border-radius:12px; background:var(--card);
+  position:relative; z-index:4; display:flex; flex-wrap:wrap; align-items:center; gap:7px; margin-block-end:8px;
 }
 .recruitment-campaign-toolbar label { margin:0; min-inline-size:0; }
-.recruitment-campaign-source { display:flex; align-items:center; gap:8px; }
-.recruitment-campaign-source select { inline-size:auto; max-inline-size:10rem; }
+.recruitment-campaign-search { flex:1 1 14rem; max-inline-size:28rem; }
+.recruitment-campaign-search input { inline-size:100%; }
+.recruitment-campaign-source { inline-size:auto; max-inline-size:10rem; }
+.recruitment-campaign-count { margin:0; padding-inline:2px; white-space:nowrap; }
+.recruitment-campaign-toolbar > .recruitment-campaign-actions { margin-inline-start:auto; }
+.recruitment-campaign-header .button,.recruitment-campaign-toolbar .button,
+.recruitment-campaign-toolbar :is(input[type=search],.recruitment-campaign-source) { min-block-size:36px; padding-block:5px; }
 .recruitment-search-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 .recruitment-campaign-filters > summary,.recruitment-stage-menu > summary,.recruitment-stage-add {
   list-style:none; display:grid; place-items:center; cursor:pointer; border:1px solid var(--line);
   border-radius:7px; background:transparent; color:inherit; padding:0; min-inline-size:32px; min-block-size:32px;
 }
 :is(.recruitment-campaign-filters,.recruitment-stage-menu) > summary::-webkit-details-marker { display:none; }
-.recruitment-campaign-filters > summary { display:flex; justify-content:center; gap:6px; min-block-size:40px; padding-inline:12px; }
+.recruitment-campaign-filters > summary { display:flex; justify-content:center; gap:6px; min-block-size:36px; padding-inline:10px; }
 :is(.recruitment-campaign-filters,.recruitment-stage-menu)[open] > summary,
 :is(.recruitment-stage-menu > summary,.recruitment-stage-add):hover { background:var(--ui-hover); }
 .recruitment-campaign-filter-fields {
-  position:absolute; inset-inline:10px; inset-block-start:calc(100% + 4px);
+  position:absolute; inset-inline:0; inset-block-start:calc(100% + 4px);
   display:grid; grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr)); align-items:end; gap:10px;
   padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--card); box-shadow:0 8px 25px #0003;
 }
-.recruitment-campaign-summary { margin-block:12px 8px; }
-.recruitment-campaign-summary .recruitment-campaign-actions { margin-inline-start:auto; }
 .recruitment-board-column { position:relative; container-type:inline-size; min-block-size:228px; padding:10px; }
-.recruitment-board-column:has(.recruitment-stage-menu[open]) { z-index:3; }
-.recruitment-stage-heading { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-block-size:44px; }
+.recruitment-board-column:has(.recruitment-stage-menu[open]) { z-index:5; }
+.recruitment-stage-heading { position:relative; display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-block-size:44px; }
 .recruitment-stage-heading h3 { margin:0; min-inline-size:0; max-inline-size:100%; font-size:.96rem; line-height:1.35; overflow-wrap:anywhere; }
 .recruitment-stage-heading > .recruitment-status { flex:none; white-space:nowrap; }
 .recruitment-stage-tools { display:flex; gap:4px; margin-inline-start:auto; }
 .recruitment-stage-tools:empty { display:none; }
 .recruitment-stage-menu > div {
-  position:absolute; inset-inline-end:8px; inset-block-start:58px; z-index:5; min-inline-size:min(10rem,calc(100% - 16px));
-  padding:4px; border:1px solid var(--line); border-radius:8px; background:var(--card); box-shadow:0 8px 20px #0003;
+  position:absolute; inset-inline-end:0; inset-block-start:calc(100% + 4px); z-index:5;
+  box-sizing:border-box; inline-size:min(11rem,100%); padding:4px; border:1px solid var(--line); border-radius:8px;
+  background:var(--ui-surface,var(--dark-surface,#192b32)); box-shadow:0 8px 20px #0003;
 }
 .recruitment-stage-menu button {
   display:flex; align-items:center; gap:6px; inline-size:100%; min-block-size:32px; padding:4px 6px;
@@ -3430,22 +3433,32 @@ button[data-save-pending]::after {
 @container (max-width:240px) {
   .recruitment-stage-heading { align-content:start; }
   .recruitment-stage-heading h3 { flex:1 1 calc(100% - 46px); }
-  .recruitment-stage-menu > div { inset-block-start:87px; }
 }
 .recruitment-board .recruitment-person,
 .recruitment-person.recruitment-stage-preview { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:36px; padding:6px 8px; border-inline-start-width:1px; margin-block:4px; }
 .recruitment-person strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .recruitment-person small { flex:none; color:var(--muted); white-space:nowrap; }
 .recruitment-campaign .recruitment-stage-body .recruitment-person {
-  display:grid; justify-content:stretch; gap:2px; min-block-size:46px; margin:0; padding:8px 10px;
+  gap:6px; min-block-size:36px; margin:0; padding:6px 8px;
   background:color-mix(in srgb,var(--ui-raised) 29%,var(--card));
 }
 .recruitment-campaign .recruitment-person:hover { background:var(--ui-hover); }
-.recruitment-campaign .recruitment-person strong { white-space:normal; overflow-wrap:anywhere; }
+.recruitment-board .recruitment-person strong,.recruitment-stage-preview strong {
+  display:flex; align-items:center; gap:4px; font-size:.875rem; line-height:1.45;
+}
+.recruitment-candidate-name {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  min-inline-size:0; overflow:hidden; white-space:normal; overflow-wrap:anywhere;
+}
+.recruitment-person strong > .recruitment-language-pending { flex:none; }
+.recruitment-board .recruitment-person small,.recruitment-stage-preview small {
+  margin-inline-start:auto; max-inline-size:38%; overflow:hidden; text-overflow:ellipsis; font-size:.76rem;
+}
+@media (min-width:900px) {
+  .recruitment-campaign .recruitment-stage-body { max-block-size:clamp(180px,calc(100dvh - 315px),38rem); }
+}
 @media (max-width:620px) {
-  .recruitment-campaign-toolbar { grid-template-columns:minmax(0,1fr) auto; }
-  .recruitment-campaign-search { grid-column:1/-1; }
-  .recruitment-campaign-source select { max-inline-size:100%; }
+  .recruitment-campaign-search { flex-basis:100%; max-inline-size:none; }
 }
 .recruitment-person[data-candidate-drag] { cursor:grab; touch-action:pan-y; }
 .recruitment-person[data-candidate-drag]:active { cursor:grabbing; }
