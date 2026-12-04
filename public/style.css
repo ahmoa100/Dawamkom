@@ -3629,7 +3629,9 @@ html:has(.ticket-wf-layout){scrollbar-gutter:stable}
   border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:rotate(45deg);
 }
 .candidate-stage-review[open] > summary::after { transform:rotate(225deg); }
-.candidate-stage-evaluator { font-weight:650; overflow-wrap:anywhere; }
+.candidate-stage-reviewer { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 7px; min-inline-size:0; }
+.candidate-stage-reviewer > span { color:var(--muted); font-size:.72rem; }
+.candidate-stage-evaluator { color:var(--text); font-weight:650; overflow-wrap:anywhere; }
 .candidate-stage-rating { display:flex; flex-wrap:wrap; align-items:center; gap:3px 9px; }
 .candidate-stage-rating bdi { font-weight:750; color:var(--ui-positive); white-space:nowrap; }
 .candidate-stage-stars { position:relative; color:color-mix(in srgb,var(--muted) 44%,transparent); font:13px/1.2 "Segoe UI Symbol",sans-serif; letter-spacing:1px; white-space:nowrap; }

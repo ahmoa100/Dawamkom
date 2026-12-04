@@ -566,36 +566,46 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       'aria-keyshortcuts="ArrowLeft ArrowRight Home" title="اسحب لتغيير عرض المراحل"></button></section>';
     }).join('');
   };
+  const boardStageReview = (step,review) => {
+    const evaluator=reviewEvaluator(review);
+    const criteria=review.stageEvaluation?.length?review.stageEvaluation:
+      Object.entries(review.criteriaScores??{}).map(([id,points])=>({label:criterionName(id),points,maxPoints:10}));
+    const [points,max]=stagePoints(criteria);
+    const score=max>0?Math.min(10,Math.max(0,10*points/max)):null;
+    const scoreLabel=score===null?'':scoreNumber(score)+' من ١٠';
+    const rating=score===null?'':'<span class="candidate-stage-rating"><span class="candidate-stage-stars" aria-hidden="true" dir="ltr">'+
+      '★★★★★★★★★★<span style="inline-size:'+score*10+'%">★★★★★★★★★★</span></span><bdi>'+scoreLabel+'</bdi></span>';
+    const reviewer='<span class="candidate-stage-reviewer"><span>المقيّم</span> <strong class="candidate-stage-evaluator">'+
+      esc(evaluator)+'</strong></span>';
+    const recorder=review.assessorName&&review.by;
+    if(!criteria.length&&!review.note&&!recorder) return '<p>'+reviewer+'</p>';
+    return '<details class="candidate-stage-review"><summary aria-label="'+
+      esc('تفاصيل تقييم '+stageName(step)+' · '+evaluator+(scoreLabel?' · '+scoreLabel:''))+'">'+reviewer+rating+'</summary>'+
+      (criteria.length?'<dl>'+criteria.map(criterion=>'<div><dt>'+esc(criterion.label)+'</dt><dd><bdi>'+
+        stagePointsLabel([criterion.points,criterion.maxPoints])+'</bdi></dd></div>').join('')+'</dl>':'')+
+      (review.note?'<p>'+esc(review.note)+'</p>':'')+
+      (recorder?'<p>سجّل التقييم · '+esc(recorder)+'</p>':'')+'</details>';
+  };
   const boardPanel = current => {
     const record=current.members.find(member=>member.candidateId===boardId);
     const item=record&&person(record.candidateId);
     if (!item || !boardMatches(item)) return '';
     const index=current.stages.findIndex(stage=>stage.id===record.stage), stage=current.stages[index];
     const next=current.stages[index+1];
-    const reviews=new Map(record.reviews.map(review=>[review.stage,review]));
+    const reviews=new Map();
+    for (const review of record.reviews) {
+      if (!reviews.has(review.stage)) reviews.set(review.stage,[]);
+      reviews.get(review.stage).push(review);
+    }
     const positions=current.stages.map((step,i)=>{
-      const review=reviews.get(step.id);
+      const stageReviews=reviews.get(step.id);
       const assigned=stageEvaluatorName(step.evaluatorId);
-      const evaluator=reviewEvaluator(review);
       const currentStep=i===index;
-      const status=currentStep?'الحالية':review?'مقيّمة':i<index?'تم الانتقال':'قادمة';
-      const criteria=review?.stageEvaluation?.length?review.stageEvaluation:
-        Object.entries(review?.criteriaScores??{}).map(([id,points])=>({label:criterionName(id),points,maxPoints:10}));
-      const [points,max]=stagePoints(criteria);
-      const score=max>0?Math.min(10,Math.max(0,10*points/max)):null;
-      const scoreLabel=score===null?'':scoreNumber(score)+' من ١٠';
-      const rating=score===null?'':'<span class="candidate-stage-rating"><span class="candidate-stage-stars" aria-hidden="true" dir="ltr">'+
-        '★★★★★★★★★★<span style="inline-size:'+score*10+'%">★★★★★★★★★★</span></span><bdi>'+scoreLabel+'</bdi></span>';
-      const reviewer='<strong class="candidate-stage-evaluator">'+esc(evaluator)+'</strong>';
-      const evaluation=!review?(assigned?'<p>مسؤول التقييم · '+esc(assigned)+'</p>':''):
-        (criteria.length||review.note?'<details class="candidate-stage-review"><summary aria-label="'+
-          esc('تفاصيل تقييم '+stageName(step)+' · '+evaluator+(scoreLabel?' · '+scoreLabel:''))+'">'+reviewer+rating+'</summary>'+
-          (criteria.length?'<dl>'+criteria.map(criterion=>'<div><dt>'+esc(criterion.label)+'</dt><dd><bdi>'+
-            stagePointsLabel([criterion.points,criterion.maxPoints])+'</bdi></dd></div>').join('')+'</dl>':'')+
-          (review.note?'<p>'+esc(review.note)+'</p>':'')+
-          (review.assessorName&&review.by?'<p>سجّل التقييم · '+esc(review.by)+'</p>':'')+'</details>':'<p>'+reviewer+'</p>');
-      return '<li class="candidate-timeline-step" data-state="'+(currentStep?'current':review?'complete':'later')+'">'+
-        '<span class="candidate-timeline-marker" aria-hidden="true">'+(review?'✓':numbers.format(i+1))+'</span>'+
+      const status=currentStep?'الحالية':stageReviews?'مقيّمة':i<index?'تم الانتقال':'قادمة';
+      const evaluation=stageReviews?stageReviews.reverse().map(review=>boardStageReview(step,review)).join(''):
+        assigned?'<p>مسؤول التقييم · '+esc(assigned)+'</p>':'';
+      return '<li class="candidate-timeline-step" data-state="'+(currentStep?'current':stageReviews?'complete':'later')+'">'+
+        '<span class="candidate-timeline-marker" aria-hidden="true">'+(stageReviews?'✓':numbers.format(i+1))+'</span>'+
         '<div class="candidate-timeline-main"><div class="candidate-stage-heading"><strong>'+esc(stageName(step))+'</strong>'+
         '<span>'+status+'</span></div>'+evaluation+'</div></li>';
     }).join('');
