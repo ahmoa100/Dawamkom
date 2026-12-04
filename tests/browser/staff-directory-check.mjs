@@ -143,6 +143,7 @@ try {
     await page.locator('.recruitment-filters input[name=query]').fill(name);
     await page.getByRole('button',{name,exact:true}).click();
     const card=page.getByRole('complementary',{name:'بطاقة المتقدم'});
+    await card.getByText('بيانات إضافية',{exact:true}).click();
     await card.getByText('سعودي',{exact:true}).waitFor();
     assert.equal(await card.getByText('اللغة الإنجليزية',{exact:true}).count(),1);
 
