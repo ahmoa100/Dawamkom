@@ -235,15 +235,17 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
         if (!campaign.members.some(item => item.candidateId === row.id))
           campaign.members.push({ candidateId: row.id, stage: row.stage, priority: 'medium', outcome: 'active', reviews: [] });
       }
-    } else if (body.operation === 'advance-visible') {
+    } else if (body.operation === 'advance-visible' || body.operation === 'move-candidates') {
+      const advance=body.operation==='advance-visible';
       const stageIndex=campaign.stages.findIndex(stage=>stage.id===body.stage);
-      const next=stageIndex<0?null:campaign.stages[stageIndex+1];
-      require(next && Array.isArray(body.candidateIds) && body.candidateIds.length &&
+      const next=advance?(stageIndex<0?null:campaign.stages[stageIndex+1]):campaign.stages.find(stage=>stage.id===body.stage);
+      require(next && Array.isArray(body.candidateIds) && body.candidateIds.length>0 &&
+        body.candidateIds.length<=campaign.members.length &&
         new Set(body.candidateIds).size===body.candidateIds.length, 'حدد مرشحين ومرحلة تالية صالحة.');
       const contacts=new Map(data.candidates.map(item=>[item.id,item]));
       const members=new Map(campaign.members.map(item=>[item.candidateId,item]));
       const moving=body.candidateIds.map(id=>members.get(id));
-      require(moving.every(item=>item?.stage===body.stage && item.outcome==='active' &&
+      require(moving.every(item=>item && (advance ? item.stage===body.stage : item.stage!==next.id) && item.outcome==='active' &&
         contacts.has(item.candidateId) && !contacts.get(item.candidateId).excluded),
       'تغيّرت المرحلة أو حالة أحد المرشحين. حدّث القائمة وحاول مرة أخرى.');
       for(const item of moving) item.stage=next.id;

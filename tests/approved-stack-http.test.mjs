@@ -1788,6 +1788,35 @@ test('HTTP burst punches persist once per employee before acknowledgment and res
  }
 }));
 
+test('HTTP recruitment moves selected candidates atomically and returns only the confirmed version',async()=>fixture(async({call,read})=>{
+ const path='/api/recruitment';
+ const move={operation:'move-candidates',campaignId:'campaign',stage:'decision',version:0};
+ const before=read().recruitment;
+ const rejected=await call(path,'owner',{...move,candidateIds:['one','blocked']});
+ assert.equal(rejected.status,400);
+ assert.deepEqual(read().recruitment,before);
+ assert.equal((await call(path,'m',{...move,candidateIds:['one']})).status,403);
+ assert.equal((await call(path,'owner',{...move,candidateIds:['one','one']})).status,400);
+ assert.equal((await call(path,'owner',{...move,stage:'missing',candidateIds:['one']})).status,400);
+ const saved=await call(path,'owner',{...move,candidateIds:['one','two']});
+ assert.equal(saved.status,200);
+ assert.deepEqual(saved.data,{version:1});
+ const members=read().recruitment.campaigns[0].members;
+ assert.deepEqual(members.map(member=>[member.candidateId,member.stage]),[
+  ['one','decision'],['two','decision'],['untouched','language'],['blocked','hr'],
+ ]);
+ assert.deepEqual(members[0].reviews,before.campaigns[0].members[0].reviews);
+ assert.equal(members[0].priority,'medium');
+ assert.equal((await call(path,'owner',{...move,candidateIds:['untouched']})).status,400);
+},(workspace,{today})=>{
+ const candidates=['one','two','untouched','blocked'];
+ workspace.recruitment={version:0,candidates:candidates.map(id=>({id,name:id,excluded:id==='blocked'})),campaigns:[{
+  id:'campaign',title:'Fixture campaign',deadline:today,stages:[{id:'hr'},{id:'language'},{id:'decision'}],
+  members:candidates.map(id=>({candidateId:id,stage:['two','untouched'].includes(id)?'language':'hr',priority:'medium',
+   outcome:'active',reviews:id==='one'?[{stage:'hr',by:'Fixture',date:today,note:'Retain this review'}]:[]})),
+ }]};
+}));
+
 test('HTTP recruitment stage evaluators record separate scores that follow the candidate',async()=>fixture(async({call,read})=>{
  const route='/api/recruitment';
  let data=(await call(route,'owner')).data;

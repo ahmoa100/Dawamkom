@@ -3522,7 +3522,7 @@ export async function handleRequest(req, res, punchBatch) {
       const chunks = [];
       for await (const part of req) {
         size += part.length;
-        if (size > (path === '/api/organization' ? organizationBodyLimit : path === '/api/documents' ? documentBodyLimit : ['/api/recruitment','/api/team-boards'].includes(path) ? 512 * 1024 : path === '/api/documents/suggest' ? 160000 : ['/api/account/avatar','/api/employee/avatar'].includes(path) ? 700000 : ['/api/follow-up/create','/api/employee/follow-up/tickets'].includes(path) ? 6 * attachmentBodyLimit : ['/api/employee/requests', '/api/payroll', '/api/work-assignments', '/api/follow-up/update','/api/follow-up/choices'].includes(path) ? attachmentBodyLimit :
+        if (size > (path === '/api/organization' ? organizationBodyLimit : path === '/api/documents' ? documentBodyLimit : path === '/api/recruitment' ? 1024 * 1024 : path === '/api/team-boards' ? 512 * 1024 : path === '/api/documents/suggest' ? 160000 : ['/api/account/avatar','/api/employee/avatar'].includes(path) ? 700000 : ['/api/follow-up/create','/api/employee/follow-up/tickets'].includes(path) ? 6 * attachmentBodyLimit : ['/api/employee/requests', '/api/payroll', '/api/work-assignments', '/api/follow-up/update','/api/follow-up/choices'].includes(path) ? attachmentBodyLimit :
           path === '/api/issued-reports' ? 2 * 1024 * 1024 : path === '/api/encouragement-settings' ? 256 * 1024 : 8192)) {
           return send(413, { error: 'Request too large.' });
         }
@@ -3745,14 +3745,22 @@ export async function handleRequest(req, res, punchBatch) {
     if (path === '/api/recruitment') {
       if (!demo && (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view || !recruitmentAccess.edit))
         return send(403,{error:'لا تملك صلاحية تعديل التوظيف.'});
-      const next = {...workspace, recruitment: structuredClone(recruitmentState(workspace))};
-      normalizeRecruitmentPhones(next);
+      const moveOnly=body?.operation==='move-candidates';
+      const recruitment=recruitmentState(workspace);
+      const ids=moveOnly&&Array.isArray(body.candidateIds)?new Set(body.candidateIds):null;
+      const next={...workspace,recruitment:moveOnly?{
+        ...recruitment,campaigns:recruitment.campaigns.map(campaign=>campaign.id===body.campaignId
+          ? {...campaign,members:campaign.members.map(member=>ids?.has(member.candidateId)?{...member}:member)}
+          : campaign),
+      }:structuredClone(recruitment)};
+      if(!moveOnly)normalizeRecruitmentPhones(next);
       const actor = demo ? 'مسؤول المعاينة' : signedIntoCompany ? partner.contactName || partner.name : employee.nameAr || employee.name;
       try { updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,
         demo ? 'public-demo' : signedIntoCompany ? `company:${partner.id}` : `employee:${employee.id}`,
-        recruitmentContactOwners(workspace),recruitmentStageEvaluators(workspace)); }
+        ...(moveOnly?[]:[recruitmentContactOwners(workspace),recruitmentStageEvaluators(workspace)])); }
       catch (error) { return send(400,{error:error.message}); }
       await saveWorkspace(next);
+      if(moveOnly)return send(200,{version:next.recruitment.version});
       return send(200,recruitmentPayload(next));
     }
     if (['/api/employee/correction-approval','/api/employee/review-decision'].includes(path) && req.method === 'POST') {
