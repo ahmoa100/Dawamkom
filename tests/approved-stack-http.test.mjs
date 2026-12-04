@@ -1890,6 +1890,43 @@ test('recruitment normalizes Saudi phones, rejects duplicates across tabs and ro
  ]};
 }));
 
+test('contact import moves only explicitly selected matches and preserves their records',async()=>fixture(async({call,read})=>{
+ const route='/api/recruitment';
+ const initial=(await call(route,'owner')).data;
+ const move={existingContactId:'jade',previousSource:'jadarat',phone:'050 111 2233'};
+ const fresh={name:'New import',phone:'0501112240',city:'Tabuk'};
+ const send=(version,rows,actor='owner')=>call(route,actor,{operation:'import',source:'tamheer',version,rows});
+ assert.equal((await send(initial.version,[move],'m')).status,403);
+ assert.equal((await send(initial.version,[move,{...move,existingContactId:'other'}])).status,400);
+ assert.equal((await send(initial.version,[move,move])).status,400);
+ assert.deepEqual((await call(route,'owner')).data.candidates,initial.candidates);
+ const saved=await send(initial.version,[fresh,move]);
+ assert.equal(saved.status,200);
+ const stored=read().recruitment;
+ const moved=stored.candidates.find(item=>item.id==='jade');
+ assert.equal(moved.source,'tamheer');
+ assert.equal(moved.name,'Original name');
+ assert.equal(moved.contactOwnerId,'owner');
+ assert.equal(moved.lastContactOn,'2026-01-01');
+ assert.equal(moved.englishAssessment.value,4);
+ assert.equal(moved.contactHistory.at(-1).previousSource,'jadarat');
+ assert.equal(moved.contactHistory.at(-1).source,'tamheer');
+ assert.equal(stored.candidates.find(item=>item.id==='other').source,'other');
+ assert.equal(stored.candidates.filter(item=>item.phone==='966501112233').length,1);
+ assert.equal(stored.candidates.find(item=>item.name==='New import').source,'tamheer');
+ assert.equal(stored.campaigns[0].members[0].candidateId,moved.id);
+ assert.equal((await send(initial.version,[move])).status,400);
+ assert.equal((await send(saved.data.version,[move])).status,400);
+ assert.deepEqual(read().recruitment,stored);
+},(workspace,{today})=>{
+ workspace.recruitment={version:1,candidates:[
+  {id:'jade',name:'Original name',phone:'966501112233',source:'jadarat',contactOwnerId:'owner',
+   lastContactOn:'2026-01-01',englishAssessment:{value:4,by:'Fixture',date:today},intakeStatus:'pool'},
+  {id:'other',name:'Unselected contact',phone:'966501112234',source:'other'},
+ ],campaigns:[{id:'campaign',deadline:today,stages:[{id:'hr'}],
+  members:[{candidateId:'jade',stage:'hr',outcome:'active',reviews:[]}]}]};
+}));
+
 test('contact deletion requires edit access and preserves earlier campaign membership',async()=>fixture(async({call,read,today})=>{
  const route='/api/recruitment';
  const send=async(body,who='owner')=>{

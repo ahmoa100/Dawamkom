@@ -83,6 +83,14 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     data.candidates.push(contact);
     existing.set(number, contact);
   };
+  const recordContactChange = (contact, note, previousSource) => {
+    const {source} = contact;
+    contact.contactHistory = [...(contact.contactHistory??[]), {
+      date:today, by:actor, note, status:contact.intakeStatus??'pool', doNotContact:Boolean(contact.doNotContact),
+      ...(source!==previousSource ? {previousSource,source} : {}),
+    }].slice(-100);
+    if (note) contact.lastContactOn=today;
+  };
   const readScorecard = (rows, previous = []) => {
     const library = recruitmentCriteria(data);
     require(Array.isArray(rows) && rows.length <= library.length &&
@@ -108,7 +116,18 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     }
     for (const row of rows) {
       require(row && typeof row==='object' && !Array.isArray(row),'سجل غير صالح.');
-      addCandidate(row,source,existing);
+      if (body.operation==='import' && Object.hasOwn(row,'existingContactId')) {
+        const phone = field(row.phone,40,true);
+        const contact = existing.get(candidatePhone(phone));
+        const previousSource = contact?.source??'other';
+        require(typeof row.existingContactId==='string' && contact?.id===row.existingContactId &&
+          previousSource===row.previousSource && previousSource!==source,
+          'تغيّر تبويب جهة اتصال أو رقمها. راجع الاختيارات قبل الحفظ.');
+        contact.source=source;
+        recordContactChange(contact,'',previousSource);
+      } else {
+        addCandidate(row,source,existing);
+      }
     }
   } else if (body.operation === 'english-assessment') {
     require(access.edit && candidate && validScore('english',body.level),'اختر مستوى اللغة الإنجليزية بعد الاختبار.');
@@ -128,9 +147,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     candidate.doNotContact=body.doNotContact;
     candidate.source=source;
     if (note || changed || source!==previousSource) {
-      candidate.contactHistory=[...(candidate.contactHistory??[]),{date:today,by:actor,note,status:intakeStatus,doNotContact:body.doNotContact,
-        ...(source!==previousSource?{previousSource,source}:{})}].slice(-100);
-      if (note) candidate.lastContactOn=today;
+      recordContactChange(candidate,note,previousSource);
     }
   } else if (body.operation === 'delete-contact') {
     require(access.edit && candidate && !candidate.removedFromContactsOn,'جهة الاتصال غير متاحة أو لا تملك صلاحية حذفها.');

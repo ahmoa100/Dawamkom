@@ -19,8 +19,15 @@ const staff = [
   {id:'second',name:'Fixture Two',email:'two@example.com',status:'Active',role:'Employee',branchId:'b'},
   {id:'former',name:'Former Fixture',status:'Removed',role:'Employee',branchId:'b',termination:{date:'2026-03-01',details:'Fixture'}},
 ];
+const importMatches = [1240,390].flatMap((width,run)=>Array.from({length:13},(_,i)=>({
+  id:'import-match-'+width+'-'+i,
+  name:['ريم الشمري','سارة العتيبي','عبدالله العنزي','نورة الحربي','محمد البلوي'][i%5]+' '+(i+1),
+  phone:'96650'+String(7300000+run*100+i),
+  source:i%2?'other':'jadarat',
+})));
 const workspace = {company:'Fixture',staff,locations:[{id:'a',name:'Branch A'},{id:'b',name:'Branch B'}],
-  staffRoles:['Employee','Manager'],requests:[],punches:[],workPeriods:[],workAssignments:[]};
+  staffRoles:['Employee','Manager'],requests:[],punches:[],workPeriods:[],workAssignments:[],
+  recruitment:{version:0,candidates:importMatches,campaigns:[]}};
 for (const file of readdirSync(root).filter(name=>name.endsWith('.mjs'))) cpSync(join(root,file),join(directory,file));
 cpSync(join(root,'public'),join(directory,'public'),{recursive:true});
 writeFileSync(join(directory,'.dawamkom-partners.json'),JSON.stringify({partners:[
@@ -128,11 +135,93 @@ try {
     },[headers,name,phone]);
     await upload.setInputFiles({name:'filled-template.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(sheet)});
     await drawer.locator('[data-import-row]').check();
-    await drawer.getByRole('button',{name:'حفظ',exact:true}).click();
+    await drawer.getByRole('button',{name:'حفظ المحدد',exact:true}).click();
+    await drawer.waitFor({state:'hidden'}).catch(async failure=>{
+      const message=await drawer.locator('[role=alert]').first().textContent();
+      throw new Error(message||'Import dialog stayed open after saving.',{cause:failure});
+    });
+    await page.locator('.recruitment-filters input[name=query]').fill(name);
     await page.getByRole('button',{name,exact:true}).click();
     const card=page.getByRole('complementary',{name:'بطاقة المتقدم'});
     await card.getByText('سعودي',{exact:true}).waitFor();
     assert.equal(await card.getByText('اللغة الإنجليزية',{exact:true}).count(),1);
+
+    await page.reload();
+    await page.locator('[data-recruit=mode][data-id=pool]').click();
+    const matches=importMatches.filter(item=>item.id.startsWith('import-match-'+width+'-'));
+    const newPhone='9665070'+String(width).padStart(5,'0');
+    const fileFor=(rows)=>({name:'contacts.csv',mimeType:'text/csv',
+      buffer:Buffer.from('الاسم,الجوال\n'+rows.map(item=>item.name+','+item.phone).join('\n'))});
+    const latest=async()=>(await (await context.request.get(base+'api/recruitment')).json()).candidates;
+    const openTamheer=async files=>{
+      await toolbar.locator('[data-recruit=import]').click();
+      await source.selectOption('tamheer');
+      await upload.setInputFiles(files);
+      await drawer.getByRole('button',{name:/موجودة في تبويبات أخرى/}).waitFor();
+    };
+    const save=drawer.getByRole('button',{name:'حفظ المحدد'});
+    const existingList=drawer.locator('[data-import-group=existing]');
+    const selectedCount=drawer.locator('[data-import-selection]');
+    const moveRows=drawer.locator('[data-import-row]');
+    const submitImport=async()=>{
+      await save.click();
+      await drawer.waitFor({state:'hidden'});
+    };
+
+    await openTamheer(fileFor([{name:'متقدمة جديدة',phone:newPhone},...matches]));
+    await existingList.click();
+    assert.equal(await moveRows.first().isChecked(),false);
+    assert.equal(await save.isDisabled(),true);
+    await drawer.locator('[data-import-group=fresh]').click();
+    await moveRows.first().check();
+    await submitImport();
+    let saved=await latest();
+    assert.equal(saved.find(item=>item.phone===newPhone).source,'tamheer');
+    assert.deepEqual(matches.map(item=>saved.find(row=>row.id===item.id).source),matches.map(item=>item.source));
+
+    await openTamheer([fileFor(matches.slice(0,8)),{...fileFor([...matches.slice(8),matches[0]]),name:'contacts-2.csv'}]);
+    assert.equal(await existingList.getAttribute('aria-pressed'),'true');
+    await moveRows.first().check();
+    await moveRows.nth(2).check();
+    assert.match(await selectedCount.textContent(),/٢ للنقل/);
+    if(process.env.DAWAMAK_IMPORT_EVIDENCE){
+      const rect=await drawer.boundingBox();
+      assert.ok(rect.width<=width);
+      assert.equal(await drawer.evaluate(element=>element.scrollWidth>element.clientWidth),false);
+      assert.equal(await drawer.locator('.recruit-import-list').evaluate(element=>element.scrollHeight>element.clientHeight),false);
+      await moveRows.nth(2).blur();
+      await drawer.evaluate(element=>{element.scrollTop=0;});
+      await page.screenshot({path:join(process.env.DAWAMAK_IMPORT_EVIDENCE,'import-review-'+width+'.png'),animations:'disabled'});
+      if(width===1240){
+        await page.evaluate(()=>window.dawamkomTheme.set('medium'));
+        await page.screenshot({path:join(process.env.DAWAMAK_IMPORT_EVIDENCE,'import-review-medium.png'),animations:'disabled'});
+        await page.evaluate(()=>window.dawamkomTheme.set('dark'));
+      }
+    }
+    await moveRows.nth(2).uncheck();
+    await submitImport();
+    saved=await latest();
+    assert.equal(saved.find(item=>item.id===matches[0].id).source,'tamheer');
+    assert.equal(saved.find(item=>item.id===matches[1].id).source,matches[1].source);
+
+    await openTamheer(fileFor(matches));
+    await drawer.locator('[data-import-bulk]').check();
+    await drawer.getByRole('button',{name:'التالي'}).click();
+    assert.equal(await moveRows.count(),2);
+    assert.equal(await moveRows.last().isChecked(),true);
+    assert.match(await selectedCount.textContent(),/١٢ للنقل/);
+    await drawer.locator('[data-import-bulk]').uncheck();
+    assert.equal(await moveRows.last().isChecked(),false);
+    assert.equal(await save.isDisabled(),true);
+    await drawer.locator('[data-import-bulk]').check();
+    await submitImport();
+    saved=await latest();
+    for(const item of matches){
+      const record=saved.find(row=>row.id===item.id);
+      assert.equal(record.source,'tamheer');
+      assert.equal(record.name,item.name);
+      assert.equal(saved.filter(row=>row.phone===item.phone).length,1);
+    }
     assert.deepEqual(errors,[]);
     await context.close();
   }

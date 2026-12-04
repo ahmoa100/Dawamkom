@@ -235,7 +235,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       }
       try { await onSubmit(new FormData(form), form); await close(); draw(); }
       catch (error) { form.querySelector('[role=alert]').textContent = error.message; }
-      finally { finish(); }
+      finally {
+        finish();
+        form.dispatchEvent(new Event('recruitment-save-finished'));
+      }
     };
     dialog.showModal();
     return dialog;
@@ -772,27 +775,36 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const openImport = () => {
     const initialSource = contactSource==='all' ? '' : contactSource;
     let source = initialSource;
-    const batchSize=100;
-    let rows=[], entries=[], revision=0, importing=false, page=0, duplicates=0;
-    const checked=new Set(), settled=new Set(), otherTabs=new Map();
-    const dialog=drawer('إضافة من ملف',form(
-      '<fieldset class="recruit-import-controls"><label>مصدر جهات الاتصال<select name="source" required>'+
+    const batchSize=100, previewSize=10;
+    let rows={fresh:[],existing:[]}, entries=[], revision=0, importing=false, group='fresh', page=0, duplicates=0;
+    const checked=new Map(), settled=new Set();
+    const dialog=drawer('استيراد جهات الاتصال','<form>'+
+      '<fieldset class="recruit-import-controls"><div class="recruit-import-setup"><label>التبويب المستهدف<select name="source" required>'+
       options({'':'اختر المصدر',...sources()},initialSource)+'</select></label>'+
-      '<div data-import-upload'+(!source?' hidden':'')+'><p data-import-template'+(!source||importTemplateHeaders[source]?' hidden':'')+'><a href="/recruitment-contacts-template.xlsx" class="button secondary" data-download-template download="قالب جهات الاتصال.xlsx">تنزيل قالب Excel لجهات الاتصال</a></p>'+
-      '<label>رفع الملفات<input type="file" accept=".xlsx,.csv,.tsv" multiple required></label></div>'+
-      '<div data-import-file-picker hidden></div><div data-import-files></div>'+
-      '<div data-import-results></div></fieldset><p role="status" data-import-progress hidden></p>'
-    ),saveImport);
+      '<div data-import-upload'+(!source?' hidden':'')+'><label>ملفات جهات الاتصال<span class="recruit-import-file-control">'+
+      '<span class="recruit-import-file-action">اختيار الملفات</span><bdi data-import-file-count>لم تُحدد ملفات</bdi>'+
+      '<input type="file" accept=".xlsx,.csv,.tsv" aria-label="اختيار ملفات جهات الاتصال" multiple required></span></label>'+
+      '<a href="/recruitment-contacts-template.xlsx" data-import-template data-download-template'+(!source||importTemplateHeaders[source]?' hidden':'')+' download="قالب جهات الاتصال.xlsx">تنزيل قالب Excel</a></div></div>'+
+      '<details class="recruit-import-mapping" data-import-settings hidden><summary>الملفات ومطابقة الأعمدة</summary>'+
+      '<div data-import-file-picker hidden></div><div data-import-files></div></details>'+
+      '<div data-import-results></div></fieldset>'+
+      '<footer class="recruit-import-footer"><p role="alert"></p><p role="status" data-import-progress hidden></p>'+
+      '<div><span data-import-selection role="status"></span>'+submit('حفظ المحدد')+'</div></footer></form>',saveImport);
+    dialog.classList.add('recruit-import-drawer');
     const sourcePicker=dialog.querySelector('[name=source]'), upload=dialog.querySelector('[data-import-upload]');
     const template=dialog.querySelector('[data-import-template]');
     const input=dialog.querySelector('[type=file]'), filePicker=dialog.querySelector('[data-import-file-picker]'),
       filePanels=dialog.querySelector('[data-import-files]'),
       results=dialog.querySelector('[data-import-results]'),
       error=dialog.querySelector('[role=alert]'), save=dialog.querySelector('[type=submit]');
+    const importSettings=dialog.querySelector('[data-import-settings]');
+    const fileCount=dialog.querySelector('[data-import-file-count]');
     const controls=dialog.querySelector('.recruit-import-controls');
     const dismiss=dialog.querySelector('[data-close]');
     const progress=dialog.querySelector('[data-import-progress]');
-    const numbers=new Intl.NumberFormat('ar-SA');
+    const selection=dialog.querySelector('[data-import-selection]');
+    const syncSave=()=>{save.disabled=entries.some(entry=>entry.loading)||!checked.size;};
+    save.form.addEventListener('recruitment-save-finished',syncSave);
     const preventDismissDuringImport=event=>{
       if(!importing||(event.type==='click'&&event.target!==dialog))return;
       event.preventDefault();
@@ -801,14 +813,23 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     dialog.addEventListener('cancel',preventDismissDuringImport,true);
     dialog.addEventListener('click',preventDismissDuringImport,true);
 
-    function settle(contact) {
-      checked.delete(contact);
-      settled.add(contact);
+    function settle(row) {
+      checked.delete(row.key);
+      settled.add(row.key);
     }
     async function reconcileImport() {
       data=await api();
       const existing=contactsByPhone();
-      for(const contact of checked) if(existing.has(phoneKey(contact.phone))) settle(contact);
+      for(const row of checked.values()){
+        const contact=existing.get(row.key);
+        if(!row.move){
+          if(contact) settle(row);
+        } else if(contact?.id===row.move.existingContactId && (contact.source??'other')===source){
+          settle(row);
+        } else if(contact?.id!==row.move.existingContactId || (contact.source??'other')!==row.move.previousSource){
+          throw new Error('تغيّر تبويب جهة اتصال أو رقمها. راجع الاختيارات قبل الحفظ.');
+        }
+      }
     }
     async function saveImport() {
       if(!checked.size) throw new Error('حدد جهات الاتصال للحفظ.');
@@ -825,15 +846,15 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         await reconcileImport();
         showProgress();
         while(checked.size){
-          const batch=[...checked].slice(0,batchSize);
+          const batch=[...checked.values()].slice(0,batchSize);
           try {
-            await update({operation:'import',source,rows:batch});
-            for(const contact of batch) settle(contact);
+            await update({operation:'import',source,rows:batch.map(row=>row.move??row.contact)});
+            for(const row of batch) settle(row);
             retrying=false;
           } catch(failure) {
             const previousVersion=data.version;
             const previousCount=checked.size;
-            await reconcileImport().catch(()=>{});
+            await reconcileImport();
             if(!checked.size) break;
             if(retrying||data.version===previousVersion&&checked.size===previousCount) throw failure;
             retrying=true;
@@ -848,7 +869,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         importing=false;
         controls.disabled=dismiss.disabled=false;
         if(checked.size) {
-          drawPreview();
+          rebuildPreview();
           if(host.isConnected)draw();
         }
       }
@@ -863,79 +884,102 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     };
     function rebuildPreview() {
       const index=contactsByPhone();
-      const existing=new Set(index.keys());
-      otherTabs.clear();
-      rows=[];
+      const seen=new Set();
+      const currentSelection=new Map();
+      rows={fresh:[],existing:[]};
       duplicates=0;
       for (const entry of entries) for (const contact of entry.contacts) {
         const key=phoneKey(contact.phone);
-        if(!settled.has(contact)&&existing.has(key)){
+        if(settled.has(key)) continue;
+        const previous=index.get(key);
+        const previousSource=previous?.source??'other';
+        if(seen.has(key)||previous&&previousSource===source){
           duplicates++;
-          const previous=index.get(key);
-          if(previous&&previous.source!==source)otherTabs.set(key,previous);
           continue;
         }
-        existing.add(key);
-        rows.push(contact);
+        seen.add(key);
+        const row={key,contact:previous??contact};
+        if(previous) row.move={existingContactId:previous.id,previousSource,phone:previous.phone};
+        rows[row.move?'existing':'fresh'].push(row);
+        const selected=checked.get(key);
+        if(selected&&selected.move?.existingContactId===row.move?.existingContactId&&
+          selected.move?.previousSource===row.move?.previousSource) currentSelection.set(key,row);
       }
-      const visible=new Set(rows);
-      for(const contact of checked) if(!visible.has(contact)) checked.delete(contact);
-      for(const contact of settled) if(!visible.has(contact)) settled.delete(contact);
-      page=Math.min(page,Math.max(0,Math.ceil(rows.length/batchSize)-1));
+      checked.clear();
+      for(const [key,row] of currentSelection) checked.set(key,row);
+      if(!rows[group].length&&rows[group==='fresh'?'existing':'fresh'].length){
+        group=group==='fresh'?'existing':'fresh';
+        page=0;
+      }
+      page=Math.min(page,Math.max(0,Math.ceil(rows[group].length/previewSize)-1));
       drawPreview();
     }
     function drawPreview() {
       const loading=entries.some(entry=>entry.loading);
-      save.disabled=loading||!checked.size;
-      if(!entries.length){results.replaceChildren();return;}
-      const available=rows.length-settled.size;
+      const groupRows=rows[group];
+      const pageCount=Math.ceil(groupRows.length/previewSize);
+      const canReview=Boolean(rows.fresh.length||rows.existing.length);
+      const syncSelection=()=>{
+        const bulk=results.querySelector('[data-import-bulk]');
+        const groupCount=groupRows.reduce((count,row)=>count+Number(checked.has(row.key)),0);
+        if(bulk) {
+          bulk.checked=groupCount===groupRows.length;
+          bulk.indeterminate=groupCount>0&&groupCount<groupRows.length;
+        }
+        const moves=[...checked.values()].filter(row=>row.move).length;
+        const additions=checked.size-moves;
+        selection.textContent=[additions?numbers.format(additions)+' للإضافة':'',moves?numbers.format(moves)+' للنقل':''].filter(Boolean).join(' · ');
+        syncSave();
+      };
+      if(!entries.length){results.replaceChildren();syncSelection();return;}
       const invalid=entries.reduce((total,entry)=>total+entry.invalid,0);
       const failed=entries.filter(entry=>entry.error);
-      results.innerHTML=(entries.length===1&&entries[0].recognized?'<p>تم التعرّف على قالب '+esc(sources()[source])+'.</p>':'')+
-        (loading?'<p role="status">جارٍ قراءة الملفات…</p>':'')+
+      results.innerHTML=(loading?'<p role="status">جارٍ قراءة الملفات…</p>':'')+
+        (entries.length===1&&entries[0].recognized?'<p class="hint recruit-import-summary">تم التعرّف على قالب '+esc(sources()[source])+'.</p>':'')+
         (failed.length?'<ul class="recruit-import-errors">'+failed.map(entry=>'<li><bdi>'+esc(entry.file.name)+'</bdi> · '+esc(entry.error)+'</li>').join('')+'</ul>':'')+
-        '<p>'+available+' جاهز · '+duplicates+' مكرر · '+invalid+' يحتاج تصحيح</p>'+
-        (otherTabs.size?'<details class="recruitment-import-other-tabs" open><summary>جهات موجودة في تبويبات أخرى · '+numbers.format(otherTabs.size)+'</summary>'+
-          '<ul>'+[...otherTabs.values()].map(contact=>'<li>'+esc(contact.name)+' · <bdi>'+esc(contact.phone)+'</bdi> · موجود في '+esc(contactSources(contact))+'</li>').join('')+
-          '</ul></details>':'')+
-        (rows.length?'<div class="recruitment-toolbar"><button type="button" class="button secondary compact" data-import-bulk></button>'+
-          '<small role="status" data-import-selection></small></div>':'')+
-        (rows.length>batchSize?'<div class="recruitment-toolbar"><button type="button" data-prev '+(!page?'disabled':'')+
-          '>السابق</button><span>'+(page+1)+' / '+Math.ceil(rows.length/batchSize)+'</span><button type="button" data-next '+
-          ((page+1)*batchSize>=rows.length?'disabled':'')+'>التالي</button></div>':'')+
-        '<div class="recruit-import-preview">'+rows.slice(page*batchSize,(page+1)*batchSize).map((item,i)=>{
-          const index=page*batchSize+i;
-          return '<label><input type="checkbox" value="'+index+'" data-import-row'+(checked.has(item)?' checked':'')+
-            (settled.has(item)?' disabled':'')+'> <span>'+esc(item.name)+' · <bdi>'+esc(item.phone)+'</bdi></span>'+
-            (settled.has(item)?' · موجود في النظام':'')+'</label>';
-        }).join('')+'</div>';
+        (duplicates||invalid?'<p class="hint recruit-import-summary">'+
+          [duplicates?numbers.format(duplicates)+' مكرر':null,invalid?numbers.format(invalid)+' يحتاج تصحيح':null].filter(Boolean).join(' · ')+'</p>':'')+
+        (canReview?'<section class="recruit-import-review" aria-label="مراجعة جهات الاتصال">'+
+          '<div class="recruit-import-groups" role="group" aria-label="قوائم الاستيراد">'+
+          [['fresh','جهات جديدة'],['existing','موجودة في تبويبات أخرى']].map(([key,label])=>
+            '<button type="button" data-import-group="'+key+'" aria-pressed="'+(group===key)+'"'+(!rows[key].length?' disabled':'')+'>'+
+              label+' <bdi>'+numbers.format(rows[key].length)+'</bdi></button>').join('')+'</div>'+
+          (group==='existing'?'<p class="hint recruit-import-move-hint">تُنقل الجهات المحددة إلى «'+esc(sources()[source])+'» وتبقى البقية في تبويباتها.</p>':'')+
+          '<div class="recruit-import-list"><label class="recruit-import-select-all"><input type="checkbox" data-import-bulk'+(loading?' disabled':'')+'> تحديد الكل</label>'+
+          groupRows.slice(page*previewSize,(page+1)*previewSize).map(row=>
+            '<label class="recruit-import-contact"><input type="checkbox" value="'+esc(row.key)+'" data-import-row'+(checked.has(row.key)?' checked':'')+'>'+
+            '<span><strong>'+esc(row.contact.name)+'</strong><bdi>'+esc(row.contact.phone)+'</bdi></span>'+
+            (row.move?'<span class="recruit-import-origin">'+esc(contactSources(row.contact))+'</span>':'')+'</label>'
+          ).join('')+'</div>'+
+          (pageCount>1?'<nav class="recruit-import-pagination" aria-label="صفحات المعاينة"><button type="button" class="button secondary compact" data-prev '+(!page?'disabled':'')+
+            '>السابق</button><bdi>'+numbers.format(page+1)+' / '+numbers.format(pageCount)+'</bdi><button type="button" class="button secondary compact" data-next '+
+            (page+1>=pageCount?'disabled':'')+'>التالي</button></nav>':'')+'</section>':
+          !loading&&!failed.length?'<p class="hint">لا توجد جهات متاحة للإضافة أو النقل.</p>':'');
+      for(const button of results.querySelectorAll('[data-import-group]'))button.onclick=()=>{
+        if(group===button.dataset.importGroup)return;
+        group=button.dataset.importGroup;
+        page=0;
+        drawPreview();
+        results.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+      };
       results.querySelector('[data-prev]')?.addEventListener('click',()=>{page--;drawPreview();});
       results.querySelector('[data-next]')?.addEventListener('click',()=>{page++;drawPreview();});
-      if(!rows.length)return;
       const inputs=[...results.querySelectorAll('[data-import-row]')];
       const bulk=results.querySelector('[data-import-bulk]');
-      const selection=results.querySelector('[data-import-selection]');
-      const allChecked=()=>available>0&&checked.size===available;
-      const syncSelection=()=>{
-        bulk.textContent=allChecked()?'إلغاء تحديد الكل':'تحديد الكل';
-        bulk.disabled=loading||!available;
-        selection.textContent='المحدد '+numbers.format(checked.size)+' من '+numbers.format(available);
-        save.disabled=loading||!checked.size;
-      };
-      bulk.onclick=()=>{
-        if(allChecked())checked.clear();
-        else {
-          for(const contact of rows) if(!settled.has(contact)) checked.add(contact);
+      if(bulk) bulk.onchange=()=>{
+        for(const row of groupRows){
+          if(bulk.checked) checked.set(row.key,row);
+          else checked.delete(row.key);
         }
-        for(const checkbox of inputs) checkbox.checked=checked.has(rows[Number(checkbox.value)]);
+        for(const checkbox of inputs) checkbox.checked=bulk.checked;
         syncSelection();
       };
-      for(const checkbox of inputs)checkbox.onchange=()=>{
-        const contact=rows[Number(checkbox.value)];
-        if(checkbox.checked)checked.add(contact);
-        else checked.delete(contact);
+      inputs.forEach((checkbox,index)=>checkbox.onchange=()=>{
+        const row=groupRows[page*previewSize+index];
+        if(checkbox.checked) checked.set(row.key,row);
+        else checked.delete(row.key);
         syncSelection();
-      };
+      });
       syncSelection();
     }
     const prepare = (entry, raw, selectedHeader) => {
@@ -1002,7 +1046,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         } catch {error.textContent='تعذر حفظ المطابقة على هذا المتصفح.';}
       };
       refresh();
-      if(!entry.contacts.length && !recognizedTemplate) review.open=true;
+      if(!entry.contacts.length && !recognizedTemplate) importSettings.open=review.open=true;
 
       if (!data.importSuggestionsAvailable) return;
       const safeHeadings=Array.from(headers,suggestionHeader);
@@ -1106,6 +1150,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       checked.clear();
       settled.clear();
       progress.hidden=true;
+      group='fresh';
       page=0;
       filePanels.replaceChildren();
       entries=Array.from(input.files,file=>{
@@ -1117,6 +1162,9 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           headingHost:panel.querySelector('[data-import-heading-row]'),mappingHost:panel.querySelector('[data-import-mapping]'),
           revision:0,loading:true,contacts:[],invalid:0};
       });
+      fileCount.textContent=entries.length===1?entries[0].file.name:entries.length?numbers.format(entries.length)+' ملفات':'لم تُحدد ملفات';
+      importSettings.open=false;
+      importSettings.hidden=!entries.length;
       filePicker.hidden=entries.length<2;
       filePicker.innerHTML=entries.length>1?'<label>مطابقة ملف<select data-import-file>'+
         options(Object.fromEntries(entries.map(({file},index)=>[String(index),file.name])))+'</select></label>':'';
