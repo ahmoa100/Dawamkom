@@ -1,0 +1,25 @@
+import {matchesRecruitmentPhone} from './recruitment-phone.js';
+
+export const recruitmentLookup = value => String(value ?? '').normalize('NFKC').toLowerCase().replace(/[أإآ]/g,'ا').trim();
+
+export function matchesRecruitmentContact(contact, query) {
+  if(!query.trim())return true;
+  return recruitmentLookup([contact.name,contact.phone,contact.email].join(' ')).includes(recruitmentLookup(query)) ||
+    matchesRecruitmentPhone(contact.phone,query);
+}
+
+export function filterRecruitmentContacts(data, {source,city,owner,status,query}, today) {
+  const active = new Set();
+  if (status === 'active') {
+    for (const campaign of data.campaigns) {
+      if (campaign.deadline < today) continue;
+      for (const member of campaign.members) if (!member.removedAt && member.outcome === 'active') active.add(member.candidateId);
+    }
+  }
+  return data.candidates.filter(contact => !contact.removedFromContactsOn &&
+    (source === 'all' || source === contact.source) &&
+    (!city || city === contact.city) && (!owner || owner === (contact.contactOwnerId || 'unassigned')) &&
+    (status === 'all' || (status === 'active' ? active.has(contact.id) :
+      status === 'blocked' ? contact.excluded || contact.doNotContact : (contact.intakeStatus ?? 'pool') === status)) &&
+    matchesRecruitmentContact(contact,query));
+}

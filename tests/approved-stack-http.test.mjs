@@ -2008,6 +2008,54 @@ test('HTTP recruitment adds picked contacts directly to a stage without changing
  ],campaigns:[{id:'campaign',title:'Stage selection',deadline:today,members:[],stages:[{id:'hr'}]}]};
 }));
 
+test('HTTP recruitment applies bulk contact actions across filtered pages without duplicating nominations',async()=>fixture(async({call,read})=>{
+ const route='/api/recruitment';
+ const bulk=(version,action,selection,extra={})=>({operation:'bulk-contacts',version,action,selection,...extra});
+ const filters={source:'jadarat',city:'تبوك',owner:'',status:'all',query:'مشترك'};
+ const all={count:104,filters,excludedIds:['contact-0']};
+ const move=bulk(0,'move-to-tab',all,{source:'custom'});
+ const initial=read().recruitment;
+ assert.equal((await call(route,'m',move)).status,403);
+ assert.equal((await call(route,'owner',{...move,selection:{...all,count:105}})).status,400);
+ assert.equal((await call(route,'owner',{...move,source:'unknown'})).status,400);
+ assert.deepEqual(read().recruitment,initial);
+ const moved=await call(route,'owner',move);
+ assert.equal(moved.status,200);
+ assert.deepEqual(moved.data.bulkResult,{changed:104,already:0,blocked:0});
+ assert.equal(moved.data.candidates.filter(item=>item.source==='custom').length,104);
+ assert.equal(moved.data.candidates[0].source,'jadarat');
+ assert.equal(moved.data.candidates.at(-1).source,'jadarat');
+ assert.equal(moved.data.candidates[1].contactHistory.at(-1).previousSource,'jadarat');
+ assert.equal((await call(route,'owner',move)).status,400);
+ const block=bulk(1,'do-not-contact',{count:1,ids:['contact-2']});
+ const blocked=await call(route,'owner',block);
+ assert.deepEqual(blocked.data.bulkResult,{changed:1,already:0,blocked:0});
+ assert.equal(blocked.data.candidates[2].doNotContact,true);
+ assert.equal(blocked.data.candidates[2].contactHistory.at(-1).doNotContact,true);
+ const add=bulk(2,'add-to-campaign',{count:104,filters:{...filters,source:'custom'},excludedIds:[]},{campaignId:'campaign',stage:'manager'});
+ assert.equal((await call(route,'owner',{...add,stage:'invalid'})).status,400);
+ const added=await call(route,'owner',add);
+ assert.equal(added.status,200);
+ assert.deepEqual(added.data.bulkResult,{changed:102,already:1,blocked:1});
+ assert.equal(added.data.campaigns[0].members.length,103);
+ assert.equal(added.data.campaigns[0].members[0].stage,'hr');
+ const restored=added.data.campaigns[0].members.find(item=>item.candidateId==='contact-3');
+ assert.equal(restored.stage,'manager');
+ assert.equal(restored.reviews[0].note,'Retained review');
+ assert.deepEqual(added.data.candidates,blocked.data.candidates);
+ const repeated=await call(route,'owner',{...add,version:3});
+ assert.deepEqual(repeated.data.bulkResult,{changed:0,already:103,blocked:1});
+},(workspace,{today})=>{
+ workspace.recruitment={version:0,sources:{custom:'تبويب مخصص'},candidates:[
+  ...Array.from({length:105},(_,i)=>({id:'contact-'+i,name:'اسم مشترك '+i,source:'jadarat',city:'تبوك',intakeStatus:'contact'})),
+  {id:'independent',name:'اسم آخر',source:'jadarat',city:'تبوك',intakeStatus:'contact'},
+ ],campaigns:[{id:'campaign',title:'Fixture campaign',deadline:today,stages:[{id:'hr'},{id:'manager'}],
+  members:[{candidateId:'contact-1',stage:'hr',priority:'medium',outcome:'active',reviews:[]}],
+  removedMembers:[{candidateId:'contact-3',stage:'hr',priority:'medium',outcome:'active',removedAt:today,removedBy:'owner',
+   reviews:[{by:'Fixture',date:today,note:'Retained review'}]}],
+ }]};
+}));
+
 test('HTTP recruitment persists candidate history and campaign stages behind explicit grants',async()=>fixture(async({call,today})=>{
  const path='/api/recruitment';
  let data=(await call(path,'owner')).data;

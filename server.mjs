@@ -104,6 +104,7 @@ const files = new Map([
   ['/team-boards.js', ['team-boards.js', 'text/javascript']],
   ['/recruitment.js', ['recruitment.js', 'text/javascript']],
   ['/recruitment-phone.js', ['recruitment-phone.js', 'text/javascript']],
+  ['/recruitment-contacts.js', ['recruitment-contacts.js', 'text/javascript']],
   ['/recruitment-import-headers.js', ['recruitment-import-headers.js', 'text/javascript']],
   ['/recruitment-saudi-cities.js', ['recruitment-saudi-cities.js', 'text/javascript']],
   ['/recruitment-contacts-template.xlsx', ['recruitment-contacts-template.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']],
@@ -3766,13 +3767,14 @@ export async function handleRequest(req, res, punchBatch) {
       }:structuredClone(recruitment)};
       if(!moveOnly)normalizeRecruitmentPhones(next);
       const actor = demo ? 'مسؤول المعاينة' : signedIntoCompany ? partner.contactName || partner.name : employee.nameAr || employee.name;
-      try { updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,
+      let result;
+      try { result=updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,
         demo ? 'public-demo' : signedIntoCompany ? `company:${partner.id}` : `employee:${employee.id}`,
         ...(moveOnly?[]:[recruitmentContactOwners(workspace),recruitmentStageEvaluators(workspace),recruitmentStageAssignees(workspace)])); }
       catch (error) { return send(400,{error:error.message}); }
       await saveWorkspace(next);
       if(moveOnly)return send(200,{version:next.recruitment.version});
-      return send(200,recruitmentPayload(next));
+      return send(200,result?{...recruitmentPayload(next),bulkResult:result}:recruitmentPayload(next));
     }
     if (['/api/employee/correction-approval','/api/employee/review-decision'].includes(path) && req.method === 'POST') {
       if (!partner || !employee) return send(401,{error:'سجّل الدخول لإكمال الاعتماد.'});

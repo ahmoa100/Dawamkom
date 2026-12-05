@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { formatRecruitmentPhone, recruitmentPhoneKey as candidatePhone } from './public/recruitment-phone.js';
+import {filterRecruitmentContacts} from './public/recruitment-contacts.js';
 
 export const recruitmentSources = {jadarat:'جدارات',tamheer:'تمهير',other:'أخرى'};
 export const candidateFields = ['name','phone','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
@@ -28,6 +29,23 @@ const outcomes = ['active', 'later', 'excluded', 'hired'];
 const stages = ['hr', 'language', 'manager', 'decision'];
 
 export const recruitmentState = workspace => workspace.recruitment ?? { version: 0, candidates: [], campaigns: [] };
+
+function addCampaignContacts(campaign, rows) {
+  const members = new Set(campaign.members.map(member=>member.candidateId));
+  const removed = new Map((campaign.removedMembers ?? []).map(member=>[member.candidateId,member]));
+  const restored = new Set();
+  for (const {id,stage} of rows) {
+    if (members.has(id)) continue;
+    const old = removed.get(id);
+    if (old) {
+      const {removedAt,removedBy,...member} = old;
+      campaign.members.push({...member,stage,removalHistory:[...(member.removalHistory??[]).slice(-19),{at:removedAt,by:removedBy}]});
+      restored.add(id);
+    } else campaign.members.push({candidateId:id,stage,priority:'medium',outcome:'active',reviews:[]});
+    members.add(id);
+  }
+  if (restored.size) campaign.removedMembers=campaign.removedMembers.filter(member=>!restored.has(member.candidateId));
+}
 
 export function normalizeRecruitmentPhones(workspace) {
   let changed = false;
@@ -106,7 +124,57 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       rows.every(row => row && allowed.has(row.id)), 'اختر معايير مختلفة من المكتبة.');
     return rows.map(({id}) => ({id,addedAt:existing.get(id)?.addedAt ?? (campaign ? today : '')}));
   };
-  if (body.operation === 'candidate' || body.operation === 'import') {
+  if (body.operation === 'bulk-contacts') {
+    require(access.edit,'تحتاج صلاحية تعديل التوظيف.');
+    const {selection,action} = body;
+    const validIds = ids => Array.isArray(ids) && ids.length<=data.candidates.length &&
+      ids.every(id=>typeof id==='string') && new Set(ids).size===ids.length;
+    require(Number.isSafeInteger(selection?.count) && selection.count>0 && selection.count<=data.candidates.length,
+      'حدد جهات الاتصال المطلوبة.');
+    let contacts;
+    if (selection.filters) {
+      const {source,city,owner,status,query}=selection.filters;
+      require((source==='all'||(typeof source==='string'&&Object.hasOwn(sources,source))) &&
+        [city,owner,query].every(value=>typeof value==='string') &&
+        ['all','active','blocked',...intakeStatuses].includes(status) && validIds(selection.excludedIds),
+        'تحقق من محددات جهات الاتصال.');
+      const excluded=new Set(selection.excludedIds);
+      contacts=filterRecruitmentContacts(data,selection.filters,today).filter(item=>!excluded.has(item.id));
+    } else {
+      require(validIds(selection.ids),'حدد جهات اتصال مختلفة.');
+      const ids=new Set(selection.ids);
+      contacts=data.candidates.filter(item=>ids.has(item.id)&&!item.removedFromContactsOn);
+      require(contacts.length===ids.size,'تغيّرت قائمة جهات الاتصال. راجع التحديد وحاول مرة أخرى.');
+    }
+    require(contacts.length===selection.count,'تغيّرت نتائج البحث. راجع التحديد وحاول مرة أخرى.');
+    const result={changed:0,already:0,blocked:0};
+    if (action === 'add-to-campaign') {
+      require(campaign && campaign.deadline>=today && campaign.stages.some(stage=>stage.id===body.stage),
+        'اختر ترشيحًا مفتوحًا ومرحلة متاحة.');
+      const members=new Set(campaign.members.map(member=>member.candidateId));
+      const entries=[];
+      for (const contact of contacts) {
+        if (members.has(contact.id)) result.already++;
+        else if (contact.excluded || contact.doNotContact) result.blocked++;
+        else entries.push({id:contact.id,stage:body.stage});
+      }
+      addCampaignContacts(campaign,entries);
+      result.changed=entries.length;
+    } else {
+      require(action==='do-not-contact' || (action==='move-to-tab' && typeof body.source==='string' && Object.hasOwn(sources,body.source)),
+        'اختر إجراءً أو تبويبًا متاحًا.');
+      for (const contact of contacts) {
+        const previousSource=contact.source;
+        if (action==='do-not-contact' ? contact.doNotContact : previousSource===body.source) { result.already++; continue; }
+        if (action==='do-not-contact') contact.doNotContact=true;
+        else contact.source=body.source;
+        recordContactChange(contact,'',previousSource);
+        result.changed++;
+      }
+    }
+    data.version++;
+    return result;
+  } else if (body.operation === 'candidate' || body.operation === 'import') {
     require(access.edit && Object.hasOwn(sources,body.source),'تحقق من الصلاحيات ومصدر التقديم.');
     const rows = body.operation==='candidate'?[body]:body.rows;
     const source = body.operation==='candidate' ? eligibleSource(body.source) : body.source;
@@ -236,15 +304,8 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       for (const row of rows) {
         require(row && data.candidates.some(item => item.id === row.id && !item.removedFromContactsOn && !item.excluded && !item.doNotContact && (direct || (item.intakeStatus??'pool')==='pool')) &&
           campaign.stages.some(stage => stage.id === row.stage), 'تحقق من المتقدم والمرحلة.');
-        if (!campaign.members.some(item => item.candidateId === row.id)) {
-          const index=campaign.removedMembers?.findIndex(item=>item.candidateId===row.id)??-1;
-          if(index>=0){
-            const [archived]=campaign.removedMembers.splice(index,1);
-            const {removedAt,removedBy,...member}=archived;
-            campaign.members.push({...member,stage:row.stage,removalHistory:[...(member.removalHistory??[]).slice(-19),{at:removedAt,by:removedBy}]});
-          } else campaign.members.push({ candidateId: row.id, stage: row.stage, priority: 'medium', outcome: 'active', reviews: [] });
-        }
       }
+      addCampaignContacts(campaign,rows);
     } else if (body.operation === 'remove-candidates') {
       const ids=new Set(Array.isArray(body.candidateIds)?body.candidateIds:[]);
       const selected=campaign.members.filter(item=>ids.has(item.candidateId));
