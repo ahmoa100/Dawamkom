@@ -1,6 +1,6 @@
 import {permissionsFor} from './role-permissions.js';
 import { normalizeSearch, scheduleWeekPlan } from './ux-model.js';
-import { documentReminderDays } from './notification-preferences.js';
+import { documentExpiryStatus, documentReminderDays } from './notification-preferences.js';
 import { showWalletPreview, mountWalletCards, walletFileButton } from './document-wallet.js';
 
 const q = (selector, root = document) => root.querySelector(selector);
@@ -63,7 +63,7 @@ export function actionError(message, root = q('dialog[open] form') ?? q('#main')
   note.textContent = message;
 }
 
-function mountFilters(root, { key, items, target, groups = [], statuses = [] }) {
+function mountFilters(root, { key, items, target, groups = [], statuses = [], statusTabs = false, onFiltered }) {
   if (!root || q('.ux-list-toolbar', root)) return;
   const saved = readPageFilter(key, { search: '', branch: '', status: '' });
   const params=new URLSearchParams(location.hash.split('?')[1]??'');
@@ -79,7 +79,18 @@ function mountFilters(root, { key, items, target, groups = [], statuses = [] }) 
   status.append(new Option(words('All statuses', 'كل الحالات'), ''), ...statuses.map(([id, name]) => new Option(name, id))); status.value = saved.status;
   const reset = el('button', words('Reset filters', 'مسح المرشحات'), 'button secondary compact'); reset.type = 'button';
   const count = el('output', '', 'ux-result-count'); count.setAttribute('aria-live', 'polite');
-  toolbar.append(input); if (groups.length) toolbar.append(branch); if (statuses.length) toolbar.append(status); toolbar.append(reset, count);
+  const tabs=statusTabs?el('div',null,'document-wallet-statuses'):null;
+  if(tabs) {
+    tabs.setAttribute('role','group');
+    tabs.setAttribute('aria-label',words('Document status','حالة المستند'));
+    for (const {value,text} of status.options) {
+      const button=el('button',text,'button secondary compact');
+      button.type='button'; button.dataset.walletStatus=value||'all';
+      button.onclick=()=>{status.value=value;update();};
+      tabs.append(button);
+    }
+  }
+  toolbar.append(input); if (groups.length) toolbar.append(branch); if (statuses.length&&!tabs) toolbar.append(status); toolbar.append(reset, count);
   root.prepend(toolbar);
   const empty = el('p', words('No results. Try another name or clear filters.', 'لا توجد نتائج. جرّب اسمًا آخر أو امسح المرشحات.'), 'ux-no-results'); empty.hidden = true; root.append(empty);
   const update = () => {
@@ -104,11 +115,14 @@ function mountFilters(root, { key, items, target, groups = [], statuses = [] }) 
     empty.hidden = matches > 0 || items.length === 0;
     count.textContent = words(`${matches} of ${items.length}`, `${matches} من ${items.length}`) + (filtered ? words(' · filters active', ' · مرشحات مفعّلة') : '');
     reset.disabled = !filtered;
+    if(tabs)for(const button of tabs.children)button.setAttribute('aria-pressed',String(button.dataset.walletStatus===(status.value||'all')));
     writePageFilter(key, { search: input.value, branch: branch.value, status: status.value });
+    onFiltered?.(filtered);
     root.dispatchEvent(new Event('ux-filtered'));
   };
   input.oninput = branch.onchange = status.onchange = update;
   reset.onclick = () => { input.value = branch.value = status.value = ''; history.replaceState(history.state,'',location.pathname+location.hash.split('?')[0]); update(); input.focus(); };
+  if(tabs)toolbar.before(tabs);
   update();
 }
 
@@ -160,14 +174,24 @@ function mountDocuments(options) {
   const lead = documentReminderDays(state.notificationSettings);
   const counts = { expired: 0, soon: 0, valid: 0, none: 0 };
   const items = (state.documents ?? []).map(document => {
-    const status = !document.expiresOn ? 'none' : document.expiresOn < state.today ? 'expired' : Date.parse(document.expiresOn) - Date.parse(state.today) <= lead * 86400000 ? 'soon' : 'valid';
-    counts[status]++; return { id:document.id, search: document.name, status };
+    const expiry = documentExpiryStatus(document.expiresOn,state.today,lead,document.reminderOn);
+    const status = expiry==='urgent'?'soon':expiry==='undated'?'none':expiry;
+    counts[status]++; return { id:document.id, search: document.name, status,branch:document.branchId||'_company' };
   });
-  mountFilters(root, { key: companyPrefix + ':documents', items, target: item => rows.get(item.id), statuses: [
-    ['expired', words('Expired', 'منتهي')], ['soon', words('Expiring within '+lead+' days', 'ينتهي خلال '+lead+' يومًا')], ['valid', words('Valid', 'ساري')], ['none', words('No expiry date', 'بلا تاريخ انتهاء')],
-  ].map(([key, label]) => [key, label + ' (' + counts[key] + ')']) });
+  const format=new Intl.NumberFormat(document.documentElement.lang||'ar');
+  const groups=[{id:'_company',name:words('Company documents','مستندات المنشأة')},...state.locations];
+  mountFilters(root, { key: companyPrefix + ':documents', items, target: item => rows.get(item.id), groups, statusTabs:true, statuses: [
+    ['expired', words('Expired', 'منتهية')], ['soon', words('Expiring soon', 'قريبة الانتهاء')], ['valid', words('Valid', 'سارية')], ['none', words('No expiry date', 'بدون تاريخ')],
+  ].map(([key, label]) => [key, label + ' (' + format.format(counts[key]) + ')']), onFiltered:filtered=>{
+    for(const group of all('[data-document-branch]',root)){
+      const visible=all('tr:not([hidden]) [data-wallet-document]',group).length;
+      group.hidden=filtered&&!visible;
+      q('summary small',group).textContent=format.format(visible);
+      if(filtered&&visible)group.open=true;
+    }
+  }});
   const toolbar=q('.ux-list-toolbar',root), controls=q('.document-wallet-controls',root);
-  if(toolbar&&controls) controls.append(toolbar);
+  if(toolbar&&controls) controls.append(q('.document-wallet-statuses',root),toolbar);
   const search = q('.ux-list-toolbar input',root);
   if(search){search.placeholder=words('Search by document name','بحث باسم المستند');search.setAttribute('aria-label',search.placeholder);}
   const entries = [];

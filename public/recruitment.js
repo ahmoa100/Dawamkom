@@ -416,6 +416,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         '</div><p class="recruitment-contact-bulk-feedback" data-contact-bulk-feedback role="status"></p>':'');
   };
   function syncContactSelection() {
+    const reset=host.querySelector('[data-recruit=contact-clear-filters]');
+    if(reset)reset.disabled=!(query||city||ownerFilter||poolFilter!=='all');
     const head=host.querySelector('[data-contact-pick-page]');
     if(!head)return;
     const picks=[...host.querySelectorAll('[data-contact-pick]')];
@@ -446,14 +448,17 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   }
   const pool = () => {
     const cities=Object.fromEntries([...new Set(activeContacts().map(item=>item.city).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar')).map(value=>[value,value]));
-    return '<div class="recruitment-split recruitment-pool-layout"><section class="recruitment-workspace"><div class="recruitment-toolbar recruitment-pool-toolbar">'+
+    return '<div class="recruitment-split recruitment-pool-layout"><section class="recruitment-workspace" aria-labelledby="recruitment-contacts-title">'+
+      '<header class="recruitment-contacts-heading"><h1 id="recruitment-contacts-title">جهات الاتصال</h1>'+
+      (data.access.edit?'<div class="recruitment-pool-actions">'+button('إضافة شخص','candidate',true)+button('إضافة من ملف','import')+'</div>':'')+
+      '</header><div class="recruitment-contact-controls"><div class="recruitment-toolbar recruitment-pool-toolbar">'+
       '<div class="recruitment-pool-sources">'+tabs(sourceOptions(),contactSource,'contact-source')+
       (data.access.edit?button('+ إضافة تبويب','add-contact-source'):'')+'</div>'+
-      (data.access.edit?'<div class="recruitment-pool-actions">'+button('إضافة شخص','candidate',true)+button('إضافة من ملف','import')+'</div>':'')+
       '</div><div class="recruitment-toolbar recruitment-filters recruitment-contact-filters">'+field('query','بحث بالاسم أو الجوال',false,'search')+
       '<label>حالة التواصل<select data-contact-filter>'+options({all:'الكل',...intakeStatuses,active:'في ترشيح نشط',blocked:'القائمة السوداء وعدم التواصل'},poolFilter)+'</select></label>'+
       '<label>المدينة<select data-city-filter>'+options({'':'كل المدن',...cities},city)+'</select></label>'+
-      '<label>المسؤول<select data-owner-filter>'+options({'':'كل المسؤولين',unassigned:'غير مسند',...Object.fromEntries((data.contactOwners??[]).map(owner=>[owner.id,owner.name]))},ownerFilter)+'</select></label></div>'+
+      '<label>المسؤول<select data-owner-filter>'+options({'':'كل المسؤولين',unassigned:'غير مسند',...Object.fromEntries((data.contactOwners??[]).map(owner=>[owner.id,owner.name]))},ownerFilter)+'</select></label>'+
+      '<button type="button" class="button secondary compact" data-recruit="contact-clear-filters">مسح المرشحات</button></div></div>'+
       '<div id="recruitment-pool-table">'+poolTable()+'</div></section>'+contactPanel(person(contactId))+'</div>';
   };
   const list = () => '<section class="card"><div class="recruitment-toolbar recruitment-campaign-toolbar"><h2>الترشيحات</h2>'+
@@ -1665,6 +1670,12 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const {recruit:action,id} = control.dataset;
     if(event.target.closest('.recruitment-contact-pick'))return;
     if(action==='contact-page'){contactPage+=Number(id);draw();}
+    else if(action==='contact-clear-filters'){
+      query=city=ownerFilter='';
+      poolFilter='all';contactPage=0;contactSelection.clear();
+      draw();
+      host.querySelector('[name=query]')?.focus({preventScroll:true});
+    }
     else if(action==='contact-select-all'&&data.access.edit&&!bulkPending){
       for(const item of contactResults)contactSelection.add(item.id);
       syncContactSelection();

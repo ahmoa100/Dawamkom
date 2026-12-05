@@ -3307,6 +3307,51 @@ button[data-save-pending]::after {
 .report-toolbar-compact .report-people-toolbar > .report-toolbar-field:not(.report-toolbar-period) { min-inline-size: min(130px, 100%); }
 .report-toolbar-compact .report-toolbar-field > :is(select,details) { inline-size: 100%; }
 
+/* Approved layouts for payroll, contacts and the document wallet. */
+.payroll-summary-header,
+.document-wallet-heading,
+.recruitment-contacts-heading {
+  position:sticky; inset-block-start:0; z-index:7;
+  background:var(--ui-surface,var(--card));
+  border:1px solid var(--line); border-radius:10px;
+}
+.document-wallet-statuses [aria-pressed=true] {
+  border-color:var(--ui-positive,var(--forest));
+  background:color-mix(in srgb,var(--ui-positive,var(--forest)) 18%,var(--ui-surface,var(--card)));
+}
+.payroll-heading.payroll-summary-header { padding:11px 14px; gap:10px 16px; margin-block:10px 12px; }
+.payroll-period-heading { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; }
+.payroll-period-heading h1 { margin:0; }
+.payroll-summary-support .payroll-net-summary { border-color:var(--ui-positive,var(--forest)); }
+.payroll-summary-support .payroll-net-summary strong { color:var(--ui-positive,var(--text)); }
+.payroll-table-filters #payroll-result-count { color:var(--muted); white-space:nowrap; }
+#payroll-search-empty[hidden] { display:none; }
+.document-wallet-heading { padding:12px 14px; }
+.document-wallet-controls { display:grid; grid-template-columns:minmax(0,1fr); gap:9px; padding-block-end:12px; border-block-end:1px solid var(--line); }
+.document-wallet-controls .document-wallet-statuses { display:flex; margin:0; gap:6px; }
+.document-wallet-controls .ux-list-toolbar { justify-content:flex-start; }
+.document-wallet-controls .ux-list-toolbar input { width:clamp(170px,24vw,340px); max-width:min(100%,340px); margin:0; }
+.document-wallet-controls .ux-list-toolbar select { inline-size:auto; max-inline-size:100%; margin:0; }
+.document-branch-group > summary { padding:12px 8px; }
+.document-branch-group > summary small { border-radius:99px; padding:2px 8px; background:var(--ui-raised,var(--card)); }
+.recruitment-page-title:has(+ #recruitment-page .recruitment-pool-layout) { display:none; }
+.recruitment-contacts-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:10px 14px; }
+.recruitment-contacts-heading h1 { margin:0; }
+.recruitment-contacts-heading .recruitment-pool-actions { margin:0; }
+.recruitment-contact-controls { padding:9px 12px; margin-block:8px 10px; border:1px solid var(--line); border-radius:10px; }
+.recruitment-contact-controls .recruitment-pool-toolbar { margin-block-end:7px; }
+.recruitment-pool-layout .recruitment-contact-controls .recruitment-contact-filters {
+  grid-template-columns:minmax(200px,1.6fr) repeat(3,minmax(100px,1fr)) auto; align-items:end; margin:0;
+}
+.recruitment-contact-controls [data-recruit=contact-clear-filters] { margin:0; min-block-size:40px; }
+@media(max-width:950px){
+  .recruitment-pool-layout .recruitment-contact-controls .recruitment-contact-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:640px){
+  .payroll-heading.payroll-summary-header { grid-template-columns:minmax(0,1fr); }
+  .payroll-summary-actions { grid-column:1; justify-content:flex-start; }
+}
+
 .termination-settlement-row,
 .termination-settlement-total {
   display: flex;

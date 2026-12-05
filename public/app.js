@@ -4019,7 +4019,6 @@ function documentBranchField(selected = '', upload = false) {
     '</option>' + [...branches].map(([id,name])=>'<option value="' + esc(id) + '"' +
     (id === selected ? ' selected' : '') + '>' + esc(name) + '</option>').join('') + '</select></label>';
 }
-let documentWalletStatus = 'all';
 function walletPermissions() {
   if (state.isCompanyOwner || !companyPrefix) return {documents:true,documentsManage:true};
   return permissionsFor(state,state.staff.find(person=>person.id===accountIdentity?.id)?.role);
@@ -4053,27 +4052,15 @@ function documents() {
     if (!groups.has(id)) {groups.set(id,[]);branches.set(id,t('Unavailable branch'));}
     groups.get(id).push(document);
   }
-  const statusFor = document => {
-    const status = expiryStatus(document);
-    return status === 'urgent' ? 'soon' : status;
-  };
-  const documents = state.documents ?? [];
-  const statuses = [['all','الكل','All'],['expired','منتهية','Expired'],['soon','قريبة الانتهاء','Expiring soon'],['undated','بدون تاريخ','No expiry date']];
-  const statusControls = statuses.map(([value, ar, en]) => {
-    const count = value === 'all' ? documents.length : documents.filter(document => statusFor(document) === value).length;
-    return '<button type="button" data-wallet-status="' + value + '" aria-pressed="' + (value === documentWalletStatus) + '" class="button ' +
-      (value === documentWalletStatus ? 'primary' : 'secondary') + '">' + (arabic ? ar : en) + ' (' + new Intl.NumberFormat(language).format(count) + ')</button>';
-  }).join('');
-  const branchSections = [...groups].map(([id, files]) => [id, documentWalletStatus === 'all' ? files : files.filter(document => statusFor(document) === documentWalletStatus)])
-    .filter(([id, files]) => documentWalletStatus === 'all' ? id || files.length : files.length).map(([id,files]) =>
-    '<details class="document-branch-group" data-document-branch="' + esc(id) + '"' + (documentWalletStatus !== 'all' || openDocumentBranches.has(id) ? ' open' : '') +
+  const branchSections = [...groups].filter(([id,files])=>id||files.length).map(([id,files]) =>
+    '<details class="document-branch-group" data-document-branch="' + esc(id) + '"' + (openDocumentBranches.has(id) ? ' open' : '') +
     '><summary>' + esc(branches.get(id)) + ' <small>' + new Intl.NumberFormat(language).format(files.length) + '</small></summary>' +
     table(['Document name','Document expiry date','Reminder status','Actions'].map(t),files.map(documentRow),
       t('No documents uploaded yet.'),'document-wallet-table') + '</details>').join('');
   return '<header class="document-wallet-heading"><h1>' + t('Documents') + '</h1><div class="actions document-wallet-toolbar">' + (canManage ? '<button type="button" class="button primary" id="open-document-upload">' + t('Upload document') +
     '</button>' : '') + (walletUrl ? '<button type="button" class="button secondary" id="copy-document-wallet" data-wallet-url="' + esc(walletUrl) + '">' +
       (arabic ? 'نسخ الرابط' : 'Copy link') + '</button><span id="copy-document-wallet-status" role="status"></span>' : '') +
-    '</div></header><section class="card document-wallet" data-can-view="' + canView + '" data-can-manage="' + canManage + '"><div class="document-wallet-controls"><div class="actions document-wallet-statuses">' + statusControls + '</div></div>' +
+    '</div></header><section class="card document-wallet" data-can-view="' + canView + '" data-can-manage="' + canManage + '"><div class="document-wallet-controls"></div>' +
     (branchSections || '<p class="hint">' + t('No documents uploaded yet.') + '</p>') + '</section>' +
     (canManage ? '<dialog class="catalog-dialog" id="document-upload-dialog" aria-labelledby="document-upload-title">' +
     '<header><h2 id="document-upload-title">' + t('Upload document') + '</h2><button type="button" id="close-document-upload" class="button secondary compact" aria-label="' +
@@ -5835,12 +5822,6 @@ $('#main').addEventListener('click', (event) => {
     if (addingStaff) $('#staff-form input').focus();
   }
   if (target.id === 'close-staff') closeStaffDialog();
-  if (target.dataset.walletStatus) {
-    documentWalletStatus = target.dataset.walletStatus;
-    render();
-    $('[data-wallet-status="' + CSS.escape(documentWalletStatus) + '"]')?.focus();
-    return;
-  }
   if (target.id === 'schedule-clear-search') {
     scheduleSearch = '';
     const input = $('#schedule-search');
