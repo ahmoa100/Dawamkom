@@ -873,6 +873,7 @@ export default {
   "Opening balance expiry date": "تاريخ انتهاء الرصيد الافتتاحي",
   "Current year balance": "رصيد السنة الحالية",
   "Current year balance expiry date": "تاريخ انتهاء رصيد السنة الحالية",
+  "Available to use": "متاح للاستخدام",
   "Balance accrued to today": "الرصيد المستحق لليوم",
   "Leave balances": "أرصدة الإجازات",
   "Current accrued balance": "الرصيد المستحق الحالي",
