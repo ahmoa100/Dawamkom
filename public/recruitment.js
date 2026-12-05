@@ -590,7 +590,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       input.checked=moveSelection.has(input.value);
       input.disabled=movePending;
     }
-    for(const contact of host.querySelectorAll('[data-board-contact]'))contact.hidden=selectingMove||movePending;
+    for(const contact of host.querySelectorAll('[data-board-contact]'))contact.hidden=movePending;
     const all=controls.querySelector('[data-board-select-all]');
     all.checked=visible.size>0&&moveSelection.size===visible.size;
     all.indeterminate=moveSelection.size>0&&!all.checked;
@@ -613,7 +613,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     menu.innerHTML=destinations('مراحل الترشيح','stage',stages.map(stage=>[stage.id,stageName(stage)]))+
       destinations('تبويبات جهات الاتصال','tab',tabs);
   }
-  async function moveCandidates(current,ids,stage) {
+  async function moveCandidates(current,ids,stage,{keepOtherSelected=false}={}) {
     if(!current||!ids.length)return;
     if(movePending||writes||routinePending||bulkPending||reordering){
       host.querySelector('[data-recruit-error]').textContent='انتظر تأكيد التعديل الجاري ثم حاول مجددًا.';
@@ -625,7 +625,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const campaignId=current.id;
     movePending=true;
     moveFeedback={campaignId,text:'جارٍ حفظ النقل…'};
-    clearMoveSelection();
+    if(keepOtherSelected){
+      for(const id of moving)moveSelection.delete(id);
+      selectingMove=moveSelection.size>0;
+    }else clearMoveSelection();
     data={...original,campaigns:original.campaigns.map(item=>item.id===campaignId
       ? {...item,members:item.members.map(member=>moving.has(member.candidateId)?{...member,stage}:member)}
       : item)};
@@ -721,7 +724,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         const name=esc(item.name);
         const contact=canContactInStage(stage,member,item)?'<button type="button" class="recruitment-card-contact" data-board-contact="'+stage.channel+
           '" data-recruit="board-contact" data-id="'+esc(item.id)+'" aria-haspopup="dialog" aria-label="إعداد إرسال عبر '+stageChannels[stage.channel]+' إلى '+name+
-          '" title="إرسال عبر '+stageChannels[stage.channel]+'"'+(selectingMove||movePending?' hidden':'')+'>'+stageChannelIcon(stage.channel)+'</button>':'';
+          '" title="إرسال عبر '+stageChannels[stage.channel]+'"'+(movePending?' hidden':'')+'>'+stageChannelIcon(stage.channel)+'</button>':'';
         const card='<button type="button" class="recruitment-person" data-recruit="board-card" data-id="'+esc(item.id)+'"'+
           (selectingMove?'':' aria-expanded="false"')+
           englishDescription(item)+(movable&&!selectingMove&&!movePending?' data-candidate-drag':'')+
@@ -876,7 +879,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           target.location.replace(url);
           opened=true;
         }
-        if(next && !(await moveCandidates(live,[item.id],next.id))){
+        if(next && !(await moveCandidates(live,[item.id],next.id,{keepOtherSelected:true}))){
           form.querySelector('button[type=submit]').textContent='إعادة محاولة النقل';
           throw Error('فُتحت نافذة الإرسال. تعذّر تأكيد نقل المرشح.');
         }
@@ -2373,7 +2376,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       const item=person(id||boardId), current=campaign();
       const member=item&&current?.members.find(row=>row.candidateId===item.id);
       const stage=current?.stages.find(step=>step.id===member?.stage);
-      if(item&&member&&!selectingMove&&!movePending&&canContactInStage(stage,member,item)){
+      if(item&&member&&!movePending&&canContactInStage(stage,member,item)){
         closeBoardPopover?.();
         boardId='';
         composeStageMessage(item,current,stage);
