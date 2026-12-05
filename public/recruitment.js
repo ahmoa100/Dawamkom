@@ -159,10 +159,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   let scopeRead=0;
   let campaignLoad;
   let savedStageReview='';
-  let closeBoardPopover;
-  let selectingMove=false, moveTarget='', movePending=false, moveFeedback;
+  let closeBoardPopover, closeMoveMenu;
+  let selectingMove=false, movePending=false, moveFeedback;
   const moveSelection=new Set();
-  const clearMoveSelection=()=>{selectingMove=false;moveTarget='';moveSelection.clear();};
+  const clearMoveSelection=()=>{selectingMove=false;moveSelection.clear();};
   let boardFilters={};
   const stageScales=new Map();
   const boardFilterLabels={city:'المدينة',language:'مستوى اللغة الإنجليزية',availability:'التفرغ'};
@@ -562,27 +562,21 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const boardEntries=groups=>[...groups.values()].flat();
   const pickedEntries=groups=>boardEntries(groups).filter(({member})=>moveSelection.has(member.candidateId));
   const canRemove=({member})=>data.access.decide||member.outcome==='active';
-  const contactTabDestinations=picked=>Object.fromEntries(Object.entries(sources()).filter(([source])=>
-    picked.some(({item})=>item.source!==source)));
-  const moveControls=current=>data.access.edit?'<div class="recruitment-board-move" data-board-move'+(selectingMove?'':' hidden')+'>'+
+  const contactTabDestinations=picked=>picked.some(({item})=>item.removedFromContactsOn)?{}:
+    Object.fromEntries(Object.entries(sources()).filter(([source])=>picked.some(({item})=>item.source!==source)));
+  const moveControls=()=>data.access.edit?'<div class="recruitment-board-move" data-board-move'+(selectingMove?'':' hidden')+'>'+
       '<label class="recruitment-move-all"><input type="checkbox" data-board-select-all>تحديد كل النتائج</label>'+
       '<span role="status" data-board-move-count></span>'+
-      '<button type="button" class="button secondary compact recruitment-board-delete" data-recruit="selected-action" data-kind="remove">حذف</button>'+
-      '<button type="button" class="button secondary compact" data-recruit="selected-action" data-kind="retab">نقل إلى</button>'+
-      '<label>المرحلة المستهدفة<select data-board-move-target>'+options({'':'اختر المرحلة',...Object.fromEntries(current.stages.map(stage=>[stage.id,stageName(stage)]))},moveTarget)+'</select></label>'+
-      button('نقل المحددين للمرحلة','move-selected',true)+
-      '<details class="recruitment-selected-actions"><summary class="button secondary">إجراءات المحددين</summary><div>'+
-      [['download','تصدير Excel'],['phone','نسخ الجوالات'],['email','نسخ الإيميلات'],
-        ...(data.access.decide?[['reset','إعادة تعيين التقييمات']]:[])].map(([kind,label])=>
-        '<button type="button" class="button secondary compact" data-recruit="selected-action" data-kind="'+kind+'">'+label+'</button>').join('')+
-      '</div></details>'+button('إلغاء التحديد','move-cancel')+'</div>':'';
+      '<button type="button" class="button secondary compact recruitment-board-delete" data-recruit="remove-selected">حذف</button>'+
+      '<button type="button" class="button secondary compact" popovertarget="recruitment-move-menu" data-board-move-trigger>نقل إلى</button>'+
+      '<div id="recruitment-move-menu" class="recruitment-move-menu" popover="auto"></div></div>':'';
   function syncMoveSelection(current,groups) {
     const controls=host.querySelector('[data-board-move]');
     if(!controls||!data.access.edit)return;
     const entries=boardEntries(groups);
     controls.hidden=!selectingMove;
     const start=host.querySelector('[data-recruit=move-start]');
-    if(start){start.hidden=selectingMove;start.disabled=movePending||!entries.length;}
+    if(start){start.setAttribute('aria-pressed',String(selectingMove));start.disabled=movePending||(!selectingMove&&!entries.length);}
     const visible=new Set(entries.map(({member})=>member.candidateId));
     for(const id of moveSelection)if(!visible.has(id))moveSelection.delete(id);
     for(const input of host.querySelectorAll('[data-board-move-pick]')){
@@ -592,24 +586,24 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const all=controls.querySelector('[data-board-select-all]');
     all.checked=visible.size>0&&moveSelection.size===visible.size;
     all.indeterminate=moveSelection.size>0&&!all.checked;
-    all.disabled=!visible.size;
+    all.disabled=!visible.size||movePending;
     controls.querySelector('[data-board-move-count]').textContent=numbers.format(moveSelection.size)+' محدد';
-    const submit=controls.querySelector('[data-recruit=move-selected]');
     const picked=pickedEntries(groups);
     const groupDraggable=picked.length>1&&picked.every(canMove)&&!movePending;
     for(const grip of host.querySelectorAll('[data-board-group-grip]')){
       grip.hidden=!groupDraggable||!moveSelection.has(grip.dataset.id);
     }
-    const count=picked.filter(entry=>canMove(entry)&&entry.member.stage!==moveTarget).length;
-    submit.textContent='نقل المحددين للمرحلة'+(moveTarget&&count?' ('+numbers.format(count)+')':'');
-    submit.disabled=!moveTarget||!count||movePending;
-    const canRetab=picked.every(({item})=>!item.removedFromContactsOn)&&Object.keys(contactTabDestinations(picked)).length>0;
-    for(const control of controls.querySelectorAll('[data-recruit=selected-action]')){
-      const kind=control.dataset.kind;
-      control.disabled=!picked.length||movePending||(kind==='remove'?!picked.every(canRemove):kind==='reset'?
-        !picked.some(({member})=>member.reviews?.length):kind==='retab'?!canRetab:
-        (kind==='phone'||kind==='email')&&!picked.some(({item})=>item[kind]?.trim()));
-    }
+    controls.querySelector('[data-recruit=remove-selected]').disabled=!picked.length||movePending||!picked.every(canRemove);
+    const stages=current.stages.filter(stage=>picked.some(entry=>canMove(entry)&&entry.member.stage!==stage.id));
+    const tabs=Object.entries(contactTabDestinations(picked));
+    const menu=controls.querySelector('#recruitment-move-menu');
+    const trigger=controls.querySelector('[data-board-move-trigger]');
+    trigger.disabled=movePending||(!stages.length&&!tabs.length);
+    const destinations=(label,kind,entries)=>entries.length?'<div role="group" aria-label="'+label+'"><span aria-hidden="true">'+label+'</span>'+
+      entries.map(([id,name],index)=>'<button type="button" class="button secondary compact" data-recruit="move-destination" data-kind="'+kind+
+        '" data-id="'+esc(id)+'"'+(index===0&&(kind==='stage'||!stages.length)?' autofocus':'')+'>'+esc(name)+'</button>').join('')+'</div>':'';
+    menu.innerHTML=destinations('مراحل الترشيح','stage',stages.map(stage=>[stage.id,stageName(stage)]))+
+      destinations('تبويبات جهات الاتصال','tab',tabs);
   }
   async function moveCandidates(current,ids,stage) {
     if(!current||!ids.length)return;
@@ -618,7 +612,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       return;
     }
     const original=data;
-    const selection={active:selectingMove,target:moveTarget,ids:[...moveSelection]};
+    const selection={active:selectingMove,ids:[...moveSelection]};
     const moving=new Set(ids);
     const campaignId=current.id;
     movePending=true;
@@ -646,7 +640,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           : 'تعذر تأكيد النقل. أعد الاتصال ثم تحقق من المرحلة قبل المحاولة.',
       };
       if(!confirmed&&mode==='campaigns'&&current.id===campaign()?.id&&selection.active){
-        selectingMove=true;moveTarget=selection.target;
+        selectingMove=true;
         for(const id of selection.ids)moveSelection.add(id);
       }
     } finally {
@@ -654,6 +648,39 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       if(host.isConnected)draw();
     }
     return moved;
+  }
+  async function moveToContactTab(current,picked,source) {
+    const destinations=contactTabDestinations(picked);
+    if(!Object.hasOwn(destinations,source)||movePending||writes||routinePending||bulkPending||reordering)return;
+    const ids=picked.map(({item})=>item.id);
+    const version=data.version;
+    const sameBoard=()=>host.isConnected&&mode==='campaigns'&&campaignId===current.id;
+    movePending=true;
+    moveFeedback={campaignId:current.id,text:'جارٍ حفظ النقل…'};
+    draw();
+    let confirmed=false;
+    try {
+      const result=await api({operation:'bulk-contacts',action:'move-to-tab',version,selection:{count:ids.length,ids},source});
+      if(sameBoard())data=result;
+      confirmed=true;
+    } catch(error) {
+      if(sameBoard()){
+        const latest=await api().catch(()=>null);
+        if(latest&&sameBoard()){
+          data=latest;
+          confirmed=ids.every(id=>person(id)?.source===source);
+        }
+      }
+      if(!confirmed)moveFeedback={campaignId:current.id,failed:true,text:error.status>=400&&error.status<500?error.message:
+        'تعذّر تأكيد النقل. اختياراتك باقية ويمكنك المحاولة من جديد.'};
+    } finally {
+      movePending=false;
+      if(confirmed){
+        if(sameBoard())clearMoveSelection();
+        moveFeedback={campaignId:current.id,text:'تم النقل إلى تبويب «'+destinations[source]+'».'};
+      }
+      if(host.isConnected)draw();
+    }
   }
   const boardResultCount = groups => [...groups.values()].reduce((total,group)=>total+group.length,0);
   const boardMembers = (current,groups) => {
@@ -977,7 +1004,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       '<div class="recruitment-campaign-actions">'+button(suggestionsOpen?'إخفاء الأسماء المقترحة':'الأسماء المقترحة','show-suggestions')+
       (data.access.edit?button('تحديد مرشحين','move-start'):'')+'</div></div>'+opportunity+
       (moveFeedback?.campaignId===current.id?'<p class="recruitment-move-feedback" role="'+(moveFeedback.failed?'alert':'status')+'">'+esc(moveFeedback.text)+'</p>':'')+
-      moveControls(current)+(savedStageReview?'<p class="hint" role="status">'+savedStageReview+'</p>':'')+
+      moveControls()+(savedStageReview?'<p class="hint" role="status">'+savedStageReview+'</p>':'')+
       '<button type="button" class="button secondary compact recruitment-stage-fit" data-recruit="fit-stages"'+
         (scale===1?' hidden':'')+'>ملاءمة المراحل للعرض</button>'+
       '<div class="recruitment-board" role="region" aria-label="مراحل الترشيح" style="--stage-count:'+
@@ -985,6 +1012,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   };
   function draw() {
     closeBoardPopover?.(true);
+    closeMoveMenu?.();
     const filtersOpen=host.querySelector('.recruitment-campaign-filters')?.open;
     const contactCount = numbers.format(data.contactCount);
     const home = '<div class="settings-grid recruitment-home">'+[
@@ -1050,6 +1078,31 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         syncMoveSelection(current,groups);
       };
       syncMoveSelection(current,boardGroups(current));
+      const moveMenu=host.querySelector('#recruitment-move-menu');
+      if(moveMenu){
+        const trigger=host.querySelector('[data-board-move-trigger]');
+        moveMenu.addEventListener('beforetoggle',event=>{
+          if(event.newState==='closed'){closeMoveMenu?.();return;}
+          const actions=new AbortController();
+          closeMoveMenu=()=>{actions.abort();closeMoveMenu=undefined;};
+          window.addEventListener('hashchange',closeMoveMenu,{once:true,signal:actions.signal});
+          window.addEventListener('keydown',key=>{
+            if(key.key!=='Escape')return;
+            if(!moveMenu.matches(':popover-open')){closeMoveMenu?.();return;}
+            key.preventDefault();
+            moveMenu.hidePopover();
+            trigger.focus({preventScroll:true});
+          },{capture:true,signal:actions.signal});
+        });
+        if(!CSS.supports('position-area:block-end'))moveMenu.addEventListener('toggle',event=>{
+          if(event.newState!=='open')return;
+          const anchor=trigger.getBoundingClientRect();
+          const {width,height}=moveMenu.getBoundingClientRect();
+          const top=anchor.bottom+height+6<=innerHeight?anchor.bottom+6:anchor.top-height-6;
+          moveMenu.style.inset=Math.max(6,top)+'px auto auto '+Math.max(6,Math.min(anchor.right-width,innerWidth-width-6))+'px';
+          moveMenu.style.margin='0';
+        });
+      }
       if(boardId&&!selectingMove&&!movePending){
         const anchor=host.querySelector('[data-recruit=board-card][data-id="'+CSS.escape(boardId)+'"]');
         if(anchor)showBoardPopover(anchor);
@@ -1068,10 +1121,9 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       syncContactSelection();
       return;
     }
-    if(input.matches('[data-board-move-pick],[data-board-select-all],[data-board-move-target]')){
+    if(input.matches('[data-board-move-pick],[data-board-select-all]')){
       const current=campaign(), groups=boardGroups(current);
-      if(input.matches('[data-board-move-target]'))moveTarget=input.value;
-      else if(input.matches('[data-board-select-all]')){
+      if(input.matches('[data-board-select-all]')){
         moveSelection.clear();
         if(input.checked)for(const {member} of boardEntries(groups))moveSelection.add(member.candidateId);
       }else if(input.checked){
@@ -2231,84 +2283,40 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     }
     else if(action==='clear-board-filters'){boardFilters={};boardSource='all';boardQuery='';draw();}
     else if(action==='move-start'){
-      clearMoveSelection();selectingMove=true;boardId='';draw();
-      host.querySelector('[data-board-select-all]')?.focus({preventScroll:true});
+      const startSelecting=!selectingMove;
+      clearMoveSelection();selectingMove=startSelecting;boardId='';draw();
+      host.querySelector(startSelecting?'[data-board-select-all]':'[data-recruit=move-start]')?.focus({preventScroll:true});
     }
-    else if(action==='move-cancel'){
-      clearMoveSelection();draw();
-      host.querySelector('[data-recruit=move-start]')?.focus({preventScroll:true});
-    }
-    else if(action==='move-selected'){
+    else if(action==='move-destination'){
       const current=campaign();
-      const ids=pickedEntries(boardGroups(current)).filter(entry=>canMove(entry)&&entry.member.stage!==moveTarget)
-        .map(({member})=>member.candidateId);
-      void moveCandidates(current,ids,moveTarget);
-    }
-    else if(action==='selected-action'){
-      const current=campaign(), kind=control.dataset.kind;
       const picked=pickedEntries(boardGroups(current));
-      const menu=control.closest('details');
-      if(menu){
-        menu.open=false;
-        menu.querySelector('summary').focus({preventScroll:true});
-      }
-      if(!picked.length)return;
-      if(kind==='remove'){
-        const candidateIds=picked.map(({member})=>member.candidateId);
-        drawer('إزالة المرشحين من الترشيح',form('<p>سيُزال '+numbers.format(picked.length)+
-          ' من المرشحين من هذا الترشيح. تبقى جهات الاتصال وتقييماتها محفوظة.</p>'),async()=>{
-          try {
-            await update({operation:'remove-candidates',campaignId:current.id,candidateIds});
-          } catch(error) {
-            const latest=await api().catch(()=>null);
-            if(latest)data=latest;
-            const removed=latest?.campaigns.find(item=>item.id===current.id)?.removedMembers??[];
-            const active=latest?.campaigns.find(item=>item.id===current.id)?.members??[];
-            if(!candidateIds.every(id=>removed.some(item=>item.candidateId===id)&&!active.some(item=>item.candidateId===id)))throw error;
-          }
-          clearMoveSelection();moveFeedback={campaignId:current.id,text:'تمت إزالة المرشحين من الترشيح.'};
-        }).querySelector('button[type=submit]').textContent='تأكيد الإزالة';
-      }else if(kind==='retab'){
-        const ids=picked.map(({item})=>item.id);
-        const destinations=contactTabDestinations(picked);
-        if(picked.some(({item})=>item.removedFromContactsOn)||!Object.keys(destinations).length)return;
-        const dialog=drawer('نقل إلى تبويب جهات الاتصال',form('<p>انقل '+numbers.format(ids.length)+
-          ' من جهات الاتصال إلى التبويب المحدد. تبقى مراحلهم وتقييماتهم محفوظة.</p>'+
-          '<label>التبويب المستهدف<select name="source" required>'+emptyChoice+options(destinations,'')+'</select></label>'),async values=>{
-          const source=values.get('source');
-          try {
-            await update({operation:'bulk-contacts',action:'move-to-tab',selection:{count:ids.length,ids},source});
-          } catch(error) {
-            const latest=await api().catch(()=>null);
-            if(latest)data=latest;
-            if(!ids.every(id=>person(id)?.source===source))throw error;
-          }
-          clearMoveSelection();
-          moveFeedback={campaignId:current.id,text:'تم النقل إلى تبويب «'+destinations[source]+'».'};
-        });
-        dialog.querySelector('[type=submit]').textContent='تأكيد النقل';
-      }else if(kind==='reset'&&data.access.decide){
-        const affected=picked.filter(({member})=>member.reviews?.length);
-        if(!affected.length)return;
-        const candidateIds=affected.map(({member})=>member.candidateId);
-        const dialog=drawer('إعادة تعيين التقييمات',form('<p>ستُعاد تعيين تقييمات جميع المراحل في هذا الترشيح لـ <bdi>'+
-          numbers.format(affected.length)+'</bdi> من المرشحين المحددين. تبقى مراحلهم وقراراتهم وبطاقات جهات الاتصال محفوظة.</p>'),async()=>{
-          try {
-            await update({operation:'reset-evaluations',campaignId:current.id,candidateIds});
-          } catch(error) {
-            const latest=await api().catch(()=>null);
-            if(latest)data=latest;
-            const members=latest?.campaigns.find(item=>item.id===current.id)?.members??[];
-            if(!candidateIds.every(id=>members.some(member=>member.candidateId===id&&!member.reviews?.length)))throw error;
-          }
-          moveFeedback={campaignId:current.id,text:'تمت إعادة تعيين تقييمات '+numbers.format(affected.length)+' من المرشحين.'};
-        });
-        dialog.querySelector('button[type=submit]').textContent='تأكيد إعادة التعيين';
-      }else{
-        const message=host.querySelector('[data-recruit-error]');
-        try { message.textContent=await useCandidateList(kind,picked,'المرشحون المحددون'); }
-        catch { message.textContent='تعذّر تنفيذ الإجراء. حاول مجددًا.'; }
-      }
+      const menu=control.closest('[popover]');
+      const trigger=host.querySelector('[data-board-move-trigger]');
+      menu.hidePopover();
+      trigger.focus({preventScroll:true});
+      if(control.dataset.kind==='stage'){
+        const ids=picked.filter(entry=>canMove(entry)&&entry.member.stage!==id).map(({member})=>member.candidateId);
+        void moveCandidates(current,ids,id);
+      }else void moveToContactTab(current,picked,id);
+    }
+    else if(action==='remove-selected'){
+      const current=campaign();
+      const picked=pickedEntries(boardGroups(current));
+      if(!picked.length||!picked.every(canRemove))return;
+      const candidateIds=picked.map(({member})=>member.candidateId);
+      drawer('إزالة المرشحين من الترشيح',form('<p>سيُزال '+numbers.format(picked.length)+
+        ' من المرشحين من هذا الترشيح. تبقى جهات الاتصال وتقييماتها محفوظة.</p>'),async()=>{
+        try {
+          await update({operation:'remove-candidates',campaignId:current.id,candidateIds});
+        } catch(error) {
+          const latest=await api().catch(()=>null);
+          if(latest)data=latest;
+          const removed=latest?.campaigns.find(item=>item.id===current.id)?.removedMembers??[];
+          const active=latest?.campaigns.find(item=>item.id===current.id)?.members??[];
+          if(!candidateIds.every(id=>removed.some(item=>item.candidateId===id)&&!active.some(item=>item.candidateId===id)))throw error;
+        }
+        clearMoveSelection();moveFeedback={campaignId:current.id,text:'تمت إزالة المرشحين من الترشيح.'};
+      }).querySelector('button[type=submit]').textContent='تأكيد الإزالة';
     }
     else if(action==='stage-bulk'){
       const menu=control.closest('.recruitment-stage-menu');
@@ -2322,10 +2330,15 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           if(reordering||movePending)return;
           const next=current.stages[current.stages.findIndex(stage=>stage.id===id)+1];
           if(!next)return;
-          clearMoveSelection();selectingMove=true;boardId='';moveTarget=next.id;
+          clearMoveSelection();selectingMove=true;boardId='';
           for(const {member} of visible.filter(canMove))moveSelection.add(member.candidateId);
           draw();
-          host.querySelector('[data-board-move-target]')?.focus({preventScroll:true});
+          const trigger=host.querySelector('[data-board-move-trigger]');
+          const selectNext=host.querySelector('[data-recruit=move-destination][data-kind=stage][data-id="'+CSS.escape(next.id)+'"]');
+          if(selectNext&&!trigger.disabled){
+            selectNext.closest('[popover]').showPopover({source:trigger});
+            selectNext.focus({preventScroll:true});
+          }
         } else {
           status.textContent=await useCandidateList(kind,visible,'مرشحو '+stageName(current.stages.find(stage=>stage.id===id)));
         }
