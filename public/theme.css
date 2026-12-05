@@ -184,6 +184,22 @@ html[data-theme="light"] .employee-daily-punch.employee-missing-punch {color:#79
 html[data-appearance="medium"] main a:not(.button),
 html[data-appearance="medium"] :is(.schedule-tabs button[aria-pressed="true"],.staff-profile-tabs a[aria-current="page"],.workspace-icon) {color:var(--forest);}
 html[data-appearance="medium"] :is(.payroll-positive,.payroll-negative,.ux-field-error,.ux-action-error,.ux-unsaved) {color:var(--ui-ink);}
+
+html[data-theme="light"] :is(.candidate-stage-stars,.stage-review-star-scale) {
+  --recruitment-star-filled:#633c07;
+  --recruitment-star-empty:#354c46;
+}
+html[data-theme="light"] .candidate-stage-stars {
+  color:transparent;
+  -webkit-text-stroke:.75px var(--recruitment-star-empty);
+}
+html[data-theme="light"] .candidate-stage-stars > span {
+  color:var(--recruitment-star-filled);
+  -webkit-text-stroke:0;
+}
+html[data-theme="light"] .stage-review-star-scale label span { color:var(--recruitment-star-empty); }
+html[data-theme="light"] .stage-review-star-scale label.is-filled span { color:var(--recruitment-star-filled); }
+html[data-theme="light"] .stage-review-stars.is-previewing .stage-review-star-scale .is-filled span { opacity:1; }
 html[data-appearance="medium"] :is(.payroll-negative,.ux-field-error,.ux-action-error) {color:var(--ui-danger);}
 html[data-appearance="medium"] .payroll-positive {color:var(--ui-positive);}
 html[data-appearance="medium"] .follow-up-assignees [aria-pressed="true"] {background:var(--ui-accent);color:var(--ui-on-accent);}

@@ -6,6 +6,7 @@ import { nationalityCodes } from './staff-options.js';
 import { maxSuggestionHeaders, suggestionHeader } from './recruitment-import-headers.js';
 import { formatRecruitmentPhone, recruitmentPhoneKey as phoneKey } from './recruitment-phone.js';
 import {matchesRecruitmentContact as matchesQuery, recruitmentLookup as lookup} from './recruitment-contacts.js';
+import { isMobileDevice } from './device-interface.js';
 
 const candidateLabels = {
   name:'الاسم',phone:'الجوال',email:'البريد الإلكتروني',city:'المدينة',nationality:'الجنسية',age:'العمر',
@@ -80,6 +81,10 @@ const englishDescription = item => item.englishAssessment ? '' : ' aria-descript
 const priorities = { high: 'عالية', medium: 'متوسطة', low: 'منخفضة' };
 const outcomes = { active: 'قيد الترشيح', later: 'مناسب لفرصة لاحقة', excluded: 'مستبعد من الترشيح', hired: 'تم التوظيف' };
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
+const boardCandidateName = name => {
+  const words = (name ?? '').trim().split(/\s+/u);
+  return words.length > 2 ? words[0]+' '+words.at(-1) : words.join(' ');
+};
 const stageName = stage => stage?.label || stageNames[stage?.id] || stage?.id || '—';
 const options = (values, selected) => Object.entries(values).map(([id,label]) => '<option value="'+esc(id)+'"'+(id===selected?' selected':'')+'>'+esc(label)+'</option>').join('');
 const field = (name, label, required = false, type = 'text') => '<label>'+label+'<input name="'+name+'" type="'+type+'"'+(required?' required':'')+'></label>';
@@ -728,13 +733,14 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         const picking=data.access.edit;
         const source=esc(contactSources(item));
         const name=esc(item.name);
+        const shortName=esc(boardCandidateName(item.name));
         const contact=canContactInStage(stage,member,item)?'<button type="button" class="recruitment-card-contact" data-board-contact="'+stage.channel+
           '" data-recruit="board-contact" data-id="'+esc(item.id)+'" aria-haspopup="dialog" aria-label="إعداد إرسال عبر '+stageChannels[stage.channel]+' إلى '+name+
           '" title="إرسال عبر '+stageChannels[stage.channel]+'"'+(movePending?' hidden':'')+'>'+stageChannelIcon(stage.channel)+'</button>':'';
-        const card='<button type="button" class="recruitment-person" data-recruit="board-card" data-id="'+esc(item.id)+'"'+
+        const card='<button type="button" class="recruitment-person" data-recruit="board-card" data-id="'+esc(item.id)+'" aria-label="'+name+'"'+
           (selectingMove?'':' aria-expanded="false"')+
           englishDescription(item)+(movable&&!selectingMove&&!movePending?' data-candidate-drag':'')+
-          '><strong><span class="recruitment-candidate-name" title="'+name+'">'+name+'</span>'+englishMarker(item)+'</strong>'+
+          '><strong><span class="recruitment-candidate-name" title="'+name+'">'+shortName+'</span>'+englishMarker(item)+'</strong>'+
           '<small title="'+source+'">'+source+'</small></button>';
         return picking?'<div class="recruitment-move-card"><input type="checkbox" data-board-move-pick value="'+esc(item.id)+
           '" aria-label="تحديد '+esc(item.name)+'"'+(moveSelection.has(item.id)?' checked':'')+'>'+card+contact+
@@ -853,6 +859,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const next=current.stages[current.stages.findIndex(step=>step.id===stage.id)+1];
     const channel=stageChannels[stage.channel];
     const whatsapp=stage.channel==='whatsapp';
+    const whatsappWeb=whatsapp&&!isMobileDevice();
     const recipient=whatsapp?item.phone: item.email?.trim();
     const destination=whatsapp?phoneKey(recipient):recipient;
     const hasAddress=whatsapp?/^[1-9]\d{7,14}$/.test(destination):/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(destination??'');
@@ -865,7 +872,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       '<label>وقت الزيارة<input type="time" name="visitTime"></label></div>'+
       '<label>رسالة المرشح<textarea name="message" rows="5" maxlength="1000" required>'+esc(initial)+'</textarea></label>'+
       '<p class="hint">'+(!hasAddress?(whatsapp?'أضف رقم الجوال في بيانات المرشح.':'أضف البريد الإلكتروني في بيانات المرشح.'):
-        (whatsapp?'يفتح واتساب في نافذة جديدة لتأكيد الإرسال.':'يفتح تطبيق البريد لإكمال الإرسال.')+
+        (whatsapp?'يفتح '+(whatsappWeb?'واتساب ويب':'واتساب')+' في نافذة جديدة لإكمال الإرسال.':'يفتح تطبيق البريد لإكمال الإرسال.')+
         (next?' عند فتحه، ينتقل المرشح إلى المرحلة التالية.':''))+'</p></div>'+
       '<footer class="stage-review-footer"><p role="alert"></p><div>'+
       '<button type="submit" class="button primary"'+(hasAddress?'':' disabled')+'>إرسال عبر '+channel+'</button></div></footer></form>',
@@ -887,8 +894,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
             .replaceAll(stageMessageTokens.date,dateText(values.get('visitDate')))
             .replaceAll(stageMessageTokens.time,values.get('visitTime')??'');
           if(!message)throw Error('اكتب نص الرسالة.');
-          const url=whatsapp?'https://wa.me/'+destination+'?text='+encodeURIComponent(message):
-            'mailto:'+destination.split('@').map(encodeURIComponent).join('@')+'?subject='+encodeURIComponent(stageName(stage))+'&body='+encodeURIComponent(message);
+          const text=encodeURIComponent(message);
+          const url=whatsapp
+            ? (whatsappWeb?'https://web.whatsapp.com/send/?phone='+destination+'&text=':'https://wa.me/'+destination+'?text=')+text
+            : 'mailto:'+destination.split('@').map(encodeURIComponent).join('@')+'?subject='+encodeURIComponent(stageName(stage))+'&body='+text;
           const target=window.open('about:blank','_blank');
           if(!target)throw Error('اسمح بفتح نافذة جديدة ثم حاول مرة أخرى.');
           target.opener=null;

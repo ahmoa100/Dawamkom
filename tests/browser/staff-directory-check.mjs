@@ -21,7 +21,8 @@ const staff = [
 ];
 const importMatches = [1240,390].flatMap((width,run)=>Array.from({length:13},(_,i)=>({
   id:'import-match-'+width+'-'+i,
-  name:['ريم الشمري','سارة العتيبي','عبدالله العنزي','نورة الحربي','محمد البلوي'][i%5]+' '+(i+1),
+  name:!run&&!i?'ريم عبدالله محمد بن سالم الشمري':
+    ['ريم الشمري','سارة العتيبي','عبدالله العنزي','نورة الحربي','محمد البلوي'][i%5]+' '+(i+1),
   phone:'96650'+String(7300000+run*100+i),
   source:i%2?'other':'jadarat',
 })));
@@ -201,7 +202,11 @@ try {
     await assertCardEdges();
     await page.locator('[data-stage-resize]').first().press('ArrowRight');
     await assertCardEdges();
+    const firstName=cards.first().locator('.recruitment-candidate-name');
+    assert.equal(await firstName.innerText(),'ريم الشمري');
+    assert.equal(await firstName.getAttribute('title'),importMatches[0].name);
     await cards.first().click();
+    assert.equal(await page.locator('#recruitment-candidate-popover h2').innerText(),importMatches[0].name);
     assert.equal(await page.getByRole('button',{name:'نقل للمرحلة التالية',exact:true}).count(),0);
     const stageReview=page.locator('#recruitment-candidate-popover [data-review-stage=hr]');
     assert.equal(await stageReview.locator('summary bdi').innerText(),'7.5/10');
@@ -209,6 +214,16 @@ try {
     await stageReview.locator('summary').click();
     assert.deepEqual(await stageReview.locator('.candidate-stage-score-row bdi').allTextContents(),['8/10','6/10','9/10','7/10','7.5/10']);
     assert.equal(await stageReview.locator('.candidate-stage-evaluator').innerText(),'مقيّم تجريبي');
+    if(width===1240){
+      const stars=stageReview.locator('.candidate-stage-stars').first();
+      for(const appearance of ['light','medium']){
+        await page.evaluate(value=>window.dawamkomTheme.set(value),appearance);
+        assert.equal(await stars.evaluate(element=>getComputedStyle(element).webkitTextStrokeWidth),'0.75px');
+        assert.notEqual(await stars.evaluate(element=>getComputedStyle(element).webkitTextStrokeColor),
+          await stars.locator('span').evaluate(element=>getComputedStyle(element).color));
+      }
+      await page.evaluate(()=>window.dawamkomTheme.set('dark'));
+    }
     await page.getByRole('button',{name:'تفاصيل الترشيح',exact:true}).click();
     const nomination=page.getByRole('dialog',{name:'تفاصيل الترشيح'});
     await nomination.getByRole('button',{name:'بيانات المرشح',exact:true}).click();
