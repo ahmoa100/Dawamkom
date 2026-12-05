@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { formatRecruitmentPhone, recruitmentPhoneKey as candidatePhone } from './public/recruitment-phone.js';
-import {filterRecruitmentContacts} from './public/recruitment-contacts.js';
+import {filterRecruitmentContacts, matchesRecruitmentContact, recruitmentLookup} from './public/recruitment-contacts.js';
 
 export const recruitmentSources = {jadarat:'جدارات',tamheer:'تمهير',other:'أخرى'};
 export const candidateFields = ['name','phone','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
@@ -77,6 +77,75 @@ export function recruitmentEnglishAssessments(data) {
     if (assessment) record(candidate.id,assessment.value,assessment,assessment.scale);
   }
   return latest;
+}
+
+export function recruitmentSuggestions(data, campaign, assessments) {
+  const history = new Map();
+  for (const previous of data.campaigns) {
+    for (const member of [...previous.members, ...(previous.removedMembers ?? [])]) {
+      if (!history.has(member.candidateId)) history.set(member.candidateId, []);
+      history.get(member.candidateId).push({campaign:previous, member});
+    }
+  }
+  const nominated = new Set(campaign.members.map(member => member.candidateId));
+  const terms = (campaign.criteria ?? '').split(/[,،\n]+/).map(recruitmentLookup).filter(Boolean);
+  const requirements = campaign.requirements ?? [];
+  const formerEnglishBandMinimum = {1:3,2:6,3:10,4:14,5:18};
+  const matches = [];
+  for (const item of data.candidates) {
+    if (item.removedFromContactsOn || item.excluded || item.doNotContact ||
+      (item.intakeStatus ?? 'pool') !== 'pool' || nominated.has(item.id)) continue;
+    const previous = history.get(item.id) ?? [];
+    const reviews = previous.flatMap(({member}) => member.reviews);
+    const evidence = recruitmentLookup([item.specialty,item.language,item.experience,item.availability,
+      ...reviews.map(review => review.rating)].filter(Boolean).join(' '));
+    const matched = terms.filter(term => evidence.includes(term));
+    if (terms.length && !requirements.length && !matched.length) continue;
+    const missing = terms.filter(term => !evidence.includes(term));
+    const checks = requirements.map(rule => {
+      const latest = reviews.reduceRight((best,review) => review.scores?.[rule.category] !== undefined &&
+        (!best || (review.at ?? review.date) > (best.at ?? best.date)) ? review : best, null);
+      const score = (rule.category === 'english' ? assessments.get(item.id) : null) ??
+        (latest && {value:latest.scores[rule.category],scale:latest.englishScale});
+      const threshold = rule.category === 'english' && score?.scale === englishLevelScale
+        ? formerEnglishBandMinimum[rule.minimum] : rule.minimum;
+      return {...rule,score,passes:score?.value >= threshold};
+    });
+    const qualified = !missing.length && !checks.some(rule => rule.required && !rule.passes);
+    const passed = new Set(previous.filter(({campaign:old}) => recruitmentLookup(old.job) === recruitmentLookup(campaign.job))
+      .flatMap(({member}) => member.reviews.filter(review => ['اجتاز','مرتفع','متقدم'].includes(review.rating)).map(review => review.stage)));
+    const stage = campaign.stages.find(stage => !qualified || stage.id === 'manager' || !passed.has(stage.id)) ?? campaign.stages.at(-1);
+    matches.push({item:{id:item.id,name:item.name,source:item.source,englishAssessment:Boolean(assessments.get(item.id))},
+      stage,matched,missing,checks,rank:matched.length+checks.filter(rule=>rule.passes).length});
+  }
+  return matches.sort((a,b) => b.rank-a.rank);
+}
+
+export function recruitmentContactPage(data, today, search) {
+  const campaignId = search.get('campaign');
+  const query = (search.get('query') ?? '').slice(0,300);
+  let matches;
+  if (campaignId) {
+    const campaign = data.campaigns.find(item => item.id === campaignId);
+    if (!campaign) return {contacts:[],total:0,page:0};
+    const members = new Set(campaign.members.map(member => member.candidateId));
+    matches = data.candidates.filter(item => !item.removedFromContactsOn && !item.excluded && !item.doNotContact &&
+      !members.has(item.id) && matchesRecruitmentContact(item,query));
+  } else {
+    matches = filterRecruitmentContacts(data,{
+      source:search.get('source') ?? 'all', city:search.get('city') ?? '', owner:search.get('owner') ?? '',
+      status:search.get('status') ?? 'all', query,
+    },today);
+  }
+  const limit = campaignId ? 50 : 10;
+  const page = Math.min(Math.max(0,Number.parseInt(search.get('page'),10)||0),Math.max(0,Math.ceil(matches.length/limit)-1));
+  const assessmentIds = campaignId ? null : new Set(recruitmentEnglishAssessments(data).keys());
+  const contacts = matches.slice(page*limit,(page+1)*limit).map(item => campaignId
+    ? {id:item.id,name:item.name,phone:item.phone}
+    : {id:item.id,name:item.name,source:item.source,city:item.city,intakeStatus:item.intakeStatus,
+      excluded:item.excluded,doNotContact:item.doNotContact,contactOwnerId:item.contactOwnerId,
+      lastContactOn:item.lastContactOn,englishAssessment:assessmentIds.has(item.id)});
+  return {contacts,total:matches.length,page};
 }
 
 export function updateRecruitment(data, body, actor, today, branches, access, actorId = actor, contactOwners = [], stageEvaluators = [], stageAssignees = stageEvaluators) {

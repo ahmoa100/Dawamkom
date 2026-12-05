@@ -25,9 +25,18 @@ const importMatches = [1240,390].flatMap((width,run)=>Array.from({length:13},(_,
   phone:'96650'+String(7300000+run*100+i),
   source:i%2?'other':'jadarat',
 })));
+const contactCount=19131;
+const largeDirectory=Array.from({length:contactCount-importMatches.length},(_,index)=>({
+  id:'directory-'+index,
+  name:index===contactCount-importMatches.length-1?'جهة اتصال آخر صفحة':'ريم عبدالله محمد عبدالرحمن صالح الحربي '+index,
+  phone:'96651'+String(1000000+index),
+  email:'directory-'+index+'@example.test',source:'jadarat',city:'تبوك',intakeStatus:'pool',
+  specialty:'اللغة الإنجليزية',language:'متقدم',nationality:'سعودية',
+  contactHistory:[{date:'2026-01-01',note:'ملاحظة تجريبية لقياس حجم تنزيل بيانات جهات الاتصال. '.repeat(5)}],
+}));
 const workspace = {company:'Fixture',staff,locations:[{id:'a',name:'Branch A'},{id:'b',name:'Branch B'}],
   staffRoles:['Employee','Manager'],requests:[],punches:[],workPeriods:[],workAssignments:[],
-  recruitment:{version:0,candidates:importMatches,campaigns:[{
+  recruitment:{version:0,candidates:[...importMatches,...largeDirectory],campaigns:[{
     id:'candidate-review-fixture',title:'ترشيح تجريبي',job:'خدمة العملاء',branch:'all',source:'jadarat',deadline:'2026-12-31',
     stages:[{id:'hr'},{id:'language'},{id:'manager'},{id:'decision'}],
     scorecard:['english','attire','communication','availability'].map(id=>({id})),
@@ -95,8 +104,78 @@ try {
     await page.waitForURL('**/#staff/former/overview');
     await page.getByRole('heading',{name:'Former Fixture'}).waitFor();
     await page.goto(base+'#recruitment');
+    if(width===1240){
+      const summary=await (await context.request.get(base+'api/recruitment?view=workspace')).json();
+      assert.equal(summary.contactCount,contactCount);
+      assert.equal(summary.candidates.length,0);
+      assert.equal(summary.campaigns[0].members.length,0);
+      const cdp=await context.newCDPSession(page);
+      await cdp.send('Network.enable');
+      await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:120,
+        downloadThroughput:625*1024,uploadThroughput:500*1024});
+      const start=performance.now();
+      const firstPage=page.waitForResponse(response=>response.url().includes('view=contacts')&&response.ok());
+      await page.locator('[data-recruit=mode][data-id=pool]').click();
+      const table=page.locator('.recruitment-contact-table');
+      await table.locator('tbody tr').first().waitFor();
+      const readyMs=Math.round(performance.now()-start);
+      const raw=await (await firstPage).body();
+      const result=JSON.parse(raw);
+      assert.equal(result.contacts.length,10);
+      assert.equal(result.total,contactCount);
+      assert.ok(raw.byteLength<12000,'First page must remain small');
+      assert.equal(Object.hasOwn(result.contacts[0],'contactHistory'),false);
+      assert.ok(readyMs<6000,'First page must be usable before the client timeout');
+      await page.locator('[data-contact-pick-page]').check();
+      await page.locator('[data-recruit=contact-select-all]').click();
+      const nextPage=page.waitForResponse(response=>response.url().includes('view=contacts')&&response.url().includes('page=1')&&response.ok());
+      await page.locator('[data-recruit=contact-page][data-id="1"]').click();
+      await nextPage;
+      await table.getByRole('button',{name:importMatches[10].name,exact:true}).waitFor();
+      assert.equal(await page.locator('[data-contact-pick]').first().isChecked(),true);
+      await page.locator('[data-contact-pick]').first().uncheck();
+      const selection=await page.locator('[data-contact-selection-count]').innerText();
+      assert.ok(selection.includes(new Intl.NumberFormat('ar-SA').format(contactCount-1)));
+
+      const search=page.locator('input[name=query]');
+      let failSearch=true;
+      const route='**/api/recruitment?view=contacts&*';
+      const simulateDrop=request=>failSearch?request.abort('internetdisconnected'):request.continue();
+      await page.route(route,simulateDrop);
+      await search.fill('جهة اتصال آخر صفحة');
+      await page.getByText('تعذّر تحميل البيانات. تحقق من الاتصال وحاول مجددًا.').waitFor();
+      assert.equal(await search.inputValue(),'جهة اتصال آخر صفحة');
+      failSearch=false;
+      await page.locator('[data-recruit=retry-contacts]').click();
+      const last=table.getByRole('button',{name:'جهة اتصال آخر صفحة',exact:true});
+      await last.waitFor();
+      assert.equal(await table.locator('tbody tr').count(),1);
+      await last.click();
+      await page.getByRole('complementary',{name:'بطاقة المتقدم'}).getByText('جهة اتصال آخر صفحة',{exact:true}).waitFor();
+      if(process.env.DAWAMKOM_RECRUITMENT_QA_SCREENSHOT)await page.screenshot({path:process.env.DAWAMKOM_RECRUITMENT_QA_SCREENSHOT});
+      await page.unroute(route,simulateDrop);
+      await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+      await page.locator('[data-recruit=home]').click();
+      console.log('Recruitment browser check: '+contactCount+' contacts, '+raw.byteLength+' bytes on the first page, '+readyMs+'ms to rows.');
+    }
     await page.locator('[data-recruit=mode][data-id=campaigns]').click();
     await page.locator('[data-recruit=open]').click();
+    if(width===1240){
+      await page.locator('.recruitment-campaign-header [data-recruit=stage-add-contact]').click();
+      const picker=page.locator('#stage-contact-dialog');
+      await picker.locator('input[type=search]').fill(largeDirectory.at(-1).phone.replace(/^966/,'0'));
+      await picker.getByText(largeDirectory.at(-1).name,{exact:true}).waitFor();
+      assert.equal(await picker.locator('[data-stage-contact-results] input[type=checkbox]').count(),1);
+      await picker.getByRole('button',{name:'إغلاق',exact:true}).click();
+      await picker.waitFor({state:'hidden'});
+      const suggestions=page.waitForResponse(response=>response.url().includes('view=suggestions')&&response.ok());
+      await page.locator('[data-recruit=show-suggestions]').click();
+      const suggested=await (await suggestions).json();
+      assert.equal(suggested.matches.length,50);
+      assert.ok(suggested.total>19000);
+      await page.locator('[data-recruit=next-suggestions]').waitFor();
+      await page.locator('[data-recruit=show-suggestions]').click();
+    }
     const stageList=page.locator('.recruitment-stage-body').first();
     const cards=stageList.locator('[data-recruit=board-card]');
     await cards.first().waitFor();

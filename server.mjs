@@ -4,7 +4,8 @@ import {monthlyEmployeeSummary} from './monthly-employee-mail.mjs';
 import {documentAlerts} from './public/document-alerts.js';
 import {documentMaxBytes,documentDisplayName} from './public/document-reader.js';
 import {documentSuggestionTextLimit,suggestDocument} from './document-suggestions.mjs';
-import { recruitmentCriteria, recruitmentEnglishAssessments, recruitmentState, updateRecruitment, recruitmentSources, normalizeRecruitmentPhones } from './recruitment.mjs';
+import { recruitmentCriteria, recruitmentEnglishAssessments, recruitmentState, updateRecruitment, recruitmentSources, normalizeRecruitmentPhones, recruitmentContactPage, recruitmentSuggestions } from './recruitment.mjs';
+import { recruitmentPhoneKey } from './public/recruitment-phone.js';
 import { recruitmentSuggestionHeaders, suggestRecruitmentColumns } from './recruitment-column-suggestions.mjs';
 import {hasAdministration,hasRolePermission,hasDocumentWalletAccess,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
 import {enrichmentPatch} from './public/employee-enrichment.js';
@@ -2624,7 +2625,7 @@ export async function handleRequest(req, res, punchBatch) {
       payload = acceptsGzip(req) && cached.gzip ? cached.gzip : cached.raw;
       if (payload === cached.gzip) headers['Content-Encoding']='gzip';
     }
-    if (req.method === 'GET' && path === '/api/state' && code === 200 && type === 'application/json') {
+    if (req.method === 'GET' && ['/api/state','/api/recruitment'].includes(path) && code === 200 && type === 'application/json') {
       headers.Vary = 'Accept-Encoding';
       if (payload.length >= 1024 && acceptsGzip(req)) {
         return gzip(payload, (error, compressed) => {
@@ -3081,15 +3082,33 @@ export async function handleRequest(req, res, punchBatch) {
     ];
     const recruitmentPayload = source => {
       const data = recruitmentState(source);
-      const assessments = recruitmentEnglishAssessments(data);
+      const paginated = url.searchParams.get('view') === 'workspace';
+      const campaignId = paginated ? url.searchParams.get('campaign') : null;
+      const contactId = paginated ? url.searchParams.get('contact') : null;
+      const active = campaignId ? data.campaigns.find(campaign => campaign.id === campaignId) : undefined;
+      const ids = new Set(active?.members.map(member=>member.candidateId) ?? []);
+      if (contactId) ids.add(contactId);
+      const assessments = !paginated || ids.size ? recruitmentEnglishAssessments(data) : null;
       const assigned = new Set(data.campaigns.flatMap(campaign=>campaign.stages.map(stage=>stage.evaluatorId)));
       const stageAssignees = recruitmentStageAssignees(source).filter(person=>recruitmentAccess.edit||assigned.has(person.id));
-      const candidates = data.candidates.map(({number,accommodation,...candidate})=>({
+      const candidates = (paginated ? data.candidates.filter(candidate=>ids.has(candidate.id)) : data.candidates).map(({number,accommodation,...candidate})=>({
         ...candidate,englishAssessment:assessments.get(candidate.id),
         ...(recruitmentAccess.edit?{accommodation}:{}),
       }));
-      const campaigns=data.campaigns.map(({evaluationResets,...campaign})=>campaign);
-      return {...data, criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates,campaigns,
+      const campaigns=data.campaigns.map(({evaluationResets,members,removedMembers,...campaign})=>
+        paginated && campaign.id!==campaignId
+          ? {...campaign,memberCount:members.length,members:contactId ? members.filter(member=>member.candidateId===contactId) : [],
+            removedMembers:contactId ? removedMembers?.filter(member=>member.candidateId===contactId) : undefined}
+          : {...campaign,members,removedMembers});
+      let contactCount=0;
+      const contactCities=new Set();
+      if (paginated) for (const item of data.candidates) if (!item.removedFromContactsOn) {
+        contactCount++;
+        if (item.city) contactCities.add(item.city);
+      }
+      const summary=paginated ? {version:data.version,criteria:data.criteria,contactCount,
+        contactCities:[...contactCities].sort((a,b)=>a.localeCompare(b,'ar')),loadedCampaign:active?.id} : data;
+      return {...summary, criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates,campaigns,
         access:recruitmentAccess, importSuggestionsAvailable:Boolean(recruitmentSuggestionKey),
         contactOwners:recruitmentContactOwners(source), stageEvaluators:recruitmentStageEvaluators(source), stageAssignees,
         branches:(source.locations??[]).map(({id,name})=>({id,name}))};
@@ -3106,6 +3125,23 @@ export async function handleRequest(req, res, punchBatch) {
     }
     if (req.method === 'GET' && path === '/api/recruitment') {
       if (!demo && (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view)) return send(403,{error:'لا تملك صلاحية الاطلاع على التوظيف.'});
+      const view=url.searchParams.get('view');
+      if (view==='contacts') return send(200,recruitmentContactPage(recruitmentState(workspace),date(),url.searchParams));
+      if (view==='suggestions') {
+        const data=recruitmentState(workspace);
+        const active=data.campaigns.find(campaign=>campaign.id===url.searchParams.get('campaign'));
+        if (!active) return send(404,{error:'الترشيح غير موجود.'});
+        const matches=recruitmentSuggestions(data,active,recruitmentEnglishAssessments(data));
+        const page=Math.min(Math.max(0,Number.parseInt(url.searchParams.get('page'),10)||0),Math.max(0,Math.ceil(matches.length/50)-1));
+        return send(200,{matches:matches.slice(page*50,(page+1)*50),total:matches.length,page});
+      }
+      if (view==='directory') {
+        if (!recruitmentAccess.edit) return send(403,{error:'لا تملك صلاحية تعديل التوظيف.'});
+        const key=url.searchParams.get('phone');
+        const contacts=recruitmentState(workspace).candidates.filter(item=>!item.removedFromContactsOn&&(!key||recruitmentPhoneKey(item.phone)===key))
+          .map(({id,name,phone,source})=>({id,name,phone,source}));
+        return send(200,{contacts});
+      }
       return send(200,recruitmentPayload(workspace));
     }
     if (req.method === 'GET' && path === '/api/state') {
@@ -4558,7 +4594,7 @@ export async function handleRequest(req, res, punchBatch) {
 const workspaceReadPaths = new Set([
   '/', '/employee', '/api/company-session', '/api/account', '/api/state', '/api/requests',
   '/api/approval-queue', '/api/employee/session', '/api/employee/calendar',
-  '/api/employee/punches', '/api/employee/team-attendance',
+  '/api/employee/punches', '/api/employee/team-attendance', '/api/recruitment',
 ]);
 let requestQueue = Promise.resolve();
 let readRefreshPending = false;
