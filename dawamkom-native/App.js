@@ -25,6 +25,7 @@ import Login, {autoLogin, forgetLogin, savedLogin} from './src/Login';
 import Attendance from './src/Attendance';
 import {AttendanceCaptureHost} from './src/AttendanceCaptureHost';
 import ShareButton from './src/ShareButton';
+import {startAndroidShareCleanup} from './src/native-share';
 import More from './src/More';
 import WorkTools from './src/WorkTools';
 import {LanguageProvider, useLanguage} from './src/language';
@@ -57,6 +58,7 @@ function AppEntry(){
 }
 
 export default function App() {
+  useEffect(startAndroidShareCleanup, []);
   return <SafeAreaProvider><ThemeProvider><AppContent/></ThemeProvider></SafeAreaProvider>;
 }
 

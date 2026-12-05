@@ -20,6 +20,7 @@ module.exports = ({ config }) => {
     android: {
       ...config.android,
       package: 'net.dawamkom.app',
+      versionCode: 44,
     },
     extra: {
       ...config.extra,

@@ -1,0 +1,68 @@
+name: Build Dawamkom Android 1.1.3
+
+on:
+  push:
+    branches: [codex/android-testflight-44-bundle]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: dawamkom-native
+    env:
+      DAWAMKOM_RELEASE: production
+      DAWAMKOM_ANDROID_VERSION_CODE: '44'
+      EXPO_PUBLIC_DAWAMKOM_ORIGIN: https://www.dawamkom.net
+      EXPO_PUBLIC_DAWAMKOM_PUNCH_QUEUE: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.0'
+      - name: Install the locked application dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Check attendance rules and generate Android sources
+        run: |
+          node --test test/*.test.mjs
+          ./node_modules/.bin/expo prebuild --platform android --no-install
+          grep -F 'applicationId "net.dawamkom.app"' android/app/build.gradle
+          grep -F 'versionCode 44' android/app/build.gradle
+          grep -F 'versionName "1.1.3"' android/app/build.gradle
+          printf '\nandroid.buildTypes.release.signingConfig = null\n' >> android/app/build.gradle
+      - name: Build and verify the unsigned Android App Bundle
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cd android
+          ./gradlew --no-daemon --console=plain --max-workers=2 :app:bundleRelease
+          bundle=app/build/outputs/bundle/release/app-release.aab
+          python - "$bundle" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+          import zipfile
+          bundle = Path(sys.argv[1])
+          with zipfile.ZipFile(bundle) as archive:
+              members = archive.namelist()
+              assert 'base/manifest/AndroidManifest.xml' in members
+              assert 'base/assets/index.android.bundle' in members
+              assert not any(re.match(r'^META-INF/[^/]+\.(SF|RSA|DSA|EC)$', item, re.I) for item in members)
+          PY
+          mkdir -p "$RUNNER_TEMP/dawamkom"
+          cp "$bundle" "$RUNNER_TEMP/dawamkom/Dawamkom-1.1.3-44-unsigned.aab"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/dawamkom/source-commit.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Dawamkom-Android-1.1.3-44
+          path: ${{ runner.temp }}/dawamkom/*
+          if-no-files-found: error
+          retention-days: 7
