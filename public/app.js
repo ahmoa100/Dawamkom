@@ -543,6 +543,11 @@ function requestInbox(session) {
     const directory = requestDirectory ?? state;
     const employee = directory.staff.find(member => member.id === item.staffId);
     const manager = directory.staff.find(member => member.id === (item.approverId ?? employee?.managerId));
+    const approvalTotal = item.approvalSteps?.length ?? 0;
+    const approvedSteps = new Set((item.approvalHistory ?? []).filter(step => step.status === 'Approved')
+      .map(step => step.stepIndex ?? step.approverId));
+    const approvalCompleted = item.status === 'Approved' ? approvalTotal :
+      Math.min(approvalTotal, Math.max(item.approvalIndex ?? 0, approvedSteps.size));
     const tags = [item.type]; if (item.punchSiteName) tags.push(item.punchSiteName); if (item.periodName) tags.push(item.periodName); if(item.loanAmount) tags.push(item.loanAmount+' SAR · '+item.repaymentInstallments+' دفعات');
     if (directory.leaveTypes.includes(item.type)) tags.unshift('Leave');
     if (item.date) tags.push(!item.end || item.date === item.end ? dateText(item.date) : `${dateText(item.date)} – ${dateText(item.end)}`);
@@ -581,7 +586,7 @@ function requestInbox(session) {
       '<span>' + esc(t(tag)) + '</span>').join('') + '</div><small>' + esc(employee ? staffName(employee) : (item.name ?? '')) +
       (item.note ? ' · ' + esc(item.note) : '') + '</small>' +
       (item.rejectionNote ? '<small>' + t('Rejection notes') + ' · ' + esc(item.rejectionNote) + '</small>' : '') + attachment,
-      (item.approverRole ? '<strong>'+esc(t(item.approverRole))+'</strong>' : manager ? '<strong>' + esc(staffName(manager)) + '</strong><small>' + esc(t(manager.jobTitle ?? '')) + '</small>' : '—') + (item.approvalSteps?.length ? '<small>' + t('Approval step') + ' ' + ((item.approvalIndex??0)+1) + ' / ' + item.approvalSteps.length + '</small>' : ''),
+      (item.approverRole ? '<strong>'+esc(t(item.approverRole))+'</strong>' : manager ? '<strong>' + esc(staffName(manager)) + '</strong><small>' + esc(t(manager.jobTitle ?? '')) + '</small>' : '—') + (approvalTotal ? '<small>' + t('Approval step') + ' <bdi dir="ltr">' + approvalCompleted + '/' + approvalTotal + '</bdi></small>' : ''),
       badge(item.status)+(item.autoApproved?'<small>'+ (language==='ar'?'اعتماد تلقائي بواسطة النظام':'Automatically approved by system')+'</small>':'' ) + actions + cancelLeave +
         (item.cancellationReason ? '<small>' + t('Cancellation reason') + ' · ' + esc(item.cancellationReason) + '</small>' : ''),
       '<bdi>' + esc(dateText(item.submittedOn) || '—') + '</bdi><span hidden data-request-date="' + esc(item.submittedOn ?? '') + '" data-request-staff="' + esc(item.staffId ?? '') + '"></span>'];

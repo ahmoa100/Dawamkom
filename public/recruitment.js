@@ -2598,6 +2598,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         const evaluator=stage.evaluatorId??'';
         const choices=evaluator&&!Object.hasOwn(evaluatorOptions,evaluator)
           ? {...evaluatorOptions,[evaluator]:'مسؤول سابق'}:evaluatorOptions;
+        const assignee='<label class="stage-editor-assignee">'+
+          '<span class="stage-editor-control-title">المسؤول</span>'+
+          '<strong data-stage-assignee-name aria-hidden="true">'+esc(evaluator?choices[evaluator]:'غير مسند')+'</strong>'+
+          '<select data-stage-evaluator>'+options({'':'غير مسند',...choices},evaluator)+'</select></label>';
         const control=(kind,label)=>'<button type="button" data-stage-toggle="'+kind+'" aria-expanded="false" aria-controls="'+sectionId+'-'+kind+'">'+
           '<span class="stage-editor-control-title">'+label+'</span><strong data-stage-value></strong></button>';
         const channel=contact?'<fieldset class="stage-editor-channel"><legend>قناة التواصل</legend><div>'+
@@ -2610,11 +2614,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           '<button type="button" class="button secondary compact" data-template-token="name">+ اسم المرشح</button>'+
           '<button type="button" class="button secondary compact" data-template-token="time">+ وقت الزيارة</button></div></div>':'';
         return '<div class="stage-editor-tools">'+
-          control('evaluator','المسؤول')+(contact?channel+'<button type="button" data-stage-toggle="message" aria-expanded="false" aria-controls="'+
+          assignee+(contact?channel+'<button type="button" data-stage-toggle="message" aria-expanded="false" aria-controls="'+
             sectionId+'-message">إعداد الرسالة</button>':control('criteria','معايير التقييم'))+'</div>'+
-          '<div class="recruitment-stage-config" id="'+sectionId+'-evaluator" data-stage-panel="evaluator" hidden><label>'+
-          (contact?'مسؤول التواصل':'مسؤول التقييم')+
-          '<select data-stage-evaluator>'+options({'':'غير مسند',...choices},evaluator)+'</select></label></div>'+
           (contact?'':'<div class="recruitment-stage-config" id="'+sectionId+'-criteria" data-stage-panel="criteria" hidden>'+
           '<div class="recruitment-stage-rule-list" data-stage-rules>'+(stage.criteria??[]).map(criterionRow).join('')+'</div>'+
           '<div class="recruitment-stage-criterion-add"><label>معيار التقييم<select data-stage-rule-choice>'+
@@ -2680,7 +2681,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         const name=stage.querySelector('[data-stage-name]');
         name.parentElement.dataset.stageNameText=name.value;
         const evaluator=stage.querySelector('[data-stage-evaluator]');
-        stage.querySelector('[data-stage-toggle="evaluator"] [data-stage-value]').textContent=evaluator.selectedOptions[0]?.textContent??'غير مسند';
+        stage.querySelector('[data-stage-assignee-name]').textContent=evaluator.selectedOptions[0]?.textContent??'غير مسند';
         const choice=stage.querySelector('[data-stage-rule-choice]');
         if(!choice)return;
         const rules=[...stage.querySelectorAll('[data-stage-rule]')];

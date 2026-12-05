@@ -2982,19 +2982,21 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .recruitment-stage-edit:has([data-stage-toggle][aria-expanded=true]) { border-color:var(--ui-positive); }
 .stage-editor-tools, .recruitment-stage-config { grid-column:2 / -2; min-inline-size:0; }
 .stage-editor-tools { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); align-items:stretch; gap:6px; }
-.stage-editor-tools button {
+.stage-editor-tools :is(button,.stage-editor-assignee) {
   display:grid; grid-template-columns:minmax(0,1fr) auto; align-content:center; gap:2px 7px; min-block-size:44px; min-inline-size:0;
   padding:5px 8px; margin:0; border:1px solid transparent; border-radius:7px; background:var(--ui-control);
   color:var(--ui-ink); font:inherit; text-align:start; cursor:pointer;
 }
-.stage-editor-tools button:is(:hover,:focus-visible) { background:var(--ui-hover); }
-.stage-editor-tools button[aria-expanded=true] { border-color:var(--ui-positive); }
-.stage-editor-tools button::after {
+.stage-editor-tools button:is(:hover,:focus-visible), .stage-editor-assignee:is(:hover,:focus-within) { background:var(--ui-hover); }
+.stage-editor-tools button[aria-expanded=true], .stage-editor-assignee:focus-within { border-color:var(--ui-positive); }
+.stage-editor-tools :is(button,.stage-editor-assignee)::after {
   content:""; grid-area:1 / 2 / 3; align-self:center; inline-size:5px; block-size:5px; margin-inline-end:3px; border:solid currentColor;
   border-width:0 1px 1px 0; transform:rotate(45deg); opacity:.7;
 }
 .stage-editor-tools button[aria-expanded=true]::after { transform:rotate(225deg); }
-.stage-editor-tools button > * { grid-column:1; overflow-wrap:anywhere; line-height:1.25; }
+.stage-editor-tools :is(button,.stage-editor-assignee) > :not(select) { grid-column:1; overflow-wrap:anywhere; line-height:1.25; }
+.stage-editor-assignee { position:relative; }
+.stage-editor-assignee select { position:absolute; inset:0; inline-size:100%; block-size:100%; margin:0; opacity:0; cursor:pointer; }
 .stage-editor-control-title { color:var(--muted); font-size:.72rem; font-weight:600; }
 .stage-editor-tools strong { font-size:.78rem; font-weight:800; }
 .stage-editor-channel { min-inline-size:0; border:0; padding:0; margin:0; }

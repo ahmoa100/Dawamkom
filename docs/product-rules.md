@@ -47,7 +47,7 @@ For example, on a 09:00–17:00 shift, an open 09:00 arrival is **At work** at 1
 
 | Area | Scenario and expected outcome | Evidence |
 | --- | --- | --- |
-| Approvals | Approval by an eligible holder of the configured role advances one stage. Another holder cannot repeat the completed decision. | [Role-chain HTTP scenarios](../tests/approval-roles-http.test.mjs) |
+| Approvals | Approval by an eligible holder of the configured role advances one stage. Another holder cannot repeat the completed decision. The request list shows completed approvals out of all required approvals. A new one-step request shows 0/1 and shows 1/1 once approved. | [Role-chain HTTP scenarios](../tests/approval-roles-http.test.mjs) |
 | Payroll | In a draft, an absence deduction linked to a date follows corrected attendance for that date. Once approved, the payroll and its export are frozen. | [Payroll draft, approval and export tests](../tests/payroll.test.mjs) |
 | Loans | Generate installments on final approval. Skip approved payroll runs and avoid creating duplicate installments when scheduling repeats. | [Loan schedule tests](../tests/loans-bank.test.mjs) |
 | Documents | A reminder becomes eligible at the configured expiry threshold, including the boundary day. Shortening the lead time preserves an already assigned follow-up. | [Document reminder tests](../tests/document-alerts.test.mjs) |
