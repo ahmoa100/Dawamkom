@@ -2940,7 +2940,15 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .stage-editor-footer p:empty { display:none; }
 .stage-editor-footer > div { display:flex; justify-content:space-between; gap:8px; }
 .stage-editor-footer .button { min-block-size:42px; margin:0; }
-.recruitment-stage-edit { display:grid; grid-template-columns:2ch minmax(0,1fr) auto auto; align-items:center; gap:8px; padding:10px; border:1px solid var(--line); border-radius:9px; margin-block-end:8px; }
+.recruitment-stage-edit { position:relative; display:grid; grid-template-columns:2ch minmax(0,1fr) auto; align-items:center; gap:8px; padding:10px; border:1px solid var(--line); border-radius:9px; margin-block-end:8px; }
+.recruitment-stage-edit:focus-visible { outline:2px solid var(--ui-positive); outline-offset:-2px; }
+.recruitment-stage-edit > :not(:where([data-stage-drag-zone])) { position:relative; pointer-events:none; }
+.recruitment-stage-edit :is(button,input,select,textarea,label) { pointer-events:auto; }
+.recruitment-stage-edit [data-stage-drag-zone] { position:absolute; inset:0; border-radius:inherit; cursor:grab; touch-action:none; }
+.recruitment-stage-edit [data-stage-drag-zone]:hover { background:color-mix(in srgb,var(--ui-hover) 45%,transparent); }
+[data-stages].is-reordering,[data-stages].is-reordering [data-stage-drag-zone] { cursor:grabbing; user-select:none; }
+.recruitment-stage-edit.is-moving,.recruitment-stage-edit.is-moving * { pointer-events:none; }
+.recruitment-stage-edit.is-moving { z-index:2; opacity:.8; background:var(--ui-surface,var(--card)); box-shadow:0 5px 16px #0003; }
 .recruitment-stage-edit:has([data-stage-toggle][aria-expanded=true]) { border-color:var(--ui-positive); }
 .recruitment-stage-tools, .recruitment-stage-config { grid-column:2 / -1; min-inline-size:0; }
 .recruitment-stage-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
@@ -2958,10 +2966,7 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .recruitment-stage-totals ul, .recruitment-stage-review { display:grid; gap:6px; padding:0; margin:6px 0; list-style:none; }
 .recruitment-stage-totals bdi, .recruitment-stage-review bdi { flex:none; font-variant-numeric:tabular-nums; }
 .recruitment-stage-number { color:var(--muted); text-align:center; font-variant-numeric:tabular-nums; }
-.recruitment-stage-handle { cursor:grab; touch-action:none; user-select:none; }
-.recruitment-stage-handle span { font-size:1.2rem; line-height:1; }
-.recruitment-stage-handle:active { cursor:grabbing; }
-.recruitment-stage-drop { outline:2px solid var(--mint); outline-offset:2px; border-radius:6px; }
+.recruitment-stage-drop { outline:2px solid var(--ui-positive); outline-offset:-2px; }
 .recruitment-drawer section { margin-block:10px; }
 .recruitment-city-field { display:grid; gap:6px; }
 @media(max-width:760px) { .recruitment-opportunity { grid-template-columns:minmax(0,1fr); } }
@@ -3531,10 +3536,10 @@ html[data-theme=dark] .stage-review-star-scale label.is-filled span { color:#e6b
 .stage-review-footer p:empty { display:none; }
 .stage-review-footer .button { min-block-size:40px; margin:0; }
 
-#recruitment-nomination-details.side-drawer { padding:0; overflow:hidden; inline-size:min(510px,100%); }
-#recruitment-nomination-details[open],#recruitment-nomination-details .nomination-details-form { display:flex; flex-direction:column; }
-#recruitment-nomination-details > header { margin:0; padding:13px 18px; border-block-end:1px solid var(--line); }
-#recruitment-nomination-details > header h2 { margin:0; font-size:1.12rem; }
+:is(#recruitment-nomination-details,#recruitment-candidate-details).side-drawer { padding:0; overflow:hidden; inline-size:min(510px,100%); }
+:is(#recruitment-nomination-details,#recruitment-candidate-details)[open],#recruitment-nomination-details .nomination-details-form { display:flex; flex-direction:column; }
+:is(#recruitment-nomination-details,#recruitment-candidate-details) > header { margin:0; padding:13px 18px; border-block-end:1px solid var(--line); }
+:is(#recruitment-nomination-details,#recruitment-candidate-details) > header h2 { margin:0; font-size:1.12rem; }
 .nomination-details-form { flex:1; min-block-size:0; gap:0; }
 .nomination-details-form > .ux-unsaved { margin:0; padding:5px 18px 0; }
 .nomination-identity { display:flex; align-items:center; gap:11px; padding:16px 18px 12px; }
@@ -3549,6 +3554,8 @@ html[data-theme=dark] .stage-review-star-scale label.is-filled span { color:#e6b
 .nomination-details-body { flex:1; min-block-size:0; overflow:auto; overscroll-behavior:contain; padding:14px 18px; }
 #recruitment-nomination-details .nomination-pane { display:grid; align-content:start; gap:10px; margin:0; }
 #recruitment-nomination-details .nomination-pane[hidden],.nomination-surface [hidden] { display:none; }
+.candidate-details-body { display:grid; align-content:start; gap:10px; border-block-start:1px solid var(--line); }
+.candidate-details-body :is(h3,p,dl) { margin:0; }
 .nomination-pane :is(h3,p,dl,ol) { margin:0; }
 .nomination-surface,.nomination-review-entry,.nomination-disclosure { min-inline-size:0; padding:10px 12px; background:var(--ui-surface,var(--card)); border:1px solid var(--line); border-radius:8px; overflow-wrap:anywhere; }
 .nomination-fields,.nomination-data { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; }
@@ -3568,6 +3575,16 @@ html[data-theme=dark] .stage-review-star-scale label.is-filled span { color:#e6b
 .nomination-stages li > span { flex:none; min-inline-size:22px; text-align:center; color:var(--muted); }
 .nomination-profile-actions { display:flex; flex-wrap:wrap; gap:6px; }
 .nomination-profile-actions .button { margin:0; }
+.candidate-placement-row,.candidate-placement-value { display:flex; align-items:center; flex-wrap:wrap; gap:6px 9px; }
+.candidate-placement-row { justify-content:space-between; }
+.candidate-placement-row h3 { font-size:.9rem; }
+.candidate-placement-value { font-variant-numeric:tabular-nums; }
+.candidate-placement-value select { inline-size:72px; margin:0; text-align:center; font-size:1rem; font-weight:700; }
+.candidate-placement-value span { color:var(--muted); font-size:.83rem; }
+.candidate-placement-feedback { display:flex; align-items:center; flex-wrap:wrap; gap:5px 8px; font-size:.78rem; }
+.candidate-placement-feedback :is(p,button):not([hidden]):not(:empty) { margin-block:5px 0; }
+.candidate-placement-feedback p:empty,.candidate-placement-feedback button[hidden] { display:none; }
+.candidate-placement-feedback [role=alert] { color:var(--ui-danger); }
 .nomination-review-entry > .hint { margin-block-end:6px; }
 .nomination-checkbox { display:flex; align-items:center; gap:6px; margin:6px 0 0; }
 .nomination-checkbox input { margin:0; inline-size:auto; }
@@ -3935,6 +3952,8 @@ html[data-theme="dark"] .candidate-stage-stars > span { color:#f5c16a; }
 .recruitment-board-move label { display:flex; align-items:center; gap:6px; margin:0; }
 .recruitment-board-move select { inline-size:auto; max-inline-size:180px; }
 .recruitment-board-move .button { margin:0; }
+.recruitment-board-delete { color:var(--ui-danger); }
+[data-recruit=move-start][hidden] { display:none; }
 .recruitment-selected-actions { position:relative; }
 .recruitment-selected-actions > summary { cursor:pointer; list-style:none; }
 .recruitment-selected-actions > div {
@@ -3954,22 +3973,14 @@ html[data-theme="dark"] .candidate-stage-stars > span { color:#f5c16a; }
 }
 .recruitment-move-feedback, [data-board-move-count] { font-size:.85rem; }
 .recruitment-move-feedback[role=alert] { color:var(--ui-danger); }
-.recruitment-move-card {
-  display:flex;
-  align-items:center;
-  gap:6px;
-  margin-block:4px;
-  padding-inline-start:7px;
-  border:1px solid var(--line);
-  border-radius:8px;
-  background:var(--ui-surface,var(--card));
-}
-.recruitment-move-card:has(> input:checked) { border-color:var(--ui-positive); background:var(--ui-raised); }
-.recruitment-board .recruitment-move-card .recruitment-person { min-inline-size:0; border:0; margin:0; background:transparent; }
-.recruitment-board .recruitment-move-card .recruitment-person strong { white-space:normal; overflow-wrap:anywhere; }
+.recruitment-move-card { position:relative; min-inline-size:0; }
+.recruitment-move-card > input { position:absolute; z-index:1; inset-block-start:50%; inset-inline-start:9px; transform:translateY(-50%); }
+.recruitment-board .recruitment-move-card .recruitment-person { padding-inline-start:34px; }
+.recruitment-move-card > input:checked + .recruitment-person { border-color:var(--ui-positive); background:var(--ui-raised); }
+.recruitment-move-card:has(> [data-board-group-grip]:not([hidden])) .recruitment-person { padding-inline-end:29px; }
 [data-board-group-grip] {
-  display:grid; place-items:center; flex:none; inline-size:24px; min-block-size:28px;
-  margin-inline-end:4px; border-radius:5px; color:var(--muted);
+  position:absolute; z-index:1; inset-block-start:50%; inset-inline-end:4px; transform:translateY(-50%);
+  display:grid; place-items:center; inline-size:24px; min-block-size:28px; border-radius:5px; color:var(--muted);
   font-size:1.1rem; cursor:grab; touch-action:none; user-select:none;
 }
 [data-board-group-grip]:hover { background:var(--ui-hover); color:inherit; }

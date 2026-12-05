@@ -575,7 +575,7 @@ export function mountManagerUX(options) {
 // Guard drafts consistently, including dynamically created dialogs.
 document.addEventListener('input', event => {
   const field = event.target, form = field.closest?.('form');
-  if (!form || form.hasAttribute('data-ux-no-draft') || field.type==='search' || form.id==='employee-auth' || form.id==='workspace-search') return;
+  if (!form || form.hasAttribute('data-ux-no-draft') || field.hasAttribute('data-ux-no-draft') || field.type==='search' || form.id==='employee-auth' || form.id==='workspace-search') return;
   form.dataset.uxDirty='true';
   if (field.getAttribute('aria-invalid')==='true') { field.removeAttribute('aria-invalid'); q('.ux-field-error',field.parentElement)?.remove(); }
   let indicator=q('.ux-unsaved',form);if(!indicator){indicator=el('p',words('Unsaved changes','تغييرات غير محفوظة'),'ux-unsaved');indicator.setAttribute('role','status');form.prepend(indicator);}

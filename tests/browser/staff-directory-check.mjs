@@ -100,6 +100,13 @@ try {
     const stageList=page.locator('.recruitment-stage-body').first();
     const cards=stageList.locator('[data-recruit=board-card]');
     await cards.first().waitFor();
+    const candidateChoice=stageList.locator('[data-board-move-pick]').first();
+    await candidateChoice.check();
+    const selectedActions=page.locator('[data-board-move]');
+    await selectedActions.getByRole('button',{name:'حذف',exact:true}).waitFor();
+    await selectedActions.getByRole('button',{name:'نقل إلى',exact:true}).waitFor();
+    await candidateChoice.uncheck();
+    await selectedActions.waitFor({state:'hidden'});
     const assertCardEdges=async()=>{
       assert.ok(await stageList.evaluate(list=>{
         const left=list.getBoundingClientRect().left+list.clientLeft;
@@ -114,6 +121,7 @@ try {
     await page.locator('[data-stage-resize]').first().press('ArrowRight');
     await assertCardEdges();
     await cards.first().click();
+    assert.equal(await page.getByRole('button',{name:'نقل للمرحلة التالية',exact:true}).count(),0);
     const stageReview=page.locator('#recruitment-candidate-popover [data-review-stage=hr]');
     assert.equal(await stageReview.locator('summary bdi').innerText(),'7.5/10');
     assert.equal(await stageReview.locator('.candidate-stage-score-row:visible').count(),0);
