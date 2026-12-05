@@ -565,7 +565,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   };
   const canMove = ({member,item})=>member.outcome==='active'&&!item.excluded;
   const canContactInStage=(stage,member,item)=>stage?.kind==='communication'&&Object.hasOwn(stageChannels,stage.channel)&&
-    data.access.edit&&canEvaluateStage(stage)&&canMove({member,item})&&!item.doNotContact;
+    data.access.edit&&(canEvaluateStage(stage)||data.access.contactAcrossStages)&&canMove({member,item})&&!item.doNotContact;
   const boardEntries=groups=>[...groups.values()].flat();
   const pickedEntries=groups=>boardEntries(groups).filter(({member})=>moveSelection.has(member.candidateId));
   const canRemove=({member})=>data.access.decide||member.outcome==='active';
@@ -613,7 +613,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     menu.innerHTML=destinations('مراحل الترشيح','stage',stages.map(stage=>[stage.id,stageName(stage)]))+
       destinations('تبويبات جهات الاتصال','tab',tabs);
   }
-  async function moveCandidates(current,ids,stage,{keepOtherSelected=false}={}) {
+  async function moveCandidates(current,ids,stage,{contactStageId}={}) {
     if(!current||!ids.length)return;
     if(movePending||writes||routinePending||bulkPending||reordering){
       host.querySelector('[data-recruit-error]').textContent='انتظر تأكيد التعديل الجاري ثم حاول مجددًا.';
@@ -625,7 +625,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const campaignId=current.id;
     movePending=true;
     moveFeedback={campaignId,text:'جارٍ حفظ النقل…'};
-    if(keepOtherSelected){
+    if(contactStageId){
       for(const id of moving)moveSelection.delete(id);
       selectingMove=moveSelection.size>0;
     }else clearMoveSelection();
@@ -635,7 +635,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     draw();
     let moved=false;
     try {
-      const result=await api({operation:'move-candidates',version:original.version,campaignId,candidateIds:ids,stage});
+      const result=await api({operation:'move-candidates',version:original.version,campaignId,candidateIds:ids,stage,
+        ...(contactStageId?{contactStageId}:{})});
       data={...data,version:result.version};
       moved=true;
       moveFeedback={campaignId,text:'تم حفظ النقل.'};
@@ -859,8 +860,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         const candidate=person(item.id);
         const liveIndex=live?.stages.findIndex(step=>step.id===stage.id)??-1;
         const activeStage=live?.stages[liveIndex];
-        if(!live||live.id!==current.id||member?.stage!==stage.id||!candidate||candidate.doNotContact||
-          !canMove({member,item:candidate})||!canEvaluateStage(activeStage)||activeStage?.channel!==stage.channel||
+        if(!live||live.id!==current.id||member?.stage!==stage.id||!candidate||
+          !canContactInStage(activeStage,member,candidate)||activeStage.channel!==stage.channel||
           live.stages[liveIndex+1]?.id!==next?.id||!opened&&(whatsapp?phoneKey(candidate.phone):candidate.email?.trim())!==destination)
           throw Error('تغيّرت بيانات المرشح. افتح الرسالة من المرحلة الحالية.');
         if(next&&(movePending||writes||routinePending||bulkPending||reordering))
@@ -879,7 +880,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           target.location.replace(url);
           opened=true;
         }
-        if(next && !(await moveCandidates(live,[item.id],next.id,{keepOtherSelected:true}))){
+        if(next && !(await moveCandidates(live,[item.id],next.id,{contactStageId:stage.id}))){
           form.querySelector('button[type=submit]').textContent='إعادة محاولة النقل';
           throw Error('فُتحت نافذة الإرسال. تعذّر تأكيد نقل المرشح.');
         }

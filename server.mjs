@@ -3090,6 +3090,8 @@ export async function handleRequest(req, res, punchBatch) {
       edit: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentEdit')),
       decide: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentDecide')),
       evaluatorId: demo || signedIntoCompany ? 'account-owner' : employee?.id ?? ''};
+    recruitmentAccess.contactAcrossStages = Boolean(!demo && !signedIntoCompany && canManageCompany && employee &&
+      recruitmentAccess.view && recruitmentAccess.edit && isGeneralManager(employee));
     const recruitmentSuggestionKey = !demo && partner && (canManageCompany || signedIntoCompany) &&
       recruitmentAccess.view && recruitmentAccess.edit && process.env.DAWAMAK_GEMINI_API_KEY?.trim();
     const recruitmentContactOwners = (source,needsView=false) => (source.staff??[])

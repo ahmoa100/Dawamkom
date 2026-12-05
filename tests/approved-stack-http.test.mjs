@@ -1992,6 +1992,47 @@ test('HTTP recruitment stage evaluators record separate scores that follow the c
  }]};
 }));
 
+test('HTTP recruitment lets the authorized general manager advance communication stages assigned to someone else',async()=>fixture(async({call,read})=>{
+ const route='/api/recruitment';
+ const state=async who=>(await call(route,who)).data;
+ const before=read().recruitment.campaigns[0].stages;
+ const move=(who,body)=>call(route,who,{operation:'move-candidates',version:read().recruitment.version,
+  campaignId:'campaign',candidateIds:['candidate'],contactStageId:'wa',stage:'email',...body});
+ assert.equal((await state('m')).access.contactAcrossStages,true);
+ assert.equal((await state('hr')).access.contactAcrossStages,false);
+ assert.equal((await state('other')).access.contactAcrossStages,false);
+ assert.equal((await state('s')).access.contactAcrossStages,false);
+ assert.equal((await move('s')).status,403);
+ assert.equal((await move('other',{contactAcrossStages:true})).status,400);
+ assert.equal((await move('m',{stage:'interview'})).status,400);
+ assert.equal((await move('m',{candidateIds:['blocked']})).status,400);
+ assert.equal((await move('m')).status,200);
+ assert.equal((await move('m')).status,400);
+ assert.equal((await move('m',{contactStageId:'email',stage:'interview'})).status,200);
+ assert.equal((await move('hr',{candidateIds:['assigned']})).status,200);
+ const score=await call(route,'m',{operation:'review',version:read().recruitment.version,campaignId:'campaign',
+  candidateId:'candidate',stage:'interview',priority:'medium',outcome:'active',rating:'',note:'',stageCriterionStars:{communication:8}});
+ assert.equal(score.status,400);
+ assert.match(score.data.error,/مسؤول هذه المرحلة/);
+ const saved=read().recruitment.campaigns[0];
+ assert.deepEqual(saved.stages,before);
+ assert.deepEqual(saved.members.map(row=>[row.candidateId,row.stage]),[['candidate','interview'],['assigned','email'],['blocked','wa']]);
+},(workspace,{today})=>{
+ for(const role of ['Manager','HR'])workspace.rolePermissions[role]={administrator:true,values:{recruitmentView:true,recruitmentEdit:true}};
+ workspace.staff.find(person=>person.id==='m').jobTitle='مدير عام';
+ workspace.staffRoles.push('Recruitment viewer');
+ workspace.rolePermissions['Recruitment viewer']={administrator:true,values:{recruitmentView:true}};
+ Object.assign(workspace.staff.find(person=>person.id==='s'),{jobTitle:'General Manager',role:'Recruitment viewer'});
+ const ids=['candidate','assigned','blocked'];
+ workspace.recruitment={version:0,candidates:ids.map(id=>({id,name:id,source:'other',doNotContact:id==='blocked'})),campaigns:[{
+  id:'campaign',title:'Communication fixture',deadline:today,stages:[
+   {id:'wa',kind:'communication',channel:'whatsapp',evaluatorId:'hr'},
+   {id:'email',kind:'communication',channel:'email',evaluatorId:'hr'},
+   {id:'interview',evaluatorId:'hr',criteria:[{id:'communication',maxPoints:10}]},
+  ],members:ids.map(candidateId=>({candidateId,stage:'wa',priority:'medium',outcome:'active',reviews:[]})),
+ }]};
+}));
+
 test('HTTP recruitment persists communication channels and message templates independently from evaluation criteria',async()=>fixture(async({call,read})=>{
  const route='/api/recruitment';
  const evaluation={id:'hr',label:'المقابلة',criteria:[{id:'communication',maxPoints:10}]};

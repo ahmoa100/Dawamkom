@@ -416,6 +416,15 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       require(moving.every(item=>item && (advance ? item.stage===body.stage : item.stage!==next.id) && item.outcome==='active' &&
         contacts.has(item.candidateId) && !contacts.get(item.candidateId).excluded),
       'تغيّرت المرحلة أو حالة أحد المرشحين. حدّث القائمة وحاول مرة أخرى.');
+      if(body.contactStageId!==undefined){
+        const index=campaign.stages.findIndex(stage=>stage.id===body.contactStageId);
+        const from=campaign.stages[index];
+        require(!advance && from?.kind==='communication' && campaign.stages[index+1]?.id===next.id &&
+          moving.length===1 && moving[0].stage===from.id && !contacts.get(moving[0].candidateId).doNotContact,
+          'تغيّرت مرحلة التواصل أو حالة المرشح. افتح الرسالة من جديد.');
+        require(!from.evaluatorId || from.evaluatorId===access.evaluatorId || access.contactAcrossStages,
+          'التواصل متاح لمسؤول المرحلة أو المدير العام المخوّل.');
+      }
       for(const item of moving) item.stage=next.id;
     } else if (body.operation === 'review') {
       require(member && !candidate.excluded && campaign.stages.some(stage => stage.id === body.stage) &&
