@@ -1957,7 +1957,7 @@ test('HTTP recruitment stage evaluators record separate scores that follow the c
  assert.equal((await save({operation:'stages',stages:[{...stages[0],label:'Updated screening',criteria:[{id:'communication',maxPoints:25}]},...stages.slice(1)]})).status,200);
  const member=read().recruitment.campaigns[0].members[0];
  assert.equal(member.stage,'decision');
- assert.equal(member.reviews[0].stageStars,8);
+ assert.equal(member.reviews[0].stageStars,9);
  assert.equal(member.reviews[0].stageEvaluation[0].stars,9);
  assert.equal(member.reviews[0].assessorName,undefined);
  assert.equal(member.reviews[1].assessorId,'hr');

@@ -31,7 +31,9 @@ const workspace = {company:'Fixture',staff,locations:[{id:'a',name:'Branch A'},{
     id:'candidate-review-fixture',title:'ترشيح تجريبي',job:'خدمة العملاء',branch:'all',source:'jadarat',deadline:'2026-12-31',
     stages:[{id:'hr'},{id:'language'},{id:'manager'},{id:'decision'}],
     scorecard:['english','attire','communication','availability'].map(id=>({id})),
-    members:importMatches.slice(0,13).map(({id})=>({candidateId:id,stage:'hr',priority:'medium',outcome:'active',reviews:[]})),
+    members:importMatches.slice(0,13).map(({id},index)=>({candidateId:id,stage:'hr',priority:'medium',outcome:'active',reviews:index===0?[{
+      stage:'hr',by:'مقيّم تجريبي',date:'2026-12-01',stageStars:4,criteriaScores:{english:8,attire:6,communication:9,availability:7},
+    }]:[]})),
   }]}};
 for (const file of readdirSync(root).filter(name=>name.endsWith('.mjs'))) cpSync(join(root,file),join(directory,file));
 cpSync(join(root,'public'),join(directory,'public'),{recursive:true});
@@ -112,6 +114,12 @@ try {
     await page.locator('[data-stage-resize]').first().press('ArrowRight');
     await assertCardEdges();
     await cards.first().click();
+    const stageReview=page.locator('#recruitment-candidate-popover [data-review-stage=hr]');
+    assert.equal(await stageReview.locator('summary bdi').innerText(),'7.5/10');
+    assert.equal(await stageReview.locator('.candidate-stage-score-row:visible').count(),0);
+    await stageReview.locator('summary').click();
+    assert.deepEqual(await stageReview.locator('.candidate-stage-score-row bdi').allTextContents(),['8/10','6/10','9/10','7/10','7.5/10']);
+    assert.equal(await stageReview.locator('.candidate-stage-evaluator').innerText(),'مقيّم تجريبي');
     await page.getByRole('button',{name:'تفاصيل الترشيح',exact:true}).click();
     const nomination=page.getByRole('dialog',{name:'تفاصيل الترشيح'});
     await nomination.getByRole('button',{name:'بيانات المرشح',exact:true}).click();
@@ -125,8 +133,8 @@ try {
     assert.equal(await review.locator('[name=assessorId]').count(),0);
     await review.locator('.stage-review-evaluator').waitFor();
     assert.equal(await review.locator('.stage-review-criterion').count(),4);
-    assert.deepEqual(await review.locator('.stage-review-star-scale').evaluateAll(rows=>rows.map(row=>row.children.length)),[10,10,10,10,10]);
-    const reviewSections=review.locator('.stage-review-body > :is(.stage-review-criteria,.stage-review-stars)');
+    assert.deepEqual(await review.locator('.stage-review-star-scale').evaluateAll(rows=>rows.map(row=>row.children.length)),[10,10,10,10]);
+    const reviewSections=review.locator('.stage-review-body > .stage-review-criteria');
     assert.ok(await reviewSections.evaluateAll(sections=>sections.every(section=>{
       const top=section.getBoundingClientRect().top;
       return section.querySelector('h3').getBoundingClientRect().top-top>=6;

@@ -361,8 +361,9 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       const activeStage=campaign.stages.find(stage=>stage.id===member.stage);
       const stars=body.stageStars;
       const criterionStars=body.stageCriterionStars;
+      const ratingCurrentStage=stars!==undefined||criterionStars!==undefined;
       require(stars===undefined || (Number.isInteger(stars)&&stars>=1&&stars<=10),'اختر تقييمًا عامًا من نجمة إلى عشر نجوم.');
-      require(stars===undefined || (body.stage===member.stage && body.priority===member.priority && body.outcome===member.outcome && !body.excludeFuture),
+      require(!ratingCurrentStage || (body.stage===member.stage && body.priority===member.priority && body.outcome===member.outcome && !body.excludeFuture),
         'تغيّرت بيانات الترشيح. حدّث القائمة قبل تسجيل التقييم.');
       const hasEvaluation=Boolean(note || rating || Object.keys(scores).length || Object.keys(criteriaScores).length || body.stageScores!==undefined || stars!==undefined || criterionStars!==undefined);
       if (hasEvaluation) {
@@ -370,12 +371,13 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
         require(!evaluatorId || evaluatorId===access.evaluatorId,'تسجيل التقييم متاح لمسؤول هذه المرحلة.');
         const assessor=stageEvaluators.find(person=>person.id===body.assessorId);
         require(body.assessorId===undefined || assessor,'اختر مقيّمًا متاحًا.');
-        require(stars===undefined || !evaluatorId || body.assessorId===undefined || body.assessorId===evaluatorId,
+        require(!ratingCurrentStage || !evaluatorId || body.assessorId===undefined || body.assessorId===evaluatorId,
           'يُسجّل التقييم باسم مسؤول المرحلة.');
         const criteria=activeStage?.criteria??[];
-        require(criterionStars===undefined || (stars!==undefined && criteria.length && body.stageScores===undefined &&
+        const expectedCriteria=criteria.length?criteria:campaign.scorecard??[];
+        require(criterionStars===undefined || (expectedCriteria.length && body.stageScores===undefined && !Object.keys(criteriaScores).length &&
           criterionStars && typeof criterionStars==='object' && !Array.isArray(criterionStars) &&
-          Object.keys(criterionStars).length===criteria.length && criteria.every(({id})=>Object.hasOwn(criterionStars,id) &&
+          Object.keys(criterionStars).length===expectedCriteria.length && expectedCriteria.every(({id})=>Object.hasOwn(criterionStars,id) &&
             Number.isInteger(criterionStars[id])&&criterionStars[id]>=0&&criterionStars[id]<=10)),
         'اختر درجة من ٠ إلى ١٠ لكل معيار.');
         let stageEvaluation;
@@ -389,16 +391,19 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
           const library=new Map(recruitmentCriteria(data).map(criterion=>[criterion.id,criterion.label]));
           stageEvaluation=criteria.map(({id,maxPoints})=>({id,label:library.get(id),maxPoints,points:stageScores[id],
             ...(criterionStars===undefined?{}:{stars:criterionStars[id]})}));
-        } else if(stars!==undefined) {
+        } else if(stars!==undefined && criterionStars===undefined) {
           require((campaign.scorecard??[]).every(({id})=>Object.hasOwn(criteriaScores,id)),'أدخل درجة لكل معيار في المرحلة.');
         }
         const at = new Date().toISOString();
         const numericEnglish = scores.english && scale===englishLevelScale;
+        const savedCriteriaScores=!criteria.length&&criterionStars!==undefined?criterionStars:criteriaScores;
+        const ratings=stageEvaluation?.map(criterion=>criterion.stars??10*criterion.points/criterion.maxPoints)??Object.values(savedCriteriaScores);
+        const overall=ratings.length?Math.round(100*ratings.reduce((sum,value)=>sum+value,0)/ratings.length)/100:undefined;
         member.reviews.push({stage:member.stage,label:activeStage?.label,
-          note,rating,scores,criteriaScores,actorId,by:actor,date:today,at,...(numericEnglish?{englishScale:scale}:{}),
+          note,rating,scores,criteriaScores:savedCriteriaScores,actorId,by:actor,date:today,at,...(numericEnglish?{englishScale:scale}:{}),
           ...(assessor&&assessor.id!==access.evaluatorId?{assessorId:assessor.id,assessorName:assessor.name}:{}),
           ...(stageEvaluation?{stageEvaluation}:{}),
-          ...(stars===undefined?{}:{stageStars:stars}),
+          ...(overall===undefined?{}:{stageStars:overall}),
         });
         if (scores.english) candidate.englishAssessment = {value:scores.english,by:actor,date:today,at,...(numericEnglish?{scale}:{})};
       }
