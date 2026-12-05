@@ -58,7 +58,12 @@ const criterionBadge = icon => {
 };
 const scoreLabels = {english:'اللغة الإنجليزية',teaching:'التدريس التجريبي',communication:'التواصل داخل الفصل'};
 const stageChannels = {whatsapp:'واتساب',email:'إيميل'};
-const stageMessageTokens = {name:'{{الاسم}}',time:'{{الوقت}}'};
+const stageChannelIcons = {
+  whatsapp:'<path fill="currentColor" d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.64.07-.3-.15-1.26-.46-2.4-1.48-.88-.79-1.48-1.76-1.65-2.05-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.03-.52-.08-.15-.67-1.62-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.49s1.07 2.88 1.22 3.08c.15.2 2.1 3.21 5.09 4.5.71.31 1.26.49 1.69.63.71.23 1.36.2 1.87.12.57-.08 1.76-.72 2.01-1.42.25-.69.25-1.29.17-1.41-.07-.12-.27-.2-.57-.35ZM12 0a11.9 11.9 0 0 0-10.32 17.84L0 24l6.29-1.65A11.91 11.91 0 1 0 12 0Zm0 21.79c-1.77 0-3.51-.48-5.03-1.38l-.36-.21-3.73.98 1-3.64-.23-.37A9.93 9.93 0 1 1 12 21.79Z"/>',
+  email:'<path d="M3 5h18v14H3Zm0 1 9 7 9-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>'
+};
+const stageChannelIcon = channel => '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">'+stageChannelIcons[channel]+'</svg>';
+const stageMessageTokens = {name:'{{الاسم}}',date:'{{التاريخ}}',time:'{{الوقت}}'};
 const englishLevelScale = 'levels-20';
 const formerEnglishLevels = {1:'A1',2:'A2',3:'B1',4:'B2',5:'C1',6:'C2'};
 const scoreChoices = {english:Object.fromEntries(Array.from({length:20},(_,index)=>[index+1,String(index+1)])),
@@ -559,6 +564,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     advance:['تحديد للنقل','M20 12H4m6 6-6-6 6-6'],
   };
   const canMove = ({member,item})=>member.outcome==='active'&&!item.excluded;
+  const canContactInStage=(stage,member,item)=>stage?.kind==='communication'&&Object.hasOwn(stageChannels,stage.channel)&&
+    data.access.edit&&canEvaluateStage(stage)&&canMove({member,item})&&!item.doNotContact;
   const boardEntries=groups=>[...groups.values()].flat();
   const pickedEntries=groups=>boardEntries(groups).filter(({member})=>moveSelection.has(member.candidateId));
   const canRemove=({member})=>data.access.decide||member.outcome==='active';
@@ -583,6 +590,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       input.checked=moveSelection.has(input.value);
       input.disabled=movePending;
     }
+    for(const contact of host.querySelectorAll('[data-board-contact]'))contact.hidden=selectingMove||movePending;
     const all=controls.querySelector('[data-board-select-all]');
     all.checked=visible.size>0&&moveSelection.size===visible.size;
     all.indeterminate=moveSelection.size>0&&!all.checked;
@@ -711,13 +719,16 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         const picking=data.access.edit;
         const source=esc(contactSources(item));
         const name=esc(item.name);
+        const contact=canContactInStage(stage,member,item)?'<button type="button" class="recruitment-card-contact" data-board-contact="'+stage.channel+
+          '" data-recruit="board-contact" data-id="'+esc(item.id)+'" aria-haspopup="dialog" aria-label="إعداد إرسال عبر '+stageChannels[stage.channel]+' إلى '+name+
+          '" title="إرسال عبر '+stageChannels[stage.channel]+'"'+(selectingMove||movePending?' hidden':'')+'>'+stageChannelIcon(stage.channel)+'</button>':'';
         const card='<button type="button" class="recruitment-person" data-recruit="board-card" data-id="'+esc(item.id)+'"'+
           (selectingMove?'':' aria-expanded="false"')+
           englishDescription(item)+(movable&&!selectingMove&&!movePending?' data-candidate-drag':'')+
           '><strong><span class="recruitment-candidate-name" title="'+name+'">'+name+'</span>'+englishMarker(item)+'</strong>'+
           '<small title="'+source+'">'+source+'</small></button>';
         return picking?'<div class="recruitment-move-card"><input type="checkbox" data-board-move-pick value="'+esc(item.id)+
-          '" aria-label="تحديد '+esc(item.name)+'"'+(moveSelection.has(item.id)?' checked':'')+'>'+card+
+          '" aria-label="تحديد '+esc(item.name)+'"'+(moveSelection.has(item.id)?' checked':'')+'>'+card+contact+
           (movable?'<span data-board-group-grip data-id="'+esc(item.id)+'" title="اسحب المحددين إلى مرحلة أخرى" aria-hidden="true" hidden>⠿</span>':'')+'</div>':card;
       }).join('')+(members.length?'':'<p class="hint">'+(total?'لا يوجد مرشحون مطابقون.':'لا يوجد مرشحون.')+'</p>')+
       '</div><button type="button" class="recruitment-stage-resize" data-stage-resize aria-label="تغيير عرض المراحل" '+
@@ -782,8 +793,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const item=record&&person(record.candidateId);
     if (!item || !boardMatches(item)) return '';
     const index=current.stages.findIndex(stage=>stage.id===record.stage), stage=current.stages[index];
-    const contactStage=stage?.kind==='communication';
-    const canContact=contactStage&&data.access.edit&&canEvaluateStage(stage)&&canMove({member:record,item})&&!item.doNotContact;
+    const canContact=canContactInStage(stage,record,item);
     const reviews=new Map();
     for (const review of record.reviews) {
       if (!reviews.has(review.stage)) reviews.set(review.stage,[]);
@@ -832,7 +842,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       '<div class="stage-message-body">'+nominationIdentity(item,stageName(stage))+
       '<dl class="nomination-data nomination-surface"><div><dt>'+(whatsapp?'رقم واتساب':'البريد الإلكتروني')+'</dt><dd><bdi dir="ltr">'+esc(recipient||'—')+'</bdi></dd></div>'+
       (next?'<div><dt>المرحلة التالية</dt><dd>'+esc(stageName(next))+'</dd></div>':'')+'</dl>'+
-      '<label data-stage-message-time>موعد الزيارة<input type="time" name="visitTime"></label>'+
+      '<div class="stage-message-visit" data-stage-message-visit><label>تاريخ الزيارة<input type="date" name="visitDate"></label>'+
+      '<label>وقت الزيارة<input type="time" name="visitTime"></label></div>'+
       '<label>رسالة المرشح<textarea name="message" rows="5" maxlength="1000" required>'+esc(initial)+'</textarea></label>'+
       '<p class="hint">'+(!hasAddress?(whatsapp?'أضف رقم الجوال في بيانات المرشح.':'أضف البريد الإلكتروني في بيانات المرشح.'):
         (whatsapp?'يفتح واتساب في نافذة جديدة لتأكيد الإرسال.':'يفتح تطبيق البريد لإكمال الإرسال.')+
@@ -854,6 +865,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         if(!opened){
           const message=values.get('message').trim()
             .replaceAll(stageMessageTokens.name,()=>candidate.name)
+            .replaceAll(stageMessageTokens.date,dateText(values.get('visitDate')))
             .replaceAll(stageMessageTokens.time,values.get('visitTime')??'');
           if(!message)throw Error('اكتب نص الرسالة.');
           const url=whatsapp?'https://wa.me/'+destination+'?text='+encodeURIComponent(message):
@@ -872,11 +884,16 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     dialog.id='recruitment-stage-message';
     let opened=false;
     const message=dialog.querySelector('[name=message]');
-    const timeField=dialog.querySelector('[data-stage-message-time]');
-    const time=timeField.querySelector('input');
+    const visit=dialog.querySelector('[data-stage-message-visit]');
+    const visitFields=[['date',visit.querySelector('[name=visitDate]')],['time',visit.querySelector('[name=visitTime]')]];
     const sync=()=>{
-      timeField.hidden=!message.value.includes(stageMessageTokens.time);
-      time.required=!timeField.hidden;
+      for(const [kind,input] of visitFields){
+        const used=message.value.includes(stageMessageTokens[kind]);
+        input.closest('label').hidden=!used;
+        if(input.disabled===used)input.disabled=!used;
+        if(input.required!==used)input.required=used;
+      }
+      visit.hidden=visitFields.every(([,input])=>input.disabled);
     };
     message.addEventListener('input',sync);
     sync();
@@ -2353,12 +2370,12 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       showBoardPopover(control,event.detail===0);
     }
     else if(action==='board-contact'){
-      const item=person(boardId), current=campaign();
+      const item=person(id||boardId), current=campaign();
       const member=item&&current?.members.find(row=>row.candidateId===item.id);
       const stage=current?.stages.find(step=>step.id===member?.stage);
-      if(item&&member&&stage?.kind==='communication'&&stageChannels[stage.channel]&&data.access.edit&&
-        canEvaluateStage(stage)&&canMove({member,item})&&!item.doNotContact){
-        closeBoardPopover?.(true);
+      if(item&&member&&!selectingMove&&!movePending&&canContactInStage(stage,member,item)){
+        closeBoardPopover?.();
+        boardId='';
         composeStageMessage(item,current,stage);
       }
     }
@@ -2619,12 +2636,13 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           '<span class="stage-editor-control-title">'+label+'</span><strong data-stage-value></strong></button>';
         const channel=contact?'<fieldset class="stage-editor-channel"><legend>قناة التواصل</legend><div>'+
           Object.entries(stageChannels).map(([id,label])=>'<label><input class="sr-only" type="radio" data-stage-channel name="'+sectionId+'-channel" value="'+id+'"'+
-            (id===(stage.channel??'whatsapp')?' checked':'')+'><span>'+esc(label)+'</span></label>').join('')+'</div></fieldset>':'';
+            (id===(stage.channel??'whatsapp')?' checked':'')+'><span>'+stageChannelIcon(id)+esc(label)+'</span></label>').join('')+'</div></fieldset>':'';
         const template=contact?'<div class="recruitment-stage-config stage-template-panel" id="'+sectionId+'-message" data-stage-panel="message" hidden>'+
           '<label>نص الرسالة<textarea rows="4" maxlength="1000" data-stage-message placeholder="'+
-          esc('عزيزي '+stageMessageTokens.name+'، أرجو زيارة المركز الساعة '+stageMessageTokens.time+'.')+'">'+
+          esc('عزيزي '+stageMessageTokens.name+'، أرجو زيارة المركز بتاريخ '+stageMessageTokens.date+' الساعة '+stageMessageTokens.time+'.')+'">'+
           esc(stage.messageTemplate??'')+'</textarea></label><div class="stage-template-fields" aria-label="حقول الرسالة">'+
           '<button type="button" class="button secondary compact" data-template-token="name">+ اسم المرشح</button>'+
+          '<button type="button" class="button secondary compact" data-template-token="date">+ تاريخ الزيارة</button>'+
           '<button type="button" class="button secondary compact" data-template-token="time">+ وقت الزيارة</button></div></div>':'';
         return '<div class="stage-editor-tools">'+
           assignee+(contact?channel+'<button type="button" data-stage-toggle="message" aria-expanded="false" aria-controls="'+

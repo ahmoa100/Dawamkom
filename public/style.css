@@ -2995,7 +2995,7 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 }
 .stage-editor-tools button[aria-expanded=true]::after { transform:rotate(225deg); }
 .stage-editor-tools :is(button,.stage-editor-assignee) > :not(select) { grid-column:1; overflow-wrap:anywhere; line-height:1.25; }
-.stage-editor-assignee { position:relative; }
+.stage-editor-tools > .stage-editor-assignee { position:relative; align-self:end; min-block-size:37px; padding-block:3px; row-gap:0; }
 .stage-editor-assignee select { position:absolute; inset:0; inline-size:100%; block-size:100%; margin:0; opacity:0; cursor:pointer; }
 .stage-editor-control-title { color:var(--muted); font-size:.72rem; font-weight:600; }
 .stage-editor-tools strong { font-size:.78rem; font-weight:800; }
@@ -3011,6 +3011,9 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 }
 .stage-editor-channel > div:has([value=email]:checked)::before { inset-inline-start:50%; }
 .stage-editor-channel label { display:grid; place-items:center; min-block-size:31px; margin:0; padding:2px; border-radius:6px; font-size:.75rem; line-height:1.15; cursor:pointer; }
+.stage-editor-channel label > span { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:3px 4px; }
+.stage-editor-channel svg { flex:none; inline-size:14px; block-size:14px; }
+.stage-editor-channel label:has([value=whatsapp]) svg { color:var(--ui-positive); }
 .stage-editor-channel label:has(input:checked) { font-weight:800; }
 .stage-editor-channel label:has(input:focus-visible) { outline:2px solid var(--ui-positive); outline-offset:-2px; }
 .stage-editor-tools [data-stage-toggle=message] { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; min-block-size:36px; font-size:.8rem; font-weight:750; }
@@ -3050,6 +3053,9 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .stage-message-body { display:grid; align-content:start; gap:12px; min-block-size:0; overflow:auto; padding:16px 18px; }
 .stage-message-body > .hint { margin:0; }
 .stage-message-body textarea { min-block-size:128px; }
+.stage-message-visit { display:flex; flex-wrap:wrap; gap:8px; }
+.stage-message-visit > label { flex:1 1 140px; min-inline-size:0; margin:0; }
+.stage-message-visit[hidden],.stage-message-visit > label[hidden] { display:none; }
 .stage-message-form > .stage-review-footer { grid-row:auto; }
 .recruitment-drawer section { margin-block:10px; }
 .recruitment-city-field { display:grid; gap:6px; }
@@ -4061,6 +4067,19 @@ html[data-theme="dark"] .candidate-stage-stars > span { color:#f5c16a; }
 .recruitment-move-card > input { position:absolute; z-index:1; inset-block-start:50%; inset-inline-start:9px; transform:translateY(-50%); }
 .recruitment-board .recruitment-move-card .recruitment-person { padding-inline-start:34px; }
 .recruitment-move-card > input:checked + .recruitment-person { border-color:var(--ui-positive); background:var(--ui-raised); }
+.recruitment-board .recruitment-move-card:has(.recruitment-card-contact:not([hidden])) .recruitment-person { padding-inline-end:38px; }
+.recruitment-card-contact {
+  position:absolute; inset-inline-end:5px; inset-block-start:50%; transform:translateY(-50%);
+  display:grid; place-items:center; inline-size:29px; block-size:29px; margin:0; padding:0;
+  border:1px solid var(--line); border-radius:6px; background:var(--ui-control); color:var(--ui-ink); cursor:pointer;
+}
+.recruitment-card-contact svg { inline-size:15px; block-size:15px; }
+.recruitment-card-contact[data-board-contact=whatsapp] { color:var(--ui-positive); }
+.recruitment-card-contact:is(:hover,:focus-visible) { background:var(--ui-hover); }
+.recruitment-card-contact[hidden] { display:none; }
+@media (hover:hover) and (pointer:fine) {
+  .recruitment-move-card:not(:hover,:focus-within) > .recruitment-card-contact { opacity:0; pointer-events:none; }
+}
 .recruitment-move-card:has(> [data-board-group-grip]:not([hidden])) .recruitment-person { padding-inline-end:29px; }
 [data-board-group-grip] {
   position:absolute; z-index:1; inset-block-start:50%; inset-inline-end:4px; transform:translateY(-50%);
