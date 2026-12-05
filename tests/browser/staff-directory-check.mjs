@@ -90,6 +90,7 @@ try {
     await page.goto(base+'#recruitment');
     await page.locator('[data-recruit=mode][data-id=pool]').click();
     const toolbar=page.locator('.recruitment-pool-toolbar');
+    const importButton=page.getByRole('button',{name:'إضافة من ملف',exact:true});
     const sourceTab=label=>toolbar.getByRole('button',{name:label,exact:true});
     assert.equal(await sourceTab('الكل').getAttribute('aria-pressed'),'true');
     for (const label of ['جدارات','تمهير','أخرى']) {
@@ -98,7 +99,7 @@ try {
     }
     assert.equal(await sourceTab('+ إضافة تبويب').count(),1);
     await sourceTab('الكل').click();
-    await toolbar.locator('[data-recruit=import]').click();
+    await importButton.click();
     const drawer=page.locator('dialog.recruitment-drawer[open]');
     const source=drawer.locator('[name=source]');
     const upload=drawer.locator('[type=file]');
@@ -155,7 +156,7 @@ try {
       buffer:Buffer.from('الاسم,الجوال\n'+rows.map(item=>item.name+','+item.phone).join('\n'))});
     const latest=async()=>(await (await context.request.get(base+'api/recruitment')).json()).candidates;
     const openTamheer=async files=>{
-      await toolbar.locator('[data-recruit=import]').click();
+      await importButton.click();
       await source.selectOption('tamheer');
       await upload.setInputFiles(files);
       await drawer.getByRole('button',{name:/موجودة في تبويبات أخرى/}).waitFor();
