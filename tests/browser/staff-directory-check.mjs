@@ -27,7 +27,12 @@ const importMatches = [1240,390].flatMap((width,run)=>Array.from({length:13},(_,
 })));
 const workspace = {company:'Fixture',staff,locations:[{id:'a',name:'Branch A'},{id:'b',name:'Branch B'}],
   staffRoles:['Employee','Manager'],requests:[],punches:[],workPeriods:[],workAssignments:[],
-  recruitment:{version:0,candidates:importMatches,campaigns:[]}};
+  recruitment:{version:0,candidates:importMatches,campaigns:[{
+    id:'candidate-review-fixture',title:'ترشيح تجريبي',job:'خدمة العملاء',branch:'all',source:'jadarat',deadline:'2026-12-31',
+    stages:[{id:'hr'},{id:'language'},{id:'manager'},{id:'decision'}],
+    scorecard:['english','attire','communication','availability'].map(id=>({id})),
+    members:importMatches.slice(0,13).map(({id})=>({candidateId:id,stage:'hr',priority:'medium',outcome:'active',reviews:[]})),
+  }]}};
 for (const file of readdirSync(root).filter(name=>name.endsWith('.mjs'))) cpSync(join(root,file),join(directory,file));
 cpSync(join(root,'public'),join(directory,'public'),{recursive:true});
 writeFileSync(join(directory,'.dawamkom-partners.json'),JSON.stringify({partners:[
@@ -88,6 +93,37 @@ try {
     await page.waitForURL('**/#staff/former/overview');
     await page.getByRole('heading',{name:'Former Fixture'}).waitFor();
     await page.goto(base+'#recruitment');
+    await page.locator('[data-recruit=mode][data-id=campaigns]').click();
+    await page.locator('[data-recruit=open]').click();
+    const stageList=page.locator('.recruitment-stage-body').first();
+    const cards=stageList.locator('[data-recruit=board-card]');
+    await cards.first().waitFor();
+    const assertCardEdges=async()=>{
+      assert.ok(await stageList.evaluate(list=>{
+        const left=list.getBoundingClientRect().left+list.clientLeft;
+        const right=left+list.clientWidth;
+        return list.scrollWidth===list.clientWidth && [...list.querySelectorAll('.recruitment-person')].every(card=>{
+          const bounds=card.getBoundingClientRect();
+          return bounds.left-left>=2 && right-bounds.right>=2;
+        });
+      }), 'Candidate card borders need clearance on both sides of the scroll area');
+    };
+    await assertCardEdges();
+    await page.locator('[data-stage-resize]').first().press('ArrowRight');
+    await assertCardEdges();
+    await cards.first().click();
+    await page.getByRole('button',{name:'تسجيل تقييم',exact:true}).click();
+    const review=page.getByRole('dialog',{name:'تسجيل تقييم'});
+    assert.equal(await review.getByRole('spinbutton').count(),4);
+    assert.equal(await review.getByRole('radio').count(),10);
+    const reviewSections=review.locator('.stage-review-body fieldset');
+    assert.ok(await reviewSections.evaluateAll(sections=>sections.every(section=>{
+      const top=section.getBoundingClientRect().top;
+      return section.querySelector('h3').getBoundingClientRect().top-top>=6;
+    })), 'Section headings must sit below their top borders');
+    await review.getByRole('button',{name:'إغلاق',exact:true}).click();
+    await review.waitFor({state:'hidden'});
+    await page.reload();
     await page.locator('[data-recruit=mode][data-id=pool]').click();
     const toolbar=page.locator('.recruitment-pool-toolbar');
     const importButton=page.getByRole('button',{name:'إضافة من ملف',exact:true});

@@ -3484,6 +3484,49 @@ html[data-theme=dark] .recruitment-contact-bulk .button.primary {
 .recruitment-contact-bulk-form p { margin:0; }
 .recruitment-contact-bulk-dialog-actions { display:flex; flex-wrap:wrap; gap:8px; }
 
+#recruitment-stage-review-editor.side-drawer { padding:0; overflow:hidden; inline-size:min(490px,100%); }
+#recruitment-stage-review-editor[open] { display:flex; flex-direction:column; }
+#recruitment-stage-review-editor > header { margin:0; padding:14px 18px; border-block-end:1px solid var(--line); }
+#recruitment-stage-review-editor > header h2 { font-size:1.12rem; }
+#recruitment-stage-review-editor .stage-review-form {
+  flex:1; min-block-size:0; gap:0; grid-template-rows:auto minmax(0,1fr) auto;
+}
+.stage-review-form > .ux-unsaved { grid-row:1; margin:0; padding:8px 18px 0; }
+.stage-review-body { grid-row:2; overflow:auto; overscroll-behavior:contain; display:grid; align-content:start; gap:13px; padding:15px 18px; }
+.stage-review-body > label { margin:0; }
+.stage-review-body :is(select,textarea) { margin:0; }
+.stage-review-candidate { display:grid; gap:4px; overflow-wrap:anywhere; }
+.stage-review-candidate small { color:var(--muted); }
+.stage-review-criteria,.stage-review-stars {
+  min-inline-size:0; margin:0; padding:10px 13px; border:1px solid var(--line); border-radius:9px;
+  background:var(--ui-surface,var(--card));
+}
+.stage-review-criteria h3,.stage-review-stars h3 { margin:0; font-size:.95rem; line-height:1.45; }
+.stage-review-criteria h3 { margin-block-end:5px; }
+.stage-review-stars header { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 8px; margin-block-end:6px; }
+.stage-review-criteria label {
+  display:flex; align-items:center; justify-content:space-between; gap:6px 12px;
+  min-block-size:44px; margin:0; padding-block:3px; overflow-wrap:anywhere;
+}
+.stage-review-criteria label > span:first-child { min-inline-size:0; }
+.stage-review-criteria label + label { border-block-start:1px solid var(--line); }
+.stage-review-mark { display:flex; align-items:center; gap:7px; flex:none; }
+.stage-review-mark input { inline-size:60px; min-block-size:34px; margin:0; padding:4px; text-align:center; }
+.stage-review-mark small { color:var(--muted); white-space:nowrap; }
+.stage-review-star-scale { display:grid; grid-template-columns:repeat(10,minmax(0,1fr)); align-items:center; gap:2px; }
+.stage-review-stars label { position:relative; display:grid; min-inline-size:0; margin:0; cursor:pointer; }
+.stage-review-stars label input { position:absolute; inset:0; inline-size:100%; block-size:100%; margin:0; opacity:0; cursor:pointer; }
+.stage-review-stars label span { display:grid; place-items:center; min-block-size:30px; font-size:clamp(18px,5vw,26px); line-height:1; color:var(--muted); border-radius:4px; }
+.stage-review-stars label.is-filled span { color:#835811; }
+html[data-theme=dark] .stage-review-stars label.is-filled span { color:#e6bc56; }
+.stage-review-stars label input:focus-visible + span { outline:2px solid var(--ui-positive,var(--forest)); }
+.stage-review-stars output { color:var(--muted); font-size:.83rem; white-space:nowrap; }
+.stage-review-footer { grid-row:3; padding:10px 18px; border-block-start:1px solid var(--line); }
+.stage-review-footer > div { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.stage-review-footer p { margin:0 0 6px; color:var(--ui-danger); }
+.stage-review-footer p:empty { display:none; }
+.stage-review-footer .button { min-block-size:40px; margin:0; }
+
 .recruitment-page-title:has(+ .is-campaign-board) { display:none; }
 .recruitment-campaign-header,.recruitment-campaign-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .recruitment-campaign-header { justify-content:space-between; margin-block-end:10px; }
@@ -3537,8 +3580,11 @@ html[data-theme=dark] .recruitment-contact-bulk .button.primary {
 .recruitment-stage-menu button:disabled { opacity:.5; }
 .recruitment-stage-menu svg { flex:none; inline-size:16px; block-size:16px; }
 .recruitment-stage-body {
-  display:grid; align-content:start; gap:6px; margin-block-start:8px;
-  max-block-size:clamp(180px,calc(100dvh - 395px),38rem); overflow:auto;
+  display:grid; grid-template-columns:minmax(0,1fr); align-content:start; gap:6px;
+  margin-block-start:8px; padding:2px 3px;
+  max-block-size:clamp(180px,calc(100dvh - 395px),38rem);
+  overflow-y:auto; overflow-x:hidden; scrollbar-width:thin;
+  scrollbar-color:var(--line) transparent;
 }
 .recruitment-stage-body > .hint {
   margin:0; padding:16px 8px; text-align:center; border:1px dashed var(--line); border-radius:8px; font-size:.82rem;
@@ -3552,6 +3598,7 @@ html[data-theme=dark] .recruitment-contact-bulk .button.primary {
 .recruitment-person strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .recruitment-person small { flex:none; color:var(--muted); white-space:nowrap; }
 .recruitment-campaign .recruitment-stage-body .recruitment-person {
+  box-sizing:border-box; min-inline-size:0; max-inline-size:100%;
   gap:6px; min-block-size:36px; margin:0; padding:6px 8px;
   background:color-mix(in srgb,var(--ui-raised) 29%,var(--card));
 }

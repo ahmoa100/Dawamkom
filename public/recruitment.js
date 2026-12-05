@@ -126,6 +126,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       ...(body.operation==='import'?{signal:AbortSignal.timeout(30000)}:{}),
       ...(body.operation==='move-candidates'?{signal:AbortSignal.timeout(15000)}:{}),
       ...(body.operation==='bulk-contacts'?{signal:AbortSignal.timeout(30000)}:{}),
+      ...(body.stageStars!==undefined?{signal:AbortSignal.timeout(15000)}:{}),
     } : {cache:'no-store',signal:AbortSignal.timeout(8000)});
     const result = await response.json();
     if (!response.ok) throw Object.assign(new Error(result.error || 'تعذر حفظ التغيير.'),{status:response.status});
@@ -137,6 +138,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   let contactResults=[], bulkPending=false, bulkFeedback=null;
   const contactSelection=new Set();
   let boardId='', boardQuery='', boardSource='all', suggestionsOpen=false;
+  let savedStageReview=false;
   let closeBoardPopover;
   let selectingMove=false, moveTarget='', movePending=false, moveFeedback;
   const moveSelection=new Set();
@@ -619,14 +621,14 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const criteria=review.stageEvaluation?.length?review.stageEvaluation:
       Object.entries(review.criteriaScores??{}).map(([id,points])=>({label:criterionName(id),points,maxPoints:10}));
     const [points,max]=stagePoints(criteria);
-    const score=max>0?Math.min(10,Math.max(0,10*points/max)):null;
+    const score=review.stageStars??(max>0?Math.min(10,Math.max(0,10*points/max)):null);
     const scoreLabel=score===null?'':scoreNumber(score)+' من ١٠';
     const rating=score===null?'':'<span class="candidate-stage-rating"><span class="candidate-stage-stars" aria-hidden="true" dir="ltr">'+
       '★★★★★★★★★★<span style="inline-size:'+score*10+'%">★★★★★★★★★★</span></span><bdi>'+scoreLabel+'</bdi></span>';
     const reviewer='<span class="candidate-stage-reviewer"><span>المقيّم</span> <strong class="candidate-stage-evaluator">'+
       esc(evaluator)+'</strong></span>';
     const recorder=review.assessorName&&review.by;
-    if(!criteria.length&&!review.note&&!recorder) return '<p>'+reviewer+'</p>';
+    if(!criteria.length&&!review.note&&!recorder) return '<p>'+reviewer+rating+'</p>';
     return '<details class="candidate-stage-review"><summary aria-label="'+
       esc('تفاصيل تقييم '+stageName(step)+' · '+evaluator+(scoreLabel?' · '+scoreLabel:''))+'">'+reviewer+rating+'</summary>'+
       (criteria.length?'<dl>'+criteria.map(criterion=>'<div><dt>'+esc(criterion.label)+'</dt><dd><bdi>'+
@@ -664,9 +666,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       '<dl class="candidate-profile-data"><div><dt>الجوال</dt><dd><bdi dir="ltr">'+esc(item.phone||'—')+'</bdi></dd></div>'+
       '<div><dt>المدينة</dt><dd>'+esc(item.city||'—')+'</dd></div>'+
       '<div><dt>المصدر</dt><dd>'+esc(contactSources(item))+'</dd></div></dl>'+
-      '<div class="candidate-profile-stages"><ol>'+positions+'</ol></div>'+compactCampaignScores(current,record,true)+'</div>'+
+      '<div class="candidate-profile-stages"><ol>'+positions+'</ol></div>'+compactStageScores(current,record,stage)+'</div>'+
       '<footer class="recruitment-inspector-actions">'+
       button(data.access.edit&&!item.excluded&&canEvaluateStage(stage)?'تسجيل تقييم':'عرض التقييمات','board-review',true)+
+      (data.access.edit&&!item.excluded&&canEvaluateStage(stage)?button('تفاصيل الترشيح','board-details'):'')+
       (data.access.edit&&!item.excluded&&next&&record.outcome==='active'&&!movePending?button('نقل للمرحلة التالية','board-next'):'')+'</footer></aside>';
   };
   function showBoardPopover(anchor,keyboard=false) {
@@ -757,7 +760,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       '<div class="recruitment-campaign-actions">'+button(suggestionsOpen?'إخفاء الأسماء المقترحة':'الأسماء المقترحة','show-suggestions')+
       (data.access.edit&&!selectingMove?button('تحديد مرشحين','move-start'):'')+'</div></div>'+opportunity+
       (moveFeedback?.campaignId===current.id?'<p class="recruitment-move-feedback" role="'+(moveFeedback.failed?'alert':'status')+'">'+esc(moveFeedback.text)+'</p>':'')+
-      moveControls(current)+
+      moveControls(current)+(savedStageReview?'<p class="hint" role="status">تم حفظ تقييم المرحلة.</p>':'')+
       '<button type="button" class="button secondary compact recruitment-stage-fit" data-recruit="fit-stages"'+
         (scale===1?' hidden':'')+'>ملاءمة المراحل للعرض</button>'+
       '<div class="recruitment-board" role="region" aria-label="مراحل الترشيح" style="--stage-count:'+
@@ -792,6 +795,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     host.classList.toggle('is-campaign-board',Boolean(current));
     host.innerHTML = (current?'':back)+
       (mode==='landing'?home:mode==='criteria'?criteria:mode==='pool'?pool():current?campaignView(current,filtersOpen,back):list())+'<p role="alert" data-recruit-error></p>';
+    savedStageReview=false;
     const input = host.querySelector('[name=query]');
     if (input) {
       input.value = query;
@@ -1024,16 +1028,26 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       (row.addedAt?'<p>أُضيف بعد الإطلاق · '+esc(dateText(row.addedAt))+'</p>':'')+
       row.reviews.map(review=>'<p>'+esc(review.by)+' · '+number(review.score)+' من ١٠ · '+esc(dateText(review.date))+'<br>'+esc(review.note)+'</p>').join('')+'</details>').join('')+'</div></section>';
   };
-  const compactCampaignScores = (current,record,collapsed=false) => {
-    const rows=campaignScoreRows(current,record);
+  const compactStageScores = (current,record,stage) => {
+    const inStage=record.reviews.filter(review=>review.stage===stage?.id);
+    const rows=stage?.criteria?.length?stage.criteria.map(rule=>{
+      const latest=new Map();
+      for(const review of inStage){
+        const criterion=review.stageEvaluation?.find(item=>item.id===rule.id);
+        if(criterion)latest.set(review.assessorId??review.actorId??review.by,{...review,score:10*criterion.points/criterion.maxPoints});
+      }
+      const reviews=[...latest.values()];
+      return {criterion:{label:criterionName(rule.id)},reviews,
+        average:reviews.length?reviews.reduce((sum,review)=>sum+review.score,0)/reviews.length:null};
+    }):campaignScoreRows(current,{...record,reviews:inStage});
     if(!rows.length)return '';
     const total=campaignScoreTotal(rows);
     const done=rows.filter(row=>row.average!==null).length;
-    return '<details class="candidate-compact-scorecard"'+(collapsed?'':' open')+'><summary>'+
-      '<strong>تقييم الحملة</strong><bdi>'+(total===null?scoreNumber(done)+' من '+scoreNumber(rows.length)+' مقيمة':scoreNumber(total)+' من ١٠')+'</bdi></summary>'+
+    return '<details class="candidate-compact-scorecard"><summary>'+
+      '<strong>تقييم المرحلة</strong><bdi>'+(total===null?scoreNumber(done)+' من '+scoreNumber(rows.length)+' مقيمة':scoreNumber(total)+' من ١٠')+'</bdi></summary>'+
       rows.map(row=>'<details class="candidate-compact-score"><summary><span>'+esc(row.criterion.label)+'</span><bdi>'+
         (row.average===null?'—':scoreNumber(row.average)+' من ١٠')+'</bdi></summary>'+
-        (row.reviews.length?'<ul>'+row.reviews.map(review=>'<li><b>'+esc(review.by)+'</b> · '+scoreNumber(review.score)+' من ١٠'+
+        (row.reviews.length?'<ul>'+row.reviews.map(review=>'<li><b>'+esc(reviewEvaluator(review))+'</b> · '+scoreNumber(review.score)+' من ١٠'+
           (review.note?'<p>'+esc(review.note)+'</p>':'')+'</li>').join('')+'</ul>':'<p class="hint">بانتظار التقييم.</p>')+'</details>').join('')+'</details>';
   };
   const stagePoints = criteria => criteria.reduce(([points,max],criterion)=>[
@@ -1052,6 +1066,69 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       '<ul>'+reviews.map(review=>'<li><span>'+esc(review.label||stageNames[review.stage]||'مرحلة سابقة')+
         '</span><bdi>'+stagePointsLabel(stagePoints(review.stageEvaluation))+'</bdi></li>').join('')+'</ul></section>';
   };
+  function recordStageReview(item,current,record,stage) {
+    const configured=stage.criteria?.length>0;
+    const rules=configured?stage.criteria:(current.scorecard??[]).map(rule=>({...rule,maxPoints:10}));
+    const assessors=Object.fromEntries((data.stageEvaluators??[]).map(person=>[person.id,person.name]));
+    const assessor=Object.keys(assessors).length?'<label>المقيّم<select name="assessorId">'+
+      options({'':'حسابي',...assessors},Object.hasOwn(assessors,data.access.evaluatorId)?data.access.evaluatorId:'')+'</select></label>':'';
+    const criteria=rules.length?'<fieldset class="stage-review-criteria" aria-labelledby="stage-review-criteria-title">'+
+      '<h3 id="stage-review-criteria-title">معايير المرحلة</h3>'+rules.map(({id,maxPoints})=>
+      '<label><span>'+esc(criterionName(id))+'</span><span class="stage-review-mark"><input type="number" name="points-'+esc(id)+
+      '" min="0" max="'+maxPoints+'" step="1" inputmode="numeric" required aria-label="'+esc(criterionName(id))+'"><small>من '+numbers.format(maxPoints)+'</small></span></label>').join('')+'</fieldset>':'';
+    const stars='<fieldset class="stage-review-stars" aria-labelledby="stage-review-stars-title">'+
+      '<header><h3 id="stage-review-stars-title">التقييم العام</h3><output aria-live="polite" data-stage-stars-value></output></header><div class="stage-review-star-scale">'+
+      Array.from({length:10},(_,index)=>index+1).map(score=>'<label><input type="radio" name="stageStars" value="'+score+
+        '" required aria-label="'+numbers.format(score)+' من ١٠"><span aria-hidden="true">☆</span></label>').join('')+
+      '</div></fieldset>';
+    const dialog=drawer('تسجيل تقييم','<form class="stage-review-form"><div class="stage-review-body"><div class="stage-review-candidate">'+
+      '<strong>'+esc(item.name)+'</strong><small>'+esc(stageName(stage))+'</small></div>'+assessor+criteria+stars+
+      '<label><span>ملاحظات التقييم <small class="hint">(اختياري)</small></span><textarea name="note" maxlength="1000" rows="2"></textarea></label>'+
+      '</div><footer class="stage-review-footer"><p role="alert"></p><div>'+submit('حفظ التقييم')+
+      '<button type="button" class="button secondary" data-stage-review-reset>إعادة التعيين</button></div></footer></form>',async (values,form)=>{
+        form.querySelector('[role=alert]').textContent='';
+        const points=Object.fromEntries(rules.map(({id})=>[id,Number(values.get('points-'+id))]));
+        const inputs=form.querySelectorAll('input,select,textarea,[data-stage-review-reset]');
+        for(const input of inputs)input.disabled=true;
+        try {
+          await update({operation:'review',campaignId:current.id,candidateId:item.id,stage:record.stage,priority:record.priority,
+            outcome:record.outcome,rating:'',note:values.get('note'),stageStars:Number(values.get('stageStars')),
+            ...(values.get('assessorId')?{assessorId:values.get('assessorId')}:{}),
+            ...(configured?{stageScores:points}:{criteriaScores:points})});
+          savedStageReview=true;
+        } catch(error) {
+          if(error.name==='TimeoutError'||error instanceof TypeError)throw Error('تعذر تأكيد الحفظ. تحقق من الاتصال وحاول مرة أخرى.');
+          throw error;
+        } finally {
+          for(const input of inputs)input.disabled=false;
+        }
+      });
+    dialog.id='recruitment-stage-review-editor';
+    const reviewForm=dialog.querySelector('form');
+    const controls=[...reviewForm.querySelectorAll('[name=stageStars]')];
+    const scores=[...reviewForm.querySelectorAll('[name^="points-"]')];
+    const reset=reviewForm.querySelector('[data-stage-review-reset]');
+    const renderStars=()=>{
+      const score=Number(controls.find(control=>control.checked)?.value??0);
+      for(const control of controls){
+        const filled=Number(control.value)<=score;
+        control.parentElement.classList.toggle('is-filled',filled);
+        control.nextElementSibling.textContent=filled?'★':'☆';
+      }
+      reviewForm.querySelector('[data-stage-stars-value]').textContent=score?numbers.format(score)+' من ١٠':'من ١٠ نجوم';
+      reset.disabled=!score&&!scores.some(control=>control.value!=='');
+    };
+    for(const control of controls)control.addEventListener('change',renderStars);
+    for(const control of scores)control.addEventListener('input',renderStars);
+    reset.onclick=()=>{
+      reviewForm.querySelector('[role=alert]').textContent='';
+      for(const control of scores)control.value='';
+      for(const control of controls)control.checked=false;
+      renderStars();
+      (scores[0]??controls[0])?.focus({preventScroll:true});
+    };
+    renderStars();
+  }
   const details = item => {
     const current = campaign(), record = current?.members.find(member=>member.candidateId===item.id);
     const activeStage=current?.stages.find(stage=>stage.id===record?.stage);
@@ -1806,6 +1883,17 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       showBoardPopover(control,event.detail===0);
     }
     else if(action==='board-review'){
+      const item=person(boardId);
+      if(item){
+        const current=campaign();
+        const record=current?.members.find(member=>member.candidateId===item.id);
+        const stage=current?.stages.find(step=>step.id===record?.stage);
+        closeBoardPopover?.(true);
+        if(record&&stage&&data.access.edit&&!item.excluded&&canEvaluateStage(stage))recordStageReview(item,current,record,stage);
+        else details(item);
+      }
+    }
+    else if(action==='board-details'){
       const item=person(boardId);
       if(item){closeBoardPopover?.(true);details(item);}
     }

@@ -346,7 +346,11 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
         Object.entries(criteriaScores).every(([id,value]) => campaign.scorecard?.some(row => row.id === id) &&
           Number.isInteger(value) && value >= 0 && value <= 10),'أدخل درجة بين ٠ و١٠.');
       const activeStage=campaign.stages.find(stage=>stage.id===member.stage);
-      const hasEvaluation=Boolean(note || rating || Object.keys(scores).length || Object.keys(criteriaScores).length || body.stageScores!==undefined);
+      const stars=body.stageStars;
+      require(stars===undefined || (Number.isInteger(stars)&&stars>=1&&stars<=10),'اختر تقييمًا عامًا من نجمة إلى عشر نجوم.');
+      require(stars===undefined || (body.stage===member.stage && body.priority===member.priority && body.outcome===member.outcome && !body.excludeFuture),
+        'تغيّرت بيانات الترشيح. حدّث القائمة قبل تسجيل التقييم.');
+      const hasEvaluation=Boolean(note || rating || Object.keys(scores).length || Object.keys(criteriaScores).length || body.stageScores!==undefined || stars!==undefined);
       if (hasEvaluation) {
         const evaluatorId=activeStage?.evaluatorId;
         require(!evaluatorId || evaluatorId===access.evaluatorId,'تسجيل التقييم متاح لمسؤول هذه المرحلة.');
@@ -362,6 +366,8 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
               stageScores[id]>=0 && stageScores[id]<=maxPoints),'أدخل درجة لكل معيار ضمن الحد المحدد للمرحلة.');
           const library=new Map(recruitmentCriteria(data).map(criterion=>[criterion.id,criterion.label]));
           stageEvaluation=criteria.map(({id,maxPoints})=>({id,label:library.get(id),maxPoints,points:stageScores[id]}));
+        } else if(stars!==undefined) {
+          require((campaign.scorecard??[]).every(({id})=>Object.hasOwn(criteriaScores,id)),'أدخل درجة لكل معيار في المرحلة.');
         }
         const at = new Date().toISOString();
         const numericEnglish = scores.english && scale===englishLevelScale;
@@ -369,6 +375,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
           note,rating,scores,criteriaScores,actorId,by:actor,date:today,at,...(numericEnglish?{englishScale:scale}:{}),
           ...(assessor&&assessor.id!==access.evaluatorId?{assessorId:assessor.id,assessorName:assessor.name}:{}),
           ...(stageEvaluation?{stageEvaluation}:{}),
+          ...(stars===undefined?{}:{stageStars:stars}),
         });
         if (scores.english) candidate.englishAssessment = {value:scores.english,by:actor,date:today,at,...(numericEnglish?{scale}:{})};
       }
