@@ -4,7 +4,7 @@ import {managesBranch,needsDirectManager} from './branch-roles.js';
 import {hasRolePermission} from './role-permissions.js';
 import {officialHolidaysOn} from './official-holidays.js';
 import {displayLeaveType} from './request-settings.js';
-import { effectivePeriodIds, periodBounds, periodOnDay, isScheduleRestDay, isDefaultRestDay, isFlexiblePeriod } from './work-schedule.js';
+import { checkoutClosesAt, effectivePeriodIds, periodBounds, periodOnDay, periodPunchWindow, isScheduleRestDay, isDefaultRestDay, isFlexiblePeriod } from './work-schedule.js';
 
 export const normalizeSearch = value => String(value ?? '').normalize('NFKC').toLocaleLowerCase()
   .replace(/[\u064b-\u065f\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim();
@@ -108,11 +108,7 @@ export function attendanceReader(workspace, person, staffPunches) {
     if (!schedules.has(day)) {
       const ranges = effectivePeriodIds(workspace,person,day).map(id => periodOnDay(periods.get(id),day)).filter(Boolean).map(period => {
         const {start,end} = periodBounds(period,day);
-        const flexible = isFlexiblePeriod(period);
-        return {start,end,period,flexible,arrivalStart:flexible ? start : start-(period.arrival?.before ?? 60)*minute,
-          arrivalEnd:flexible ? end-1 : start+(period.arrival?.after ?? 60)*minute,
-          departureStart:flexible ? start : end-(period.departure?.before ?? 60)*minute,
-          departureEnd:flexible ? end-1 : end+(period.departure?.after ?? 60)*minute};
+        return {...periodPunchWindow(period,start,end),period};
       });
       schedules.set(day,ranges);
     }
@@ -167,13 +163,10 @@ export function attendanceReader(workspace, person, staffPunches) {
       group.arrival = rows.find(r => r.kind === 'in');
       group.departure = rows.findLast(r => r.kind === 'out');
       const hasApprovedDeparture = excused.has(group.start);
-      group.excused = Boolean(group.arrival && hasApprovedDeparture);
-      group.departureExcused = hasApprovedDeparture && !group.departure;
       group.arrivalWithPermission = Boolean(group.arrival && approvedArrivals.has(group.start) &&
         Date.parse(group.arrival.time) > group.start + (group.period?.arrival?.grace ?? 0) * minute);
       group.departureWithPermission = Boolean(group.departure && hasApprovedDeparture &&
         Date.parse(group.departure.time) < group.end);
-      if (group.excused && Number.isFinite(excused.get(group.start))) group.approvedDepartureAt = excused.get(group.start);
       let open = null, orphanExit = false;
       group.elapsed = 0;
       for (const row of rows) {
@@ -188,15 +181,17 @@ export function attendanceReader(workspace, person, staffPunches) {
       const paired = Boolean(group.arrival && group.departure && open === null && !orphanExit);
       group.shortfall = paired && group.flexible ? Math.max(0,(group.period.duration ?? 0)-Math.floor(group.elapsed/minute)) : 0;
       group.arrivalExcused = arrivalPermissionCoversCheckout(group,approvedArrivals,now);
-      group.complete = group.excused || group.arrivalExcused || paired && group.shortfall === 0 && (group.start !== null || !ranges.length);
       const recordedEnd = group.period ? undefined : rows.find(r => Number.isFinite(r.shiftEnd))?.shiftEnd;
       const shiftEnd = group.end ?? recordedEnd ?? (ranges.length === 1 ? ranges[0].end : undefined);
       const dayEnd = Date.parse(day+'T00:00:00+03:00')+dayMs;
-      // Checkout can still be accepted during grace after the scheduled shift ends.
-      const closesAt = open !== null || orphanExit || group.shortfall ? shiftEnd : group.departureEnd ?? shiftEnd;
+      const closesAt = open === null && (orphanExit || group.shortfall) ? shiftEnd : checkoutClosesAt(group,shiftEnd);
       group.closed = now >= (closesAt ?? dayEnd);
+      group.excused = hasApprovedDeparture && paired;
+      group.departureExcused = hasApprovedDeparture && !group.departure && !group.closed;
+      if (hasApprovedDeparture && group.arrival && Number.isFinite(excused.get(group.start))) group.approvedDepartureAt = excused.get(group.start);
+      group.complete = group.excused || group.arrivalExcused || paired && group.shortfall === 0 && (group.start !== null || !ranges.length);
       group.issue = !group.complete && group.closed;
-      const working = open !== null && open <= now && Number.isFinite(group.start) && group.start <= now && now < shiftEnd && !orphanExit;
+      const working = open !== null && open <= now && Number.isFinite(group.start) && group.start <= now && !group.closed && !orphanExit;
       group.status = group.excused ? 'excused' : group.complete ? 'complete' :
         group.issue ? (group.shortfall ? 'shortfall' : 'incomplete') : working ? 'working' : 'pending';
       if (group.issue && rows.length) {

@@ -346,7 +346,7 @@ input.correction-time {
 #employee-toast { position: fixed; z-index: 10; inset-block-start: max(10px, env(safe-area-inset-top)); inset-inline: 12px; width: fit-content; max-width: calc(100% - 24px); margin-inline: auto; padding: 12px 18px; border-radius: 12px; color: #d7fae7; background: #245341; box-shadow: 0 8px 22px #08121680; animation: employee-toast-in 350ms ease-out both; }
 @keyframes employee-toast-in { from { opacity: 0; transform: translateY(calc(-100% - 64px)); } to { opacity: 1; transform: translateY(0); } }
 #employee-toast[data-tone="error"] { background: #7b302c; color: #fff2ef; }
-#employee-toast[data-tone="pending"] { background: var(--portal-surface); color: inherit; border: 1px solid var(--line); }
+#employee-toast:is([data-tone="pending"],[data-tone="queued"]) { background: var(--portal-surface); color: inherit; border: 1px solid var(--line); }
 #employee-toast[data-leaving] { animation: employee-toast-in 350ms ease-in reverse both; }
 @media (prefers-reduced-motion: reduce) { #employee-toast, #employee-toast[data-leaving] { animation: none; } }
 #employee-requests-history p { padding-block: 10px; border-bottom: 1px solid var(--line); }
@@ -1951,6 +1951,7 @@ html[lang="ar"] .manager-preview #manager-preview-summary .employee-team-metrics
 .employee-portal.mobile-attendance-card .employee-attendance-card .employee-scheduled-periods {order:0;}
 .mobile-attendance-card #manager-preview-punch-totals {order:1;}
 .mobile-attendance-card #employee-punch {order:2;}
+.employee-attendance-card #employee-punch-sync { order:3; margin:0; font-size:.8rem; }
 .mobile-attendance-card #manager-punch-area::before {
   content:"";
   background:#86dba6;

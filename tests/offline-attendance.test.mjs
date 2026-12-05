@@ -39,6 +39,10 @@ test('offline attendance checks the configured window and projects a punch recov
   const restored = offlinePunchPlan(policy,[saved],at('17:00'));
   assert.equal(restored.timing.kind,'out');
   assert.equal(restored.error,null);
+  assert.equal(offlinePunchPlan(policy,[saved],at('17:30')).checkoutMissing,false);
+  const closed=offlinePunchPlan(policy,[saved],at('17:30')+1);
+  assert.equal(closed.checkoutMissing,true);
+  assert.deepEqual(closed.error,punchMessages.outside);
   assert.equal(offlinePunchPlan(policy,[],policy.expiresAt),null);
   assert.equal(offlinePunchPlan(policy,[],policy.serverNow-1),null);
 });

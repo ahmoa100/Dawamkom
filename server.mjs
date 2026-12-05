@@ -41,7 +41,7 @@ import { handleAdmin, isAdmin, companyViewAccess, beginCompanyView, endCompanyVi
 import { openStorage, storageConflict } from './storage.mjs';
 import { notifyAttendance, validExpoPushToken, notifyRequestDecision, pushPublicKey, pushSubscription } from './push.mjs';
 import { allowsScheduledPunchAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, defaultPeriodIds, effectivePeriodIds, flexibleDayTotals, isDefaultRestDay, isFlexiblePeriod, isScheduleRestDay, nextPeriodColor, periodColors, periodDisplayColor,
-  periodBounds, periodOnDay, periodSchedule, punchTiming, punchSession, attendanceDayTimes, canRecordUnpairedCheckout, scheduleWeekday, periodActiveOn, validPeriodColor, reassignShiftPunches, periodDurationMinutes, periodsOverlap, periodAvailableFor, assignedStaffForPeriod } from './public/work-schedule.js';
+  periodBounds, periodOnDay, periodSchedule, periodPunchWindow, punchTiming, punchSession, attendanceDayTimes, canRecordUnpairedCheckout, scheduleWeekday, periodActiveOn, validPeriodColor, reassignShiftPunches, periodDurationMinutes, periodsOverlap, periodAvailableFor, assignedStaffForPeriod } from './public/work-schedule.js';
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './public/staff-options.js';
 import { staffRoles, terminationReasons, endOfServiceAward, settlementItems, employmentSettlement } from './public/staff-options.js';
 
@@ -577,17 +577,9 @@ function effectiveRanges(workspace, person, day) {
 }
 function employeePunchWindows(workspace, person, today) {
   if (person.attendanceExempt) return [];
-  const minute = 60_000;
   const dayStart = Date.parse(today + 'T00:00:00+03:00');
   return [-2, -1, 0, 1].flatMap(offset => effectiveRanges(workspace, person, shiftDayBy(today, offset)))
-    .map(({ start, end, period }) => ({
-      start, end,
-      flexible: isFlexiblePeriod(period),
-      arrivalStart: isFlexiblePeriod(period) ? start : start - (period.arrival?.before ?? 60) * minute,
-      arrivalEnd: isFlexiblePeriod(period) ? end - 1 : start + (period.arrival?.after ?? 60) * minute,
-      departureStart: isFlexiblePeriod(period) ? start : end - (period.departure?.before ?? 60) * minute,
-      departureEnd: isFlexiblePeriod(period) ? end - 1 : end + (period.departure?.after ?? 60) * minute,
-    }))
+    .map(({ start, end, period }) => periodPunchWindow(period,start,end))
     .filter(shift => (shift.start >= dayStart && shift.start < dayStart + dayMilliseconds) ||
       (shift.start < dayStart && shift.departureEnd >= dayStart) ||
       shift.arrivalStart < dayStart + dayMilliseconds && shift.start >= dayStart + dayMilliseconds)
@@ -613,14 +605,10 @@ function attendanceCardPunch(shift,punch,missedArrival) {
 function attendanceCardState(day,employee,now) {
   const absent=new Set(), waiting=new Set(), attended=new Set();
   if (!day.leave && !day.holidays.length && !employee.attendanceExempt) for (const shift of day.shifts) {
-    if (!shift.period) continue;
-    const arrived=shift.records.some(punch=>{
-      if (punch.kind!=='in') return false;
-      const at=Date.parse(punch.time);
-      return at<=now && (at>=shift.arrivalStart && at<=shift.arrivalEnd || punch.correctionRequestId ||
-        punch===shift.arrival && shift.arrivalWithPermission);
-    });
+    // Saved punches already belong to their original shift, even if its schedule was edited later.
+    const arrived=shift.records.some(punch=>punch.kind==='in' && Date.parse(punch.time)<=now);
     if (arrived || shift.arrivalExcused) attended.add(shift);
+    else if (!shift.period) continue;
     else if (now>shift.arrivalEnd) absent.add(shift);
     else if (now>=shift.start) waiting.add(shift);
   }
@@ -3336,7 +3324,7 @@ export async function handleRequest(req, res, punchBatch) {
       const now = Date.now();
       const punchWindows = employeePunchWindows(workspace, employee, today);
       const ownPunches = workspace.punches.filter(entry => entry.staffId === employee.id);
-      const {lastPunch, openPunch, nextPunch} = punchSession(ownPunches, punchWindows, now, today);
+      const {lastPunch, openPunch, nextPunch, departureClosesAt} = punchSession(ownPunches, punchWindows, now, today);
       const nextTiming = punchTiming(punchWindows, now, nextPunch, openPunchShift(punchWindows, openPunch), openPunch);
       const punchDay = punchScheduleDay(today, nextTiming.shiftStart);
       const punchFromAnywhere = allowsScheduledPunchAnywhere(workspace, employee, punchDay);
@@ -3344,20 +3332,26 @@ export async function handleRequest(req, res, punchBatch) {
         anywhere:allowsScheduledPunchAnywhere(workspace,employee,day),
         sites:punchLocations(workspace,employee.id,day).map(({latitude,longitude,radius}) => ({latitude,longitude,radius})),
       }]));
-      const punchedIn = Boolean(openPunch);
       const midnight = Date.parse(today + 'T00:00:00+03:00');
       const shifts = (employee.attendanceExempt ? [] : [shiftDayBy(today, -1), today]).flatMap(day => effectiveRanges(workspace, employee, day))
-        .filter(shift => shift.end > midnight).sort((a, b) => a.start - b.start);
-      const shift = shifts.find(item => item.end > now) ?? shifts.at(-1);
+        .filter(shift => periodPunchWindow(shift.period,shift.start,shift.end).departureEnd >= midnight)
+        .sort((a, b) => a.start - b.start);
+      const openShiftStart = openPunchShift(punchWindows, openPunch);
+      const shift = shifts.find(item => item.start === openShiftStart) ?? shifts.find(item => item.end > now) ?? shifts.at(-1);
       const flexibleTotals = flexibleDayTotals(ownPunches, today, now,
         shift && isFlexiblePeriod(shift.period) ? shift : undefined);
-      const scheduledPeriods = shifts.filter(item => item.assignment.date === today || item.end > now)
+      const scheduledPeriods = shifts.filter(item => item.assignment.date === today || item.end > now || item.start === openShiftStart)
         .map(({ period, start, end }) => ({ name: period.name, nameEn: period.nameEn, start, end, duration: period.duration, flexible: isFlexiblePeriod(period) }));
       const shiftStartsAt = shift ? new Date(shift.start).toISOString() : null;
       const shiftEndsAt = shift?.end ?? null;
-      const previousShift = shift && shifts.findLast(item => item.end <= shift.start);
-      const pendingPunch = punchedIn && (!previousShift || Date.parse(lastPunch.time) >= previousShift.end) &&
-        (lastPunch.date === today || (shift && shift.assignment.date === lastPunch.date && shift.end > now));
+      const readAttendance = attendanceReader(workspace,employee,ownPunches);
+      const todayAttendance = readAttendance(today,now);
+      const firstArrivalWindow = !todayAttendance.leave && !todayAttendance.holidays.length && !employee.attendanceExempt
+        ? todayAttendance.shifts.find(item=>item.period && !item.arrivalExcused) : undefined;
+      const arrivalClosesAt = firstArrivalWindow ? firstArrivalWindow.arrivalEnd + 1 : null;
+      const overnightShift = !shift || shift.assignment.date !== today || now < shift.start
+        ? punchWindows.findLast(window => window.start < midnight && window.departureEnd >= midnight) : undefined;
+      const overnightAttendance = overnightShift ? readAttendance(shiftDayBy(today,-1),now) : null;
       const ownRequests = workspace.requests.filter(item => item.staffId === employee.id).reverse();
       const linkedId = url.searchParams.get('ownRequestId');
       const linkedRequest = linkedId && ownRequests.find(item => String(item.id) === linkedId);
@@ -3460,7 +3454,7 @@ export async function handleRequest(req, res, punchBatch) {
         manager: workspace.staff.find(person => person.id === employee.managerId && person.status !== 'Removed')?.name,
         recentPunches: workspace.punches.filter(entry => entry.staffId === employee.id).slice(-15).reverse()
           .map(({ kind, time }) => ({ kind, time })),
-        shiftStartsAt, shiftEndsAt, scheduledPeriods, punchWindows, openShiftStart: openPunchShift(punchWindows, openPunch), serverNow: now,
+        shiftStartsAt, shiftEndsAt, scheduledPeriods, punchWindows, openShiftStart, arrivalClosesAt, departureClosesAt:openPunch ? departureClosesAt : null, serverNow: now,
         timeFormat: workspace.timeFormat,
         flexibleDay: scheduledPeriods.some(period => period.flexible) || Boolean(openPunch?.flexible),
         flexibleCompletedMilliseconds: flexibleTotals.completedMilliseconds,
@@ -3469,8 +3463,9 @@ export async function handleRequest(req, res, punchBatch) {
         flexibleRequiredMinutes: scheduledPeriods.filter(period => period.flexible).reduce((total, period) => total + (period.duration ?? 0), 0),
         lastFlexiblePunch: openPunch?.flexible ? { kind: openPunch.kind, time: openPunch.time, shiftEnd: openPunch.shiftEnd, flexible: true } : null,
         todayPunchTimes: attendanceDayTimes(today, ownPunches),
-        attendanceWork: {date:today, completedMinutes:attendanceReader(workspace,employee,ownPunches)(today,now).workedMinutes},
-        punchedInAt: pendingPunch ? lastPunch.time : null,
+        attendanceWork: {date:today, completedMinutes:todayAttendance.workedMinutes},
+        checkoutMissing: todayAttendance.missingKinds.includes('out') || Boolean(overnightAttendance?.missingKinds.includes('out')),
+        punchedInAt: openPunch?.time ?? null,
         punchedOutToday: lastPunch?.kind === 'out' && lastPunch.date === today && (!shift || Date.parse(lastPunch.time) >= shift.start),
         documentAlerts:documentAlerts(workspace,today,employee),
         followUpCommentAlerts:followUpCommentAlerts(workspace,today,employee),
@@ -3479,7 +3474,7 @@ export async function handleRequest(req, res, punchBatch) {
         teamBoardInvites:boardNotices(employee.id),
         offlinePunchPolicy: req.headers['x-dawamkom-offline-attendance'] === '1' && queuedPunchEnabled(employee) ? {
           staffId:employee.id, today, serverNow:now, expiresAt:midnight + dayMilliseconds,
-          windows:punchWindows,
+          windows:punchWindows, arrivalClosesAt, workedMinutes:todayAttendance.workedMinutes,
           punches: ownPunches.filter(punch => Date.parse(punch.time) >= midnight - dayMilliseconds)
             .map(({kind,time,date,shiftStart,shiftEnd,flexible,punchId}) => ({kind,time,date,shiftStart,shiftEnd,flexible,punchId})),
           locations:punchLocationRules,

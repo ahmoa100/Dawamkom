@@ -21,14 +21,16 @@ test('multiple sessions accumulate and may be opened again without a cooldown',(
  assert.equal(punchTiming([window],at('20:01'),'in',null,punches.at(-1)).allowed,true);
  assert.equal(punchTiming([window],at('19:01'),'out',bounds.start,punches.at(-2)).allowed,true);
 });
-test('late closure is permitted but counts no time beyond the original window',()=>{
+test('new checkouts stop at the cutoff while older valid records retain their capped duration',()=>{
  const punches=[punch('in','21:00'),punch('out','23:00')];
- assert.equal(punchTiming([window],at('23:00'),'out',bounds.start,punches[0]).allowed,true);
+ assert.equal(punchTiming([window],at('22:00')-1,'out',bounds.start,punches[0]).allowed,true);
+ assert.equal(punchTiming([window],at('22:00'),'out',bounds.start,punches[0]).allowed,false);
  assert.equal(flexibleDayTotals(punches,day,at('23:00'),bounds).completedMilliseconds,3600000);
 });
-test('active elapsed time is capped at the end of the window',()=>{
+test('an open flexible session stops contributing elapsed time after the window',()=>{
  const totals=flexibleDayTotals([punch('in','21:00')],day,at('23:00'),bounds);
- assert.equal(totals.activeUntil,at('22:00'));assert.equal(totals.activeSince,at('21:00'));
+ assert.equal(totals.activeUntil,at('22:00'));assert.equal(totals.activeSince,null);
+ assert.equal(totals.completedMilliseconds,0);
 });
 test('overnight windows accumulate against their assigned shift',()=>{
  const night=periodBounds({kind:'flexible',start:'21:00',end:'03:00'},day);

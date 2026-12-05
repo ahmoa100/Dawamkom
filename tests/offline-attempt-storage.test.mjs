@@ -8,13 +8,17 @@ import {join} from 'node:path';
 test('WebView offline journal survives restart, isolates tenants, and acknowledges individual stages', async t => {
   const dir = await mkdtemp(join(tmpdir(),'offline-attempts-'));
   t.after(() => rm(dir,{recursive:true,force:true}));
+  const damagedId = randomUUID();
   const url = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
   const adapter = url(`import * as fs from 'node:fs/promises';
     export const documentDirectory=${JSON.stringify(dir + '/')};
     export const makeDirectoryAsync=dir=>fs.mkdir(dir,{recursive:true});
     export const getInfoAsync=async name=>({exists:await fs.stat(name).then(()=>true,()=>false)});
     export const writeAsStringAsync=(name,data)=>fs.writeFile(name,data);
-    export const readAsStringAsync=name=>fs.readFile(name,'utf8');
+    export const readAsStringAsync=async name=>{
+      const data=await fs.readFile(name,'utf8');
+      return name.endsWith(${JSON.stringify(damagedId+'.json')}) ? data.slice(0,-1) : data;
+    };
     export const moveAsync=({from,to})=>fs.rename(from,to);
     export const readDirectoryAsync=fs.readdir;
     export const deleteAsync=name=>fs.rm(name,{force:true});`);
@@ -50,4 +54,23 @@ test('WebView offline journal survives restart, isolates tenants, and acknowledg
   assert.equal(first.length,40);
   await restarted.acknowledgeAttempts(entry.companyId,entry.staffId,first);
   assert.equal((await read()).length,7);
+
+  const root=join(dir,'offline-attendance-v1');
+  const punch={punchId:randomUUID(),queuedStaffId:entry.staffId,kind:'in',capturedAt:1000};
+  await storage.attendanceStorage(()=>storage.savePunch(punch));
+  assert.deepEqual(await restarted.readPunches(entry.staffId),[punch]);
+  await restarted.attendanceStorage(()=>restarted.savePunch(punch));
+  await assert.rejects(restarted.attendanceStorage(()=>restarted.savePunch({...punch,latitude:28})),/Conflicting buffered punch/);
+  await assert.rejects(restarted.attendanceStorage(()=>restarted.savePunch({...punch,punchId:damagedId})),/Could not verify saved punch/);
+  assert.deepEqual(await restarted.readPunches(entry.staffId),[punch]);
+  const staged={...punch,punchId:randomUUID(),kind:'out',capturedAt:2000};
+  const stagedName=join(root,entry.staffId+'.'+staged.punchId);
+  await writeFile(stagedName+'.tmp',JSON.stringify(staged));
+  await writeFile(join(root,entry.staffId+'.'+randomUUID()+'.tmp'),'{');
+  assert.deepEqual(await restarted.readPunches(entry.staffId),[punch,staged]);
+  assert.deepEqual(JSON.parse(await readFile(stagedName+'.json','utf8')),staged);
+  assert.deepEqual(await restarted.readPunches('staff-two'),[]);
+  await writeFile(stagedName+'.tmp',JSON.stringify(staged));
+  await restarted.removePunches(entry.staffId,[staged.punchId]);
+  assert.deepEqual(await restarted.readPunches(entry.staffId),[punch]);
 });

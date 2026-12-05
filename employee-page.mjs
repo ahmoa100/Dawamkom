@@ -46,6 +46,7 @@ ${passwordRules('employee-password-rules', true)}
 <p id="employee-location-note" class="hint" hidden>لم تحدد الشركة موقع عمل بعد. يتاح تسجيل الحضور والانصراف بعد تحديده.</p>
 <dl id="manager-preview-punch-totals" hidden><div><dt>الحضور</dt><dd id="manager-preview-in">—</dd></div><div><dt>الانصراف</dt><dd id="manager-preview-out">—</dd></div><div><dt>ساعات العمل</dt><dd id="manager-preview-work">—</dd></div></dl><button type="button" class="button primary" id="employee-punch"><img src="/punch-fingerprint.png" class="employee-punch-icon" alt="" width="30" height="30"><span id="employee-punch-label">تسجيل البصمة</span></button>
 <ul id="employee-scheduled-periods" class="employee-scheduled-periods" hidden></ul>
+<p id="employee-punch-sync" class="hint" role="status" hidden></p>
 </section>
 <section id="manager-preview-summary" aria-label="ملخص الفريق" hidden></section><section id="manager-preview-attention" aria-label="تحتاج انتباهك" hidden><header class="employee-section-heading"><h2>تحتاج انتباهك</h2><button id="manager-documents-view-all" type="button" aria-haspopup="dialog">عرض الكل</button></header><div><button id="manager-document-attention-card" type="button" aria-haspopup="dialog" hidden><bdi></bdi><span><strong>مستندات تحتاج متابعة</strong><small>عرض المستندات</small></span><span aria-hidden="true">‹</span></button><p id="manager-document-attention-empty" class="employee-empty-state manager-approval-empty">لا توجد مستندات تحتاج متابعة.</p></div><div id="manager-attendance-attention"></div></section>
 <div id="employee-personal-home">

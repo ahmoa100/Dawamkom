@@ -10,7 +10,7 @@ export function offlinePunchPlan(policy, pending, now) {
   const punches = [...policy.punches, ...pending.filter(punch => !known.has(punch.punchId)).map(punch => ({
     ...punch, time: new Date(punch.capturedAt).toISOString(),
   }))];
-  const {openPunch, nextPunch} = punchSession(punches, policy.windows, now, policy.today);
+  const {openPunch, nextPunch, departureClosesAt} = punchSession(punches, policy.windows, now, policy.today);
   const openShiftStart = openPunch?.shiftStart ?? (openPunch && policy.windows.find(window => {
     const time = Date.parse(openPunch.time);
     return time >= window.arrivalStart && time <= window.arrivalEnd;
@@ -22,6 +22,6 @@ export function offlinePunchPlan(policy, pending, now) {
   const error = !timing.allowed ? punchMessages.outside : timing.cooldown ? punchMessages.cooldown :
     timing.kind !== nextPunch && !unpaired ? queuedPunchRejection('You have already clocked out.') :
     !rules.anywhere && !rules.sites.length ? punchMessages.noLocation : null;
-  return { timing, rules, error };
+  return { timing, rules, error, checkoutMissing: departureClosesAt != null && now >= departureClosesAt };
 }
 

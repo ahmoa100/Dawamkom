@@ -60,6 +60,14 @@ export function periodBounds(period, day) {
   const end = Date.parse(day + 'T' + period.end + ':00+03:00') + (period.end < period.start ? 86400000 : 0);
   return { start, end };
 }
+export function periodPunchWindow(period, start, end) {
+  const flexible = isFlexiblePeriod(period);
+  return {start,end,flexible,
+    arrivalStart:flexible ? start : start-(period.arrival?.before ?? 60)*60000,
+    arrivalEnd:flexible ? end-1 : start+(period.arrival?.after ?? 60)*60000,
+    departureStart:flexible ? start : end-(period.departure?.before ?? 60)*60000,
+    departureEnd:flexible ? end-1 : end+(period.departure?.after ?? 60)*60000};
+}
 export const allowsAnywhere = (workspace, person) =>
   person?.attendanceMethods?.anywhere ?? Boolean(workspace.punchFromAnywhere);
 export const allowsCompanyLocation = person => person?.attendanceMethods?.company ?? true;
@@ -138,6 +146,7 @@ export function punchSession(punches, windows, now, today) {
   const lastPunch = punches.reduce((last, punch) => Number.isFinite(Date.parse(punch.time)) &&
     (!last || Date.parse(punch.time) >= Date.parse(last.time)) ? punch : last, null);
   let openPunch = lastPunch?.kind === 'in' ? lastPunch : null;
+  let departureClosesAt = null;
   if (openPunch) {
     const time = Date.parse(openPunch.time);
     const window = windows.find(w => openPunch.shiftStart != null ? w.start === openPunch.shiftStart :
@@ -147,16 +156,27 @@ export function punchSession(punches, windows, now, today) {
     const laterShift = windows.some(w => w.start > start && now >= w.arrivalStart &&
       end != null && now >= end);
     const sameDay = localDay(openPunch) === today;
-    const overnight = window && now <= window.departureEnd && now >= time;
-    if (laterShift || (!sameDay && !overnight)) openPunch = null;
+    departureClosesAt = checkoutClosesAt(window, openPunch.flexible ? end : undefined);
+    const expired = departureClosesAt !== null && now >= departureClosesAt;
+    const overnight = window && !expired && now >= time;
+    if (expired || (departureClosesAt === null && laterShift) || (!sameDay && !overnight)) openPunch = null;
   }
-  return {lastPunch, openPunch, nextPunch: openPunch ? 'out' : 'in'};
+  return {lastPunch, openPunch, departureClosesAt, nextPunch: openPunch ? 'out' : 'in'};
+}
+
+// The final millisecond of the configured checkout window is still valid.
+export function checkoutClosesAt(window, fallback) {
+  return Number.isFinite(window?.departureEnd) ? window.departureEnd + 1 : window?.end ?? fallback ?? null;
 }
 
 export function punchTiming(windows, now, nextPunch, openShiftStart, lastPunch) {
   if (lastPunch?.flexible) {
-    if (nextPunch === 'out') return { kind: 'out', allowed: true, flexible: true, shiftStart: openShiftStart,
-      shiftEnd: lastPunch.shiftEnd ?? windows.find(item => item.start === openShiftStart)?.end };
+    if (nextPunch === 'out') {
+      const window = windows.find(item => item.start === openShiftStart);
+      const shiftEnd = window?.end ?? lastPunch.shiftEnd;
+      const closesAt = checkoutClosesAt(window, shiftEnd);
+      return {kind:'out',allowed:closesAt === null || now < closesAt,flexible:true,shiftStart:openShiftStart,shiftEnd};
+    }
   }
   const isArrival = shift => now >= shift.arrivalStart && now <= shift.arrivalEnd;
   const isDeparture = shift => now >= shift.departureStart && now <= shift.departureEnd;
@@ -218,7 +238,8 @@ export function flexibleDayTotals(punches, day, now, bounds) {
   }
   return {
     completedMilliseconds,
-    activeSince: open?.flexible && Math.max(Date.parse(open.time), start) < Math.min(end, open.shiftEnd ?? Infinity) ? Math.max(Date.parse(open.time), start) : null,
+    activeSince: open?.flexible && now < Math.min(open.shiftEnd ?? Infinity, windowEnd) &&
+      Math.max(Date.parse(open.time), start) < end ? Math.max(Date.parse(open.time), start) : null,
     activeUntil: open?.flexible ? Math.min(open.shiftEnd ?? Infinity, windowEnd) : null,
   };
 }

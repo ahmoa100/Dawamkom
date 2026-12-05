@@ -7,6 +7,17 @@ function updateHome(state){
  if(time)time.textContent=state.time;
  if(state.arrival && find('manager-preview-in'))find('manager-preview-in').textContent=state.arrival;
  if(state.departure && find('manager-preview-out'))find('manager-preview-out').textContent=state.departure;
+ const syncNote=find('employee-punch-sync');
+ if(syncNote){syncNote.hidden=!state.syncNote;syncNote.textContent=state.syncNote||'';}
+ if(state.closedAttendance){
+  if(state.closedAttendance.button){
+   if(title)title.textContent=state.closedAttendance.button;
+   if(punch)punch.disabled=true;
+  }
+  if(find('employee-shift'))find('employee-shift').textContent=state.closedAttendance.label;
+  if(find('manager-preview-punch-state'))find('manager-preview-punch-state').textContent=state.closedAttendance.label;
+  if(find('manager-preview-work'))find('manager-preview-work').textContent=state.closedAttendance.total;
+ }
  const toast=find('employee-toast');
  toast.hidden=!state.notice;
  if(state.notice){toast.textContent=state.notice.text;toast.dataset.tone=state.notice.tone;}

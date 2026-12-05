@@ -14,10 +14,16 @@ export const punchMessages = {
   missingIn: ['لم تُسجل بصمة الانصراف: لا توجد بصمة دخول سابقة. قدّم طلب تصحيح بصمة إذا حضرت.', 'Clock-out not recorded: there is no prior clock-in. Submit a punch correction if you attended.'],
   cooldown: ['لم تُسجل البصمة: انتظر قليلًا قبل تسجيل بصمة أخرى.', 'Punch not recorded: wait before recording another punch.'],
   uncertain: ['تعذّر تأكيد وصول البصمة بسبب مشكلة في الاتصال أو الخادم. راجع سجل الحضور قبل إعادة المحاولة؛ قد تكون وصلت.', 'Could not confirm your punch because of a connection or server problem. Check your attendance record before retrying; it may have arrived.'],
-  savedOnDevice: ['تم حفظ البصمة', 'Punch saved'],
-  savedOutside: ['تم حفظ البصمة خارج الوقت المسموح. يمكنك تقديم طلب تغيير فترة.', 'Punch saved outside the allowed time window. You can request a shift change.'],
+  localSaveUnverified: ['تعذّر التحقق من حفظ البصمة على هذا الجهاز. راجع سجل الحضور قبل إعادة المحاولة.', 'Could not verify that your punch was saved on this device. Check Attendance before trying again.'],
+  clockInQueued: ['حُفظت بصمة الحضور على هذا الجهاز بانتظار المزامنة.', 'Clock-in saved on this device. Waiting to sync.'],
+  clockOutQueued: ['حُفظت بصمة الانصراف على هذا الجهاز بانتظار المزامنة.', 'Clock-out saved on this device. Waiting to sync.'],
+  clockInConfirmed: ['تم تأكيد بصمة الحضور.', 'Clock-in confirmed.'],
+  clockOutConfirmed: ['تم تأكيد بصمة الانصراف.', 'Clock-out confirmed.'],
+  outsideShiftReview: ['لم تُسجّل البصمة في الحضور. يمكنك تقديم طلب تغيير فترة لمراجعة المحاولة.', 'The punch was not recorded in Attendance. You can request a shift change to review the attempt.'],
   savedOutMissingIn: ['تم حفظ بصمة الانصراف، لكن بصمة الدخول مفقودة.', 'Your clock-out was saved, but your clock-in is missing.'],
 };
+export const punchSavedMessage = (kind, confirmed = false) =>
+  punchMessages[(kind === 'out' ? 'clockOut' : 'clockIn') + (confirmed ? 'Confirmed' : 'Queued')];
 const rejectionMessages = {
   'Outside the punch time window.': 'outside',
   'Clock in before clocking out.': 'missingIn',
@@ -89,14 +95,14 @@ export async function submitPunch({timing, nextPunch, hasLocations, anywhere, si
   if (enqueue) {
     if (locationIssue) { blocked(locationIssue); return; }
     if (alreadyQueued) { blocked('alreadyQueued','notice',coords); return; }
-    try { enqueue({...values, capturedAt}); }
+    try { await enqueue({...values, capturedAt}); }
     catch {
       observe?.('failed','Could not save the punch on this device.',coords);
-      report(['تعذّر حفظ البصمة على هذا الجهاز. حاول مجددًا.', 'Could not save the punch on this device. Try again.']);
+      report('localSaveUnverified');
       return;
     }
     observe?.('queued',undefined,coords);
-    report('savedOnDevice', 'success', capturedAt);
+    report(punchSavedMessage(timing.kind), 'queued', capturedAt);
     return {queued:true};
   }
   report('sending','pending');
@@ -124,9 +130,9 @@ export async function submitPunch({timing, nextPunch, hasLocations, anywhere, si
   if (result.saved !== true) { observe?.('failed','The server response could not be confirmed.',coords);report('uncertain'); return; }
   const punchedAt = Date.parse(result.punchTime);
   if (result.outsideTimeWindow) {
-    report('savedOutside', 'notice', punchedAt);
-    return result;
+    report('outsideShiftReview');
+    return;
   }
-  report(timing.kind === 'out' && nextPunch !== 'out' ? 'savedOutMissingIn' : 'savedOnDevice','success', punchedAt);
+  report(timing.kind === 'out' && nextPunch !== 'out' ? 'savedOutMissingIn' : punchSavedMessage(timing.kind,true),'success', punchedAt);
   return result;
 }

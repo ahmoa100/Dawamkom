@@ -10,7 +10,7 @@ import { nativeAppearance, nativeThemeMessage } from './appearance';
 import { randomUUID } from 'expo-crypto';
 import { offlinePunchPlan, offlinePositionError } from './offline-attendance';
 import { attendanceDayTimes } from './offline-schedule';
-import { attendanceClock, punchFeedbackText, punchMessages } from './offline-punch-feedback';
+import { attendanceClock, punchFeedbackText, punchMessages, punchSavedMessage } from './offline-punch-feedback';
 import { attendanceStorage, readPolicy, writePolicy, readPunches, savePunch, removePunches,
   saveAttempt, readAttempts, acknowledgeAttempts, bindLegacyAttempts } from './offline-storage';
 
@@ -24,7 +24,7 @@ const isEmployeePage = url => typeof url === 'string' && url.startsWith(origin +
 
 const locationBridge = `
   if (location.origin === ${JSON.stringify(origin)}) {
-    window.ReactNativeWebView.postMessage(JSON.stringify({type:'appearance', theme:document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'}));
+    window.ReactNativeWebView.postMessage(JSON.stringify({type:'appearance', theme:document.documentElement?.dataset.theme === 'light' ? 'light' : 'dark'}));
   }
   if (location.origin === ${JSON.stringify(origin)} && ${employeePath}.test(location.pathname)) {
     const pending = new Map();
@@ -38,6 +38,26 @@ const locationBridge = `
     };
     window.dawamkomNativePushAvailable = true;
     window.dawamkomOfflineAttendance = true;
+    const punchWrites = new Map();
+    window.dawamkomPunchStorageResult = (id, saved) => {
+      const callback = punchWrites.get(id);
+      if (!callback) return false;
+      punchWrites.delete(id);
+      callback(saved);
+      return true;
+    };
+    window.dawamkomPersistPunch = punch => new Promise((resolve, reject) => {
+      const id = punch.punchId;
+      const timer = setTimeout(() => window.dawamkomPunchStorageResult(id, false), 5000);
+      punchWrites.set(id, saved => {
+        clearTimeout(timer);
+        if (saved === true) resolve();
+        else reject(new Error('Could not verify native punch storage'));
+      });
+      try {
+        window.ReactNativeWebView.postMessage(JSON.stringify({type:'offline-attendance-store-punch',punch}));
+      } catch { window.dawamkomPunchStorageResult(id, false); }
+    });
     const notificationRequests = new Map();
     window.dawamkomNativePushResult = (id, result) => {
       const callback = notificationRequests.get(id);
@@ -117,6 +137,15 @@ function Dawamkom() {
     }, 8000);
     return () => { clearInterval(clock); clearInterval(retry); };
   }, [failed,showOfflineHome]);
+  useEffect(()=>{
+    const listener=AppState.addEventListener('change',state=>{
+      if(state!=='active' || captureLock.current)return;
+      if(failed)web.current?.reload();
+      else web.current?.injectJavaScript(
+        'if(location.origin===' + JSON.stringify(origin) + ')window.dawamkomResumePunchSync?.(); true;');
+    });
+    return ()=>listener.remove();
+  },[failed]);
   const plan = offlinePunchPlan(snapshot?.policy,pending,now + (snapshot?.clockOffset ?? 0));
   const english = snapshot?.language === 'en';
   const label = (ar,en) => english ? en : ar;
@@ -188,10 +217,10 @@ function Dawamkom() {
         setPending(await readPunches(active.policy.staffId));
       });
       await recordStage('queued');
-      report(punchMessages.savedOnDevice,'success',capturedAt);
+      report(punchSavedMessage(kind),'queued',capturedAt);
     } catch {
       await recordStage('failed','Local capture could not finish');
-      report(['تعذّر حفظ البصمة على هذا الجهاز. حاول مجددًا.','Could not save your punch on this device. Try again.']);
+      report(punchMessages.localSaveUnverified);
     } finally {
       captureLock.current = false;
       setBusy(false);
@@ -217,6 +246,29 @@ function Dawamkom() {
     if (nextTheme) { setTheme(nextTheme); return; }
     if (!isEmployeePage(nativeEvent.url)) return;
     const companyId = nativeEvent.url.slice(origin.length).split('/')[2];
+    if (message.type === 'offline-attendance-store-punch') {
+      const punch = message.punch;
+      const id = punch?.punchId;
+      if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) return;
+      let saved = false;
+      try {
+        await attendanceStorage(async () => {
+          const active = liveSnapshot.current;
+          if (!active || active.companyId !== companyId || active.policy.staffId !== punch.queuedStaffId)
+            throw new Error('Attendance account changed');
+          await savePunch(punch);
+          setPending(entries => entries.some(entry => entry.punchId === id) ? entries : [...entries,punch]);
+        });
+        saved = true;
+      } catch { /* The WebView must receive a failure when the write cannot be verified. */ }
+      const page = JSON.stringify(nativeEvent.url.split(/[?#]/)[0].replace(/\/$/, ''));
+      const recovery = saved ? 'window.dawamkomRestoreOfflinePunches?.(' + JSON.stringify([punch]) + ')' : '';
+      web.current?.injectJavaScript(
+        'if(location.origin+location.pathname.replace(/\\/$/, "") === ' + page + ') {' +
+        'const acknowledged = window.dawamkomPunchStorageResult?.(' + JSON.stringify(id) + ',' + saved + ');' +
+        (recovery ? 'if (!acknowledged) ' + recovery + ';' : '') + '} true;');
+      return;
+    }
     if (message.type === 'offline-attendance-audit-ack') {
       void attendanceStorage(async () => {
         if (message.companyId !== companyId || liveSnapshot.current?.companyId !== companyId ||
@@ -281,8 +333,9 @@ function Dawamkom() {
     }
     if (message.type === 'offline-attendance-ack') {
       void attendanceStorage(async () => {
+        if(liveSnapshot.current?.companyId!==companyId || liveSnapshot.current?.policy.staffId!==message.staffId)return;
         await removePunches(message.staffId,message.ids);
-        if (liveSnapshot.current?.policy.staffId === message.staffId) setPending(await readPunches(message.staffId));
+        setPending(await readPunches(message.staffId));
       }).catch(() => {});
       return;
     }
@@ -318,17 +371,31 @@ function Dawamkom() {
   }
 
   let offlineArrival = '—', offlineDeparture = '—';
+  let closedAttendance;
   if (showOfflineHome) {
-    const localDay = new Date(now + (snapshot.clockOffset ?? 0) + 10800000).toISOString().slice(0,10);
+    const currentTime = now + (snapshot.clockOffset ?? 0);
+    const localDay = new Date(currentTime + 10800000).toISOString().slice(0,10);
     const ownPending = pending.filter(punch => punch.queuedStaffId === snapshot.policy.staffId);
     const times = attendanceDayTimes(localDay, [...snapshot.policy.punches, ...ownPending]);
     const clock = attendanceClock(english ? 'en' : 'ar', snapshot.timeFormat);
     if (times.arrival !== null) offlineArrival = clock.format(times.arrival);
     if (times.departure !== null) offlineDeparture = clock.format(times.departure);
+    const arrivalClosesAt = snapshot.policy.arrivalClosesAt;
+    const absent = plan && times.arrival === null && arrivalClosesAt != null && currentTime >= arrivalClosesAt;
+    if (plan?.checkoutMissing || absent || !plan) {
+      const minutes = snapshot.policy.workedMinutes;
+      closedAttendance = {
+        label:plan?.checkoutMissing ? label('سجل غير مكتمل','Incomplete record') : absent ? label('غائب','Absent') :
+          label('افتح التطبيق باتصال لتحديث الحضور','Reconnect to refresh attendance'),
+        total:minutes > 0 && plan ? [Math.floor(minutes/60),minutes%60].map(value=>String(value).padStart(2,'0')).join(':') : '—',
+        ...(plan?.checkoutMissing && !plan.timing.allowed ? {button:label('انتهت نافذة الانصراف','Checkout window closed')} : {}),
+      };
+    }
   }
   return <SafeAreaView style={[styles.screen,frameStyle]}>
     <StatusBar barStyle={appearance.barStyle} backgroundColor={appearance.background} />
     <WebView key={revision} ref={web} source={entry} style={[styles.screen,frameStyle]}
+      applicationNameForUserAgent="DawamkomNativePunch/1"
       originWhitelist={['*']}
       onShouldStartLoadWithRequest={request => {
         if (request.url.startsWith(origin + '/')) return true;
@@ -365,7 +432,8 @@ function Dawamkom() {
       kind:plan?.timing.kind,busy,notice,
       inLabel:label('تسجيل حضور','Clock in'),outLabel:label('تسجيل انصراف','Clock out'),
       time:timeAt(now+(snapshot.clockOffset??0)),
-      arrival:offlineArrival, departure:offlineDeparture,
+      arrival:offlineArrival, departure:offlineDeparture, closedAttendance,
+      syncNote:pending.length ? label('بصماتك محفوظة هنا بانتظار المزامنة.','Your punches are saved here and waiting to sync.') : '',
     }}/>}
     {failed && !showOfflineHome && <View style={[styles.recovery,frameStyle]}>
       {plan ? <>

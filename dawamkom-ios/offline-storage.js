@@ -25,30 +25,53 @@ export async function writePolicy(snapshot) {
   await Files.writeAsStringAsync(policyPath, JSON.stringify(snapshot));
 }
 
+const validPunch = punch => validStaff(punch?.queuedStaffId) && validId(punch?.punchId) &&
+  Number.isSafeInteger(punch.capturedAt) && punch.capturedAt > 0 && ['in','out'].includes(punch.kind);
+async function readPunchFile(path,staffId,punchId) {
+  try {
+    const punch=JSON.parse(await Files.readAsStringAsync(path));
+    return validPunch(punch) && punch.queuedStaffId===staffId && punch.punchId===punchId ? punch : null;
+  } catch { return null; }
+}
 export async function readPunches(staffId) {
   if (!validStaff(staffId)) return [];
-  const files = (await Files.readDirectoryAsync(root)).filter(name => name.startsWith(staffId + '.') && name.endsWith('.json'));
-  const entries = await Promise.all(files.map(async name => {
-    try { return JSON.parse(await Files.readAsStringAsync(root + name)); }
-    catch { return null; }
+  const prefix=staffId+'.';
+  const ids=new Set((await Files.readDirectoryAsync(root)).filter(name=>name.startsWith(prefix) && /\.(json|tmp)$/.test(name))
+    .map(name=>name.slice(prefix.length,-(name.endsWith('.json')?5:4))).filter(validId));
+  const entries=await Promise.all([...ids].map(async id=>{
+    const path=root+prefix+id;
+    const saved=await readPunchFile(path+'.json',staffId,id);
+    if(saved)return saved;
+    const staged=await readPunchFile(path+'.tmp',staffId,id);
+    if(staged) {
+      try { await Files.moveAsync({from:path+'.tmp',to:path+'.json'}); }
+      catch { /* The complete staged record can still be sent. */ }
+    }
+    return staged;
   }));
-  return entries.filter(punch => punch?.queuedStaffId === staffId && validId(punch.punchId))
-    .sort((a,b) => a.capturedAt - b.capturedAt);
+  return entries.filter(Boolean).sort((a,b)=>a.capturedAt-b.capturedAt);
 }
 
 export async function savePunch(punch) {
-  if (!validStaff(punch?.queuedStaffId) || !validId(punch?.punchId) || !Number.isSafeInteger(punch.capturedAt)) {
-    throw new Error('Invalid buffered punch');
-  }
+  if(!validPunch(punch))throw Error('Invalid buffered punch');
   const path = root + punch.queuedStaffId + '.' + punch.punchId;
-  if ((await Files.getInfoAsync(path + '.json')).exists) return;
-  await Files.writeAsStringAsync(path + '.tmp', JSON.stringify(punch));
+  const payload=JSON.stringify(punch);
+  const existing=await readPunchFile(path+'.json',punch.queuedStaffId,punch.punchId);
+  if(existing){
+    const incoming=JSON.parse(payload);
+    if(Object.keys(existing).length!==Object.keys(incoming).length ||
+       Object.keys(incoming).some(key=>existing[key]!==incoming[key]))throw Error('Conflicting buffered punch');
+    return;
+  }
+  await Files.writeAsStringAsync(path + '.tmp',payload);
   await Files.moveAsync({from:path + '.tmp',to:path + '.json'});
+  if(await Files.readAsStringAsync(path+'.json')!==payload)throw Error('Could not verify saved punch');
 }
 
 export async function removePunches(staffId, ids) {
   if (!validStaff(staffId) || !Array.isArray(ids)) return;
-  await Promise.all(ids.filter(validId).map(id => Files.deleteAsync(root + staffId + '.' + id + '.json', {idempotent:true})));
+  await Promise.all(ids.filter(validId).flatMap(id=>['.json','.tmp'].map(suffix=>
+    Files.deleteAsync(root+staffId+'.'+id+suffix,{idempotent:true}))));
 }
 
 const auditStages = new Set(['captured','queued','blocked','failed']);

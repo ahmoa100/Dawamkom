@@ -706,12 +706,12 @@ test('HTTP team punches carry the earliest timed approval only for its matched s
     const permitted = rows.find(row => row.staffId === 's' && row.shiftStart === punches[2].shiftStart);
     assert.equal(permitted.approvedDepartureAt,Date.parse(nextDay+'T02:30:00+03:00'));
     assert.equal(permitted.departureExcused,true);
-    assert.equal(permitted.shiftStatus,'excused');
-    assert.equal(result.data.statusByStaff.s,'Present with permission');
+    assert.equal(permitted.shiftStatus,'working');
+    assert.equal(result.data.statusByStaff.s,'Working');
     assert.equal(result.data.workedMinutesByStaff.s,180);
     for (const row of rows.filter(row => row !== permitted)) assert.ok(!('approvedDepartureAt' in row));
-    assert.equal(rows.find(row => row.staffId === 'hr').shiftStatus,'excused');
-    assert.equal(rows.find(row => row.staffId === 'hr').departureExcused,true);
+    assert.equal(rows.find(row => row.staffId === 'hr').shiftStatus,'incomplete');
+    assert.equal(rows.find(row => row.staffId === 'hr').departureExcused,undefined);
     const calendar = await call('/api/employee/calendar?month='+day.slice(0,7),'s');
     assert.equal(calendar.status,200);
     const personal = calendar.data.days.find(row => row.date === day);
@@ -756,7 +756,7 @@ test('HTTP active or ended shifts agree across team, calendar, correction and mo
   for(const [id,daily,shift,calendarStatus] of [
    ['s','Working','working','pending'],
    ['hr','Incomplete record','incomplete','issue'],
-   ['m','Present with permission','excused','complete']
+   ['m','Working','working','pending']
   ]){
    assert.equal(team.statusByStaff[id],daily);
    assert.equal(team.punches.find(p=>p.staffId===id).shiftStatus,shift);
@@ -772,10 +772,76 @@ test('HTTP active or ended shifts agree across team, calendar, correction and mo
   }
   assert.deepEqual(read().punches,original.punches);
  },w=>{
-  w.workPeriods=[{id:'day',start:'09:00',end:'16:30'},{id:'ended',start:'09:00',end:'16:00',departure:{after:60}}];
+  w.workPeriods=[{id:'day',start:'09:00',end:'16:30'},{id:'ended',start:'09:00',end:'14:30',departure:{after:60}}];
   w.staff.find(p=>p.id==='hr').periodIds=['ended'];
   w.punches=['s','hr','m'].map(staffId=>({staffId,kind:'in',date:day,time:day+'T09:00:00+03:00'}));
   w.requests=[{id:'excuse',staffId:'m',type:'Attendance excuse',excuseType:'Early departure',excuseTime:'15:00',status:'Approved',date:day}];
+ },atTestTime(now));
+});
+test('checkout closes at the configured deadline and a buffered exit keeps its original timestamp',async()=>{
+ const day='2025-05-14', at=clock=>Date.parse(day+'T'+clock+'+03:00');
+ const deadline=at('23:00:00');
+ const arrival={staffId:'s',kind:'in',date:day,time:new Date(at('14:29:30')).toISOString(),shiftStart:at('07:00:00'),shiftEnd:deadline,flexible:true};
+ for(const closed of [false,true]) await fixture(async({call,read})=>{
+  const own=async()=>(await call('/api/employee/session','s')).data;
+  const team=async()=>(await call('/api/employee/team-attendance?date='+day,'m')).data;
+  const calendar=async()=>(await call('/api/employee/calendar?month=2025-05','s')).data.days.find(row=>row.date===day);
+  const session=await own();
+  assert.equal(session.punchedInAt,closed?null:arrival.time);
+  assert.equal(session.departureClosesAt,closed?null:deadline);
+  assert.equal(session.checkoutMissing,closed);
+  assert.equal((await team()).statusByStaff.s,closed?'Incomplete record':'Working');
+  assert.deepEqual((await calendar()).missingPunchKinds,closed?['out']:[]);
+  assert.deepEqual(read().punches,[arrival]);
+  if(!closed)return;
+  const post=(id,capturedAt)=>call(registerRoute,'s',{kind:'out',punchId:attemptId(id),capturedAt});
+  assert.equal((await post(100,deadline)).data.receipt.status,'rejected');
+  assert.deepEqual(read().punches,[arrival]);
+  const accepted=await post(101,at('22:00:00'));
+  assert.equal(accepted.data.receipt.status,'accepted');
+  assert.equal(accepted.data.punchTime,new Date(at('22:00:00')).toISOString());
+  assert.deepEqual((await post(101,at('22:00:00'))).data,accepted.data);
+  assert.equal((await own()).checkoutMissing,false);
+  assert.equal((await team()).statusByStaff.s,'Present');
+  assert.equal((await calendar()).status,'complete');
+  assert.equal(read().punches.length,2);
+ },workspace=>{
+  workspace.workPeriods=[{id:'day',kind:'flexible',start:'07:00',end:'23:00',duration:420}];
+  workspace.staff.find(person=>person.id==='s').attendanceMethods={anywhere:true};
+  workspace.punches=[arrival];
+ },atTestTime(closed?deadline:deadline-1));
+});
+test('fixed shift closes both windows and recovers a queued arrival and departure with their original times',async()=>{
+ const day='2025-05-14', at=clock=>Date.parse(day+'T'+clock+'+03:00');
+ const now=at('20:15:00')+1;
+ await fixture(async({call,read})=>{
+  const team=async()=>(await call('/api/employee/team-attendance?date='+day,'m')).data.statusByStaff;
+  const own=async()=>(await call('/api/employee/session','s')).data;
+  assert.equal((await own()).arrivalClosesAt,at('14:15:00')+1);
+  assert.equal((await team()).s,'Absent');
+  assert.equal((await team()).hr,'Incomplete record');
+  assert.equal((await call('/api/employee/punches?date='+day,'hr')).data.inProgress,false);
+  const post=(kind,clock,id)=>call(registerRoute,'s',{kind,capturedAt:at(clock),punchId:attemptId(id)});
+  assert.equal((await post('in','14:15:01',201)).data.receipt.status,'rejected');
+  const arrival=await post('in','14:14:00',202);
+  assert.equal(arrival.data.receipt.status,'accepted');
+  assert.equal((await team()).s,'Incomplete record');
+  assert.equal((await own()).checkoutMissing,true);
+  assert.equal((await post('out','20:15:01',203)).data.receipt.status,'rejected');
+  const departure=await post('out','20:14:00',204);
+  assert.equal(departure.data.receipt.status,'accepted');
+  assert.deepEqual((await post('in','14:14:00',202)).data,arrival.data);
+  assert.deepEqual((await post('out','20:14:00',204)).data,departure.data);
+  assert.equal((await own()).checkoutMissing,false);
+  assert.equal((await team()).s,'Present');
+  assert.equal((await team()).hr,'Incomplete record');
+  assert.deepEqual(read().punches.map(p=>[p.staffId,p.kind,Date.parse(p.time)]),[
+    ['hr','in',at('14:00:00')],['s','in',at('14:14:00')],['s','out',at('20:14:00')],
+  ]);
+ },workspace=>{
+  workspace.workPeriods=[{id:'day',kind:'fixed',start:'14:00',end:'20:00',arrival:{after:15},departure:{after:15}}];
+  workspace.staff.find(person=>person.id==='s').attendanceMethods={anywhere:true};
+  workspace.punches=[{staffId:'hr',kind:'in',date:day,time:new Date(at('14:00:00')).toISOString()}];
  },atTestTime(now));
 });
 test('HTTP team attendance exempts approved full-day leave from absence and still reports a missed shift for pending leave', async () => {
@@ -803,12 +869,13 @@ test('HTTP team attendance exempts approved full-day leave from absence and stil
     ];
   }, atTestTime(now));
 });
-test('HTTP team attendance applies an approved early departure to the attended shift without creating a punch', async () => fixture(async ({call,read,yesterday}) => {
+test('HTTP team attendance retains an approved early departure without filling a missing punch', async () => fixture(async ({call,read,yesterday}) => {
  const before=read().punches;
  const {status,data}=await call('/api/employee/team-attendance?date='+yesterday,'m');
  assert.equal(status,200);
  const rows=id=>data.punches.filter(row=>row.staffId===id);
- assert.deepEqual(rows('s').map(row=>[row.kind,row.shiftStatus]),[['in','excused'],['in','incomplete']]);
+ assert.deepEqual(rows('s').map(row=>[row.kind,row.shiftStatus]),[['in','incomplete'],['in','incomplete']]);
+ assert.ok(rows('s')[0].approvedDepartureAt);
  assert.deepEqual(rows('m').map(row=>row.shiftStatus),['incomplete']);
  assert.ok(data.absentShifts.some(row=>row.staffId==='hr' && row.shiftStatus==='absent'));
  const schedule=data.scheduledShifts.find(row=>row.staffId==='hr');
@@ -831,7 +898,7 @@ test('HTTP team attendance applies an approved early departure to the attended s
   {...approval,id:'other-kind',staffId:'m',excuseType:'During work'},
  ];
 }));
-test('17:00 early departure completes the attended 20:00 shift only after final approval, including a later-day decision',async()=>fixture(async({call,read,today,yesterday})=>{
+test('approved early departure does not complete a closed shift missing a checkout',async()=>fixture(async({call,read,today,yesterday})=>{
  const punches=read().punches;
  for(const day of [yesterday,today]){
   const calendar=async()=>(await call('/api/employee/calendar?month='+day.slice(0,7),'s')).data.days.find(row=>row.date===day);
@@ -844,15 +911,18 @@ test('17:00 early departure completes the attended 20:00 shift only after final 
    if(day===yesterday)assert.deepEqual(pending.missingPunchKinds,['out']);
    assert.equal((await call('/api/employee/team-decision',reviewer,{id,status:'Approved'})).status,200);
   }
-  const completed=await calendar();
-  assert.equal(completed.status,'complete');assert.equal(completed.attendedWithPermission,true);
-  assert.deepEqual(completed.missingPunchKinds,[]);assert.equal(completed.workedMinutes,0);
+  const reviewed=await calendar();
+  const closed=Date.now()>Date.parse(day+'T21:00:00+03:00');
+  assert.equal(reviewed.status,closed?'issue':'pending');
+  assert.equal(Boolean(reviewed.attendedWithPermission),false);
+  assert.deepEqual(reviewed.missingPunchKinds,closed?['out']:[]);assert.equal(reviewed.workedMinutes,0);
   const team=(await call('/api/employee/team-attendance?date='+day,'m')).data;
-  assert.equal(team.punches.find(row=>row.staffId==='s').shiftStatus,'excused');
+  assert.equal(team.punches.find(row=>row.staffId==='s').shiftStatus,closed?'incomplete':
+    Date.now()>=Date.parse(day+'T12:00:00+03:00')?'working':'pending');
   const state=read(), employee=state.staff.find(p=>p.id==='s');
-  assert.equal(attendanceState(state,employee,day,Date.parse(day+'T17:00:00+03:00')),'Present with permission');
+  assert.equal(attendanceState(state,employee,day,Date.parse(day+'T17:00:00+03:00')),'Working');
   const report=monthlyEmployeeSummary(state,employee,day.slice(0,7),Date.now(),{first:day,last:day});
-  assert.equal(report.workedDays,1);assert.deepEqual(report.incompleteDates,[]);assert.equal(report.workedMinutes,0);
+  assert.equal(report.workedDays,0);assert.deepEqual(report.incompleteDates,closed?[day]:[]);assert.equal(report.workedMinutes,0);
  }
  assert.deepEqual(read().punches,punches);
 },(w,{today,yesterday})=>{
@@ -860,12 +930,12 @@ test('17:00 early departure completes the attended 20:00 shift only after final 
  w.approvalChains['Attendance excuse']=['m','hr'];
  w.punches=[yesterday,today].map(date=>({date,staffId:'s',kind:'in',time:date+'T12:00:00+03:00'}));
 }));
-test('HTTP team attendance recognizes both automatic and manager-approved early departures',async()=>fixture(async({call,yesterday})=>{
+test('HTTP team attendance requires a real checkout for both automatic and manager-approved early departures',async()=>fixture(async({call,yesterday})=>{
  const {status,data}=await call('/api/employee/team-attendance?date='+yesterday,'m');
  assert.equal(status,200);
  for(const staffId of ['s','hr']){
   const rows=data.punches.filter(row=>row.staffId===staffId);
-  assert.deepEqual(rows.map(row=>[row.kind,row.shiftStatus,row.shiftClosed]),[['in','excused',true]]);
+  assert.deepEqual(rows.map(row=>[row.kind,row.shiftStatus,row.shiftClosed]),[['in','incomplete',true]]);
   assert.equal(data.workedMinutesByStaff[staffId],undefined);
  }
 },(workspace,{yesterday})=>{

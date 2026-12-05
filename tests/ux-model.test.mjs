@@ -46,15 +46,15 @@ test('attendance distinguishes future, waiting, final absence and approved leave
   assert.equal(attendanceState(workspace, person, '2026-11-19', at('17:31')), 'Absent');
   assert.equal(attendanceState({...workspace,requests:[{staffId:'a',type:'Annual leave',status:'Approved',date:'2026-11-19',end:'2026-11-20'}]},person,'2026-11-19',at('18:00')), 'Approved leave');
 });
-test('open records and overnight shifts remain in progress until the scheduled end', () => {
+test('overnight shifts remain in progress through the checkout window', () => {
   const night = {...workspace,workPeriods:[{id:'shift',start:'22:00',end:'06:00'}],punches:[{staffId:'a',date:'2026-11-19',kind:'in',time:'2026-11-19T22:00:00+03:00'}]};
   assert.equal(attendanceState(night,person,'2026-11-19',Date.parse('2026-11-20T03:00:00+03:00')),'Working');
-  assert.equal(attendanceState(night,person,'2026-11-19',Date.parse('2026-11-20T06:00:00+03:00')),'Incomplete record');
-  assert.equal(attendanceState(night,person,'2026-11-19',Date.parse('2026-11-20T07:00:00+03:00')),'Incomplete record');
+  assert.equal(attendanceState(night,person,'2026-11-19',Date.parse('2026-11-20T07:00:00+03:00')),'Working');
+  assert.equal(attendanceState(night,person,'2026-11-19',Date.parse('2026-11-20T07:00:00.001+03:00')),'Incomplete record');
   night.punches.push({staffId:'a',date:'2026-11-20',kind:'out',time:'2026-11-20T06:00:00+03:00'});
   assert.equal(attendanceState(night,person,'2026-11-19',Date.parse('2026-11-20T07:00:00+03:00')),'Present');
 });
-test('a missing arrival or departure becomes incomplete at shift end, while an approved checkout excuse is final', () => {
+test('a missing departure becomes incomplete after the checkout window, including approved early departure', () => {
   const day='2026-11-19';
   const punch=(kind,time)=>({staffId:'a',kind,date:day,time:day+'T'+time+':00+03:00',shiftStart:at('09:00')});
   for (const [kind,clock] of [['in','08:58'],['out','16:30']]) {
@@ -64,15 +64,17 @@ test('a missing arrival or departure becomes incomplete at shift end, while an a
       assert.equal(read(day,at(clock)).shifts[0].status,'pending');
       assert.equal(read(day,at('09:00')).shifts[0].status,'working');
     }
-    const before=read(day,at('17:00')-1), after=read(day,at('17:00'));
+    const boundary=kind==='in'?at('17:30')+1:at('17:00');
+    const before=read(day,boundary-1), after=read(day,boundary);
     assert.equal(before.shifts[0].status,kind==='in'?'working':'pending');
     assert.deepEqual(before.missingKinds,[]);
     assert.equal(after.status,'Incomplete record');assert.equal(after.shifts[0].status,'incomplete');
     assert.deepEqual(after.missingKinds,kind==='in'?['out']:['in']);assert.equal(after.workedMinutes,0);
     const permission={staffId:'a',type:'Attendance excuse',excuseType:'Early departure',date:day,excuseTime:'16:30'};
     for(const status of ['Pending','Approved','Declined']){
-      const approved=attendanceReader({...input,requests:[{...permission,status}]},person)(day,at('17:00'));
-      assert.equal(approved.status,status==='Approved'&&kind==='in'?'Present with permission':'Incomplete record');
+      const approved=attendanceReader({...input,requests:[{...permission,status}]},person)(day,boundary);
+      assert.equal(approved.status,'Incomplete record');
+      assert.equal(approved.shifts[0].departureExcused,false);
       assert.equal(approved.workedMinutes,0);assert.deepEqual(approved.records,input.punches);
     }
   }
@@ -116,7 +118,7 @@ test('a missing punch takes precedence over a separate hours shortfall on the sa
   const punches=[['in','09:00','09:00'],['out','10:00','09:00'],['in','16:00','16:00']].map(([kind,time,start])=>({
     staffId:'a',kind,date:day,time:day+'T'+time+':00+03:00',shiftStart:at(start)
   }));
-  const dayResult=attendanceReader({...workspace,workPeriods:periods,punches},worker)(day,at('20:00'));
+  const dayResult=attendanceReader({...workspace,workPeriods:periods,punches},worker)(day,at('21:00')+1);
   assert.equal(dayResult.status,'Incomplete record');assert.deepEqual(dayResult.shifts.map(g=>g.status),['shortfall','incomplete']);
   assert.deepEqual(dayResult.missingKinds,['out']);assert.equal(dayResult.workedMinutes,60);
 });
