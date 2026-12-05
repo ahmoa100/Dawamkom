@@ -1992,6 +1992,28 @@ test('HTTP recruitment stage evaluators record separate scores that follow the c
  }]};
 }));
 
+test('HTTP recruitment persists communication channels and message templates independently from evaluation criteria',async()=>fixture(async({call,read})=>{
+ const route='/api/recruitment';
+ const evaluation={id:'hr',label:'المقابلة',criteria:[{id:'communication',maxPoints:10}]};
+ const communication={label:'موعد الزيارة',kind:'communication',channel:'whatsapp',evaluatorId:'account-owner',
+   messageTemplate:'عزيزي {{الاسم}}، ننتظرك الساعة {{الوقت}}.'};
+ const save=(stages,version)=>call(route,'owner',{operation:'stages',campaignId:'campaign',version,stages});
+ assert.equal((await save([evaluation,{...communication,channel:'sms'}],0)).status,400);
+ assert.equal((await save([evaluation,{...communication,criteria:evaluation.criteria}],0)).status,400);
+ assert.equal((await save([evaluation,{...communication,messageTemplate:'ن'.repeat(1001)}],0)).status,400);
+ assert.equal((await save([{...evaluation,messageTemplate:'نص'},communication],0)).status,400);
+ const result=await save([communication,evaluation],0);
+ assert.equal(result.status,200);
+ const [saved]=result.data.campaigns[0].stages;
+ assert.deepEqual(saved,{id:saved.id,...communication});
+ const legacyEdit=await save([evaluation,{id:saved.id,label:saved.label,channel:'email'}],result.data.version);
+ assert.equal(legacyEdit.status,200);
+ assert.deepEqual(read().recruitment.campaigns[0].stages,[evaluation,{...saved,channel:'email'}]);
+},(workspace,{today})=>{
+ workspace.recruitment={version:0,candidates:[],campaigns:[{id:'campaign',title:'Fixture campaign',
+  deadline:today,stages:[{id:'hr',label:'المقابلة'}],scorecard:[],members:[]}]};
+}));
+
 test('HTTP recruitment keeps a stage without criteria free of inherited ratings and preserves recorded reviews',async()=>fixture(async({call,read})=>{
  const route='/api/recruitment';
  const initial=read().recruitment.campaigns[0].members[0].reviews;

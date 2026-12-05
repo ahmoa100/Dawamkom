@@ -351,15 +351,24 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
         ids.add(id);
         const evaluatorId=stage.evaluatorId ?? previous?.evaluatorId ?? '';
         const criteria=stage.criteria ?? previous?.criteria ?? [];
+        const kind=stage.kind ?? previous?.kind ?? 'evaluation';
+        const channel=stage.channel ?? previous?.channel;
+        const message=stage.messageTemplate ?? previous?.messageTemplate ?? '';
         const previousCriteria=new Set(previous?.criteria?.map(item=>item.id));
         const allowedCriteria=new Set(library.filter(item=>!item.archived||previousCriteria.has(item.id)).map(item=>item.id));
         require(typeof evaluatorId==='string' && (!evaluatorId || evaluatorId===previous?.evaluatorId ||
           stageAssignees.some(assignee=>assignee.id===evaluatorId)),'اختر مسؤول تقييم متاحًا.');
+        require(kind==='evaluation'||kind==='communication','اختر نوع مرحلة صالحًا.');
+        require(kind==='communication' ? ['whatsapp','email'].includes(channel) : stage.channel===undefined,
+          'اختر واتساب أو إيميل لمرحلة التواصل.');
+        require(kind==='communication'||stage.messageTemplate===undefined,'اختر مرحلة تواصل لإعداد الرسالة.');
         require(Array.isArray(criteria) && criteria.length<=allowedCriteria.size &&
           new Set(criteria.map(item=>item?.id)).size===criteria.length &&
           criteria.every(item=>item && allowedCriteria.has(item.id) && Number.isInteger(item.maxPoints) && item.maxPoints>=1 && item.maxPoints<=100),
           'اختر معايير مختلفة وحدد لكل معيار من ١ إلى ١٠٠ نقطة.');
+        require(kind!=='communication'||!criteria.length,'مرحلة التواصل لا تتضمن معايير تقييم.');
         return {id,label:field(stage.label,70,true),...(evaluatorId?{evaluatorId}:{}),
+          ...(kind==='communication'?{kind,channel,messageTemplate:field(message,1000)}:{}),
           ...(criteria.length?{criteria:criteria.map(({id,maxPoints})=>({id,maxPoints}))}:{}),
         };
       });
@@ -431,6 +440,8 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       const stars=body.stageStars;
       const criterionStars=body.stageCriterionStars;
       const ratingCurrentStage=stars!==undefined||criterionStars!==undefined;
+      require(activeStage?.kind!=='communication' || !(rating || Object.keys(scores).length || Object.keys(criteriaScores).length ||
+        body.stageScores!==undefined || ratingCurrentStage),'مرحلة التواصل تقبل الملاحظات فقط.');
       require(stars===undefined || (Number.isInteger(stars)&&stars>=1&&stars<=10),'اختر تقييمًا عامًا من نجمة إلى عشر نجوم.');
       require(!ratingCurrentStage || (body.stage===member.stage && body.priority===member.priority && body.outcome===member.outcome && !body.excludeFuture),
         'تغيّرت بيانات الترشيح. حدّث القائمة قبل تسجيل التقييم.');

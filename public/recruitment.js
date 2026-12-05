@@ -57,6 +57,8 @@ const criterionBadge = icon => {
     '<path fill="white" mask="url(#'+mask+')" d="'+criterionShield+'"/></svg></span>';
 };
 const scoreLabels = {english:'اللغة الإنجليزية',teaching:'التدريس التجريبي',communication:'التواصل داخل الفصل'};
+const stageChannels = {whatsapp:'واتساب',email:'إيميل'};
+const stageMessageTokens = {name:'{{الاسم}}',time:'{{الوقت}}'};
 const englishLevelScale = 'levels-20';
 const formerEnglishLevels = {1:'A1',2:'A2',3:'B1',4:'B2',5:'C1',6:'C2'};
 const scoreChoices = {english:Object.fromEntries(Array.from({length:20},(_,index)=>[index+1,String(index+1)])),
@@ -307,6 +309,9 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         const intended=values.stages[index];
         return stage.id===intended.id && stageName(stage)===intended.label &&
           (stage.evaluatorId??'')===(intended.evaluatorId??'') &&
+          (stage.kind??'evaluation')===(intended.kind??'evaluation') &&
+          (stage.channel??'')===(intended.channel??'') &&
+          (stage.messageTemplate??'')===(intended.messageTemplate??'') &&
           JSON.stringify(stage.criteria??[])===JSON.stringify(intended.criteria??[]);
       });
     };
@@ -623,14 +628,17 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       ? {...item,members:item.members.map(member=>moving.has(member.candidateId)?{...member,stage}:member)}
       : item)};
     draw();
+    let moved=false;
     try {
       const result=await api({operation:'move-candidates',version:original.version,campaignId,candidateIds:ids,stage});
       data={...data,version:result.version};
+      moved=true;
       moveFeedback={campaignId,text:'تم حفظ النقل.'};
     } catch(error) {
       const latest=await api().catch(()=>null);
       const stored=latest?.campaigns.find(item=>item.id===campaignId);
       const confirmed=stored?.members.filter(member=>moving.has(member.candidateId)&&member.stage===stage).length===moving.size;
+      moved=confirmed;
       data=latest??original;
       moveFeedback=confirmed?{campaignId,text:'تم حفظ النقل.'}:{
         campaignId,failed:true,text:latest
@@ -645,6 +653,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       movePending=false;
       if(host.isConnected)draw();
     }
+    return moved;
   }
   const boardResultCount = groups => [...groups.values()].reduce((total,group)=>total+group.length,0);
   const boardMembers = (current,groups) => {
@@ -730,11 +739,13 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const rules=step.criteria??[];
     const breakdown=criteria.length?criteria.map(criterion=>stageScoreRow(criterion.label,meanScore([criterionValue(criterion)]))).join(''):
       rules.map(({id})=>stageScoreRow(criterionName(id),null)).join('');
+    const contact=step.kind==='communication';
     const evaluator=review?reviewEvaluator(review):stageEvaluatorName(step.evaluatorId);
     return '<div class="candidate-stage-breakdown">'+(evaluator?'<p class="candidate-stage-reviewer"><span>'+
-      (review?'المقيّم':'مسؤول التقييم')+'</span><strong class="candidate-stage-evaluator">'+esc(evaluator)+'</strong>'+
+      (contact?(review?'سجّل الملاحظة':'مسؤول التواصل'):(review?'المقيّم':'مسؤول التقييم'))+'</span><strong class="candidate-stage-evaluator">'+esc(evaluator)+'</strong>'+
       (review?.date?'<small>'+esc(dateText(review.date))+'</small>':'')+'</p>':'')+
-      (!criteria.length?'<p class="hint">'+(rules.length?'لم تُسجّل درجات لهذه المرحلة.':noStageCriteria)+'</p>':'')+breakdown+
+      (contact?'<p class="hint">قناة التواصل · '+esc(stageChannels[step.channel]??'—')+'</p>':
+        !criteria.length?'<p class="hint">'+(rules.length?'لم تُسجّل درجات لهذه المرحلة.':noStageCriteria)+'</p>':'')+breakdown+
       (criteria.length||rules.length?stageScoreRow('التقييم العام',meanScore(criteria.map(criterionValue)),true):'')+
       (review?.note?'<p class="candidate-stage-note">'+esc(review.note)+'</p>':'')+
       (review?.assessorName&&review.by?'<p class="hint">سجّل التقييم · '+esc(review.by)+'</p>':'')+'</div>';
@@ -744,6 +755,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const item=record&&person(record.candidateId);
     if (!item || !boardMatches(item)) return '';
     const index=current.stages.findIndex(stage=>stage.id===record.stage), stage=current.stages[index];
+    const contactStage=stage?.kind==='communication';
+    const canContact=contactStage&&data.access.edit&&canEvaluateStage(stage)&&canMove({member:record,item})&&!item.doNotContact;
     const reviews=new Map();
     for (const review of record.reviews) {
       if (!reviews.has(review.stage)) reviews.set(review.stage,[]);
@@ -775,10 +788,72 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       '<div><dt>المصدر</dt><dd>'+esc(contactSources(item))+'</dd></div></dl>'+
       '<div class="candidate-profile-stages"><ol>'+positions+'</ol></div>'+compactStageScores(record,stage)+'</div>'+
       '<footer class="recruitment-inspector-actions">'+
-      (data.access.edit&&!item.excluded&&canEvaluateStage(stage)?button(stage?.criteria?.length?'تسجيل تقييم':'إضافة ملاحظة','board-review',true):
+      (canContact?button('إعداد الإرسال','board-contact',true):
+      data.access.edit&&!item.excluded&&canEvaluateStage(stage)?button(stage?.criteria?.length?'تسجيل تقييم':'إضافة ملاحظة','board-review',true):
         button('تفاصيل المرشح','board-candidate-details',true))+
       (data.access.edit&&!item.excluded&&canEvaluateStage(stage)?button('تفاصيل الترشيح','board-details'):'')+'</footer></aside>';
   };
+  function composeStageMessage(item,current,stage) {
+    const next=current.stages[current.stages.findIndex(step=>step.id===stage.id)+1];
+    const channel=stageChannels[stage.channel];
+    const whatsapp=stage.channel==='whatsapp';
+    const recipient=whatsapp?item.phone: item.email?.trim();
+    const destination=whatsapp?phoneKey(recipient):recipient;
+    const hasAddress=whatsapp?/^[1-9]\d{7,14}$/.test(destination):/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(destination??'');
+    const initial=(stage.messageTemplate??'').replaceAll(stageMessageTokens.name,()=>item.name);
+    const dialog=drawer('إرسال عبر '+channel,'<form class="stage-message-form" data-ux-no-draft>'+
+      '<div class="stage-message-body">'+nominationIdentity(item,stageName(stage))+
+      '<dl class="nomination-data nomination-surface"><div><dt>'+(whatsapp?'رقم واتساب':'البريد الإلكتروني')+'</dt><dd><bdi dir="ltr">'+esc(recipient||'—')+'</bdi></dd></div>'+
+      (next?'<div><dt>المرحلة التالية</dt><dd>'+esc(stageName(next))+'</dd></div>':'')+'</dl>'+
+      '<label data-stage-message-time>موعد الزيارة<input type="time" name="visitTime"></label>'+
+      '<label>رسالة المرشح<textarea name="message" rows="5" maxlength="1000" required>'+esc(initial)+'</textarea></label>'+
+      '<p class="hint">'+(!hasAddress?(whatsapp?'أضف رقم الجوال في بيانات المرشح.':'أضف البريد الإلكتروني في بيانات المرشح.'):
+        (whatsapp?'يفتح واتساب في نافذة جديدة لتأكيد الإرسال.':'يفتح تطبيق البريد لإكمال الإرسال.')+
+        (next?' عند فتحه، ينتقل المرشح إلى المرحلة التالية.':''))+'</p></div>'+
+      '<footer class="stage-review-footer"><p role="alert"></p><div>'+
+      '<button type="submit" class="button primary"'+(hasAddress?'':' disabled')+'>إرسال عبر '+channel+'</button></div></footer></form>',
+      async(values,form)=>{
+        const live=campaign();
+        const member=live?.members.find(entry=>entry.candidateId===item.id);
+        const candidate=person(item.id);
+        const liveIndex=live?.stages.findIndex(step=>step.id===stage.id)??-1;
+        const activeStage=live?.stages[liveIndex];
+        if(!live||live.id!==current.id||member?.stage!==stage.id||!candidate||candidate.doNotContact||
+          !canMove({member,item:candidate})||!canEvaluateStage(activeStage)||activeStage?.channel!==stage.channel||
+          live.stages[liveIndex+1]?.id!==next?.id||!opened&&(whatsapp?phoneKey(candidate.phone):candidate.email?.trim())!==destination)
+          throw Error('تغيّرت بيانات المرشح. افتح الرسالة من المرحلة الحالية.');
+        if(next&&(movePending||writes||routinePending||bulkPending||reordering))
+          throw Error('انتظر تأكيد التعديل الجاري ثم حاول مجددًا.');
+        if(!opened){
+          const message=values.get('message').trim()
+            .replaceAll(stageMessageTokens.name,()=>candidate.name)
+            .replaceAll(stageMessageTokens.time,values.get('visitTime')??'');
+          if(!message)throw Error('اكتب نص الرسالة.');
+          const url=whatsapp?'https://wa.me/'+destination+'?text='+encodeURIComponent(message):
+            'mailto:'+destination.split('@').map(encodeURIComponent).join('@')+'?subject='+encodeURIComponent(stageName(stage))+'&body='+encodeURIComponent(message);
+          const target=window.open('about:blank','_blank');
+          if(!target)throw Error('اسمح بفتح نافذة جديدة ثم حاول مرة أخرى.');
+          target.opener=null;
+          target.location.replace(url);
+          opened=true;
+        }
+        if(next && !(await moveCandidates(live,[item.id],next.id))){
+          form.querySelector('button[type=submit]').textContent='إعادة محاولة النقل';
+          throw Error('فُتحت نافذة الإرسال. تعذّر تأكيد نقل المرشح.');
+        }
+      });
+    dialog.id='recruitment-stage-message';
+    let opened=false;
+    const message=dialog.querySelector('[name=message]');
+    const timeField=dialog.querySelector('[data-stage-message-time]');
+    const time=timeField.querySelector('input');
+    const sync=()=>{
+      timeField.hidden=!message.value.includes(stageMessageTokens.time);
+      time.required=!timeField.hidden;
+    };
+    message.addEventListener('input',sync);
+    sync();
+  }
   function showBoardPopover(anchor,keyboard=false) {
     const id=anchor.dataset.id;
     const wasOpen=anchor.getAttribute('aria-expanded')==='true';
@@ -2264,6 +2339,16 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       }
       showBoardPopover(control,event.detail===0);
     }
+    else if(action==='board-contact'){
+      const item=person(boardId), current=campaign();
+      const member=item&&current?.members.find(row=>row.candidateId===item.id);
+      const stage=current?.stages.find(step=>step.id===member?.stage);
+      if(item&&member&&stage?.kind==='communication'&&stageChannels[stage.channel]&&data.access.edit&&
+        canEvaluateStage(stage)&&canMove({member,item})&&!item.doNotContact){
+        closeBoardPopover?.(true);
+        composeStageMessage(item,current,stage);
+      }
+    }
     else if(action==='board-review'){
       const item=person(boardId);
       if(item){
@@ -2509,25 +2594,38 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         '<button type="button" class="stage-editor-remove" data-stage-rule-remove aria-label="حذف معيار '+esc(criterionName(id))+'">×</button></div>';
       let stageRowNumber=0;
       const stageTools=(stage,sectionId)=>{
+        const contact=stage.kind==='communication';
         const evaluator=stage.evaluatorId??'';
         const choices=evaluator&&!Object.hasOwn(evaluatorOptions,evaluator)
           ? {...evaluatorOptions,[evaluator]:'مسؤول سابق'}:evaluatorOptions;
         const control=(kind,label)=>'<button type="button" data-stage-toggle="'+kind+'" aria-expanded="false" aria-controls="'+sectionId+'-'+kind+'">'+
           '<span class="stage-editor-control-title">'+label+'</span><strong data-stage-value></strong></button>';
+        const channel=contact?'<fieldset class="stage-editor-channel"><legend>قناة التواصل</legend><div>'+
+          Object.entries(stageChannels).map(([id,label])=>'<label><input class="sr-only" type="radio" data-stage-channel name="'+sectionId+'-channel" value="'+id+'"'+
+            (id===(stage.channel??'whatsapp')?' checked':'')+'><span>'+esc(label)+'</span></label>').join('')+'</div></fieldset>':'';
+        const template=contact?'<div class="recruitment-stage-config stage-template-panel" id="'+sectionId+'-message" data-stage-panel="message" hidden>'+
+          '<label>نص الرسالة<textarea rows="4" maxlength="1000" data-stage-message placeholder="'+
+          esc('عزيزي '+stageMessageTokens.name+'، أرجو زيارة المركز الساعة '+stageMessageTokens.time+'.')+'">'+
+          esc(stage.messageTemplate??'')+'</textarea></label><div class="stage-template-fields" aria-label="حقول الرسالة">'+
+          '<button type="button" class="button secondary compact" data-template-token="name">+ اسم المرشح</button>'+
+          '<button type="button" class="button secondary compact" data-template-token="time">+ وقت الزيارة</button></div></div>':'';
         return '<div class="stage-editor-tools">'+
-          control('evaluator','المسؤول')+control('criteria','معايير التقييم')+'</div>'+
-          '<div class="recruitment-stage-config" id="'+sectionId+'-evaluator" data-stage-panel="evaluator" hidden><label>مسؤول التقييم'+
+          control('evaluator','المسؤول')+(contact?channel+'<button type="button" data-stage-toggle="message" aria-expanded="false" aria-controls="'+
+            sectionId+'-message">إعداد الرسالة</button>':control('criteria','معايير التقييم'))+'</div>'+
+          '<div class="recruitment-stage-config" id="'+sectionId+'-evaluator" data-stage-panel="evaluator" hidden><label>'+
+          (contact?'مسؤول التواصل':'مسؤول التقييم')+
           '<select data-stage-evaluator>'+options({'':'غير مسند',...choices},evaluator)+'</select></label></div>'+
-          '<div class="recruitment-stage-config" id="'+sectionId+'-criteria" data-stage-panel="criteria" hidden>'+
+          (contact?'':'<div class="recruitment-stage-config" id="'+sectionId+'-criteria" data-stage-panel="criteria" hidden>'+
           '<div class="recruitment-stage-rule-list" data-stage-rules>'+(stage.criteria??[]).map(criterionRow).join('')+'</div>'+
           '<div class="recruitment-stage-criterion-add"><label>معيار التقييم<select data-stage-rule-choice>'+
           options({'':'اختر معيارًا',...criterionOptions},'')+'</select></label>'+
-          '<button type="button" class="button secondary compact" data-stage-rule-add disabled>إضافة</button></div></div>';
+          '<button type="button" class="button secondary compact" data-stage-rule-add disabled>إضافة</button></div></div>')+template;
       };
       const row = stage => {
         const label=esc(stage.id?stageName(stage):'');
         const occupied=occupiedStages.has(stage.id);
-        return '<div class="recruitment-stage-edit" data-stage="'+esc(stage.id)+'" tabindex="0" role="group" aria-keyshortcuts="ArrowUp ArrowDown">'+
+        return '<div class="recruitment-stage-edit" data-stage="'+esc(stage.id)+'" data-stage-kind="'+esc(stage.kind??'evaluation')+
+          '" tabindex="0" role="group" aria-keyshortcuts="ArrowUp ArrowDown">'+
           '<span data-stage-drag-zone aria-hidden="true"></span><span class="recruitment-stage-number" aria-hidden="true"></span>'+
           '<div class="stage-editor-name" data-stage-name-text="'+label+'"><textarea data-stage-name aria-label="اسم المرحلة" rows="1" required maxlength="70" placeholder="اسم المرحلة">'+label+'</textarea></div>'+
           '<button type="button" class="stage-editor-remove" data-stage-remove aria-label="حذف المرحلة"'+
@@ -2548,14 +2646,18 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         }));
         if(!criteria.every(rule=>Number.isInteger(rule.maxPoints)&&rule.maxPoints>=1&&rule.maxPoints<=100))
           throw Error('أدخل الحد الأعلى لكل معيار في مرحلة «'+label+'» من ١ إلى ١٠٠ نقطة.');
-        return {id:stage.dataset.stage,label,evaluatorId:stage.querySelector('[data-stage-evaluator]').value,criteria};
+        const channel=stage.querySelector('[data-stage-channel]:checked');
+        return {id:stage.dataset.stage,label,evaluatorId:stage.querySelector('[data-stage-evaluator]').value,criteria,
+          ...(channel?{kind:'communication',channel:channel.value,messageTemplate:stage.querySelector('[data-stage-message]').value.trim()}:{})};
       });
       const dialog = drawer('تعديل مسار الترشيح','<form class="stage-editor-form"><div class="stage-editor-body">'+
         '<div class="stage-editor-list-heading"><p>ترتيب المراحل <bdi data-stage-count></bdi></p><small>اسحب من المساحة الفارغة</small></div>'+
         '<p class="sr-only" role="status" data-stage-order-feedback></p>'+
         '<div data-stages>'+editingCampaign.stages.map(row).join('')+'</div></div>'+
         '<footer class="stage-editor-footer"><p role="alert"></p><div>'+
-        '<button type="button" class="button secondary" data-stage-new>+ إضافة مرحلة</button>'+submit('حفظ التغييرات')+'</div></footer></form>',
+        '<details class="stage-editor-add" data-stage-add-menu><summary class="button secondary" data-stage-new>+ إضافة مرحلة</summary>'+
+        '<div role="group" aria-label="نوع المرحلة"><button type="button" data-stage-new-kind="evaluation">تقييم</button>'+
+        '<button type="button" data-stage-new-kind="communication">تواصل</button></div></details>'+submit('حفظ التغييرات')+'</div></footer></form>',
         null,
         (_,element)=>{
           const stages=readStages(element);
@@ -2569,6 +2671,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       const orderFeedback=dialog.querySelector('[data-stage-order-feedback]');
       const stageCount=dialog.querySelector('[data-stage-count]');
       const addStage=dialog.querySelector('[data-stage-new]');
+      const addMenu=dialog.querySelector('[data-stage-add-menu]');
       const stagesChanged=()=>{
         feedback.textContent='';
         list.dispatchEvent(new Event('input',{bubbles:true}));
@@ -2577,19 +2680,23 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         const name=stage.querySelector('[data-stage-name]');
         name.parentElement.dataset.stageNameText=name.value;
         const evaluator=stage.querySelector('[data-stage-evaluator]');
+        stage.querySelector('[data-stage-toggle="evaluator"] [data-stage-value]').textContent=evaluator.selectedOptions[0]?.textContent??'غير مسند';
+        const choice=stage.querySelector('[data-stage-rule-choice]');
+        if(!choice)return;
         const rules=[...stage.querySelectorAll('[data-stage-rule]')];
         const chosen=new Set(rules.map(rule=>rule.dataset.stageRule));
-        const choice=stage.querySelector('[data-stage-rule-choice]');
         for(const option of choice.options)option.disabled=chosen.has(option.value);
         if(chosen.has(choice.value))choice.value='';
         stage.querySelector('[data-stage-rule-add]').disabled=!choice.value;
-        stage.querySelector('[data-stage-toggle="evaluator"] [data-stage-value]').textContent=evaluator.selectedOptions[0]?.textContent??'غير مسند';
         stage.querySelector('[data-stage-toggle="criteria"] [data-stage-value]').textContent=rules.length
           ? numbers.format(rules.length)+' محددة' : 'غير محددة';
       };
       const renumber = () => {
         stageCount.textContent=numbers.format(list.children.length);
-        addStage.disabled=list.children.length>=12;
+        if(list.children.length>=12){
+          addStage.setAttribute('aria-disabled','true');
+          addMenu.open=false;
+        }else addStage.removeAttribute('aria-disabled');
         [...list.children].forEach((stage,index)=>{
           const position=numbers.format(index+1);
           stage.querySelector('.recruitment-stage-number').textContent=position;
@@ -2697,8 +2804,12 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         stage.focus({preventScroll:true});
       });
       dialog.addEventListener('click',event=>{
-        if(event.target.closest('[data-stage-new]')){
-          list.insertAdjacentHTML('beforeend',row({id:''}));
+        if(addMenu.open&&!addMenu.contains(event.target))addMenu.open=false;
+        if(event.target.closest('[data-stage-new][aria-disabled=true]'))event.preventDefault();
+        const newKind=event.target.closest('[data-stage-new-kind]')?.dataset.stageNewKind;
+        if(newKind && list.children.length<12){
+          addMenu.open=false;
+          list.insertAdjacentHTML('beforeend',row({id:'',kind:newKind}));
           list.lastElementChild.querySelector('[data-stage-name]').focus();
           renumber();
           stagesChanged();
@@ -2706,6 +2817,17 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         }
         const stage=event.target.closest('[data-stage]');
         if(!stage)return;
+        const token=event.target.closest('[data-template-token]')?.dataset.templateToken;
+        if(token){
+          const message=stage.querySelector('[data-stage-message]');
+          const value=stageMessageTokens[token];
+          if(message.value.length-message.selectionEnd+message.selectionStart+value.length<=message.maxLength){
+            message.setRangeText(value,message.selectionStart,message.selectionEnd,'end');
+            message.dispatchEvent(new Event('input',{bubbles:true}));
+          }
+          message.focus();
+          return;
+        }
         if(event.target.closest('[data-stage-remove]')){
           if(occupiedStages.has(stage.dataset.stage)){
             feedback.textContent='انقل المرشحين من هذه المرحلة قبل حذفها.';
@@ -2746,6 +2868,14 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           stage.dispatchEvent(new Event('input',{bubbles:true}));
         }
         updateStageTools(stage);
+      });
+      addMenu.addEventListener('keydown',event=>{
+        if(event.key==='Escape' && addMenu.open){
+          event.preventDefault();
+          event.stopPropagation();
+          addMenu.open=false;
+          addStage.focus();
+        }
       });
       list.addEventListener('input',event=>{
         const stage=event.target.closest('[data-stage]');
