@@ -2506,30 +2506,37 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       const criterionRow=({id,maxPoints})=>'<div class="recruitment-stage-criterion" data-stage-rule="'+esc(id)+'">'+
         '<span>'+esc(criterionName(id))+'</span><label><span class="sr-only">الحد الأعلى لمعيار '+esc(criterionName(id))+'</span>'+
         '<input type="number" inputmode="numeric" step="1" value="'+esc(maxPoints)+'"></label>'+
-        '<button type="button" class="button secondary compact" data-stage-rule-remove aria-label="حذف معيار '+esc(criterionName(id))+'">×</button></div>';
-      const stageTools=stage=>{
+        '<button type="button" class="stage-editor-remove" data-stage-rule-remove aria-label="حذف معيار '+esc(criterionName(id))+'">×</button></div>';
+      let stageRowNumber=0;
+      const stageTools=(stage,sectionId)=>{
         const evaluator=stage.evaluatorId??'';
         const choices=evaluator&&!Object.hasOwn(evaluatorOptions,evaluator)
           ? {...evaluatorOptions,[evaluator]:'مسؤول سابق'}:evaluatorOptions;
-        return '<div class="recruitment-stage-tools">'+
-          '<button type="button" class="button secondary compact" data-stage-toggle="evaluator" aria-expanded="false">إضافة مسؤول</button>'+
-          '<button type="button" class="button secondary compact" data-stage-toggle="criteria" aria-expanded="false">إضافة معايير التقييم</button>'+
-          '<span class="hint" data-stage-config-summary></span></div>'+
-          '<div class="recruitment-stage-config" data-stage-panel="evaluator" hidden><label>مسؤول التقييم'+
+        const control=(kind,label)=>'<button type="button" data-stage-toggle="'+kind+'" aria-expanded="false" aria-controls="'+sectionId+'-'+kind+'">'+
+          '<span class="stage-editor-control-title">'+label+'</span><strong data-stage-value></strong></button>';
+        return '<div class="stage-editor-tools">'+
+          control('evaluator','المسؤول')+control('criteria','معايير التقييم')+'</div>'+
+          '<div class="recruitment-stage-config" id="'+sectionId+'-evaluator" data-stage-panel="evaluator" hidden><label>مسؤول التقييم'+
           '<select data-stage-evaluator>'+options({'':'غير مسند',...choices},evaluator)+'</select></label></div>'+
-          '<div class="recruitment-stage-config" data-stage-panel="criteria" hidden>'+
+          '<div class="recruitment-stage-config" id="'+sectionId+'-criteria" data-stage-panel="criteria" hidden>'+
           '<div class="recruitment-stage-rule-list" data-stage-rules>'+(stage.criteria??[]).map(criterionRow).join('')+'</div>'+
           '<div class="recruitment-stage-criterion-add"><label>معيار التقييم<select data-stage-rule-choice>'+
           options({'':'اختر معيارًا',...criterionOptions},'')+'</select></label>'+
           '<button type="button" class="button secondary compact" data-stage-rule-add disabled>إضافة</button></div></div>';
       };
-      const row = stage => '<div class="recruitment-stage-edit" data-stage="'+esc(stage.id)+'" tabindex="0" role="group" aria-keyshortcuts="ArrowUp ArrowDown">'+
-        '<span data-stage-drag-zone aria-hidden="true"></span><span class="recruitment-stage-number"></span>'+
-        '<input data-stage-name aria-label="اسم المرحلة" required maxlength="70" value="'+esc(stage.id?stageName(stage):'')+'">'+
-        '<button type="button" class="button secondary compact" data-stage-remove aria-label="حذف المرحلة">×</button>'+stageTools(stage)+'</div>';
+      const row = stage => {
+        const label=esc(stage.id?stageName(stage):'');
+        const occupied=occupiedStages.has(stage.id);
+        return '<div class="recruitment-stage-edit" data-stage="'+esc(stage.id)+'" tabindex="0" role="group" aria-keyshortcuts="ArrowUp ArrowDown">'+
+          '<span data-stage-drag-zone aria-hidden="true"></span><span class="recruitment-stage-number" aria-hidden="true"></span>'+
+          '<div class="stage-editor-name" data-stage-name-text="'+label+'"><textarea data-stage-name aria-label="اسم المرحلة" rows="1" required maxlength="70" placeholder="اسم المرحلة">'+label+'</textarea></div>'+
+          '<button type="button" class="stage-editor-remove" data-stage-remove aria-label="حذف المرحلة"'+
+          (occupied?' aria-disabled="true" title="انقل المرشحين قبل حذف المرحلة"':'')+'>×</button>'+
+          stageTools(stage,'stage-editor-section-'+(++stageRowNumber))+'</div>';
+      };
       const readStages = element => [...element.querySelectorAll('[data-stage]')].map(stage=>{
         const input=stage.querySelector('[data-stage-name]');
-        const label=input.value.trim();
+        const label=input.value.trim().replace(/\s*\r?\n\s*/g,' ');
         if(!label){
           input.setCustomValidity('أدخل اسم المرحلة.');
           input.reportValidity();
@@ -2544,11 +2551,11 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         return {id:stage.dataset.stage,label,evaluatorId:stage.querySelector('[data-stage-evaluator]').value,criteria};
       });
       const dialog = drawer('تعديل مسار الترشيح','<form class="stage-editor-form"><div class="stage-editor-body">'+
-        '<p class="hint">اسحب المرحلة من أي مساحة فارغة لإعادة ترتيبها.</p>'+
+        '<div class="stage-editor-list-heading"><p>ترتيب المراحل <bdi data-stage-count></bdi></p><small>اسحب من المساحة الفارغة</small></div>'+
         '<p class="sr-only" role="status" data-stage-order-feedback></p>'+
         '<div data-stages>'+editingCampaign.stages.map(row).join('')+'</div></div>'+
         '<footer class="stage-editor-footer"><p role="alert"></p><div>'+
-        '<button type="button" class="button secondary" data-stage-new>+ إضافة مرحلة</button>'+submit('حفظ')+'</div></footer></form>',
+        '<button type="button" class="button secondary" data-stage-new>+ إضافة مرحلة</button>'+submit('حفظ التغييرات')+'</div></footer></form>',
         null,
         (_,element)=>{
           const stages=readStages(element);
@@ -2560,11 +2567,15 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       const scrollArea=list.parentElement;
       const feedback=dialog.querySelector('[role=alert]');
       const orderFeedback=dialog.querySelector('[data-stage-order-feedback]');
+      const stageCount=dialog.querySelector('[data-stage-count]');
+      const addStage=dialog.querySelector('[data-stage-new]');
       const stagesChanged=()=>{
         feedback.textContent='';
         list.dispatchEvent(new Event('input',{bubbles:true}));
       };
       const updateStageTools=stage=>{
+        const name=stage.querySelector('[data-stage-name]');
+        name.parentElement.dataset.stageNameText=name.value;
         const evaluator=stage.querySelector('[data-stage-evaluator]');
         const rules=[...stage.querySelectorAll('[data-stage-rule]')];
         const chosen=new Set(rules.map(rule=>rule.dataset.stageRule));
@@ -2572,20 +2583,20 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         for(const option of choice.options)option.disabled=chosen.has(option.value);
         if(chosen.has(choice.value))choice.value='';
         stage.querySelector('[data-stage-rule-add]').disabled=!choice.value;
-        const parts=[];
-        if(evaluator.value)parts.push(evaluator.selectedOptions[0].textContent);
-        if(rules.length)parts.push('المعايير '+numbers.format(rules.length)+' · '+scoreNumber(rules.reduce((sum,rule)=>
-          sum+(Number(rule.querySelector('input').value)||0),0))+' نقطة');
-        stage.querySelector('[data-stage-config-summary]').textContent=parts.join(' · ');
-        stage.querySelector('[data-stage-toggle="evaluator"]').textContent=evaluator.value?'المسؤول':'إضافة مسؤول';
-        stage.querySelector('[data-stage-toggle="criteria"]').textContent=rules.length?'معايير التقييم':'إضافة معايير التقييم';
+        stage.querySelector('[data-stage-toggle="evaluator"] [data-stage-value]').textContent=evaluator.selectedOptions[0]?.textContent??'غير مسند';
+        stage.querySelector('[data-stage-toggle="criteria"] [data-stage-value]').textContent=rules.length
+          ? numbers.format(rules.length)+' محددة' : 'غير محددة';
       };
-      const renumber = () => [...list.children].forEach((stage,index)=>{
-        const position=numbers.format(index+1);
-        stage.querySelector('.recruitment-stage-number').textContent=position;
-        stage.setAttribute('aria-label','إعادة ترتيب المرحلة '+position);
-        updateStageTools(stage);
-      });
+      const renumber = () => {
+        stageCount.textContent=numbers.format(list.children.length);
+        addStage.disabled=list.children.length>=12;
+        [...list.children].forEach((stage,index)=>{
+          const position=numbers.format(index+1);
+          stage.querySelector('.recruitment-stage-number').textContent=position;
+          stage.setAttribute('aria-label','إعادة ترتيب المرحلة '+position);
+          updateStageTools(stage);
+        });
+      };
       const motion=matchMedia('(prefers-reduced-motion: reduce)');
       const animations=new WeakMap();
       const moveStage = (stage,target,before) => {
@@ -2673,6 +2684,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       list.addEventListener('lostpointercapture',finishDrag);
       list.addEventListener('keydown',event=>{
         const stage=event.target;
+        if (stage.matches('[data-stage-name]') && event.key==='Enter') {
+          event.preventDefault();
+          return;
+        }
         if (!stage.matches('[data-stage]') || !['ArrowUp','ArrowDown'].includes(event.key)) return;
         event.preventDefault();
         const target=event.key==='ArrowUp'?stage.previousElementSibling:stage.nextElementSibling;
@@ -2713,7 +2728,11 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           const opening=panel.hidden;
           for(const other of list.querySelectorAll('[data-stage-panel]'))other.hidden=true;
           for(const other of list.querySelectorAll('[data-stage-toggle]'))other.setAttribute('aria-expanded','false');
-          if(opening){panel.hidden=false;toggle.setAttribute('aria-expanded','true');}
+          if(opening){
+            panel.hidden=false;
+            toggle.setAttribute('aria-expanded','true');
+            panel.scrollIntoView({block:'nearest'});
+          }
           return;
         }
         if(event.target.closest('[data-stage-rule-add]')){

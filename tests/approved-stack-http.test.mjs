@@ -782,7 +782,7 @@ test('HTTP team attendance exempts approved full-day leave from absence and stil
   const first = '2025-05-13', last = '2025-05-14';
   const now = Date.parse(last + 'T14:00:00+03:00');
   await fixture(async ({call}) => {
-    for (const [day, pendingStatus] of [[first, 'Absent'], [last, 'Awaiting clock-in']]) {
+    for (const day of [first,last]) {
       const {status, data} = await call('/api/employee/team-attendance?date=' + day, 'm');
       assert.equal(status, 200);
       assert.deepEqual(data.punches, []);
@@ -791,10 +791,8 @@ test('HTTP team attendance exempts approved full-day leave from absence and stil
       }
       assert.equal(data.statusByStaff.s, 'Approved leave');
       assert.ok(!data.absentShifts.some(row => row.staffId === 's'));
-      assert.equal(data.statusByStaff.hr, pendingStatus);
-      if (day === first) {
-        assert.ok(data.absentShifts.some(row => row.staffId === 'hr' && row.shiftStatus === 'absent'));
-      }
+      assert.equal(data.statusByStaff.hr, 'Absent');
+      assert.ok(data.absentShifts.some(row => row.staffId === 'hr' && row.shiftStatus === 'absent'));
     }
   }, workspace => {
     workspace.punches = [];
@@ -3016,6 +3014,52 @@ test('the team and employee APIs agree on approved arrival without changing reco
     staffId:'s',date:yesterday,kind,time:yesterday+'T'+time+'+03:00',shiftStart:Date.parse(yesterday+'T'+start+':00+03:00'),
   }));
 }));
+
+test('both attendance cards use the inclusive check-in cutoff, keep recorded times and mark split-period absence',async()=>{
+  const day='2025-05-14';
+  const at=clock=>Date.parse(day+'T'+clock+'+03:00');
+  const period=(id,start,end,after)=>({id,name:id,start,end,arrival:{before:30,after}});
+  for(const [clock,status] of [['10:00:00.000','Awaiting clock-in'],['10:00:00.001','Absent'],['16:00:00.000','Absent']]){
+    await fixture(async({call,read})=>{
+      const original=read();
+      const team=(await call('/api/employee/team-attendance?date='+day,'m')).data;
+      const calendar=async id=>(await call('/api/employee/calendar?month='+day.slice(0,7),id)).data.days.find(row=>row.date===day);
+      const own=await calendar('s');
+      assert.equal(team.statusByStaff.s,status);
+      assert.equal(own.teamCard.status,status);
+      assert.equal(Boolean(own.periods[0].missedArrival),status==='Absent');
+      assert.equal(Boolean(own.periods[0].awaitingArrival),status==='Awaiting clock-in');
+      assert.equal(own.status,status==='Absent'?'issue':'pending');
+      assert.equal(own.teamCard.rows[0].shiftStatus,status==='Absent'?'absent':'awaiting-arrival');
+      assert.equal(own.teamCard.rows[0].shiftClosed,false);
+      assert.equal(team.absentShifts.some(row=>row.staffId==='s'),status==='Absent');
+      const split=await calendar('hr');
+      assert.deepEqual(split.periods.map(shift=>Boolean(shift.missedArrival)),[status==='Absent',false]);
+      assert.equal(split.teamCard.status,team.statusByStaff.hr);
+      const manager=await calendar('m');
+      assert.equal(manager.periods[0].missedArrival,undefined);
+      if(clock.startsWith('16:')){
+        assert.equal(split.teamCard.status,'Working');
+        assert.equal(split.punches[0].time,day+'T14:00:00+03:00');
+        assert.equal(manager.punches[0].time,day+'T10:00:00+03:00');
+        const outsider=(await call('/api/employee/calendar?month='+day.slice(0,7),'other')).data.days.find(row=>row.date===day);
+        assert.equal(outsider.teamCard.status,'Absent');
+        assert.deepEqual(outsider.punches.map(row=>[row.kind,row.time]),[['out',day+'T15:45:00+03:00']]);
+      }
+      assert.deepEqual(read().punches,original.punches);
+      assert.deepEqual(read().requests,original.requests);
+    },workspace=>{
+      workspace.workPeriods=[period('day','09:00','17:00',60),period('am','09:00','13:00',60),period('pm','14:00','20:00',20)];
+      workspace.staff.find(person=>person.id==='hr').periodIds=['am','pm'];
+      workspace.requests=[];
+      workspace.punches=[{staffId:'m',kind:'in',date:day,time:day+'T10:00:00+03:00',shiftStart:at('09:00:00')}];
+      if(clock.startsWith('16:'))workspace.punches.push(
+        {staffId:'hr',kind:'in',date:day,time:day+'T14:00:00+03:00',shiftStart:at('14:00:00')},
+        {staffId:'other',kind:'out',date:day,time:day+'T15:45:00+03:00',shiftStart:at('09:00:00')},
+      );
+    },atTestTime(at(clock)));
+  }
+});
 
 test('permission card metadata points to the actual matching punch in both attendance APIs',async()=>fixture(async({call,read,yesterday})=>{
  const original=read().punches;

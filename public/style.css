@@ -2131,7 +2131,7 @@ html[lang="ar"] .manager-preview #manager-preview-summary .employee-team-metrics
 .attendance-status-card[data-attendance-tone=incomplete] { --attendance-tone:#e48e67; }
 .attendance-status-card[data-attendance-tone=absent] { --attendance-tone:#e17279; }
 .attendance-status-card [data-status=incomplete] { background:#633f32; color:#ffd0b4; }
-.attendance-status-card :is([data-status=working],[data-status=between],[data-status=pending],[data-status=neutral]) { background:transparent; color:inherit; }
+.attendance-status-card :is([data-status=working],[data-status=between],[data-status=pending],[data-status=awaiting-arrival],[data-status=neutral]) { background:transparent; color:inherit; }
 .manager-preview .manager-preview-person [data-status] .manager-attendance-shortfall { color:inherit; font-size:inherit; text-align:center; }
 .manager-preview .manager-preview-person .manager-attendance-total { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .manager-preview .manager-preview-person .manager-attendance-total > div { flex-wrap:wrap; column-gap:4px; row-gap:2px; }
@@ -2239,6 +2239,7 @@ html[data-theme=dark] .side-drawer:is(dialog,#period-dialog,#follow-up-workflow-
 .period-name-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
 .employee-calendar-shift { display:grid; gap:4px; padding:12px; margin-block:8px; border-radius:12px; background:var(--portal-surface); border-inline-start:3px solid var(--portal-accent); }
 .employee-calendar-shift small,.employee-day-summary span { color:var(--muted); }
+.employee-calendar-shift [data-status=absent] { justify-self:start; }
 .employee-day-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
 .employee-day-summary > div { display:grid; gap:6px; padding:10px 12px; border:1px solid var(--line); border-radius:12px; background:var(--portal-surface); font-size:.875rem; }
 .employee-day-summary bdi { font-weight:700; }
@@ -2933,31 +2934,67 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 #recruitment-stage-editor > header h2 { margin:0; font-size:1.15rem; }
 .stage-editor-form { flex:1; min-block-size:0; grid-template-rows:minmax(0,1fr) auto; gap:0; }
 .stage-editor-form > .ux-unsaved { display:none; }
-.stage-editor-body { min-block-size:0; overflow:auto; overscroll-behavior:contain; padding:14px 20px; }
-.stage-editor-body > .hint { margin:0 0 12px; }
+.stage-editor-body { min-block-size:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; padding:14px 20px 20px; }
+.stage-editor-list-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 12px; margin-block-end:10px; }
+.stage-editor-list-heading p { display:flex; align-items:center; gap:7px; margin:0; font-size:.875rem; font-weight:800; }
+.stage-editor-list-heading bdi { display:grid; place-items:center; min-inline-size:24px; block-size:24px; padding-inline:5px; border-radius:7px; background:var(--ui-control); }
+.stage-editor-list-heading small { color:var(--muted); font-size:.75rem; }
+.stage-editor-body [data-stages] { display:grid; gap:8px; }
 .stage-editor-footer { padding:12px 20px; border-block-start:1px solid var(--line); }
 .stage-editor-footer p { margin:0 0 8px; color:var(--ui-danger); }
 .stage-editor-footer p:empty { display:none; }
 .stage-editor-footer > div { display:flex; justify-content:space-between; gap:8px; }
 .stage-editor-footer .button { min-block-size:42px; margin:0; }
-.recruitment-stage-edit { position:relative; display:grid; grid-template-columns:2ch minmax(0,1fr) auto; align-items:center; gap:8px; padding:10px; border:1px solid var(--line); border-radius:9px; margin-block-end:8px; }
+.recruitment-stage-edit { position:relative; display:grid; grid-template-columns:30px minmax(0,1fr) 30px; align-items:start; gap:5px 9px; padding:8px 10px; border:1px solid var(--line); border-radius:11px; background:color-mix(in srgb,var(--ui-ink) 2%,var(--ui-surface)); }
 .recruitment-stage-edit:focus-visible { outline:2px solid var(--ui-positive); outline-offset:-2px; }
 .recruitment-stage-edit > :not(:where([data-stage-drag-zone])) { position:relative; pointer-events:none; }
 .recruitment-stage-edit :is(button,input,select,textarea,label) { pointer-events:auto; }
+.stage-editor-name { display:grid; min-inline-size:0; }
+#recruitment-stage-editor .stage-editor-name textarea, .stage-editor-name::after {
+  grid-area:1 / 1; display:block; inline-size:100%; min-inline-size:0; min-block-size:30px; margin:0; padding:4px 6px;
+  border:1px solid transparent; border-radius:6px; font-family:inherit; font-size:.98rem;
+  font-weight:800; line-height:1.35; overflow-wrap:anywhere; white-space:pre-wrap;
+}
+.stage-editor-name::after { content:attr(data-stage-name-text) " "; visibility:hidden; pointer-events:none; }
+#recruitment-stage-editor .stage-editor-name textarea {
+  background:transparent; color:inherit; resize:none; overflow:hidden;
+}
+#recruitment-stage-editor .stage-editor-name textarea:hover { background:var(--ui-control); }
+#recruitment-stage-editor .stage-editor-name textarea:focus-visible { outline:none; border-color:var(--ui-positive); background:var(--ui-control); }
+.stage-editor-remove { display:grid; align-items:center; justify-content:center; inline-size:30px; block-size:30px; padding:0; margin:0; border:0; border-radius:7px; background:transparent; color:var(--muted); cursor:pointer; font:inherit; }
+.stage-editor-remove:not([aria-disabled=true]):is(:hover,:focus-visible) { color:var(--ui-danger); background:color-mix(in srgb,var(--ui-danger) 10%,var(--ui-surface)); }
+.stage-editor-remove[aria-disabled=true] { opacity:.6; }
 .recruitment-stage-edit [data-stage-drag-zone] { position:absolute; inset:0; border-radius:inherit; cursor:grab; touch-action:none; }
-.recruitment-stage-edit [data-stage-drag-zone]:hover { background:color-mix(in srgb,var(--ui-hover) 45%,transparent); }
+.recruitment-stage-edit:has([data-stage-drag-zone]:hover) .recruitment-stage-number { color:var(--ui-positive); }
 [data-stages].is-reordering,[data-stages].is-reordering [data-stage-drag-zone] { cursor:grabbing; user-select:none; }
 .recruitment-stage-edit.is-moving,.recruitment-stage-edit.is-moving * { pointer-events:none; }
 .recruitment-stage-edit.is-moving { z-index:2; opacity:.8; background:var(--ui-surface,var(--card)); box-shadow:0 5px 16px #0003; }
 .recruitment-stage-edit:has([data-stage-toggle][aria-expanded=true]) { border-color:var(--ui-positive); }
-.recruitment-stage-tools, .recruitment-stage-config { grid-column:2 / -1; min-inline-size:0; }
-.recruitment-stage-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
-.recruitment-stage-tools > .hint { margin:0; flex:1; min-inline-size:10ch; font-size:.75rem; }
-.recruitment-stage-tools > .hint:empty { display:none; }
+.stage-editor-tools, .recruitment-stage-config { grid-column:2 / -2; min-inline-size:0; }
+.stage-editor-tools { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); align-items:stretch; gap:6px; }
+.stage-editor-tools button {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-content:center; gap:2px 7px; min-block-size:44px; min-inline-size:0;
+  padding:5px 8px; margin:0; border:1px solid transparent; border-radius:7px; background:var(--ui-control);
+  color:var(--ui-ink); font:inherit; text-align:start; cursor:pointer;
+}
+.stage-editor-tools button:is(:hover,:focus-visible) { background:var(--ui-hover); }
+.stage-editor-tools button[aria-expanded=true] { border-color:var(--ui-positive); }
+.stage-editor-tools button::after {
+  content:""; grid-area:1 / 2 / 3; align-self:center; inline-size:5px; block-size:5px; margin-inline-end:3px; border:solid currentColor;
+  border-width:0 1px 1px 0; transform:rotate(45deg); opacity:.7;
+}
+.stage-editor-tools button[aria-expanded=true]::after { transform:rotate(225deg); }
+.stage-editor-tools button > * { grid-column:1; overflow-wrap:anywhere; line-height:1.25; }
+.stage-editor-control-title { color:var(--muted); font-size:.72rem; font-weight:600; }
+.stage-editor-tools strong { font-size:.78rem; font-weight:800; }
 .recruitment-stage-config { padding:10px; border:1px solid var(--line); border-radius:8px; background:var(--ui-surface,var(--card)); }
-.recruitment-stage-rule-list { display:grid; gap:6px; margin-block-end:8px; }
+.recruitment-stage-config label { font-size:.82rem; }
+.recruitment-stage-rule-list { display:grid; margin-block-end:10px; }
 .recruitment-stage-rule-list:empty { display:none; }
-.recruitment-stage-criterion { display:grid; grid-template-columns:minmax(0,1fr) 76px auto; align-items:center; gap:8px; }
+.recruitment-stage-criterion { display:grid; grid-template-columns:minmax(0,1fr) 58px auto; align-items:center; gap:8px; padding-block:7px; border-block-end:1px solid var(--line); }
+.recruitment-stage-criterion > span { overflow-wrap:anywhere; font-size:.82rem; }
+.recruitment-stage-criterion label { margin:0; }
+.recruitment-stage-criterion input { min-inline-size:0; text-align:center; }
 .recruitment-stage-criterion-add { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:8px; }
 .recruitment-stage-criterion-add .button { margin:0; }
 .recruitment-stage-evaluation { display:grid; gap:10px; min-inline-size:0; margin:0; padding:12px; border:1px solid var(--line); border-radius:8px; }
@@ -2965,8 +3002,13 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .recruitment-stage-totals h3, .recruitment-stage-totals li, .recruitment-stage-review li { display:flex; justify-content:space-between; gap:8px; }
 .recruitment-stage-totals ul, .recruitment-stage-review { display:grid; gap:6px; padding:0; margin:6px 0; list-style:none; }
 .recruitment-stage-totals bdi, .recruitment-stage-review bdi { flex:none; font-variant-numeric:tabular-nums; }
-.recruitment-stage-number { color:var(--muted); text-align:center; font-variant-numeric:tabular-nums; }
+.recruitment-stage-number { display:grid; place-items:center; block-size:30px; border-radius:8px; background:var(--ui-control); color:var(--muted); font-size:.85rem; font-weight:800; font-variant-numeric:tabular-nums; }
 .recruitment-stage-drop { outline:2px solid var(--ui-positive); outline-offset:-2px; }
+@media(max-width:480px) {
+  #recruitment-stage-editor > header,.stage-editor-body,.stage-editor-footer { padding-inline:12px; }
+  .stage-editor-tools,.recruitment-stage-config { grid-column:2 / -1; }
+  .stage-editor-tools { grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); }
+}
 .recruitment-drawer section { margin-block:10px; }
 .recruitment-city-field { display:grid; gap:6px; }
 @media(max-width:760px) { .recruitment-opportunity { grid-template-columns:minmax(0,1fr); } }

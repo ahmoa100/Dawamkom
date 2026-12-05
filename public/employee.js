@@ -464,6 +464,9 @@ function attendanceDayLabel(day){
   if(day.correctionApproved&&day.status==='complete')return L('تصحيح معتمد','Correction approved');
   if(day.date>session?.today)return tr('مستقبلية');
   if(day.leave)return tr('إجازة معتمدة');
+  if(day.teamCard?.status==='Absent')return L('غياب','Absent');
+  if(day.teamCard?.status==='Not started')return L('لم يبدأ الدوام','Shift not started');
+  if(day.teamCard?.status==='Awaiting clock-in'&&!day.punches.length)return L('لم يسجل بعد','No clock-in yet');
   if(day.missingPunchKinds?.length)return L('بصمة ناقصة','Missing punch');
   if(day.status==='complete'&&day.periods?.some(period=>period.arrivalExcused))return L('مكتمل','Complete');
   if(day.attendedWithPermission)return L('حاضر باستئذان','Present with permission');
@@ -547,7 +550,9 @@ function renderCalendarDay() {
  };
  const shifts = periods.map(period => '<div class="employee-calendar-shift"><strong>' +
    esc(employeePeriodName(period)) + '</strong><bdi>' + esc(shiftTime(period.start) + ' — ' + shiftTime(period.end)) +
-   '</bdi><small>' + esc(duration(scheduledMinutes(period))) + '</small></div>' + (period.arrivalExcused ?
+   '</bdi><small>' + esc(duration(scheduledMinutes(period))) + '</small>' +
+   (periods.length>1&&period.missedArrival?'<span data-status="absent">'+L('غياب','Absent')+'</span>':'') +
+   '</div>' + (period.arrivalExcused ?
      '<div class="employee-day-summary"><div><span>' + L('حضور','Clock-in') + '</span><bdi>' + permission +
      '</bdi></div><div><span>' + L('انصراف','Clock-out') + '</span><bdi>' + esc(time({time:period.checkoutTime})) +
      '</bdi></div></div>' : periods.length > 1 && period.departureExcused ?
@@ -730,7 +735,7 @@ function showPresentStaff(L, panel) {
   branch.onchange = render;
   const workingFilter = ['working',L('في العمل','At work')];
   const shortfallFilter=['shortfall',L('نقص ساعات','Insufficient hours')];
-  for (const [key,text] of (panel ? [['present',L('حاضر','Present')],workingFilter,['late',L('متأخر','Late')],['incomplete',L('غير مكتمل','Incomplete')],shortfallFilter,['between',L('بين الفترات','Between shifts')],['pending',L('قيد الانتظار','Pending')],['absent',L('لم يسجل بعد','No clock-in')],['all',L('الكل','All')]] : [['all',L('الكل','All')],workingFilter,['incomplete',L('غير مكتمل','Incomplete')],shortfallFilter,['absent',L('غياب','Absent')]])) {
+  for (const [key,text] of (panel ? [['present',L('حاضر','Present')],workingFilter,['late',L('متأخر','Late')],['incomplete',L('غير مكتمل','Incomplete')],shortfallFilter,['between',L('بين الفترات','Between shifts')],['pending',L('قيد الانتظار','Pending')],['awaiting-arrival',L('لم يسجل بعد','No clock-in yet')],['absent',L('غياب','Absent')],['all',L('الكل','All')]] : [['all',L('الكل','All')],workingFilter,['incomplete',L('غير مكتمل','Incomplete')],shortfallFilter,['absent',L('غياب','Absent')]])) {
     const button = stepButton(text);
     button.setAttribute('aria-pressed',String(key === filter));
     button.dataset.attendanceFilter=key;
@@ -808,7 +813,8 @@ function showPresentStaff(L, panel) {
 
 function teamAttendanceCardTone(rows,dayStatus){
     const punches = rows.filter(row => row.kind === 'in' || row.kind === 'out');
-    if (!punches.length) return 'absent';
+    if (dayStatus === 'Absent') return 'absent';
+    if (!punches.length) return rows.some(row=>row.shiftStatus==='absent')?'absent':'awaiting-arrival';
     if (dayStatus === 'Working' || punches.some(row=>row.shiftStatus==='working')) return 'working';
     if (dayStatus === 'Between shifts') return 'between';
     if (dayStatus === 'Awaiting clock-in') return 'pending';
@@ -823,7 +829,9 @@ function teamAttendanceCardTone(rows,dayStatus){
     return punches.some(row => row.kind === 'in') ? 'present' : 'incomplete';
 }
 
-const teamAttendanceCardLabels=L=>({present:L('حاضر','Present'),working:L('في العمل','At work'),between:L('بين الفترات','Between shifts'),pending:L('قيد الانتظار','Pending'),shortfall:L('نقص ساعات','Insufficient hours'),late:L('متأخر','Late'),absent:L('لم يسجل بعد','No clock-in'),incomplete:L('غير مكتمل','Incomplete')});
+const teamAttendanceCardLabels=L=>({present:L('حاضر','Present'),working:L('في العمل','At work'),between:L('بين الفترات','Between shifts'),pending:L('قيد الانتظار','Pending'),
+  'awaiting-arrival':L('لم يسجل بعد','No clock-in yet'),shortfall:L('نقص ساعات','Insufficient hours'),late:L('متأخر','Late'),
+  absent:L('غياب','Absent'),incomplete:L('غير مكتمل','Incomplete')});
 function teamAttendanceCardLabel(tone,rows,allScheduledShiftsRecorded,L){
  if(tone==='present'){
   if(rows.some(row=>row.arrivalExcused))return L('مكتمل','Complete');
@@ -851,7 +859,8 @@ function personalAttendanceCard(day){
 
 function renderManagerTeamCards(content, summary, L, filter, filters, branchId) {
   const people = new Map();
-  for (const row of [...(summary.punches ?? []), ...(summary.absentShifts ?? [])]) {
+  const waiting=(summary.scheduledShifts ?? []).filter(shift=>shift.awaitingArrival).map(shift=>({...shift,shiftStatus:'awaiting-arrival'}));
+  for (const row of [...(summary.punches ?? []), ...(summary.absentShifts ?? []), ...waiting]) {
     if (branchId && row.branchId !== branchId) continue;
     if (!people.has(row.staffId)) people.set(row.staffId,{name:'',rows:[]});
     const person = people.get(row.staffId);
@@ -926,7 +935,8 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
         rows.some(row => row.shiftStatus === 'excused') ? L('حاضر باستئذان','Present with permission') :
         rows.some(row => row.shiftStatus === 'shortfall') ? [titles.shortfall,shortfallLabel(rows)].filter(Boolean).join(' · ') :
         rows.some(row => row.shiftStatus === 'incomplete') ? titles.incomplete :
-        rows.some(row => row.shiftClosed && row.shiftStatus === 'absent') ? L('غياب','Absent') : '';
+        rows.some(row => row.shiftStatus === 'absent') ? titles.absent :
+        rows.some(row => row.shiftStatus === 'awaiting-arrival') ? titles['awaiting-arrival'] : '';
       card.insertAdjacentHTML('beforeend','<section class="manager-preview-person-shift">'+
         (multiple?'<small>'+esc([label,shiftTime(shift),periodStatus].filter(Boolean).join(' · '))+'</small>':'')+
         '<dl class="manager-attendance-total"><div><dt>'+L('حضور','Clock-in')+'</dt><dd>'+
