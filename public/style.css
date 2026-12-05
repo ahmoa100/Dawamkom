@@ -937,10 +937,10 @@ textarea { min-height: 86px; resize: vertical; }
 .staff-profile-tabs a[aria-current="page"] { color: var(--forest); border-block-end-color: var(--forest); }
 [data-theme="dark"] .staff-profile-tabs a[aria-current="page"] { color: var(--mint); border-block-end-color: var(--mint); }
 
-.staff-directory tbody tr:has(.staff-profile-name) { cursor: pointer; transition: background-color .15s ease; }
-.staff-directory tbody tr:has(.staff-profile-name):is(:hover, :focus-within) { background: #73c9a61c; }
-.staff-directory tbody tr:is(:hover, :focus-within) > td { background: color-mix(in srgb, var(--mint) 12%, var(--dark-surface, #1b3036)); }
-.staff-directory tbody tr:is(:hover, :focus-within) .staff-profile-name { color: inherit; text-decoration: none; }
+:is(.staff-directory, .leave-balance-table) tbody tr:has(.staff-profile-name) { cursor: pointer; transition: background-color .15s ease; }
+:is(.staff-directory, .leave-balance-table) tbody tr:has(.staff-profile-name):is(:hover, :focus-within) { background: #73c9a61c; }
+:is(.staff-directory, .leave-balance-table) tbody tr:is(:hover, :focus-within) > td { background: color-mix(in srgb, var(--mint) 12%, var(--dark-surface, #1b3036)); }
+:is(.staff-directory, .leave-balance-table) tbody tr:is(:hover, :focus-within) .staff-profile-name { color: inherit; text-decoration: none; }
 .staff-profile-name { display: inline-block; min-height: 36px; padding: 8px 0; text-decoration:none; }
 
 .staff-directory:has([data-staff-link]) { margin-inline-end: 170px; }

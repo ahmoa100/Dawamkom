@@ -1151,11 +1151,15 @@ function staffServiceDuration(joinDate, today) {
   return new Intl.ListFormat(language, {type:'conjunction'}).format(parts);
 }
 function staffProfile() {
-  const match = location.hash.match(/^#staff\/([^/]+)\/(overview|attendance|leaves|personal)$/);
+  const [path, source] = location.hash.split('?');
+  const match = path.match(/^#staff\/([^/]+)\/(overview|attendance|leaves|personal)$/);
+  const fromLeaveBalances = source === 'from=leaves';
+  const back = '<a class="settings-back" href="#' + (fromLeaveBalances ? 'leaves' : 'staff') + '">' +
+    t(fromLeaveBalances ? 'Leave balances' : 'Staff') + '</a>';
   profileStaffId = match?.[1];
   profileTab = match?.[2] ?? 'overview';
   const person = state.staff.find(item => item.id === profileStaffId && (item.status !== 'Removed' || item.termination));
-  if (!person) return '<a class="settings-back" href="#staff">' + t('Staff') + '</a><p>' + t('Employee not found.') + '</p>';
+  if (!person) return back + '<p>' + t('Employee not found.') + '</p>';
   const tabs = [['overview', 'Organization overview'], ['attendance', 'Attendance'], ['leaves', 'Leaves'], ['personal', 'Personal profile']];
   let content;
   if (profileTab === 'attendance') {
@@ -1226,9 +1230,9 @@ function staffProfile() {
       person.termination.award?L('مكافأة نهاية الخدمة التقديرية','Estimated end-of-service award')+' · '+
         new Intl.NumberFormat(language,{style:'currency',currency:'SAR'}).format(person.termination.award.amount):'',
     ].filter(Boolean).join(' · '))+'</p>':'');
-  return '<a class="settings-back" href="#staff">' + t('Staff') + '</a><h1>' + esc(staffName(person)) +
+  return back + '<h1>' + esc(staffName(person)) +
     '</h1><div class="staff-profile-toolbar"><nav class="schedule-tabs staff-profile-tabs" aria-label="' + t('Personal profile') + '">' +
-    tabs.map(([key, label]) => '<a href="#staff/' + esc(person.id) + '/' + key + '"' +
+    tabs.map(([key, label]) => '<a href="#staff/' + esc(person.id) + '/' + key + (fromLeaveBalances ? '?from=leaves' : '') + '"' +
       (profileTab === key ? ' aria-current="page"' : '') + '>' + t(label) + '</a>').join('') +
     '</nav>'+actions+'</div><section class="card staff-profile-content">' + content + '</section>' +
     (profileTab === 'overview' && editingStaff?.id === person.id ? staffEditor() : '');
@@ -1489,6 +1493,8 @@ function closeStaffDialog() {
   (id ? $('[data-edit-staff="' + CSS.escape(id) + '"]') : $('#add-staff'))?.focus();
 }
 const staffName = person => (language === 'ar' ? person.nameAr : person.nameEn) || person.name || person.nameAr || person.nameEn || '';
+const staffProfileNameLink = (person, fromLeaveBalances = false) => '<a class="staff-profile-name" href="#staff/' +
+  esc(person.id) + '/overview' + (fromLeaveBalances ? '?from=leaves' : '') + '">' + esc(staffName(person)) + '</a>';
 const accountDisplayName = () => {
   const person = state?.staff.find(item => item.id === accountIdentity?.id);
   return person ? staffName(person) : accountIdentity?.name ?? '';
@@ -1600,8 +1606,7 @@ function staff() {
   const directory = state.staff.filter(person => person.status !== 'Removed')
     .sort((a, b) => Number(b.status === 'Active') - Number(a.status === 'Active'));
   const staffTable = people => table(['Name', 'Email', 'Phone', 'Job title', ...(branches.size ? ['Branch'] : []), 'Status', 'Actions'].map(t), people.map(person =>
-      ['<a class="staff-profile-name" href="#staff/' + esc(person.id) + '/overview">' +
-        esc(staffName(person)) + '</a>', '<bdi>' + esc(person.email) + '</bdi>', '<bdi>' + esc(person.phone || '—') + '</bdi>',
+      [staffProfileNameLink(person), '<bdi>' + esc(person.email) + '</bdi>', '<bdi>' + esc(person.phone || '—') + '</bdi>',
         esc(t(person.jobTitle === null ? 'Unassigned' : person.jobTitle || person.role || 'Unassigned')),
         ...(branches.size ? [esc(branches.get(person.branchId) ?? '—')] : []), badge(person.status==='Pending activation'&&person.activationEmailSent?'Activation email sent; awaiting activation':person.status),
         '<div class="activation-actions"><div class="staff-row-menu"><button type="button" class="button secondary compact" popovertarget="staff-actions-' + esc(person.id) + '" aria-label="' + t('Actions') + '">⋯</button><div popover id="staff-actions-' + esc(person.id) + '"><button type="button" class="button secondary compact staff-edit" data-edit-staff="' + esc(person.id) +
@@ -3032,7 +3037,7 @@ function leaveBalanceTable() {
     (!leaveBalanceBranch || person.branchId === leaveBalanceBranch) &&
     (!query || [person.name, person.nameAr, person.nameEn].some(name => name?.toLowerCase().includes(query)))).map(person => {
     const balance = annualLeaveBalance(person, state.today, state.requests);
-    return ['<strong>' + esc(staffName(person)) + '</strong>',
+    return [staffProfileNameLink(person, true),
       ...[balance?.start, balance?.end, balance?.opening, balance?.openingExpires,
         balance?.current, balance?.currentExpires, availableAnnualLeaveSinceHire(person,state.today,state.requests)?.available]
         .map(value => '<bdi>' + esc(typeof value === 'number' ? number.format(value) : value ?? '—') + '</bdi>'),
@@ -5263,7 +5268,7 @@ $('#nav').addEventListener('click', event => {
 window.addEventListener('hashchange', event => {
   if (!state) return;
   const previous = new URL(event.oldURL).hash.slice(1).split('?')[0];
-  const next = new URL(event.newURL).hash.slice(1).split('?')[0];
+  const [next, source] = new URL(event.newURL).hash.slice(1).split('?');
   if (previous !== next) {
     resetPageFilters();
     if (previous === 'attendance') {
@@ -5275,7 +5280,7 @@ window.addEventListener('hashchange', event => {
       selectedScheduleCell = undefined;
     }
     if (previous === 'requests') requestStatus = 'Pending';
-    if (previous === 'leaves') leaveBalanceSearch = leaveBalanceBranch = '';
+    if (previous === 'leaves' && !(next.startsWith('staff/') && source === 'from=leaves')) leaveBalanceSearch = leaveBalanceBranch = '';
     if (previous === 'followup' || previous === 'tasks') {
       followUpFilter = 'new';
       followUpKind = followUpAssignee = 'all';
@@ -5399,7 +5404,7 @@ $('#main').addEventListener('click', (event) => {
   if (leaveAdjustment) { openLeaveBalanceAdjustment(leaveAdjustment.dataset.adjustLeaveBalance); return; }
   if (event.target.closest('[data-rejected-punches]')) { void openRejectedPunches(); return; }
   if (event.target.closest('[data-all-punch-attempts]')) { openPunchAudit(); return; }
-  const staffRow = event.target.closest('.staff-directory tbody tr');
+  const staffRow = event.target.closest(':is(.staff-directory, .leave-balance-table) tbody tr');
   if (staffRow) {
     const control = event.target.closest('summary, a, button, input, select, textarea, label, [role="button"], [contenteditable="true"]');
     const profileLink = staffRow.querySelector('.staff-profile-name');
