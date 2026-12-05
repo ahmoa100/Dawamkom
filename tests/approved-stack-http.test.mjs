@@ -1994,6 +1994,28 @@ test('HTTP recruitment stage evaluators record separate scores that follow the c
  }]};
 }));
 
+test('HTTP recruitment keeps a stage without criteria free of inherited ratings and preserves recorded reviews',async()=>fixture(async({call,read})=>{
+ const route='/api/recruitment';
+ const initial=read().recruitment.campaigns[0].members[0].reviews;
+ const input={operation:'review',version:0,campaignId:'campaign',candidateId:'candidate',stage:'contact',
+   priority:'medium',outcome:'active',rating:'',note:'تم إرسال موعد الزيارة.'};
+ assert.equal((await call(route,'owner',{...input,stageCriterionStars:{communication:8}})).status,400);
+ assert.deepEqual(read().recruitment.campaigns[0].members[0].reviews,initial);
+ assert.equal((await call(route,'owner',input)).status,200);
+ const reviews=read().recruitment.campaigns[0].members[0].reviews;
+ assert.deepEqual(reviews.slice(0,-1),initial);
+ assert.equal(reviews.at(-1).note,input.note);
+ assert.deepEqual(reviews.at(-1).criteriaScores,{});
+ assert.equal(reviews.at(-1).stageStars,undefined);
+ assert.equal(reviews.at(-1).stageEvaluation,undefined);
+},(workspace,{today})=>{
+ workspace.recruitment={version:0,candidates:[{id:'candidate',name:'Candidate',source:'jadarat'}],campaigns:[{
+  id:'campaign',title:'Fixture campaign',deadline:today,stages:[{id:'contact',label:'رسالة الواتساب بموعد الزيارة',criteria:[]}],
+  scorecard:[{id:'communication'}],members:[{candidateId:'candidate',stage:'contact',outcome:'active',priority:'medium',
+    reviews:[{stage:'contact',criteriaScores:{communication:7},by:'Previous evaluator',date:today,stageStars:7}]}],
+ }]};
+}));
+
 test('HTTP recruitment archives selection criteria, keeps scores, and saves selections without weights',async()=>fixture(async({call,read})=>{
  const route='/api/recruitment';
  let data=(await call(route,'owner')).data;

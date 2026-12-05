@@ -34,15 +34,17 @@ const largeDirectory=Array.from({length:contactCount-importMatches.length},(_,in
   specialty:'اللغة الإنجليزية',language:'متقدم',nationality:'سعودية',
   contactHistory:[{date:'2026-01-01',note:'ملاحظة تجريبية لقياس حجم تنزيل بيانات جهات الاتصال. '.repeat(5)}],
 }));
+const stageCriteria=['english','attire','communication','availability'];
 const workspace = {company:'Fixture',staff,locations:[{id:'a',name:'Branch A'},{id:'b',name:'Branch B'}],
   staffRoles:['Employee','Manager'],requests:[],punches:[],workPeriods:[],workAssignments:[],
   recruitment:{version:0,candidates:[...importMatches,...largeDirectory],campaigns:[{
     id:'candidate-review-fixture',title:'ترشيح تجريبي',job:'خدمة العملاء',branch:'all',source:'jadarat',deadline:'2026-12-31',
-    stages:[{id:'hr'},{id:'language'},{id:'manager'},{id:'decision'}],
-    scorecard:['english','attire','communication','availability'].map(id=>({id})),
-    members:importMatches.slice(0,13).map(({id},index)=>({candidateId:id,stage:'hr',priority:'medium',outcome:'active',reviews:index===0?[{
+    stages:[{id:'hr',criteria:stageCriteria.map(id=>({id,maxPoints:10}))},
+      {id:'language',label:'رسالة الواتساب بموعد الزيارة',evaluatorId:'account-owner'},{id:'manager'},{id:'decision'}],
+    scorecard:stageCriteria.map(id=>({id})),
+    members:[...importMatches.slice(0,13).map(({id},index)=>({candidateId:id,stage:'hr',priority:'medium',outcome:'active',reviews:index===0?[{
       stage:'hr',by:'مقيّم تجريبي',date:'2026-12-01',stageStars:4,criteriaScores:{english:8,attire:6,communication:9,availability:7},
-    }]:[]})),
+    }]:[]})),{candidateId:largeDirectory[0].id,stage:'language',priority:'medium',outcome:'active',reviews:[]}],
   }]}};
 for (const file of readdirSync(root).filter(name=>name.endsWith('.mjs'))) cpSync(join(root,file),join(directory,file));
 cpSync(join(root,'public'),join(directory,'public'),{recursive:true});
@@ -228,6 +230,27 @@ try {
     })), 'Section headings must sit below their top borders');
     await review.getByRole('button',{name:'إغلاق',exact:true}).click();
     await review.waitFor({state:'hidden'});
+    if(width===1240){
+      const card=page.locator('[data-recruit=board-card][data-id="'+largeDirectory[0].id+'"]');
+      await card.click();
+      const popup=page.locator('#recruitment-candidate-popover');
+      const stage=popup.locator('[data-review-stage=language]');
+      await stage.locator('summary').click();
+      await stage.getByText('لا توجد معايير تقييم لهذه المرحلة.',{exact:true}).waitFor();
+      assert.equal(await stage.locator('.candidate-stage-score-row,.candidate-stage-stars').count(),0);
+      assert.equal(await popup.locator('.candidate-compact-scorecard').count(),0);
+      await popup.getByRole('button',{name:'إضافة ملاحظة',exact:true}).click();
+      const note=page.getByRole('dialog',{name:'إضافة ملاحظة',exact:true});
+      assert.equal(await note.locator('.stage-review-criterion,[data-stage-overall]').count(),0);
+      await note.locator('[name=note]').fill('تم إرسال موعد الزيارة.');
+      await note.getByRole('button',{name:'حفظ الملاحظة',exact:true}).click();
+      await note.waitFor({state:'hidden'});
+      const openCard=popup.locator('[data-review-stage=language]');
+      if(!await popup.isVisible())await card.click();
+      await openCard.locator('summary').click();
+      await openCard.getByText('تم إرسال موعد الزيارة.',{exact:true}).waitFor();
+      assert.equal(await openCard.locator('.candidate-stage-score-row').count(),0);
+    }
     await page.reload();
     await page.locator('[data-recruit=mode][data-id=pool]').click();
     const toolbar=page.locator('.recruitment-pool-toolbar');

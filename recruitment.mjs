@@ -443,10 +443,9 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
         require(!ratingCurrentStage || !evaluatorId || body.assessorId===undefined || body.assessorId===evaluatorId,
           'يُسجّل التقييم باسم مسؤول المرحلة.');
         const criteria=activeStage?.criteria??[];
-        const expectedCriteria=criteria.length?criteria:campaign.scorecard??[];
-        require(criterionStars===undefined || (expectedCriteria.length && body.stageScores===undefined && !Object.keys(criteriaScores).length &&
+        require(criterionStars===undefined || (criteria.length && body.stageScores===undefined && !Object.keys(criteriaScores).length &&
           criterionStars && typeof criterionStars==='object' && !Array.isArray(criterionStars) &&
-          Object.keys(criterionStars).length===expectedCriteria.length && expectedCriteria.every(({id})=>Object.hasOwn(criterionStars,id) &&
+          Object.keys(criterionStars).length===criteria.length && criteria.every(({id})=>Object.hasOwn(criterionStars,id) &&
             Number.isInteger(criterionStars[id])&&criterionStars[id]>=0&&criterionStars[id]<=10)),
         'اختر درجة من ٠ إلى ١٠ لكل معيار.');
         let stageEvaluation;
@@ -465,11 +464,10 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
         }
         const at = new Date().toISOString();
         const numericEnglish = scores.english && scale===englishLevelScale;
-        const savedCriteriaScores=!criteria.length&&criterionStars!==undefined?criterionStars:criteriaScores;
-        const ratings=stageEvaluation?.map(criterion=>criterion.stars??10*criterion.points/criterion.maxPoints)??Object.values(savedCriteriaScores);
+        const ratings=stageEvaluation?.map(criterion=>criterion.stars??10*criterion.points/criterion.maxPoints)??Object.values(criteriaScores);
         const overall=ratings.length?Math.round(100*ratings.reduce((sum,value)=>sum+value,0)/ratings.length)/100:undefined;
         member.reviews.push({stage:member.stage,label:activeStage?.label,
-          note,rating,scores,criteriaScores:savedCriteriaScores,actorId,by:actor,date:today,at,...(numericEnglish?{englishScale:scale}:{}),
+          note,rating,scores,criteriaScores,actorId,by:actor,date:today,at,...(numericEnglish?{englishScale:scale}:{}),
           ...(assessor&&assessor.id!==access.evaluatorId?{assessorId:assessor.id,assessorName:assessor.name}:{}),
           ...(stageEvaluation?{stageEvaluation}:{}),
           ...(overall===undefined?{}:{stageStars:overall}),

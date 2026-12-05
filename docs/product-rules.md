@@ -52,6 +52,10 @@ For example, on a 09:00–17:00 shift, an open 09:00 arrival is **At work** at 1
 | Documents | A reminder becomes eligible at the configured expiry threshold, including the boundary day. Shortening the lead time preserves an already assigned follow-up. | [Document reminder tests](../tests/document-alerts.test.mjs) |
 | Shift reminders | A matching punch suppresses the corresponding reminder. Rest days and approved leave do not generate ordinary shift reminders. | [Reminder scenarios](../tests/attendance-reminders.test.mjs) |
 
+## Recruitment stage evaluations
+
+تعرض بطاقة المرشح معايير التقييم المحددة للمرحلة نفسها. إذا كانت مرحلة «رسالة الواتساب بموعد الزيارة» بدون معايير، تظهر بيانات المسؤول والملاحظات، وتتاح إضافة ملاحظة لمسؤول المرحلة. يُحسب التقييم من درجات معايير المرحلة، وتبقى الدرجات المسجلة سابقًا ضمن سجل المرشح. [اختبارات التوظيف](../tests/approved-stack-http.test.mjs) · [اختبار بطاقة المرشح في المتصفح](../tests/browser/staff-directory-check.mjs).
+
 ## Keeping the register current
 
 1. Use chat to discuss a change. Record the agreed outcome here with a concrete example, the affected screens or reports, and a link to the relevant test.
