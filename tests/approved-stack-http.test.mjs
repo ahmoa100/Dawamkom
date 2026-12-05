@@ -1882,6 +1882,38 @@ test('HTTP recruitment removes selected campaign members atomically and retains 
  }]};
 }));
 
+test('HTTP bulk evaluation reset archives only the selected candidates in the current nomination',async()=>fixture(async({call,read})=>{
+ const path='/api/recruitment';
+ const reset={operation:'reset-evaluations',campaignId:'campaign',version:0,candidateIds:['one','two']};
+ const original=read().recruitment;
+ assert.equal((await call(path,'hr',reset)).status,400);
+ assert.equal((await call(path,'owner',{...reset,candidateIds:['one','one']})).status,400);
+ assert.equal((await call(path,'owner',{...reset,candidateIds:['one','missing']})).status,400);
+ assert.deepEqual(read().recruitment,original);
+ const saved=await call(path,'owner',reset);
+ assert.equal(saved.status,200);
+ assert.equal(Object.hasOwn(saved.data.campaigns[0],'evaluationResets'),false);
+ assert.deepEqual(saved.data.campaigns[0].members.map(member=>member.reviews.length),[0,0,1]);
+ assert.deepEqual(saved.data.campaigns[0].members.map(member=>[member.stage,member.outcome]),[['hr','active'],['language','later'],['hr','active']]);
+ assert.deepEqual(saved.data.campaigns[1].members,original.campaigns[1].members);
+ assert.equal(saved.data.candidates[0].englishAssessment.value,12);
+ const archive=read().recruitment.campaigns[0].evaluationResets[0];
+ assert.deepEqual(archive.candidates,original.campaigns[0].members.slice(0,2).map(({candidateId,reviews})=>({candidateId,reviews})));
+ assert.ok(archive.by&&archive.at);
+ assert.equal((await call(path,'owner',{...reset,version:1})).status,400);
+ assert.equal(read().recruitment.campaigns[0].evaluationResets.length,1);
+},(workspace,{today})=>{
+ Object.assign(workspace.rolePermissions.HR.values,{recruitmentView:true,recruitmentEdit:true,recruitmentDecide:false});
+ const candidates=['one','two','stay'].map(id=>({id,name:id}));
+ candidates[0].englishAssessment={value:12,scale:'levels-20',by:'Fixture',date:today};
+ const review={stage:'hr',by:'Fixture',date:today,stageStars:8};
+ const members=candidates.map(({id})=>({candidateId:id,stage:id==='two'?'language':'hr',priority:'medium',
+  outcome:id==='two'?'later':'active',reviews:[review]}));
+ const campaign={title:'Fixture campaign',deadline:today,stages:[{id:'hr'},{id:'language'}]};
+ workspace.recruitment={version:0,candidates,campaigns:[{...campaign,id:'campaign',members},
+  {...campaign,id:'other',members:[members[0]]}]};
+}));
+
 test('HTTP recruitment stage evaluators record separate scores that follow the candidate',async()=>fixture(async({call,read})=>{
  const route='/api/recruitment';
  let data=(await call(route,'owner')).data;
@@ -1914,7 +1946,9 @@ test('HTTP recruitment stage evaluators record separate scores that follow the c
  assert.equal((await save({...score,stageScores:{communication:18},stageStars:11},'hr')).status,400);
  assert.equal((await save({...score,stageStars:8},'hr')).status,400);
  assert.equal((await save({...score,stage:'language',stageScores:{communication:18},stageStars:8},'hr')).status,400);
- assert.equal((await save({...score,stageScores:{communication:18},stageStars:8},'hr')).status,200);
+ assert.equal((await save({...score,stageCriterionStars:{communication:11},stageStars:8},'hr')).status,400);
+ assert.equal((await save({...score,assessorId:'m',stageCriterionStars:{communication:9},stageStars:8},'hr')).status,400);
+ assert.equal((await save({...score,stageCriterionStars:{communication:9},stageStars:8},'hr')).status,200);
  assert.equal(data.campaigns[0].members[0].stage,'hr');
  assert.equal((await save(review,'hr')).status,200);
  assert.equal(data.campaigns[0].members[0].stage,'language');
@@ -1924,6 +1958,7 @@ test('HTTP recruitment stage evaluators record separate scores that follow the c
  const member=read().recruitment.campaigns[0].members[0];
  assert.equal(member.stage,'decision');
  assert.equal(member.reviews[0].stageStars,8);
+ assert.equal(member.reviews[0].stageEvaluation[0].stars,9);
  assert.equal(member.reviews[0].assessorName,undefined);
  assert.equal(member.reviews[1].assessorId,'hr');
  assert.equal(member.reviews[1].assessorName,'hr');

@@ -112,11 +112,21 @@ try {
     await page.locator('[data-stage-resize]').first().press('ArrowRight');
     await assertCardEdges();
     await cards.first().click();
+    await page.getByRole('button',{name:'تفاصيل الترشيح',exact:true}).click();
+    const nomination=page.getByRole('dialog',{name:'تفاصيل الترشيح'});
+    await nomination.getByRole('button',{name:'بيانات المرشح',exact:true}).click();
+    await nomination.getByRole('region',{name:'بيانات المرشح'}).waitFor();
+    assert.equal(await nomination.locator('[data-nomination-pane]:visible').count(),1);
+    await nomination.getByRole('button',{name:'إغلاق',exact:true}).click();
+    await nomination.waitFor({state:'hidden'});
+    await cards.first().click();
     await page.getByRole('button',{name:'تسجيل تقييم',exact:true}).click();
     const review=page.getByRole('dialog',{name:'تسجيل تقييم'});
-    assert.equal(await review.getByRole('spinbutton').count(),4);
-    assert.equal(await review.getByRole('radio').count(),10);
-    const reviewSections=review.locator('.stage-review-body fieldset');
+    assert.equal(await review.locator('[name=assessorId]').count(),0);
+    await review.locator('.stage-review-evaluator').waitFor();
+    assert.equal(await review.locator('.stage-review-criterion').count(),4);
+    assert.deepEqual(await review.locator('.stage-review-star-scale').evaluateAll(rows=>rows.map(row=>row.children.length)),[10,10,10,10,10]);
+    const reviewSections=review.locator('.stage-review-body > :is(.stage-review-criteria,.stage-review-stars)');
     assert.ok(await reviewSections.evaluateAll(sections=>sections.every(section=>{
       const top=section.getBoundingClientRect().top;
       return section.querySelector('h3').getBoundingClientRect().top-top>=6;

@@ -240,10 +240,11 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
   } else if (body.operation === 'add-criterion') {
     require(access.edit,'تحتاج صلاحية تعديل التوظيف.');
     const label = field(body.label,70,true);
-    require(['E','👔','💬','📚','🎓','🤝','🗓','🧩','💻','★'].includes(body.icon),'اختر أيقونة من المكتبة.');
+    const icon=body.icon??'★';
+    require(['E','👔','💬','📚','🎓','🤝','🗓','🧩','💻','★'].includes(icon),'اختر أيقونة من المكتبة.');
     const active = recruitmentCriteria(data).filter(item=>!item.archived);
     require(active.length < defaultCriteria.length + 100 && !active.some(item => item.label === label),'المعيار موجود أو وصلت المكتبة للحد الأقصى.');
-    (data.criteriaLibrary??=[]).push({id:randomUUID(),label,icon:body.icon});
+    (data.criteriaLibrary??=[]).push({id:randomUUID(),label,icon});
   } else if (body.operation === 'delete-criterion') {
     require(access.edit && recruitmentCriteria(data).some(item=>item.id===body.criterionId&&!item.archived),
       'المعيار غير متاح أو لا تملك صلاحية حذفه.');
@@ -315,6 +316,15 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       const removedAt=new Date().toISOString();
       (campaign.removedMembers??=[]).push(...selected.map(item=>({...item,removedAt,removedBy:actorId})));
       campaign.members=campaign.members.filter(item=>!ids.has(item.candidateId));
+    } else if (body.operation === 'reset-evaluations') {
+      require(access.decide,'تحتاج صلاحية القرار لإعادة تعيين التقييمات.');
+      const ids=new Set(Array.isArray(body.candidateIds)?body.candidateIds:[]);
+      const selected=campaign.members.filter(item=>ids.has(item.candidateId));
+      require(ids.size>0 && ids.size===body.candidateIds.length && selected.length===ids.size &&
+        selected.every(item=>item.reviews?.length),'تغيّرت تقييمات المرشحين. حدّث القائمة وحاول مرة أخرى.');
+      (campaign.evaluationResets??=[]).push({at:new Date().toISOString(),by:actorId,
+        candidates:selected.map(({candidateId,reviews})=>({candidateId,reviews}))});
+      for(const item of selected)item.reviews=[];
     } else if (body.operation === 'advance-visible' || body.operation === 'move-candidates') {
       const advance=body.operation==='advance-visible';
       const stageIndex=campaign.stages.findIndex(stage=>stage.id===body.stage);
@@ -333,9 +343,12 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       require(member && !candidate.excluded && campaign.stages.some(stage => stage.id === body.stage) &&
         priorities.includes(body.priority) && outcomes.includes(body.outcome), 'تحقق من المرحلة والتقييم.');
       const note = field(body.note, 1000);
+      const decisionReason=body.decisionReason===undefined?'':field(body.decisionReason,1000);
       require((body.outcome === member.outcome && !body.excludeFuture) || access.decide, 'تحتاج صلاحية تسجيل القرار.');
       require(!body.excludeFuture || body.outcome === 'excluded', 'اختر الاستبعاد لتطبيقه على الترشيحات المستقبلية.');
-      require(body.outcome !== 'excluded' || note, 'اكتب سبب الاستبعاد.');
+      require(!decisionReason || (access.decide&&body.outcome==='excluded'),'تحتاج صلاحية تسجيل القرار.');
+      require(body.outcome !== 'excluded' || note || decisionReason ||
+        (member.outcome==='excluded'&&member.decisionReason), 'اكتب سبب الاستبعاد.');
       const rating = field(body.rating, 40);
       const scores=body.scores??{};
       const scale=body.englishScale;
@@ -347,25 +360,35 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
           Number.isInteger(value) && value >= 0 && value <= 10),'أدخل درجة بين ٠ و١٠.');
       const activeStage=campaign.stages.find(stage=>stage.id===member.stage);
       const stars=body.stageStars;
+      const criterionStars=body.stageCriterionStars;
       require(stars===undefined || (Number.isInteger(stars)&&stars>=1&&stars<=10),'اختر تقييمًا عامًا من نجمة إلى عشر نجوم.');
       require(stars===undefined || (body.stage===member.stage && body.priority===member.priority && body.outcome===member.outcome && !body.excludeFuture),
         'تغيّرت بيانات الترشيح. حدّث القائمة قبل تسجيل التقييم.');
-      const hasEvaluation=Boolean(note || rating || Object.keys(scores).length || Object.keys(criteriaScores).length || body.stageScores!==undefined || stars!==undefined);
+      const hasEvaluation=Boolean(note || rating || Object.keys(scores).length || Object.keys(criteriaScores).length || body.stageScores!==undefined || stars!==undefined || criterionStars!==undefined);
       if (hasEvaluation) {
         const evaluatorId=activeStage?.evaluatorId;
         require(!evaluatorId || evaluatorId===access.evaluatorId,'تسجيل التقييم متاح لمسؤول هذه المرحلة.');
         const assessor=stageEvaluators.find(person=>person.id===body.assessorId);
         require(body.assessorId===undefined || assessor,'اختر مقيّمًا متاحًا.');
+        require(stars===undefined || !evaluatorId || body.assessorId===undefined || body.assessorId===evaluatorId,
+          'يُسجّل التقييم باسم مسؤول المرحلة.');
         const criteria=activeStage?.criteria??[];
+        require(criterionStars===undefined || (stars!==undefined && criteria.length && body.stageScores===undefined &&
+          criterionStars && typeof criterionStars==='object' && !Array.isArray(criterionStars) &&
+          Object.keys(criterionStars).length===criteria.length && criteria.every(({id})=>Object.hasOwn(criterionStars,id) &&
+            Number.isInteger(criterionStars[id])&&criterionStars[id]>=0&&criterionStars[id]<=10)),
+        'اختر درجة من ٠ إلى ١٠ لكل معيار.');
         let stageEvaluation;
         if (criteria.length || body.stageScores!==undefined) {
-          const stageScores=body.stageScores;
+          const stageScores=criterionStars===undefined?body.stageScores:Object.fromEntries(criteria.map(({id,maxPoints})=>
+            [id,Math.round(criterionStars[id]*maxPoints/10)]));
           require(criteria.length && stageScores && typeof stageScores==='object' && !Array.isArray(stageScores) &&
             Object.keys(stageScores).length===criteria.length &&
             criteria.every(({id,maxPoints})=>Object.hasOwn(stageScores,id) && Number.isInteger(stageScores[id]) &&
               stageScores[id]>=0 && stageScores[id]<=maxPoints),'أدخل درجة لكل معيار ضمن الحد المحدد للمرحلة.');
           const library=new Map(recruitmentCriteria(data).map(criterion=>[criterion.id,criterion.label]));
-          stageEvaluation=criteria.map(({id,maxPoints})=>({id,label:library.get(id),maxPoints,points:stageScores[id]}));
+          stageEvaluation=criteria.map(({id,maxPoints})=>({id,label:library.get(id),maxPoints,points:stageScores[id],
+            ...(criterionStars===undefined?{}:{stars:criterionStars[id]})}));
         } else if(stars!==undefined) {
           require((campaign.scorecard??[]).every(({id})=>Object.hasOwn(criteriaScores,id)),'أدخل درجة لكل معيار في المرحلة.');
         }
@@ -382,6 +405,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       member.stage = body.stage;
       member.priority = body.priority;
       member.outcome = body.outcome;
+      if(decisionReason)member.decisionReason=decisionReason;
       if (body.excludeFuture) candidate.excluded = true;
     } else {
       throw new Error('إجراء غير معروف.');

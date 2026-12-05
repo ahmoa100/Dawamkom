@@ -3088,7 +3088,8 @@ export async function handleRequest(req, res, punchBatch) {
         ...candidate,englishAssessment:assessments.get(candidate.id),
         ...(recruitmentAccess.edit?{accommodation}:{}),
       }));
-      return {...data, criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates,
+      const campaigns=data.campaigns.map(({evaluationResets,...campaign})=>campaign);
+      return {...data, criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates,campaigns,
         access:recruitmentAccess, importSuggestionsAvailable:Boolean(recruitmentSuggestionKey),
         contactOwners:recruitmentContactOwners(source), stageEvaluators:recruitmentStageEvaluators(source), stageAssignees,
         branches:(source.locations??[]).map(({id,name})=>({id,name}))};
