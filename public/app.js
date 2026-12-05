@@ -4173,7 +4173,7 @@ function lastFollowUpComment(item,L) {
   return '<span>'+esc(followUpPerson(comment.by))+'</span>'+
     (comment.at?'<small><bdi>'+esc(dateText(comment.at))+'</bdi></small>':'');
 }
-const followUpPerson=id=>id==='account-administrator'?followUpLabel('مسؤول الحساب','Account administrator'):staffName([...state.staff,...(state.followUpAssigneeChoices??[])].find(p=>p.id===id)??{name:followUpLabel('إداري سابق','Former administrator')});
+const followUpPerson=(id, fallback=followUpLabel('إداري سابق','Former administrator'))=>id==='account-administrator'?followUpLabel('مسؤول الحساب','Account administrator'):staffName([...state.staff,...(state.followUpAssigneeChoices??[])].find(p=>p.id===id)??{name:fallback});
 function followUpFields(item){
  const labels={email:['البريد','Email'],phone:['الجوال','Phone'],identityNumber:['الهوية / الإقامة','Identity / residence'],nationality:['الجنسية','Nationality'],joinDate:['تاريخ الانضمام','Joining date'],jobTitle:['المسمى الوظيفي','Job title'],iban:['الآيبان','IBAN'],residencyExpiryDate:['انتهاء الإقامة','Residence expiry'],gosi:['بيانات التأمينات','GOSI settings'],expiry:['تاريخ انتهاء المستند','Document expiry']};
  return (item.fields??[]).map(k=>labels[k]?followUpLabel(...labels[k]):k).join('، ');
@@ -4196,6 +4196,7 @@ function automaticFollowUps(){
 }
 let ticketSubview='tickets',ticketFilter='all',ticketSearch='',activeTicket=null;
 let ticketDetailShare=null;
+const pendingTicketActions=new Set();
 const ticketFilters=['all','new','in-progress','review','overdue','waiting','archive'];
 const ticketIsArchived=item=>['completed','cancelled'].includes(item?.ticketWorkflow?.stage);
 function manualTickets(){
@@ -4301,10 +4302,20 @@ function manualTicketParts(){
  const r=selected.assignment,w=selected.ticketWorkflow;
  const actor=state.isCompanyOwner?'account-administrator':accountIdentity?.id;
  const actions=ticketWorkflowActions(r,actor,state.isCompanyOwner||canManageFollowUpUI()&&state.locations.some(branch=>branch.id===selected.branchId));
+ const pending=pendingTicketActions.has(selected.id);
+ const decisions=actions.filter(operation=>operation==='ticket-approve'||operation==='ticket-return');
+ const reviewerId=w.submission?.reviewer??[r.assignedBy,r.createdBy].find(id=>id&&id!==r.assigneeId)??'account-administrator';
+ const review=w.stage==='review'?'<section class="ticket-wf-review'+(decisions.length?' is-actionable':'')+'" aria-labelledby="ticket-wf-review-title">'+
+  '<h3 id="ticket-wf-review-title">'+(decisions.length?L('راجع التسليم','Review the delivery'):L('مراجعة التسليم','Delivery review'))+'</h3>'+
+  '<p class="ticket-wf-reviewer">'+L('مسؤول المراجعة','Assigned reviewer')+' <strong>'+esc(followUpPerson(reviewerId,L('المراجع المعيّن','Assigned reviewer')))+'</strong></p>'+
+  (w.submission?.note?'<div class="ticket-wf-review-note"><small>'+L('ملخص التسليم','Delivery summary')+'</small><p dir="auto">'+esc(w.submission.note)+'</p></div>':'')+
+  (decisions.length?'<div class="actions ticket-wf-review-actions">'+ticketWorkflowButtons(decisions,L,pending)+'</div>':
+   '<p class="ticket-wf-review-help">'+L('بانتظار قرار المراجع المخوّل.','Waiting for a decision from an authorized reviewer.')+'</p>')+
+  '<p class="ticket-wf-review-status" data-ticket-review-status role="status">'+(pending?L('جارٍ حفظ قرار المراجعة…','Saving the review decision…'):'')+'</p></section>':'';
  const history=(r.events??[]).slice(-6).reverse();
  const details='<div class="ticket-wf-heading"><h2>'+esc(selected.name)+'</h2><span class="ticket-wf-pill '+w.stage+'">'+ticketStageLabel(w.stage,L)+'</span></div>'+
  '<p class="hint"><bdi>'+esc(selected.number)+'</bdi> · '+esc(followUpPerson(r.assigneeId)||L('غير مسند','Unassigned'))+' · '+(w.priority==='high'?L('أولوية عالية','High priority'):L('أولوية عادية','Normal priority'))+'</p>'+
- ticketWorkflowSummary(w,L)+'<div class="actions ticket-wf-actions">'+ticketWorkflowButtons(actions,L)+
+ review+ticketWorkflowSummary(w,L)+'<div class="actions ticket-wf-actions">'+ticketWorkflowButtons(actions.filter(operation=>!decisions.includes(operation)),L,pending)+
  '<button class="button secondary" type="button" data-follow-up-open="'+esc(selected.id)+'">'+L('التعليقات والتفاصيل','Comments and details')+'</button></div>'+
  '<h3>'+L('سجل التغييرات','Activity history')+'</h3><ol class="ticket-wf-history">'+history.map(event=>'<li><strong>'+esc(ticketEventLabel(event.type,L)??L('نشاط التذكرة','Ticket activity'))+'</strong> <small><bdi>'+esc(ticketTime(event.at,L))+'</bdi></small>'+(event.note?'<p dir="auto">'+esc(event.note)+'</p>':'')+'</li>').join('')+'</ol>';
  return {queue,detail:details};
@@ -4332,13 +4343,24 @@ function paintManualTickets(){
 }
 function submitWorkflowAction(button){
  const item=manualTickets().find(entry=>entry.id===activeTicket);
- if(!item)return;
+ if(!item||pendingTicketActions.has(item.id))return;
  const operation=button.dataset.ticketOperation;
  const write=async payload=>{
-  await save('follow-up/update',{...payload,itemId:item.id,expectedVersion:item.assignment.version});
-  activeTicket=item.id;
-  ticketFilter=ticketIsArchived(manualTickets().find(entry=>entry.id===item.id))?'archive':'all';
-  paintManualTickets();
+  if(pendingTicketActions.has(item.id))return;
+  pendingTicketActions.add(item.id);
+  if(activeTicket===item.id){
+   for(const control of document.querySelectorAll('[data-ticket-detail] [data-ticket-operation]'))control.disabled=true;
+   const status=document.querySelector('[data-ticket-review-status]');
+   if(status)status.textContent=followUpLabel('جارٍ حفظ قرار المراجعة…','Saving the review decision…');
+  }
+  try{
+   await save('follow-up/update',{...payload,itemId:item.id,expectedVersion:item.assignment.version},{refreshView:false});
+   if(activeTicket===item.id)ticketFilter=ticketIsArchived(manualTickets().find(entry=>entry.id===item.id))?'archive':'all';
+   if(operation==='ticket-approve'||operation==='ticket-return')say(ticketEventLabel(operation,followUpLabel));
+  }finally{
+   pendingTicketActions.delete(item.id);
+   paintManualTickets();
+  }
  };
  if(['ticket-approve','ticket-receive','ticket-resume'].includes(operation))void run(button,()=>write({operation}));
  else void runTicketWorkflowAction(operation,item.ticketWorkflow,followUpLabel,write);

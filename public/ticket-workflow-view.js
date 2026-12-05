@@ -72,8 +72,8 @@ export function ticketWorkflowSummary(workflow,L){
  (w.cancellation?'<p class="ticket-wf-message">'+L('سبب الإلغاء · ','Cancellation reason · ')+e(w.cancellation.reason)+'</p>':'');
 }
 
-export function ticketWorkflowButtons(available,L){
- return available.map(operation=>'<button type="button" class="button '+(['ticket-receive','ticket-submit','ticket-approve','ticket-resume'].includes(operation)?'primary':'secondary')+'" data-ticket-operation="'+e(operation)+'">'+L(...actions[operation].label)+'</button>').join('');
+export function ticketWorkflowButtons(available,L,disabled=false){
+ return available.map(operation=>'<button type="button" class="button '+(['ticket-receive','ticket-submit','ticket-approve','ticket-resume'].includes(operation)?'primary':'secondary')+'" data-ticket-operation="'+e(operation)+'"'+(disabled?' disabled':'')+'>'+L(...actions[operation].label)+'</button>').join('');
 }
 
 export function ticketLocalInput(date){

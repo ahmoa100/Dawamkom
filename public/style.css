@@ -3904,6 +3904,17 @@ html:has(.ticket-wf-layout){scrollbar-gutter:stable}
 .ticket-wf-pill.danger,.ticket-wf-message.danger{color:#812b38;background:#fde1e5;border-color:transparent}
 .ticket-wf-message.good{color:#15523d;background:#d7f2e6;border-color:transparent}
 .ticket-wf-heading h2{margin:0;overflow-wrap:anywhere}
+.ticket-wf-review{margin-block:12px;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--ui-surface,var(--card));overflow-wrap:anywhere}
+.ticket-wf-review.is-actionable{border-inline-start:3px solid var(--ui-positive,var(--forest))}
+.ticket-wf-review h3,.ticket-wf-review p{margin:0}
+.ticket-wf-review h3{font-size:1rem}
+.ticket-wf-review .ticket-wf-reviewer{margin-block-start:4px;color:var(--muted);font-size:.85rem}
+.ticket-wf-reviewer strong{margin-inline-start:4px;color:var(--text)}
+.ticket-wf-review-note{margin-block-start:10px;padding-block-start:8px;border-block-start:1px solid var(--line)}
+.ticket-wf-review-note small,.ticket-wf-review-status{color:var(--muted)}
+.ticket-wf-review-note p{white-space:pre-wrap}
+.ticket-wf-review-actions{margin-block-start:10px;gap:8px;flex-wrap:wrap}
+.ticket-wf-review .ticket-wf-review-status:not(:empty),.ticket-wf-review .ticket-wf-review-help{margin-block-start:8px;color:var(--muted)}
 .ticket-wf-criteria,.ticket-wf-dates>div,.ticket-wf-message{padding:9px 11px;border:1px solid var(--line);border-radius:9px;overflow-wrap:anywhere}
 .ticket-wf-criteria,.ticket-wf-message{margin:10px 0}
 .ticket-wf-criteria p,.ticket-wf-history p{margin:4px 0 0}
