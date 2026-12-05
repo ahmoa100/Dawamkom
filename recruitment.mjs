@@ -449,20 +449,34 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       const stars=body.stageStars;
       const criterionStars=body.stageCriterionStars;
       const ratingCurrentStage=stars!==undefined||criterionStars!==undefined;
-      require(activeStage?.kind!=='communication' || !(rating || Object.keys(scores).length || Object.keys(criteriaScores).length ||
+      const advanceReview=body.evaluationStageId!==undefined;
+      const reviewStage=advanceReview?campaign.stages.find(stage=>stage.id===body.evaluationStageId):activeStage;
+      if(advanceReview){
+        require(activeStage && reviewStage && reviewStage.kind!=='communication' && member.outcome==='active' &&
+          campaign.stages.indexOf(reviewStage)>campaign.stages.indexOf(activeStage),
+          'اختر مرحلة تقييم قادمة لهذا المرشح.');
+        require(reviewStage.evaluatorId && reviewStage.evaluatorId===access.evaluatorId,
+          'تسجيل التقييم المسبق متاح لمسؤول المرحلة القادمة.');
+        require(body.stage===member.stage && body.priority===member.priority && body.outcome===member.outcome && !body.excludeFuture && !decisionReason,
+          'تغيّرت بيانات الترشيح. حدّث القائمة قبل تسجيل التقييم.');
+        require(!rating && !Object.keys(scores).length && !Object.keys(criteriaScores).length && body.assessorId===undefined &&
+          body.stageScores===undefined && stars===undefined && (reviewStage.criteria?.length?criterionStars!==undefined:Boolean(note)),
+          'سجّل تقييم معايير المرحلة القادمة أو ملاحظتها حسب إعدادها.');
+      }
+      require(reviewStage?.kind!=='communication' || !(rating || Object.keys(scores).length || Object.keys(criteriaScores).length ||
         body.stageScores!==undefined || ratingCurrentStage),'مرحلة التواصل تقبل الملاحظات فقط.');
       require(stars===undefined || (Number.isInteger(stars)&&stars>=1&&stars<=10),'اختر تقييمًا عامًا من نجمة إلى عشر نجوم.');
       require(!ratingCurrentStage || (body.stage===member.stage && body.priority===member.priority && body.outcome===member.outcome && !body.excludeFuture),
         'تغيّرت بيانات الترشيح. حدّث القائمة قبل تسجيل التقييم.');
       const hasEvaluation=Boolean(note || rating || Object.keys(scores).length || Object.keys(criteriaScores).length || body.stageScores!==undefined || stars!==undefined || criterionStars!==undefined);
       if (hasEvaluation) {
-        const evaluatorId=activeStage?.evaluatorId;
+        const evaluatorId=reviewStage?.evaluatorId;
         require(!evaluatorId || evaluatorId===access.evaluatorId,'تسجيل التقييم متاح لمسؤول هذه المرحلة.');
         const assessor=stageEvaluators.find(person=>person.id===body.assessorId);
         require(body.assessorId===undefined || assessor,'اختر مقيّمًا متاحًا.');
         require(!ratingCurrentStage || !evaluatorId || body.assessorId===undefined || body.assessorId===evaluatorId,
           'يُسجّل التقييم باسم مسؤول المرحلة.');
-        const criteria=activeStage?.criteria??[];
+        const criteria=reviewStage?.criteria??[];
         require(criterionStars===undefined || (criteria.length && body.stageScores===undefined && !Object.keys(criteriaScores).length &&
           criterionStars && typeof criterionStars==='object' && !Array.isArray(criterionStars) &&
           Object.keys(criterionStars).length===criteria.length && criteria.every(({id})=>Object.hasOwn(criterionStars,id) &&
@@ -486,7 +500,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
         const numericEnglish = scores.english && scale===englishLevelScale;
         const ratings=stageEvaluation?.map(criterion=>criterion.stars??10*criterion.points/criterion.maxPoints)??Object.values(criteriaScores);
         const overall=ratings.length?Math.round(100*ratings.reduce((sum,value)=>sum+value,0)/ratings.length)/100:undefined;
-        member.reviews.push({stage:member.stage,label:activeStage?.label,
+        member.reviews.push({stage:reviewStage?.id??member.stage,label:reviewStage?.label,
           note,rating,scores,criteriaScores,actorId,by:actor,date:today,at,...(numericEnglish?{englishScale:scale}:{}),
           ...(assessor&&assessor.id!==access.evaluatorId?{assessorId:assessor.id,assessorName:assessor.name}:{}),
           ...(stageEvaluation?{stageEvaluation}:{}),

@@ -1992,6 +1992,48 @@ test('HTTP recruitment stage evaluators record separate scores that follow the c
  }]};
 }));
 
+test('HTTP recruitment records upcoming evaluations under their assigned stages without moving the candidate',async()=>fixture(async({call,read})=>{
+ const route='/api/recruitment';
+ const readMember=()=>read().recruitment.campaigns[0].members[0];
+ const original=readMember();
+ const submit=(who,body)=>call(route,who,{operation:'review',version:read().recruitment.version,campaignId:'campaign',
+  candidateId:'candidate',stage:'hr',priority:'medium',outcome:'active',rating:'',note:'',
+  evaluationStageId:'manager',stageCriterionStars:{teaching:7,professional:9},...body});
+ assert.equal((await submit('hr')).status,400);
+ assert.equal((await submit('m',{evaluationStageId:'unassigned'})).status,400);
+ assert.equal((await submit('m',{evaluationStageId:'message'})).status,400);
+ assert.equal((await submit('m',{evaluationStageId:'hr'})).status,400);
+ assert.equal((await submit('m',{stage:'manager'})).status,400);
+ assert.equal((await submit('m',{priority:'high'})).status,400);
+ assert.equal((await submit('m',{assessorId:'hr'})).status,400);
+ assert.equal((await submit('m',{stageCriterionStars:{communication:8}})).status,400);
+ assert.deepEqual(readMember(),original);
+ assert.equal((await submit('m',{note:'تقييم مقابلة المدير العام'})).status,200);
+ assert.equal((await submit('other',{evaluationStageId:'final',stageCriterionStars:{specialty:6}})).status,200);
+ const saved=readMember();
+ assert.deepEqual({...saved,reviews:saved.reviews.slice(0,1)},original);
+ assert.deepEqual(saved.reviews.slice(1).map(review=>[review.stage,review.actorId,review.stageStars]),
+  [['manager','employee:m',8],['final','employee:other',6]]);
+ assert.equal((await call(route,'hr',{operation:'move-candidates',version:read().recruitment.version,campaignId:'campaign',
+  candidateIds:['candidate'],stage:'manager'})).status,200);
+ assert.deepEqual(readMember(),{...saved,stage:'manager'});
+ assert.equal((await submit('m',{stage:'manager'})).status,400);
+ assert.deepEqual(readMember().reviews,saved.reviews);
+},(workspace,{today})=>{
+ for(const role of ['Manager','HR'])workspace.rolePermissions[role]={administrator:true,values:{recruitmentView:true,recruitmentEdit:true}};
+ workspace.recruitment={version:0,candidates:[{id:'candidate',name:'Candidate',source:'other'}],campaigns:[{
+  id:'campaign',title:'Upcoming evaluations fixture',deadline:today,stages:[
+   {id:'hr',label:'HR interview',evaluatorId:'hr',criteria:[{id:'communication',maxPoints:10}]},
+   {id:'message',kind:'communication',channel:'email',evaluatorId:'m'},
+   {id:'manager',label:'General manager interview',evaluatorId:'m',criteria:[{id:'teaching',maxPoints:10},{id:'professional',maxPoints:10}]},
+   {id:'final',label:'Final interview',evaluatorId:'other',criteria:[{id:'specialty',maxPoints:10}]},
+   {id:'unassigned',label:'Unassigned',criteria:[{id:'teaching',maxPoints:10}]},
+  ],members:[{candidateId:'candidate',stage:'hr',priority:'medium',outcome:'active',reviews:[{
+   stage:'hr',by:'HR',actorId:'employee:hr',date:today,note:'Existing HR review',scores:{},criteriaScores:{},
+  }]}],
+ }]};
+}));
+
 test('HTTP recruitment lets the authorized general manager advance communication stages assigned to someone else',async()=>fixture(async({call,read})=>{
  const route='/api/recruitment';
  const state=async who=>(await call(route,who)).data;

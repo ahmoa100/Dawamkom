@@ -3964,6 +3964,7 @@ html:has(.ticket-wf-layout){scrollbar-gutter:stable}
 .candidate-stage-phase { color:var(--muted); font-size:.74rem; white-space:nowrap; }
 .candidate-stage-summary-score { color:var(--ui-positive); font-size:.8rem; font-weight:750; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .candidate-stage-breakdown { padding:8px 9px; border-block-start:1px solid var(--line); }
+.candidate-stage-review-action { padding:0 9px 9px; }
 .candidate-stage-breakdown .candidate-stage-reviewer { margin-block-end:5px; }
 .candidate-stage-breakdown .candidate-stage-reviewer small { margin-inline-start:auto; color:var(--muted); }
 .candidate-stage-breakdown > .hint,.candidate-stage-note { font-size:.78rem; }
