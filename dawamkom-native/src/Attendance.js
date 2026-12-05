@@ -196,7 +196,8 @@ function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
       <View style={[st.shift, row]}>
         <Text style={t(13, 700, c.text, {lineHeight: 19.5})}>{p.name}</Text>
         <Text style={[t(13, 400, c.text, {lineHeight: 19.5, textAlign: 'center'}), st.shiftTime]}>{clock(shiftTime(day.date, p.start), timeFormat, language) + ' — ' + clock(shiftTime(day.date, p.end), timeFormat, language)}</Text>
-        <Text style={t(10.8, 400, c.muted, {lineHeight: 16})}>{recordedDuration(periodDuration(p), language)}</Text>
+        <Text style={t(10.8, 400, p.missedArrival ? c.danger : c.muted, {lineHeight: 16})}>{p.missedArrival ?
+          statusNames(translate).absent : recordedDuration(periodDuration(p), language)}</Text>
       </View>
       {periods.length > 1 && (p.arrivalExcused || p.arrivalWithPermissionTime || p.departureWithPermissionTime || p.departureExcused) &&
       <View style={[st.tiles, row]}>
@@ -236,7 +237,8 @@ const lightPills = {present: ['#DEF1E6', '#155F44'], absent: ['#F5E3E4', '#833D4
   incomplete: ['#F9E9DF', '#87462A'], late: ['#FFF0D2', '#784808']};
 const statusNames = translate => ({
   present: translate('حاضر', 'Present', '出勤'), late: translate('متأخر', 'Late', '迟到'),
-  incomplete: translate('غير مكتمل', 'Incomplete', '未完成'), absent: translate('لم يسجل بعد', 'No punch yet', '尚未打卡'),
+  incomplete: translate('غير مكتمل', 'Incomplete', '未完成'), absent: translate('غياب', 'Absent', '缺勤'),
+  awaitingArrival: translate('لم يسجل بعد', 'No clock-in yet', '尚未打卡'),
   notStarted: translate('لم يبدأ الدوام', 'Shift not started', '班次尚未开始'),
 });
 
@@ -430,7 +432,7 @@ function TeamCard({person, worked, workedByShift, timeFormat}) {
     {blocks.map((b, i) => <View key={i} style={i ? st.shiftSplit : null}>
       {multi && <Text numberOfLines={1} style={[t(12, 400, c.muted, {lineHeight: 18}), {marginTop: i ? 12 : 8}]}>{[b.period, hours(b)].filter(Boolean).join(' · ')}</Text>}
       <View style={[st.dl, row]}>
-        {cell(...formatPunch(b.first,{name:translate('حضور','Clock-in','上班'),missing:'–',
+        {cell(...formatPunch(b.first,{name:translate('حضور','Clock-in','上班'),missing:b.missedArrival ? statusNames(translate).absent : '–',
           permissionMissed:b.arrivalExcused},translate,language,timeFormat))}
         {cell(...formatPunch(b.last,{name:translate('انصراف','Clock-out','下班'),missing:'–',
           permissionMissed:b.departureExcused},translate,language,timeFormat))}

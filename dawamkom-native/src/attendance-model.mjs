@@ -17,9 +17,11 @@ export function attendanceState(session, now, punches) {
 
 function personStatus(rows, dayStatus, hasLeave) {
   const punches = rows.filter(r => r.kind === 'in' || r.kind === 'out');
+  if (dayStatus === 'Absent') return 'absent';
   if (!punches.length) {
     if (hasLeave) return 'leave';
-    return dayStatus === 'Not started' ? 'notStarted' : 'absent';
+    if (dayStatus === 'Not started') return 'notStarted';
+    return rows.some(row => row.shiftStatus === 'absent') ? 'absent' : 'awaitingArrival';
   }
   if (dayStatus === 'Incomplete record') return 'incomplete';
   if (dayStatus === 'Present with permission' || dayStatus === 'Present' && punches.some(row => row.arrivalExcused)) return 'present';
@@ -88,7 +90,7 @@ export function teamMatchesStatus(person, filter) {
 export function teamStatusFilters(people) {
   const count = key => people.filter(person => teamMatchesStatus(person, key)).length;
   const primary = ['all', 'present', 'late', 'incomplete', 'absent'].map(key => ({key, count: count(key)}));
-  const optional = ['leave', 'excused'].map(key => ({key, count: count(key)})).filter(filter => filter.count > 0);
+  const optional = ['awaitingArrival', 'leave', 'excused'].map(key => ({key, count: count(key)})).filter(filter => filter.count > 0);
   return {primary, optional};
 }
 
@@ -132,6 +134,7 @@ export function teamShiftBlocks(rows, workedByShift) {
     const key = head?.scheduledStart ?? list[0].shiftStart;
     const minutes = workedByShift ? workedByShift[key] ?? null : pairedMinutes(sorted);
     return {first, last, head, minutes, arrivalExcused: !first && list.some(row => row.arrivalExcused),
+      missedArrival: list.some(row => row.shiftStatus === 'absent'),
       departureExcused: !last && list.some(row => row.departureExcused || row.shiftStatus === 'excused'),
       period: head?.periodName ?? list.find(r => r.periodName)?.periodName};
   });
