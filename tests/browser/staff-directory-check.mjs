@@ -184,6 +184,15 @@ try {
       await picker.getByText(earlier.name,{exact:true}).waitFor();
       assert.deepEqual(await picker.locator('.stage-contact-person strong').allTextContents(),[later.name,earlier.name]);
       assert.match(await picker.locator('[data-stage-contact-total]').textContent(),/بلا نتيجة/);
+      const existing=largeDirectory[0];
+      const intl=phone=>'+966 (0) '+phone.slice(3,5)+' '+phone.slice(5,8)+'-'+phone.slice(8);
+      await field.fill(intl(existing.phone)+'، '+later.phone.replace(/^966/,'0')+', 12345؛ '+intl(earlier.phone));
+      const existingRow=picker.locator('.stage-contact-row').filter({hasText:existing.name});
+      await existingRow.getByText(/مضاف للترشيح.*رسالة الواتساب/).waitFor();
+      assert.equal(await existingRow.getByRole('checkbox').isDisabled(),true);
+      assert.deepEqual(await picker.locator('.stage-contact-person strong').allTextContents(),[existing.name,later.name,earlier.name]);
+      await picker.getByText('تم تجاوز أرقام بصيغة غير واضحة.').waitFor();
+      assert.equal(await picker.locator('[data-stage-contact-results] input:enabled').count(),2);
       await picker.getByRole('button',{name:'إغلاق',exact:true}).click();
       await picker.waitFor({state:'hidden'});
       const suggestions=await context.request.get(base+'api/recruitment?view=suggestions&campaign=candidate-review-fixture');

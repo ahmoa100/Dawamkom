@@ -1,4 +1,6 @@
 const normalizedPhoneText = value => String(value ?? '').normalize('NFKC').trim()
+    .replace(/\p{Cf}/gu, '')
+    .replace(/[‐‑‒–—―−]/g, '-')
     .replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) % 16));
 
 function phoneParts(value) {
@@ -11,16 +13,17 @@ function phoneParts(value) {
 
 export const recruitmentPhoneListLimit = 100;
 
-export function recruitmentPhoneList(value) {
-  const groups = normalizedPhoneText(value).split(/[,،;؛|\r\n\t]+/).map(group=>group.trim()).filter(Boolean);
-  const fullNumber = /(?<!\S)(?:(?:(?:\+966|00966|966)[ ()-]*)?(?:0[ ()-]*)?5(?:[ ()-]*\d){8}\)?|\+?\d{9,15})(?=$|\s)/g;
+export function recruitmentPhoneList(value, {includeSingle=false}={}) {
+  const groups = normalizedPhoneText(value).replace(/["“”'‘’]/g,' ')
+    .split(/[,،٬;؛|/\r\n\t]+/).map(group=>group.trim()).filter(Boolean);
+  const fullNumber = /(?<!\S)(?:\(?(?:(?:\+966|00966|966)[ ().-]*)?(?:0[ ().-]*)?5(?:[ ().-]*\d){8}\)?|\+?\d{9,15})(?=$|\s)/g;
   const keys = [];
+  let hasUnclear = false;
   for (const group of groups) {
-    const matches = group.match(fullNumber);
-    if (!matches || group.replace(fullNumber,'').trim()) return null;
-    for (const match of matches) keys.push(recruitmentPhoneKey(match));
+    for (const match of group.matchAll(fullNumber)) keys.push(recruitmentPhoneKey(match[0]));
+    if (/\d/.test(group.replace(fullNumber,''))) hasUnclear = true;
   }
-  return keys.length > 1 ? keys : null;
+  return keys.length>1 || keys.length===1&&(includeSingle||hasUnclear||groups.length>1) ? {keys,hasUnclear} : null;
 }
 
 export function recruitmentPhoneKey(value) {

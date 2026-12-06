@@ -125,26 +125,28 @@ export function recruitmentContactPage(data, today, search) {
   const campaignId = search.get('campaign');
   const rawQuery = search.get('query') ?? '';
   const query = rawQuery.slice(0,300);
-  let matches, unmatchedPhones;
+  let matches, unmatchedPhones, members, campaignStages;
   if (campaignId) {
     const campaign = data.campaigns.find(item => item.id === campaignId);
     if (!campaign) return {contacts:[],total:0,page:0};
-    const members = new Set(campaign.members.map(member => member.candidateId));
+    members = new Map(campaign.members.map(member => [member.candidateId,member.stage]));
+    campaignStages = new Map((campaign.stages??[]).map(({id,label})=>[id,{id,label}]));
+    const canShow = item => !item.removedFromContactsOn && (members.has(item.id)
+      ? Boolean(query.trim()) : !item.excluded && !item.doNotContact);
     if (rawQuery.length > 4000) return {contacts:[],total:0,page:0,phoneLimit:recruitmentPhoneListLimit};
-    const phones = recruitmentPhoneList(rawQuery);
+    const phones = recruitmentPhoneList(rawQuery,{includeSingle:search.get('phoneList')==='1'});
     if (phones) {
-      if (phones.length > recruitmentPhoneListLimit)
+      if (phones.keys.length > recruitmentPhoneListLimit)
         return {contacts:[],total:0,page:0,phoneLimit:recruitmentPhoneListLimit};
-      const byPhone = new Map(phones.map(phone=>[phone,[]]));
+      const byPhone = new Map(phones.keys.map(phone=>[phone,[]]));
       for (const item of data.candidates) {
-        if (item.removedFromContactsOn || item.excluded || item.doNotContact || members.has(item.id)) continue;
-        byPhone.get(candidatePhone(item.phone))?.push(item);
+        if (!canShow(item)) continue;
+        byPhone.get(candidatePhone(item.phone||item.number))?.push(item);
       }
       matches = [...byPhone.values()].flat();
       unmatchedPhones = [...byPhone.values()].filter(contacts=>!contacts.length).length;
     } else {
-      matches = data.candidates.filter(item => !item.removedFromContactsOn && !item.excluded && !item.doNotContact &&
-        !members.has(item.id) && matchesRecruitmentContact(item,query));
+      matches = data.candidates.filter(item => canShow(item) && matchesRecruitmentContact(item,query));
     }
   } else {
     matches = filterRecruitmentContacts(data,{
@@ -156,7 +158,8 @@ export function recruitmentContactPage(data, today, search) {
   const page = Math.min(Math.max(0,Number.parseInt(search.get('page'),10)||0),Math.max(0,Math.ceil(matches.length/limit)-1));
   const assessmentIds = campaignId ? null : new Set(recruitmentEnglishAssessments(data).keys());
   const contacts = matches.slice(page*limit,(page+1)*limit).map(item => campaignId
-    ? {id:item.id,name:item.name,phone:item.phone}
+    ? {id:item.id,name:item.name,phone:item.phone||item.number,...(members.has(item.id)
+        ? {alreadyAdded:true,stage:campaignStages.get(members.get(item.id))??{id:members.get(item.id)}} : {})}
     : {id:item.id,name:item.name,source:item.source,city:item.city,intakeStatus:item.intakeStatus,
       excluded:item.excluded,doNotContact:item.doNotContact,contactOwnerId:item.contactOwnerId,
       lastContactOn:item.lastContactOn,englishAssessment:assessmentIds.has(item.id)});

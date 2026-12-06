@@ -2246,6 +2246,14 @@ test('HTTP recruitment adds picked contacts directly to a stage without changing
  assert.equal(result.status,200);
  assert.deepEqual(result.data.campaigns[0].members.map(item=>[item.candidateId,item.stage]),[['new','hr'],['completed','hr']]);
  assert.deepEqual(result.data.candidates.map(item=>item.intakeStatus),['contact','form','pool']);
+ const searchAgain=await search('٠٥٠١٢٣٤٥٦٨, ‎+966 (0) 50 123-4567؛ 0509، "٠٥٠١٢٣٤٥٦٩"');
+ assert.deepEqual(searchAgain.contacts.map(({id,alreadyAdded,stage})=>[id,alreadyAdded,stage.id]),[
+  ['completed',true,'hr'],['new',true,'hr'],
+ ]);
+ assert.equal(searchAgain.unmatchedPhones,1);
+ const one=await search('0501234568');
+ assert.equal(one.contacts[0].alreadyAdded,true);
+ assert.equal((await search('')).total,0);
 },(workspace,{today})=>{
  workspace.recruitment={version:0,candidates:[
   {id:'new',name:'New Contact',source:'jadarat',phone:'966501234567',intakeStatus:'contact'},

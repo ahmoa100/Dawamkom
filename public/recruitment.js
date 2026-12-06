@@ -2547,24 +2547,31 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
             const phones=search.value.length<=4000?recruitmentPhoneList(search.value):null;
             search.dir=phones?'ltr':'auto';
             const limitMessage='الصق حتى '+numbers.format(recruitmentPhoneListLimit)+' رقم جوال في البحث الواحد.';
-            if(search.value.length>4000||phones?.length>recruitmentPhoneListLimit){
+            if(search.value.length>4000||phones?.keys.length>recruitmentPhoneListLimit){
               total.textContent='';
               results.innerHTML='<p class="stage-contact-empty">'+limitMessage+'</p>';
               return;
             }
             const result=await readView('contacts',{campaign:current.id,
-              query:phones ? phones.join(' ') : search.value.slice(0,300),page:pickerPage},request.signal);
+              query:phones ? phones.keys.join(' ') : search.value.slice(0,300),...(phones?{phoneList:'1'}:{}),page:pickerPage},request.signal);
             if(request.signal.aborted||!dialog.open)return;
             pickerPage=result.page;
             total.textContent=result.phoneLimit?'':numbers.format(result.total)+
-              (result.unmatchedPhones?' · '+numbers.format(result.unmatchedPhones)+' أرقام بلا نتيجة':'');
-            results.innerHTML=result.contacts.map(item=>'<label class="stage-contact-row"><input type="checkbox" value="'+esc(item.id)+
-              '"'+(chosen.has(item.id)?' checked':'')+'><span class="stage-contact-person"><strong dir="auto">'+esc(item.name)+'</strong>'+
-              (item.phone?'<bdi dir="ltr">'+esc(item.phone)+'</bdi>':'')+'</span></label>').join('')+
+              (result.unmatchedPhones?' · بلا نتيجة '+numbers.format(result.unmatchedPhones):'');
+            results.innerHTML=result.contacts.map(item=>{
+              if(item.alreadyAdded)chosen.delete(item.id);
+              const status=item.alreadyAdded?'مضاف للترشيح'+(item.stage?.id?' · '+stageName(item.stage):''):'';
+              return '<label class="stage-contact-row"><input type="checkbox" value="'+esc(item.id)+
+                '"'+(item.alreadyAdded?' disabled':chosen.has(item.id)?' checked':'')+'><span class="stage-contact-person"><strong dir="auto">'+esc(item.name)+'</strong>'+
+                (item.phone?'<bdi dir="ltr">'+esc(item.phone)+'</bdi>':'')+
+                (status?'<small class="muted">'+esc(status)+'</small>':'')+'</span></label>';
+            }).join('')+
+              (phones?.hasUnclear?'<p class="stage-contact-empty" role="status">تم تجاوز أرقام بصيغة غير واضحة.</p>':'')+
               (result.contacts.length?'' : '<p class="stage-contact-empty">'+(result.phoneLimit?limitMessage:search.value.trim()?'لا توجد نتائج مطابقة.':'لا توجد جهات اتصال متاحة للإضافة.')+'</p>')+
               (result.total>50?'<div class="recruitment-pagination">'+
                 (pickerPage?button('السابق','stage-contact-prev'):'')+
                 ((pickerPage+1)*50<result.total?button('التالي','stage-contact-next'):'')+'</div>':'');
+            refresh();
             results.scrollTop=0;
           } catch {
             if(request.signal.aborted||!dialog.open)return;
@@ -2596,6 +2603,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       };
       results.onchange=event=>{
         const input=event.target;
+        if(input.disabled)return;
         if(input.checked&&chosen.size>=100){input.checked=false;return;}
         if(input.checked)chosen.add(input.value);else chosen.delete(input.value);
         refresh();
