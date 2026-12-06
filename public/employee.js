@@ -531,7 +531,9 @@ function renderCalendarDay() {
  const {tone,label}=personalAttendanceCard(day);
  details.classList.add('attendance-status-card');
  details.dataset.attendanceTone=tone;
- details.innerHTML='<header class="employee-section-heading"><h3>'+esc(L('ملخص ','Summary · ')+heading)+'</h3><span data-status="'+tone+'">'+esc(label)+'</span></header>';
+ details.innerHTML='<header class="employee-section-heading"><h3>'+esc(L('ملخص ','Summary · ')+heading)+'</h3>'+
+   '<span class="attendance-status-badges"><span data-status="'+tone+'">'+esc(label)+'</span>'+
+   (day.teamCard?.hasApprovedLateArrival ? approvedLateArrivalBadge(L) : '')+'</span></header>';
  const punches = [...(day.punches ?? [])].sort((a,b) => Date.parse(a.time) - Date.parse(b.time));
  const arrival = punches.find(punch => punch.kind === 'in');
  const departure = punches.findLast(punch => punch.kind === 'out');
@@ -846,6 +848,8 @@ const teamAttendanceCardLabels=L=>({present:L('حاضر','Present'),working:L('�
   'not-started':L('لم يبدأ الدوام','Shift not started'),
   'awaiting-arrival':L('لم يسجل بعد','No clock-in yet'),shortfall:L('نقص ساعات','Insufficient hours'),late:L('متأخر','Late'),
   absent:L('غياب','Absent'),incomplete:L('غير مكتمل','Incomplete')});
+const approvedLateArrivalLabel = L => L('استئذان تأخر معتمد','Approved late-arrival permission');
+const approvedLateArrivalBadge = L => '<span class="badge green">'+esc(approvedLateArrivalLabel(L))+'</span>';
 function teamAttendanceCardLabel(tone,rows,allScheduledShiftsRecorded,L){
  if(tone==='present'){
   if(rows.some(row=>row.arrivalExcused))return L('مكتمل','Complete');
@@ -906,6 +910,7 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
   const nameOrder = new Intl.Collator(employeeLanguage, {sensitivity:'base'});
   const sortedPeople = [...people].sort(([,a],[,b]) => nameOrder.compare(a.name?.trim() ?? '',b.name?.trim() ?? ''));
   const digits = new Intl.NumberFormat(employeeLanguage === 'ar' ? 'ar-SA-u-nu-arab' : employeeLanguage, {useGrouping:false});
+  const approvedLateArrivals = new Set(summary.approvedLateArrivalStaffIds);
   for (const [staffId,person] of sortedPeople){
     const state=person.status;
     if (filter!=='all' && filter!==state) continue;
@@ -932,8 +937,9 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
     card.dataset.attendanceTone = state;
     const badge=teamAttendanceCardLabel(state,person.rows,grouped.every(([,period])=>period.rows.length),L);
     card.innerHTML='<header><span aria-hidden="true">'+esc(person.name.match(/\p{L}/u)?.[0] ?? '—')+'</span><div><strong dir="auto">'+esc(person.name || L('اسم الموظف غير متوفر','Employee name unavailable'))+'</strong>'+
-      (multiple?'':'<small>'+esc(shiftTime(grouped[0][1].shift))+'</small>')+'</div><span data-status="'+(state==='not-started'?'neutral':state)+'">'+esc(badge)+
-      (shortfall ? '<small class="manager-attendance-shortfall">'+esc(shortfall)+'</small>' : '')+'</span></header>';
+      (multiple?'':'<small>'+esc(shiftTime(grouped[0][1].shift))+'</small>')+'</div><span class="attendance-status-badges"><span data-status="'+(state==='not-started'?'neutral':state)+'">'+esc(badge)+
+      (shortfall ? '<small class="manager-attendance-shortfall">'+esc(shortfall)+'</small>' : '')+'</span>'+
+      (approvedLateArrivals.has(staffId) ? approvedLateArrivalBadge(L) : '')+'</span></header>';
     const formatWorked = worked => {
       if (!Number.isFinite(worked)) return '—';
       const hours = Math.floor(worked / 60), minutes = worked % 60;
@@ -1887,6 +1893,10 @@ function updateTime() {
       `${remaining > 0 ? 'يبدأ الدوام الساعة' : 'بدأ الدوام الساعة'} ${employeeClock().format(started)}`;
   const clock = [Math.floor(elapsed / 60), elapsed % 60].map(value => String(value).padStart(2, '0')).join(':');
   if ($('#employee-shift').textContent !== hint) $('#employee-shift').textContent = hint;
+  const lateArrival = $('#employee-late-arrival-permission');
+  lateArrival.hidden = !session.hasApprovedLateArrival;
+  const permissionLabel = lateArrival.hidden ? '' : approvedLateArrivalLabel(L);
+  if (lateArrival.textContent !== permissionLabel) lateArrival.textContent = permissionLabel;
   const mainClock=mobileAttendanceCard()?new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Riyadh',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(now):clock;
   if ($('#employee-timer').textContent !== mainClock) $('#employee-timer').textContent = mainClock;
   if (mobileAttendanceCard()) {
@@ -2503,7 +2513,7 @@ async function refreshVisibleSession(afterPunch = false) {
       clockOffset: Number.isFinite(latest.serverNow) ? latest.serverNow - Date.now() : 0,
       shiftStartsAt: latest.shiftStartsAt, shiftEndsAt: latest.shiftEndsAt, arrivalOpensAt:latest.arrivalOpensAt,
       arrivalClosesAt:latest.arrivalClosesAt, departureClosesAt:latest.departureClosesAt,
-      attendanceWork:latest.attendanceWork, checkoutMissing:latest.checkoutMissing,
+      attendanceWork:latest.attendanceWork, checkoutMissing:latest.checkoutMissing, hasApprovedLateArrival:latest.hasApprovedLateArrival,
       todayPunchTimes: latest.todayPunchTimes, punchedInAt: latest.punchedInAt, punchedOutToday: latest.punchedOutToday });
     current.attendanceReminders = latest.attendanceReminders;
     current.teamSummary=latest.teamSummary;current.ownRequestsTruncated=latest.ownRequestsTruncated;current.canManageFollowUp=latest.canManageFollowUp;current.assignedTasks=latest.assignedTasks;current.teamBoardInvites=latest.teamBoardInvites;current.canManageCompany=latest.canManageCompany;renderAssignedTasks(current);

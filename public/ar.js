@@ -929,7 +929,7 @@ export default {
   "Remind employees who have not clocked in after their shift starts.": "تذكير الموظف بعد بداية الدوام في حال عدم تسجيل بصمة دخول.",
 "Scrollable table": "جدول قابل للتمرير",
 "Not started": "لم يبدأ الدوام",
-"Awaiting clock-in": "بانتظار تسجيل الحضور",
+"Awaiting clock-in": "لم يسجل بعد",
 "Working": "في العمل",
 "At work": "في العمل",
 "Between shifts": "بين الفترات",

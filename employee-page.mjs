@@ -41,6 +41,7 @@ ${passwordRules('employee-password-rules', true)}
 <p id="employee-sample-requests" class="hint" hidden>بطاقات الطلبات التجريبية</p>
 <section class="card employee-attendance-card" aria-label="الحضور والانصراف">
 <header id="manager-preview-punch-head" hidden><strong>حضوري اليوم</strong><span id="manager-preview-punch-state"></span></header><p id="employee-shift" class="employee-shift" aria-live="polite"></p>
+<span id="employee-late-arrival-permission" class="badge green" hidden></span>
 <time id="employee-timer" class="employee-timer" dir="ltr">00:00</time>
 <p id="manager-punch-area" role="status" hidden></p>
 <p id="employee-location-note" class="hint" hidden>لم تحدد الشركة موقع عمل بعد. يتاح تسجيل الحضور والانصراف بعد تحديده.</p>

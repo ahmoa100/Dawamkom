@@ -16,7 +16,7 @@ import {followUpItems,followUpReminderDeferred,pendingFollowUpCount,eligibleFoll
 import {documentDisplayName,uploadDocuments} from './document-reader.js';
 import {officialHolidays,holidaySettings,holidayOccurrences,officialHolidaysOn,holidayDefaultDays} from './official-holidays.js';
 import { mountManagerUX, mountRequestFilters, mountAttendanceFilters, columnChooser, resetPageFilters, fieldError, actionError, icon } from './ux.js';
-import { approvedAttendanceLeaves, approvedLeaveTypesOn, attendanceReader, compareAttendanceRows, normalizeSearch, homeReviewGroups } from './ux-model.js';
+import { approvedAttendanceLeaves, attendanceCardState, attendanceReader, compareAttendanceRows, normalizeSearch, homeReviewGroups } from './ux-model.js';
 import { notificationDisplay, newNotificationIds } from './notification-display.js';
 import { isAdministrator, roleBranches, roleIsAdministrator, eligibleDirectManager, needsDirectManager } from './branch-roles.js';
 import { recruitmentMarkup, mountRecruitment, resetRecruitmentNavigation } from './recruitment.js';
@@ -1649,8 +1649,25 @@ function punchesByEmployee(entries) {
   return indexed;
 }
 
+function attendanceStatusDisplay(result, person, now) {
+  const {status} = attendanceCardState(result, person, now);
+  const waitingWithPunches = status === 'Awaiting clock-in' && result.records.length;
+  const label = status === 'Approved leave' ? result.leaveTypes.map(t).join(' / ') :
+    waitingWithPunches ? L('قيد الانتظار','Pending') :
+    status === 'Absent' ? L('غياب','Absent') :
+    result.complete && result.shifts.some(shift => shift.arrivalExcused) ? L('مكتمل','Complete') :
+    status === 'Insufficient hours' ? t(status) + ' · ' + formatDuration(result.shifts.reduce((sum,shift)=>sum+(shift.status==='shortfall'?shift.shortfall:0),0)) :
+    t(status === 'Working' ? 'At work' : status);
+  const tone = waitingWithPunches || ['Working','Between shifts'].includes(status) ? 'neutral' :
+    ['Present','Present with permission'].includes(status) ? 'green' : ['Absent','Incomplete record'].includes(status) ? 'red' : 'amber';
+  const badge = '<span data-attendance-status="' + esc(waitingWithPunches ? 'Pending attendance' : status) + '" class="badge ' + tone + '">' + esc(label) + '</span>';
+  const permission = result.hasApprovedLateArrival ? '<span class="badge green">' + L('استئذان تأخر معتمد','Approved late-arrival permission') + '</span>' : '';
+  return {status, markup: '<span class="attendance-status-badges">' + badge + permission + '</span>'};
+}
+
 function attendanceTable(day, staffId) {
   const query = attendanceSearch.trim().toLowerCase();
+  const now = Date.now();
   const branchNames = new Map(state.locations.map(branch => [branch.id, branch.name]));
   const periods = new Map((state.workPeriods ?? []).map(period => [period.id, period]));
   const punches = punchesByEmployee(state.punches);
@@ -1664,25 +1681,18 @@ function attendanceTable(day, staffId) {
       .map(id => periodOnDay(periods.get(id),day)).filter(Boolean).sort((a, b) => (a.start || '24:00').localeCompare(b.start || '24:00') ||
         (a.end || '24:00').localeCompare(b.end || '24:00') || a.id.localeCompare(b.id));
     const entries = punches.get(person.id) ?? [];
-    const result = attendanceReader(state,person,entries)(day);
+    const result = attendanceReader(state,person,entries)(day,now);
     const daily = result.records, minutes = result.workedMinutes;
-    const status = result.shifts.some(shift => shift.status === 'working') ? 'Working' :
-      daily.length && result.status==='Awaiting clock-in' ? 'Pending attendance' : result.status;
+    const {status,markup:statusMarkup} = attendanceStatusDisplay(result, person, now);
     const first = daily.find(entry => entry.kind === 'in');
     const lastOut = daily.findLast(entry => entry.kind === 'out');
     const completed = result.shifts.some(shift => shift.elapsed > 0);
-    const statusLabel = status === 'Approved leave' ? approvedLeaveTypesOn(state, person.id, day).map(t).join(' / ') :
-      status==='Pending attendance'?L('قيد الانتظار','Pending'):
-      result.complete&&result.shifts.some(shift=>shift.arrivalExcused)?L('مكتمل','Complete'):
-      status==='Insufficient hours'?t(status)+' · '+formatDuration(result.shifts.reduce((sum,shift)=>sum+(shift.status==='shortfall'?shift.shortfall:0),0)):
-      t(status === 'Working' ? 'At work' : status);
-    const statusTone = ['Working','Between shifts','Pending attendance'].includes(status) ? 'neutral' : ['Present','Present with permission'].includes(status) ? 'green' : ['Absent','Incomplete record'].includes(status) ? 'red' : 'amber';
     const required = scheduled.reduce((total, period) => total + (period.duration ?? Math.max(0, (periodBounds(period,day).end-periodBounds(period,day).start)/60000)), 0);
     const shortfall = scheduled.length && required > 0 && lastOut ? Math.max(0, required - minutes) : null;
     const branchName = !staffId && !attendanceListBranch && branchNames.size > 1 && branchNames.get(person.branchId);
     return { status, scheduled, cells: [
       '<button type="button" class="attendance-person" data-attendance-person="' + esc(person.id) + '" data-day="' + esc(day) + '">' + esc(staffName(person)) + '</button>' + (branchName ? '<small class="attendance-person-branch">' + esc(branchName) + '</small>' : '') + (person.jobTitle ? '<small>' + esc(t(person.jobTitle)) + '</small>' : ''),
-      '<span data-attendance-status="' + esc(status) + '" class="badge ' + statusTone + '">' + esc(statusLabel) + '</span>',
+      statusMarkup,
       scheduled.length ? scheduled.map(period => '<div class="attendance-shift"' + periodColor(period) + '><strong>' + esc(period.name) + '</strong><small><bdi>' +
         esc(periodHours(period)) + '</bdi>' + (isFlexiblePeriod(period) ? '' : ' · ' + esc(formatDuration(period.duration))) + '</small></div>').join('') : t('Not scheduled'),
       first ? time(first.time) : result.shifts.some(shift=>shift.arrivalExcused) ? esc(L('استئذان','Permission')) : time(undefined), time(lastOut?.time),
@@ -1706,9 +1716,10 @@ function openAttendanceDetails(trigger) {
   if (!person) return;
   const day = trigger.dataset.day, cells = [...trigger.closest('tr').cells];
   const label = (arabic, english) => language === 'ar' ? arabic : english;
-  const result = attendanceReader(state,person)(day);
+  const now = Date.now();
+  const result = attendanceReader(state,person)(day,now);
   const entries = result.records;
-  const metrics = [[t('Status'), cells[1].innerHTML], [t('Scheduled shift'),cells[2].innerHTML],
+  const metrics = [[t('Status'), attendanceStatusDisplay(result, person, now).markup], [t('Scheduled shift'),cells[2].innerHTML],
     [t('First punch-in'),cells[3].innerHTML],[t('Latest punch-out'),cells[4].innerHTML],
     [t('Worked duration'),cells[5].innerHTML],[t('Shortfall'),cells[6].innerHTML]];
   if(result.shifts.length>1)for(const shift of result.shifts.filter(s=>s.issue&&s.period)){

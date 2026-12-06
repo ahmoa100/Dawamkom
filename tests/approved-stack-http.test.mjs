@@ -1,6 +1,6 @@
 import {canReviewBrowserRequest} from '../public/browser-approval.js';
 import {rolePermissionKeys} from '../public/role-permissions.js';
-import {attendanceState} from '../public/ux-model.js';
+import {attendanceCardState,attendanceReader,attendanceState} from '../public/ux-model.js';
 import {monthlyEmployeeSummary} from '../monthly-employee-mail.mjs';
 import {createServer, request as httpRequest} from 'node:http';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {spawn} from 'node:child_process';import {createHash,scryptSync} from 'node:crypto';
@@ -3305,7 +3305,7 @@ test('both attendance cards honor check-in windows, keep recorded times and mark
   const at=clock=>Date.parse(day+'T'+clock+'+03:00');
   const period=(id,start,end,after)=>({id,name:id,start,end,arrival:{before:30,after}});
   for(const [clock,status] of [['08:29:59.999','Not started'],['08:30:00.000','Awaiting clock-in'],
-    ['10:00:00.000','Awaiting clock-in'],['10:00:00.001','Absent'],['16:00:00.000','Absent']]){
+    ['10:00:00.000','Awaiting clock-in'],['10:00:00.001','Absent'],['16:00:00.000','Absent'],['21:00:00.000','Absent']]){
     await fixture(async({call,read})=>{
       const original=read();
       const team=(await call('/api/employee/team-attendance?date='+day,'m')).data;
@@ -3313,6 +3313,14 @@ test('both attendance cards honor check-in windows, keep recorded times and mark
       const own=await calendar('s');
       const teamShift=team.scheduledShifts.find(shift=>shift.staffId==='s');
       assert.equal(team.statusByStaff.s,status);
+      const employee=original.staff.find(person=>person.id==='s');
+      const web=attendanceReader(original,employee)(day,at(clock));
+      assert.equal(attendanceCardState(web,employee,at(clock)).status,status);
+      assert.equal(web.hasApprovedLateArrival,true);
+      assert.deepEqual(team.approvedLateArrivalStaffIds,['s']);
+      assert.equal(own.teamCard.hasApprovedLateArrival,true);
+      assert.equal(own.workedMinutes,0);
+      assert.deepEqual(own.punches,[]);
       assert.equal(Boolean(teamShift.beforeArrival),status==='Not started');
       assert.equal(Boolean(teamShift.awaitingArrival),status==='Awaiting clock-in');
       if (status!=='Absent') assert.equal(team.nextArrivalChangeAt,at(status==='Not started'?'08:30:00.000':'10:00:00.001'));
@@ -3323,11 +3331,12 @@ test('both attendance cards honor check-in windows, keep recorded times and mark
       if (status==='Not started') assert.deepEqual(own.teamCard.rows,[]);
       else {
         assert.equal(own.teamCard.rows[0].shiftStatus,status==='Absent'?'absent':'awaiting-arrival');
-        assert.equal(own.teamCard.rows[0].shiftClosed,false);
+        assert.equal(own.teamCard.rows[0].shiftClosed,clock.startsWith('21:'));
       }
       assert.equal(team.absentShifts.some(row=>row.staffId==='s'),status==='Absent');
       const split=await calendar('hr');
-      assert.deepEqual(split.periods.map(shift=>Boolean(shift.missedArrival)),[status==='Absent',false]);
+      assert.equal(split.teamCard.hasApprovedLateArrival,false);
+      assert.deepEqual(split.periods.map(shift=>Boolean(shift.missedArrival)),[status==='Absent',clock.startsWith('21:')]);
       assert.equal(split.teamCard.status,team.statusByStaff.hr);
       const manager=await calendar('m');
       assert.equal(manager.periods[0].missedArrival,undefined);
@@ -3344,7 +3353,11 @@ test('both attendance cards honor check-in windows, keep recorded times and mark
     },workspace=>{
       workspace.workPeriods=[period('day','09:00','17:00',60),period('am','09:00','13:00',60),period('pm','14:00','20:00',20)];
       workspace.staff.find(person=>person.id==='hr').periodIds=['am','pm'];
-      workspace.requests=[];
+      workspace.requests=[
+        {staffId:'s',type:'Attendance excuse',excuseType:'Late arrival',status:'Approved',date:day},
+        {staffId:'hr',type:'Attendance excuse',excuseType:'Late arrival',status:'Pending',date:day},
+        {staffId:'m',type:'Attendance excuse',excuseType:'Late arrival',status:'Approved',date:'2025-05-13'},
+      ];
       workspace.punches=[{staffId:'m',kind:'in',date:day,time:day+'T10:00:00+03:00',shiftStart:at('09:00:00')}];
       if(clock.startsWith('16:'))workspace.punches.push(
         {staffId:'hr',kind:'in',date:day,time:day+'T14:00:00+03:00',shiftStart:at('14:00:00')},

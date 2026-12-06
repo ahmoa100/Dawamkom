@@ -232,9 +232,27 @@ export function attendanceReader(workspace, person, staffPunches) {
       if (lateExcuse) excusedLate += arrivedLate; else late += arrivedLate;
       if (excused.has(shift.start)) excusedEarly += leftEarly; else early += leftEarly;
     }
-    return {records,shifts,ranges,status,complete,withPermission,leave,leaveTypes,holidays,required,late,excusedLate,early,excusedEarly,missingKinds:[...missingKinds],workedMinutes:Math.floor(elapsed/minute)};
+    return {records,shifts,ranges,status,complete,withPermission,hasApprovedLateArrival:lateExcuse,leave,leaveTypes,holidays,required,late,excusedLate,early,excusedEarly,missingKinds:[...missingKinds],workedMinutes:Math.floor(elapsed/minute)};
   };
 }
+
+export function attendanceCardState(day, employee, now) {
+  const absent = new Set(), waiting = new Set(), upcoming = new Set(), attended = new Set();
+  if (!day.leave && !day.holidays.length && !employee.attendanceExempt) for (const shift of day.shifts) {
+    // Saved punches still belong to their original shift after schedule edits.
+    const arrived = shift.records.some(punch => punch.kind === 'in' && Date.parse(punch.time) <= now);
+    if (arrived || shift.arrivalExcused) attended.add(shift);
+    else if (!shift.period) continue;
+    else if (now > shift.arrivalEnd) absent.add(shift);
+    else if (now >= shift.arrivalStart) waiting.add(shift);
+    else upcoming.add(shift);
+  }
+  const scheduledStatus = day.status === 'Not started' && waiting.size ? 'Awaiting clock-in' : day.status;
+  const status = !absent.size ? scheduledStatus : !attended.size ? 'Absent' :
+    [...attended].some(shift => shift.status === 'working') ? 'Working' : 'Incomplete record';
+  return {status, absent, waiting, upcoming};
+}
+
 export function attendanceState(workspace, person, day, now = Date.now()) {
   return attendanceReader(workspace,person)(day,now).status;
 }

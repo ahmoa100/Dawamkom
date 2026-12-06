@@ -736,6 +736,11 @@ button:focus-visible, summary:focus-visible, a:focus-visible, input:focus-visibl
   .table-wrap > table > thead { position: static; box-shadow: none; }
 }
 .daily-attendance-table { min-width: 740px; }
+.attendance-status-badges { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 6px; }
+.daily-attendance-table .attendance-status-badges { justify-content: flex-start; }
+.attendance-status-card .attendance-status-badges > .badge { font-size: 10px; }
+.manager-preview .attendance-status-badges { flex-direction: column; align-items: flex-end; max-inline-size: 46%; }
+#employee-late-arrival-permission { justify-self: start; }
 .attendance-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 15px; }
 #attendance-search { width: min(100%, 220px); min-width: 0; }
 .attendance-date-controls { display: flex; direction: ltr; align-items: center; gap: 8px; flex-shrink: 0; }

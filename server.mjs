@@ -31,7 +31,7 @@ import { mutatePayroll, syncDraftPayrollSalary, publicPayrollRuns, canApprovePay
 import { updatedCompanyCredentials } from './company-credentials.mjs';
 import { encouragementSettings, validateEncouragementPhrases, dailyGreetingDecision } from './public/employee-greetings.js';
 import { annualLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview, futureAnnualLeave, isAnnualLeaveType } from './public/leave-balance.js';
-import { attendanceReader } from './public/ux-model.js';
+import { attendanceCardState, attendanceReader } from './public/ux-model.js';
 import {validAttemptId, matchesAttemptActor, validateObservation, recordObservation, recordServerAttempt, noteRefusedReplay, listLocalPunchAttempts, visibleAttempt} from './attendance-attempts.mjs';
 import { createServer } from 'node:http';
 import { gzip, gzipSync } from 'node:zlib';
@@ -604,23 +604,6 @@ function attendanceCardPunch(shift,punch,missedArrival) {
   return flags;
 }
 
-function attendanceCardState(day,employee,now) {
-  const absent=new Set(), waiting=new Set(), upcoming=new Set(), attended=new Set();
-  if (!day.leave && !day.holidays.length && !employee.attendanceExempt) for (const shift of day.shifts) {
-    // Saved punches already belong to their original shift, even if its schedule was edited later.
-    const arrived=shift.records.some(punch=>punch.kind==='in' && Date.parse(punch.time)<=now);
-    if (arrived || shift.arrivalExcused) attended.add(shift);
-    else if (!shift.period) continue;
-    else if (now>shift.arrivalEnd) absent.add(shift);
-    else if (now>=shift.arrivalStart) waiting.add(shift);
-    else upcoming.add(shift);
-  }
-  const scheduledStatus=day.status==='Not started' && waiting.size ? 'Awaiting clock-in' : day.status;
-  const status=!absent.size ? scheduledStatus : !attended.size ? 'Absent' :
-    [...attended].some(shift=>shift.status==='working') ? 'Working' : 'Incomplete record';
-  return {status,absent,waiting,upcoming};
-}
-
 function employeeCalendar(workspace, employee, firstDay, today, now) {
   const readDay = attendanceReader(workspace,employee);
   const correctedDates = new Set(workspace.requests
@@ -642,6 +625,7 @@ function employeeCalendar(workspace, employee, firstDay, today, now) {
       : absent.has(shift) || waiting.has(shift)
         ? [{shiftStatus:absent.has(shift)?'absent':'awaiting-arrival',shiftClosed:shift.closed}] : []);
     const teamCard={status,rows:cardRows,leaveTypes:result.leaveTypes,hasScheduledShift:!employee.attendanceExempt&&ranges.length>0,
+      hasApprovedLateArrival:result.hasApprovedLateArrival,
       allScheduledShiftsRecorded:result.shifts.every(shift=>!shift.period||shift.records.length>0)};
     days.push({ date:day, status:calendarStatus, teamCard, ...(status === 'Working' ? {working:true} : {}), ...(result.withPermission && !off ? {attendedWithPermission:true} : {}),
       correctionApproved:correctedDates.has(day), missingPunchKinds:off ? [] : result.missingKinds, leave:isLeave,
@@ -680,11 +664,12 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
   const approvedLeaves = [];
   let nextArrivalChangeAt = Infinity;
   const workedMinutesByStaff = Object.create(null), workedMinutesByShift = Object.create(null);
-  const statusByStaff = Object.create(null);
+  const statusByStaff = Object.create(null), approvedLateArrivalStaffIds = [];
   for (const person of metricStaff) {
     const day = attendanceReader(workspace,person,byStaff.get(person.id))(today,now);
     const {status,absent,waiting,upcoming}=attendanceCardState(day,person,now);
     statusByStaff[person.id] = status;
+    if (day.hasApprovedLateArrival) approvedLateArrivalStaffIds.push(person.id);
     const identity = {staffId:person.id,name:person.name,nameAr:person.nameAr,nameEn:person.nameEn,branchId:person.branchId ?? null};
     if (day.leave) approvedLeaves.push({...identity,types:day.leaveTypes});
     const metadata = {...identity,administrator:isAdministrator(person,workspace)};
@@ -717,7 +702,7 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
   }
   teamPunches.sort((a,b) => Date.parse(b.time) - Date.parse(a.time));
   const presentStaff = metricStaff.filter(person => arrivals.has(person.id)).map(({name,nameAr,nameEn}) => ({name,nameAr,nameEn}));
-  return {staff:metricStaff.length,present:arrivals.size,presentStaff,punches:teamPunches,branches:teamBranches,absentShifts,scheduledShifts,approvedLeaves,workedMinutesByStaff,workedMinutesByShift,statusByStaff,
+  return {staff:metricStaff.length,present:arrivals.size,presentStaff,punches:teamPunches,branches:teamBranches,absentShifts,scheduledShifts,approvedLeaves,workedMinutesByStaff,workedMinutesByShift,statusByStaff,approvedLateArrivalStaffIds,
     nextArrivalChangeAt:Number.isFinite(nextArrivalChangeAt) ? nextArrivalChangeAt : null};
 }
 function validateWorkOverlap(workspace, person, overrideDay) {
@@ -3545,6 +3530,7 @@ export async function handleRequest(req, res, punchBatch) {
         recentPunches: workspace.punches.filter(entry => entry.staffId === employee.id).slice(-15).reverse()
           .map(({ kind, time }) => ({ kind, time })),
         shiftStartsAt, shiftEndsAt, scheduledPeriods, punchWindows, openShiftStart, arrivalOpensAt, arrivalClosesAt, departureClosesAt:openPunch ? departureClosesAt : null, serverNow: now,
+        hasApprovedLateArrival:todayAttendance.hasApprovedLateArrival,
         timeFormat: workspace.timeFormat,
         flexibleDay: scheduledPeriods.some(period => period.flexible) || Boolean(openPunch?.flexible),
         flexibleCompletedMilliseconds: flexibleTotals.completedMilliseconds,
