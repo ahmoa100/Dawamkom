@@ -19,13 +19,15 @@ export async function checkWorkspaceMenu(page) {
   await checkMenu(false);
   await menu.press('Enter');
   await checkMenu(true);
-  for (const [label,space] of [['لوحات','boards'],['مسار المهام','workflow']]) {
+  assert.deepEqual(await links.locator('a').allTextContents(),['لوحات','مهام','مشاريع']);
+  for (const [label,space] of [['لوحات','boards'],['مهام','tasks'],['مشاريع','workflow']]) {
     const [tab]=await Promise.all([
       context.waitForEvent('page'),
       links.getByRole('link',{name:label,exact:true}).click(),
     ]);
     await tab.waitForURL(new URL('team-boards?space='+space,company).href);
-    await tab.locator('#boardSidebar').waitFor({state:'attached'});
+    await tab.locator('#workspaceTabs [aria-current=page]').waitFor();
+    if(space==='tasks')await tab.getByRole('heading',{name:'مهامي',exact:true}).waitFor();
     assert.equal(await tab.evaluate(()=>window.opener===null),true);
     await tab.close();
     await checkMenu(true);

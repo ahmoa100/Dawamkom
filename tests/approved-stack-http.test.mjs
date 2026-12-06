@@ -2704,6 +2704,35 @@ test('workspace sections keep existing boards and seed new task flows once',asyn
  assert.deepEqual((await call(api+'?space=workflow','s')).data.boards,[]);
 }));
 
+test('workspace task feed shows only personal and assigned accessible project tasks',async()=>fixture(async({call})=>{
+ const feed='/api/team-boards?space=tasks', boards='/api/team-boards?space=workflow';
+ const id='4afede41-ed46-4e8f-bbec-ebcd836eb609';
+ const project=(await call(boards,'owner',{operation:'create',id,name:'Project alpha'})).data.boards[0];
+ const stageId=project.items.find(item=>item.type==='section').id;
+ await call(boards,'owner',{operation:'invite',id,memberId:'s'});
+ assert.equal((await call(boards,'owner',{operation:'flow-task',id,stageId,version:0,title:'Assigned project task',
+   creationKey:'19ee0547-a6d4-4a6f-9780-a277be12d6ab',description:'Project details',assigneeId:'s',priority:'',due:''})).status,200);
+ const personal={operation:'create-personal',id:'91403273-8420-48ff-8dbd-92fc09369005',title:'Standalone task',due:'2026-12-07'};
+ assert.equal((await call(feed,'s',personal)).status,200);
+ assert.equal((await call(feed,'s',personal)).data.total,27);
+ const selected=(await call(feed+'&q=task','s')).data;
+ assert.deepEqual(selected.tasks.map(task=>task.kind),['personal','project']);
+ assert.equal(selected.tasks[1].projectId,id);
+ assert.equal((await call(feed+'&page=2','s')).data.tasks.length,2);
+ assert.equal((await call(feed,'owner')).data.total,0);
+ assert.equal((await call(feed,'m')).data.total,0);
+ assert.equal((await call(feed,'owner',{operation:'set-personal-completed',id:personal.id,completed:true})).status,404);
+ assert.equal((await call(feed,'s',{operation:'set-personal-completed',id:personal.id,completed:true})).status,200);
+ assert.equal((await call(feed+'&view=completed','s')).data.tasks[0].id,personal.id);
+ assert.equal((await call('/api/state','owner')).data.personalWorkspaceTasks,undefined);
+ await call(boards,'owner',{operation:'access',id,memberId:'s',access:'none'});
+ assert.equal((await call(feed+'&view=projects','s')).data.total,0);
+},workspace=>{
+ workspace.personalWorkspaceTasks=Array.from({length:25},(_,i)=>({
+   id:'fixture-'+i,ownerId:'s',title:'Fictional entry '+i,description:'',due:'',completedAt:null,
+ }));
+}));
+
 test('task flows persist stage and task fields with project access, conflict and retry checks',async()=>fixture(async({call})=>{
  const api='/api/team-boards?space=workflow',id='4afede41-ed46-4e8f-bbec-ebcd836eb609';
  const mutate=(who,data)=>call(api,who,{id,...data});

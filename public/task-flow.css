@@ -1,4 +1,103 @@
 /* The project uses the same appearance tokens and participant controls as team boards. */
+.workspace-head { flex-wrap:wrap; min-block-size:44px; }
+.drawing-board:not(.embedded-board) main > .workspace-head { display:flex; padding:6px 14px; border-block-end:1px solid var(--line); }
+.workspace-head #back { font-size:.85rem; color:var(--muted); }
+#workspaceTabs { display:flex; gap:4px; }
+#workspaceTabs a {
+  color:var(--muted);
+  text-decoration:none;
+  padding:7px 14px;
+  border-radius:8px;
+  font-weight:600;
+}
+#workspaceTabs a:is(:hover,:focus-visible) { background:var(--control); color:var(--fg); }
+#workspaceTabs a[aria-current=page] { background:var(--active); color:var(--fg); }
+#boardLayout[hidden],#workspaceTasks[hidden] { display:none; }
+.workspace-tasks-page main { min-block-size:0; }
+#workspaceTasks {
+  display:flex;
+  flex:1 1 auto;
+  flex-direction:column;
+  align-self:center;
+  min-block-size:0;
+  inline-size:min(100%,960px);
+  margin-block:8px;
+  padding:0 16px 12px;
+  border:1px solid var(--line);
+  border-radius:12px;
+  background:var(--panel);
+}
+.workspace-tasks-heading,.workspace-task-controls {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:8px;
+  padding-block:14px;
+}
+.workspace-tasks-heading .muted { margin-block-start:3px; font-size:.84rem; }
+#workspaceTasks .primary,.workspace-task-composer .primary { background:var(--focus); border-color:var(--focus); color:var(--page); font-weight:700; }
+[data-appearance]:not([data-appearance=dark]) #workspaceTasks .primary,
+[data-appearance]:not([data-appearance=dark]) .workspace-task-composer .primary { color:#fff; }
+.workspace-task-controls { padding-block:4px 12px; border-block-end:1px solid var(--line); }
+.workspace-task-views { display:flex; flex-wrap:wrap; gap:4px; }
+.workspace-task-views button { padding:7px 10px; border-color:transparent; background:transparent; }
+.workspace-task-views button[aria-pressed=true] { border-color:var(--line); outline:0; background:var(--active); }
+.workspace-task-views button:focus-visible { outline:2px solid var(--focus); }
+.workspace-task-controls .flow-search { flex:0 1 245px; }
+.workspace-task-list { flex:1 1 auto; min-block-size:0; overflow:auto; }
+.workspace-task-status:empty,.workspace-task-pager:empty { display:none; }
+.workspace-task-status { display:flex; align-items:center; gap:8px; margin-block:8px; color:var(--muted); }
+.workspace-task-status button { padding:4px 8px; }
+.workspace-task-group { padding-block:8px; }
+.workspace-task-group h3 { font-size:.87rem; color:var(--muted); margin-block:4px; }
+.workspace-task-row {
+  display:grid;
+  grid-template-columns:32px minmax(0,1fr) auto;
+  align-items:start;
+  gap:12px;
+  padding:12px 4px;
+  border-block-start:1px solid var(--line);
+}
+.workspace-task-info { overflow-wrap:anywhere; }
+.workspace-task-title,.workspace-task-meta a { color:var(--fg); text-decoration:none; }
+.workspace-task-title:hover,.workspace-task-meta a:hover { text-decoration:underline; }
+.workspace-task-meta,.workspace-task-description { color:var(--muted); font-size:.84rem; margin-block-start:3px; }
+.workspace-task-meta { display:flex; flex-wrap:wrap; gap:4px 10px; }
+.workspace-task-meta a { color:var(--focus); }
+.workspace-task-complete,.workspace-task-project-marker {
+  display:grid;
+  place-items:center;
+  inline-size:30px;
+  block-size:30px;
+  border:1px solid var(--line);
+  border-radius:6px;
+  padding:0;
+}
+.workspace-task-complete.workspace-task-open { color:transparent; }
+.workspace-task-complete:enabled:is(:hover,:focus-visible) { color:var(--fg); background:var(--active); }
+.workspace-task-complete:disabled { opacity:.45; }
+.workspace-task-project-marker { border-color:transparent; }
+.workspace-task-project-marker::before {
+  content:"";
+  inline-size:7px;
+  block-size:7px;
+  border-radius:50%;
+  background:var(--focus);
+}
+.workspace-task-due { color:var(--muted); font-size:.84rem; white-space:nowrap; }
+.workspace-task-overdue { color:#ffac9e; }
+[data-appearance]:not([data-appearance=dark]) .workspace-task-overdue { color:#88382e; }
+.workspace-task-empty { color:var(--muted); padding:24px 4px; }
+.workspace-task-pager { display:flex; justify-content:center; align-items:center; gap:8px; padding-top:8px; }
+dialog.workspace-task-composer { inset-inline:0 auto; z-index:15; overflow:auto; box-shadow:0 8px 25px #0005; }
+@media(max-width:560px) {
+  .workspace-head #back { font-size:.78rem; }
+  #workspaceTabs a { padding-inline:8px; }
+  #workspaceTasks { padding-inline:10px; }
+  .workspace-task-controls .flow-search { flex:1 1 100%; }
+  .workspace-task-row { gap:8px; }
+}
 .task-flow-page #boardSidebar { padding:12px; }
 .task-flow-page #boardSidebar > .sidehead { gap:10px; padding-block-end:10px; border-block-end:1px solid var(--line); }
 .task-flow-page #boardSidebar > .sidehead strong { font-size:.94rem; line-height:1.2; }

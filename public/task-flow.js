@@ -120,7 +120,7 @@ export function createTaskFlow({root,label,board,people,actor,save,refresh,invit
         invite(b.id,options.find(p=>p.id===field.value));drawer.close();
       },'primary'));
     }else container.append(el('p','',label('جميع أعضاء الفريق لديهم وصول.','All team members already have access.')));
-    showDialog(label('مشاركة المسار','Share project'),container);
+    showDialog(label('مشاركة المشروع','Share project'),container);
   }
   function card(b,task){
     const item=action('',()=>details(b,task,task.sectionId),'flow-card');
@@ -162,8 +162,8 @@ export function createTaskFlow({root,label,board,people,actor,save,refresh,invit
     root.replaceChildren(message,moveStatus);
     if(!b){
       const blank=el('div','flow-empty');
-      blank.append(el('h3','',label('أنشئ أول مسار لفريقك','Create your first team project')),
-        action(label('مسار جديد','New project'),newProject,'primary'));
+      blank.append(el('h3','',label('أنشئ أول مشروع لفريقك','Create your first team project')),
+        action(label('مشروع جديد','New project'),newProject,'primary'));
       root.append(blank);return;
     }
     const stages=sections(b);
@@ -261,5 +261,8 @@ export function createTaskFlow({root,label,board,people,actor,save,refresh,invit
       content.append(group);
     }
   }
-  return {draw};
+  return {draw,openTask(b,id){
+    const task=b.items.find(item=>item.type==='note'&&item.id===id);
+    if(task)details(b,task,task.sectionId);
+  }};
 }

@@ -101,6 +101,7 @@ const files = new Map([
   ['/task-flow.js', ['task-flow.js', 'text/javascript']],
   ['/task-flow-schedule.js', ['task-flow-schedule.js', 'text/javascript']],
   ['/task-flow.css', ['task-flow.css', 'text/css']],
+  ['/workspaces.js', ['workspaces.js', 'text/javascript']],
   ['/board-connectors.js', ['board-connectors.js', 'text/javascript']],
   ['/team-boards.js', ['team-boards.js', 'text/javascript']],
   ['/recruitment.js', ['recruitment.js', 'text/javascript']],
@@ -2253,6 +2254,7 @@ const publicState = workspace => ({
   recruitment: undefined,
   teamBoards: undefined,
   teamBoardTemplates: undefined,
+  personalWorkspaceTasks: undefined,
   pendingApprovals: undefined,
   approvalQueueFailures: undefined,
   correctionReceipts: undefined,
@@ -3052,6 +3054,28 @@ export async function handleRequest(req, res, punchBatch) {
       return member&&member.access!=='none'?[{id:board.id,name:board.name,at:member.mentionedAt??member.at,noticeId:member.noticeId}]:[];
     });
     const boardSpace = url.searchParams.get('space');
+    function myWorkspaceTasks(personal) {
+      const mine=personal.filter(task=>task.ownerId===boardActor.id)
+        .map(({ownerId,...task})=>({...task,kind:'personal'}));
+      const projects=(workspace.teamBoards??[]).filter(board=>board.space==='workflow'&&boardAccess(board,boardActor.id)!=='none')
+        .flatMap(board=>{
+          const stages=new Map(board.items.filter(item=>item.type==='section').map(item=>[item.id,item.text]));
+          return board.items.filter(item=>item.type==='note'&&item.flowTask?.assigneeId===boardActor.id)
+            .map(item=>({kind:'project',id:item.id,title:item.text,description:item.flowTask.description,
+              due:validDate(item.flowTask.due)?item.flowTask.due:'',
+              projectId:board.id,project:board.name,stage:stages.get(item.sectionId)??''}));
+        });
+      const view=url.searchParams.get('view');
+      const tasks=view==='completed'?mine.filter(task=>task.completedAt):
+        [...(view==='projects'?[]:mine.filter(task=>!task.completedAt)),...(view==='personal'?[]:projects)];
+      const query=(url.searchParams.get('q')??'').trim().slice(0,250).toLocaleLowerCase();
+      const matches=tasks.filter(task=>!query||[task.title,task.project].some(value=>value?.toLocaleLowerCase().includes(query)));
+      matches.sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999')||a.title.localeCompare(b.title,'ar'));
+      const size=25;
+      const pages=Math.max(1,Math.ceil(matches.length/size));
+      const page=Math.min(pages,Math.max(1,Math.trunc(Number(url.searchParams.get('page'))||1)));
+      return {actor:boardActor,today:date(),total:matches.length,page,pages,tasks:matches.slice((page-1)*size,page*size)};
+    }
     const boardPayload = boards => ({
       actor:boardActor,
       people:boardPeople,
@@ -3069,6 +3093,7 @@ export async function handleRequest(req, res, punchBatch) {
     });
     if(req.method==='GET'&&path==='/api/team-boards'){
       if(!boardActor)return send(401,{error:'سجّل الدخول للوصول إلى اللوحات.'});
+      if(boardSpace==='tasks')return send(200,myWorkspaceTasks(workspace.personalWorkspaceTasks??[]));
       if(url.searchParams.get('library')==='templates'){
         return send(200,{templates:(workspace.teamBoardTemplates??[]).filter(t=>t.ownerId===boardActor.id)});
       }
@@ -3612,6 +3637,31 @@ export async function handleRequest(req, res, punchBatch) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return send(400, { error: 'Invalid request.' });
     if(path==='/api/team-boards'){
       if(!boardActor)return send(401,{error:'سجّل الدخول للوصول إلى اللوحات.'});
+      if(boardSpace==='tasks'){
+        const tasks=workspace.personalWorkspaceTasks??[];
+        if(typeof body.id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.id))
+          return send(400,{error:'معرّف المهمة غير صالح.'});
+        const existing=tasks.find(task=>task.id===body.id);
+        if(existing&&existing.ownerId!==boardActor.id)return send(404,{error:'المهمة غير متاحة.'});
+        let next;
+        if(body.operation==='create-personal'){
+          if(existing)return send(200,myWorkspaceTasks(tasks));
+          const title=typeof body.title==='string'?body.title.trim():'';
+          const description=body.description??'';
+          const due=body.due??'';
+          if(!title||title.length>240||typeof description!=='string'||description.length>1000||
+              (due!==''&&!validDate(due)))
+            return send(400,{error:'تحقق من العنوان وتاريخ الاستحقاق.'});
+          next=[...tasks,{id:body.id,ownerId:boardActor.id,title,description:description.trim(),due,completedAt:null}];
+        }else if(body.operation==='set-personal-completed'){
+          if(!existing)return send(404,{error:'المهمة غير متاحة.'});
+          if(typeof body.completed!=='boolean')return send(400,{error:'حالة المهمة غير صالحة.'});
+          if(Boolean(existing.completedAt)===body.completed)return send(200,myWorkspaceTasks(tasks));
+          next=tasks.map(task=>task===existing?{...task,completedAt:body.completed?new Date().toISOString():null}:task);
+        }else return send(400,{error:'الإجراء غير صالح.'});
+        await saveWorkspace({...workspace,personalWorkspaceTasks:next});
+        return send(200,myWorkspaceTasks(next));
+      }
       const boards=structuredClone(workspace.teamBoards??[]);
       let mentionRecipient;
       const index=boards.findIndex(board=>board.id===body.id);

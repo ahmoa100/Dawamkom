@@ -44,7 +44,7 @@ const pages = {
   home: ['Overview', '⌂'], requests: ['Requests', '≡'], staff: ['Staff', '♙'],
   attendance: ['Attendance', '◷'], leaves: ['Leave balances', '▤'], reports: ['Reports', '▥'],
   payroll: ['Payroll', '▣'], recruitment: ['Recruitment', icon('recruitment')],
-  tasks: ['Boards', '☑'], 'tasks/workflow': ['Task flow', '☑'], documents: ['Documents', '▧'], followup: ['Follow-up centre','◎'], settings: ['Settings', '⚙'],
+  tasks: ['Boards', '☑'], 'tasks/my': ['Workspace tasks', '☑'], 'tasks/workflow': ['Projects', '☑'], documents: ['Documents', '▧'], followup: ['Follow-up centre','◎'], settings: ['Settings', '⚙'],
   mobile: ['Staff view', '◉'],
 };
 const localDesign = document.documentElement.dataset.design === 'local';
@@ -4644,7 +4644,7 @@ document.addEventListener('click',event=>{
 });
 document.addEventListener('input',event=>{if(event.target.matches('[data-ticket-search]')){ticketSearch=event.target.value;paintManualTickets();}});
 document.addEventListener('change',event=>{if(event.target.matches('[data-follow-up-kind]')){followUpKind=event.target.value;render();}});
-const workspaceSpaces = {tasks:'boards','tasks/workflow':'workflow'};
+const workspaceSpaces = {tasks:'boards','tasks/my':'tasks','tasks/workflow':'workflow'};
 const workspaceUrl = page => companyPrefix+'/team-boards?space='+workspaceSpaces[page];
 let workspaceNavExpanded = false;
 function workspaceNav() {

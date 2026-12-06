@@ -8,10 +8,11 @@ const get=id=>document.getElementById(id);
 const prefix=location.pathname.replace(/\/team-boards\/?$/,'');
 const params=new URLSearchParams(location.search);
 const requestedBoard=params.get('board');
-const workflowSpace=!requestedBoard && params.get('space')==='workflow';
+let requestedTask=params.has('task')?Number(params.get('task')):null;
+const workflowSpace=params.get('space')==='workflow';
 const boardQuery=new URLSearchParams();
 if(params.get('audience')==='employee')boardQuery.set('audience','employee');
-if(!requestedBoard && ['workflow','boards'].includes(params.get('space')))boardQuery.set('space',params.get('space'));
+if(['workflow','boards'].includes(params.get('space')))boardQuery.set('space',params.get('space'));
 const endpoint=prefix+'/api/team-boards'+(boardQuery.size?'?'+boardQuery:'');
 let boards=[],people=[],actor,current=null,next=1,selected,hand=false,save,renderAfterSave;
 const desktopMedia=matchMedia('(min-width:721px) and (hover:hover) and (pointer:fine)');
@@ -194,8 +195,8 @@ async function writeDraft(id,draft,sequence,exiting){
 }
 function renderBoards(){
  const list=get('boards');list.replaceChildren();
- const own=workflowSpace?label('مساراتي','My task flows'):label('لوحاتي','My boards');
- const sharedHeading=workflowSpace?label('مسارات مشتركة معي','Shared with me'):label('لوحات مشاركة معي','Boards shared with me');
+ const own=workflowSpace?label('مشاريعي','My projects'):label('لوحاتي','My boards');
+ const sharedHeading=workflowSpace?label('مشاريع مشتركة معي','Projects shared with me'):label('لوحات مشاركة معي','Boards shared with me');
  for(const [heading,shared] of [[own,false],[sharedHeading,true]]){
   const entries=boards.filter(item=>(item.ownerId!==actor.id)===shared);
   if(!workflowSpace||(shared&&entries.length)){
@@ -224,7 +225,7 @@ function render(){
  if(!canEdit()&&library.open)library.close();
  renderBoards();
  const currentBoard=board();
- get('title').textContent=currentBoard?.name??(requestedBoard?'هذه اللوحة غير متاحة لحسابك':workflowSpace?label('ما عندك مسار مهام بعد','No task flows yet'):'ما عندك لوحة بعد');
+ get('title').textContent=currentBoard?.name??(requestedBoard?'هذه اللوحة غير متاحة لحسابك':workflowSpace?label('لا توجد مشاريع','No projects yet'):'ما عندك لوحة بعد');
  renderPeople();
  const showFlow=currentBoard?currentBoard.space==='workflow':workflowSpace;
  presentBoardNavigation(showFlow);
@@ -235,6 +236,10 @@ function render(){
  if(showFlow){
    framedBoard=null;
    flow.draw(currentBoard);
+   if(requestedTask!==null&&currentBoard?.id===requestedBoard){
+     flow.openTask(currentBoard,requestedTask);
+     requestedTask=null;
+   }
    return;
  }
  const elements=currentBoard?.items??[];
@@ -734,7 +739,11 @@ get('cancel').onclick=()=>get('editor').close();
 function presentBoardNavigation(showFlow){
  const root=document.documentElement;
  const drawing=!showFlow;
- get('back').hidden=!(showFlow&&window.top===window&&prefix);
+ for(const tab of document.querySelectorAll('[data-workspace-space]')){
+   if(tab.dataset.workspaceSpace===(showFlow?'workflow':'boards'))tab.setAttribute('aria-current','page');
+   else tab.removeAttribute('aria-current');
+ }
+ get('back').hidden=!(window.top===window&&prefix);
  if(root.classList.contains('drawing-board')===drawing)return;
  root.classList.toggle('drawing-board',drawing);
  const sidebar=get('boardSidebar'),header=document.querySelector('.boardhead'),toggle=get('toggleBoards');
@@ -748,16 +757,15 @@ function presentBoardNavigation(showFlow){
 }
 presentBoardNavigation(workflowSpace);
 if(workflowSpace){
- const name=label('مسار المهام','Task flow');
+ const name=label('مشاريع','Projects');
  document.documentElement.lang=label('ar','en');
  document.documentElement.dir=label('rtl','ltr');
  document.documentElement.classList.add('task-flow-page');
  document.title=name;
- document.querySelector('main h1').textContent=name;
- document.querySelector('#boardSidebar strong').textContent=label('مساراتي','My task flows');
+ document.querySelector('#boardSidebar strong').textContent=label('مشاريعي','My projects');
  get('toggleBoards').setAttribute('aria-label',name);
  get('toggleBoards').title=name;
- const newFlow=label('مسار جديد','New task flow');
+ const newFlow=label('مشروع جديد','New project');
  get('newBoard').textContent='+';
  get('newBoard').setAttribute('aria-label',newFlow);
  get('newBoard').title=newFlow;
@@ -766,9 +774,9 @@ if(workflowSpace){
 get('newBoard').onclick=()=>{
  const input=document.createElement('input');
  input.required=true;input.maxLength=80;
- input.placeholder=workflowSpace?label('اسم المسار','Flow name'):label('اسم اللوحة','Board name');
+ input.placeholder=workflowSpace?label('اسم المشروع','Project name'):label('اسم اللوحة','Board name');
  const id=crypto.randomUUID();
- open(workflowSpace?label('مسار مهام جديد','New task flow'):label('لوحة جديدة','New board'),label('إنشاء','Create'),[input],async()=>{
+ open(workflowSpace?label('مشروع جديد','New project'):label('لوحة جديدة','New board'),label('إنشاء','Create'),[input],async()=>{
   receive(await request({operation:'create',id,name:input.value.trim(),language:boardEnglish()?'en':'ar'}));
   current=id;selected=null;
  });
