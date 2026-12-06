@@ -3221,23 +3221,31 @@ test('the team and employee APIs agree on approved arrival without changing reco
   }));
 }));
 
-test('both attendance cards use the inclusive check-in cutoff, keep recorded times and mark split-period absence',async()=>{
+test('both attendance cards honor check-in windows, keep recorded times and mark split-period absence',async()=>{
   const day='2025-05-14';
   const at=clock=>Date.parse(day+'T'+clock+'+03:00');
   const period=(id,start,end,after)=>({id,name:id,start,end,arrival:{before:30,after}});
-  for(const [clock,status] of [['10:00:00.000','Awaiting clock-in'],['10:00:00.001','Absent'],['16:00:00.000','Absent']]){
+  for(const [clock,status] of [['08:29:59.999','Not started'],['08:30:00.000','Awaiting clock-in'],
+    ['10:00:00.000','Awaiting clock-in'],['10:00:00.001','Absent'],['16:00:00.000','Absent']]){
     await fixture(async({call,read})=>{
       const original=read();
       const team=(await call('/api/employee/team-attendance?date='+day,'m')).data;
       const calendar=async id=>(await call('/api/employee/calendar?month='+day.slice(0,7),id)).data.days.find(row=>row.date===day);
       const own=await calendar('s');
+      const teamShift=team.scheduledShifts.find(shift=>shift.staffId==='s');
       assert.equal(team.statusByStaff.s,status);
+      assert.equal(Boolean(teamShift.beforeArrival),status==='Not started');
+      assert.equal(Boolean(teamShift.awaitingArrival),status==='Awaiting clock-in');
+      if (status!=='Absent') assert.equal(team.nextArrivalChangeAt,at(status==='Not started'?'08:30:00.000':'10:00:00.001'));
       assert.equal(own.teamCard.status,status);
       assert.equal(Boolean(own.periods[0].missedArrival),status==='Absent');
       assert.equal(Boolean(own.periods[0].awaitingArrival),status==='Awaiting clock-in');
       assert.equal(own.status,status==='Absent'?'issue':'pending');
-      assert.equal(own.teamCard.rows[0].shiftStatus,status==='Absent'?'absent':'awaiting-arrival');
-      assert.equal(own.teamCard.rows[0].shiftClosed,false);
+      if (status==='Not started') assert.deepEqual(own.teamCard.rows,[]);
+      else {
+        assert.equal(own.teamCard.rows[0].shiftStatus,status==='Absent'?'absent':'awaiting-arrival');
+        assert.equal(own.teamCard.rows[0].shiftClosed,false);
+      }
       assert.equal(team.absentShifts.some(row=>row.staffId==='s'),status==='Absent');
       const split=await calendar('hr');
       assert.deepEqual(split.periods.map(shift=>Boolean(shift.missedArrival)),[status==='Absent',false]);

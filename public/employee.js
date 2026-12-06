@@ -378,6 +378,7 @@ let employeeSalaryVisible = false;
 let selectedAttendanceScope = 'own';
 let selectedTeamAttendanceDay;
 let reloadTeamAttendance;
+let refreshTeamArrivalWindow;
 let reloadTeamAttendanceDialog;
 function showEmployeeView(page, attendanceScope = selectedAttendanceScope, replaceEntry = false) {
   if(page==='more'&&!managerPreview())page='profile';
@@ -497,7 +498,7 @@ function showManagerAttendance(scope) {
     button.setAttribute('aria-pressed', String(button.dataset.managerAttendance === (team ? 'team' : 'own')));
   }
   selectedAttendanceScope = team ? 'team' : 'own';
-  if (!team) { reloadTeamAttendance = undefined; panel.replaceChildren(); return loadAttendanceCalendar(); }
+  if (!team) { reloadTeamAttendance = refreshTeamArrivalWindow = undefined; panel.replaceChildren(); return loadAttendanceCalendar(); }
   panel.replaceChildren();
   showPresentStaff(L, panel);
 }
@@ -721,6 +722,7 @@ function showPresentStaff(L, panel) {
   let selected = today;
   let filter = 'all';
   let attendance;
+  let arrivalRefreshAt = Infinity;
   const render = () => {
     content.replaceChildren();
     if (attendance && panel) {
@@ -735,7 +737,7 @@ function showPresentStaff(L, panel) {
   branch.onchange = render;
   const workingFilter = ['working',L('في العمل','At work')];
   const shortfallFilter=['shortfall',L('نقص ساعات','Insufficient hours')];
-  for (const [key,text] of (panel ? [['present',L('حاضر','Present')],workingFilter,['late',L('متأخر','Late')],['incomplete',L('غير مكتمل','Incomplete')],shortfallFilter,['between',L('بين الفترات','Between shifts')],['pending',L('قيد الانتظار','Pending')],['awaiting-arrival',L('لم يسجل بعد','No clock-in yet')],['absent',L('غياب','Absent')],['all',L('الكل','All')]] : [['all',L('الكل','All')],workingFilter,['incomplete',L('غير مكتمل','Incomplete')],shortfallFilter,['absent',L('غياب','Absent')]])) {
+  for (const [key,text] of (panel ? [['present',L('حاضر','Present')],workingFilter,['late',L('متأخر','Late')],['incomplete',L('غير مكتمل','Incomplete')],shortfallFilter,['between',L('بين الفترات','Between shifts')],['pending',L('قيد الانتظار','Pending')],['not-started',L('لم يبدأ الدوام','Shift not started')],['awaiting-arrival',L('لم يسجل بعد','No clock-in yet')],['absent',L('غياب','Absent')],['all',L('الكل','All')]] : [['all',L('الكل','All')],workingFilter,['incomplete',L('غير مكتمل','Incomplete')],shortfallFilter,['absent',L('غياب','Absent')]])) {
     const button = stepButton(text);
     button.setAttribute('aria-pressed',String(key === filter));
     button.dataset.attendanceFilter=key;
@@ -751,6 +753,7 @@ function showPresentStaff(L, panel) {
   }
   const display = result => {
     status.hidden = true;
+    arrivalRefreshAt = result.nextArrivalChangeAt ?? Infinity;
     if(attendance&&JSON.stringify(attendance)===JSON.stringify(result))return;
     attendance = result;
     const previousBranch = branch.value;
@@ -802,7 +805,14 @@ function showPresentStaff(L, panel) {
       return select(selected,true);
     }
   };
-  if(panel)reloadTeamAttendance=refreshDay;
+  if(panel){
+    reloadTeamAttendance=refreshDay;
+    refreshTeamArrivalWindow=now=>{
+      if (document.hidden || !isVisible() || selected!==session.today || !attendance || now<arrivalRefreshAt) return;
+      arrivalRefreshAt=now+30_000;
+      void select(selected,true);
+    };
+  }
   else{
     reloadTeamAttendanceDialog=refreshDay;
     dialog.addEventListener('close',()=>{if(reloadTeamAttendanceDialog===refreshDay)reloadTeamAttendanceDialog=undefined;},{once:true});
@@ -814,7 +824,10 @@ function showPresentStaff(L, panel) {
 function teamAttendanceCardTone(rows,dayStatus){
     const punches = rows.filter(row => row.kind === 'in' || row.kind === 'out');
     if (dayStatus === 'Absent') return 'absent';
-    if (!punches.length) return rows.some(row=>row.shiftStatus==='absent')?'absent':'awaiting-arrival';
+    if (!punches.length) {
+      if (rows.some(row=>row.shiftStatus==='absent')) return 'absent';
+      return rows.some(row=>row.shiftStatus==='awaiting-arrival') ? 'awaiting-arrival' : 'not-started';
+    }
     if (dayStatus === 'Working' || punches.some(row=>row.shiftStatus==='working')) return 'working';
     if (dayStatus === 'Between shifts') return 'between';
     if (dayStatus === 'Awaiting clock-in') return 'pending';
@@ -830,6 +843,7 @@ function teamAttendanceCardTone(rows,dayStatus){
 }
 
 const teamAttendanceCardLabels=L=>({present:L('حاضر','Present'),working:L('في العمل','At work'),between:L('بين الفترات','Between shifts'),pending:L('قيد الانتظار','Pending'),
+  'not-started':L('لم يبدأ الدوام','Shift not started'),
   'awaiting-arrival':L('لم يسجل بعد','No clock-in yet'),shortfall:L('نقص ساعات','Insufficient hours'),late:L('متأخر','Late'),
   absent:L('غياب','Absent'),incomplete:L('غير مكتمل','Incomplete')});
 function teamAttendanceCardLabel(tone,rows,allScheduledShiftsRecorded,L){
@@ -859,7 +873,8 @@ function personalAttendanceCard(day){
 
 function renderManagerTeamCards(content, summary, L, filter, filters, branchId) {
   const people = new Map();
-  const waiting=(summary.scheduledShifts ?? []).filter(shift=>shift.awaitingArrival).map(shift=>({...shift,shiftStatus:'awaiting-arrival'}));
+  const waiting=(summary.scheduledShifts ?? []).filter(shift=>shift.beforeArrival||shift.awaitingArrival)
+    .map(shift=>({...shift,shiftStatus:shift.beforeArrival?'not-started':'awaiting-arrival'}));
   for (const row of [...(summary.punches ?? []), ...(summary.absentShifts ?? []), ...waiting]) {
     if (branchId && row.branchId !== branchId) continue;
     if (!people.has(row.staffId)) people.set(row.staffId,{name:'',rows:[]});
@@ -876,7 +891,7 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
     const key=button.dataset.attendanceFilter;
     const count=counts[key]??0;
     button.textContent=button.dataset.label+' '+count;
-    button.hidden=['between','pending','shortfall'].includes(key)&&count===0&&filter!==key;
+    button.hidden=['between','pending','shortfall','not-started'].includes(key)&&count===0&&filter!==key;
   }
   const titles=teamAttendanceCardLabels(L);
   const format=time=>time ? employeeClock().format(Date.parse(time)) : '—';
@@ -917,7 +932,7 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
     card.dataset.attendanceTone = state;
     const badge=teamAttendanceCardLabel(state,person.rows,grouped.every(([,period])=>period.rows.length),L);
     card.innerHTML='<header><span aria-hidden="true">'+esc(person.name.match(/\p{L}/u)?.[0] ?? '—')+'</span><div><strong dir="auto">'+esc(person.name || L('اسم الموظف غير متوفر','Employee name unavailable'))+'</strong>'+
-      (multiple?'':'<small>'+esc(shiftTime(grouped[0][1].shift))+'</small>')+'</div><span data-status="'+state+'">'+esc(badge)+
+      (multiple?'':'<small>'+esc(shiftTime(grouped[0][1].shift))+'</small>')+'</div><span data-status="'+(state==='not-started'?'neutral':state)+'">'+esc(badge)+
       (shortfall ? '<small class="manager-attendance-shortfall">'+esc(shortfall)+'</small>' : '')+'</span></header>';
     const formatWorked = worked => {
       if (!Number.isFinite(worked)) return '—';
@@ -936,7 +951,8 @@ function renderManagerTeamCards(content, summary, L, filter, filters, branchId) 
         rows.some(row => row.shiftStatus === 'shortfall') ? [titles.shortfall,shortfallLabel(rows)].filter(Boolean).join(' · ') :
         rows.some(row => row.shiftStatus === 'incomplete') ? titles.incomplete :
         rows.some(row => row.shiftStatus === 'absent') ? titles.absent :
-        rows.some(row => row.shiftStatus === 'awaiting-arrival') ? titles['awaiting-arrival'] : '';
+        rows.some(row => row.shiftStatus === 'awaiting-arrival') ? titles['awaiting-arrival'] :
+        rows.some(row => row.shiftStatus === 'not-started') ? titles['not-started'] : '';
       card.insertAdjacentHTML('beforeend','<section class="manager-preview-person-shift">'+
         (multiple?'<small>'+esc([label,shiftTime(shift),periodStatus].filter(Boolean).join(' · '))+'</small>':'')+
         '<dl class="manager-attendance-total"><div><dt>'+L('حضور','Clock-in')+'</dt><dd>'+
@@ -1819,6 +1835,7 @@ function renderScheduledPeriods() {
 function updateTime() {
   if (!session?.ok) return;
   const now = new Date(Date.now() + (session.clockOffset ?? 0));
+  refreshTeamArrivalWindow?.(now.getTime());
   const pending = pendingWebPunches(session);
   renderPunchSync(pending);
   retryPunchesAtCheckout(pending, now.getTime());
