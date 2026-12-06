@@ -2750,6 +2750,27 @@ test('workspace task feed shows only personal and assigned accessible project ta
  }));
 }));
 
+test('employee task list includes assigned follow-up tickets without exposing other staff tickets',async()=>fixture(async({call})=>{
+ const feed='/api/team-boards?space=tasks&audience=employee';
+ const ticketId='5410a497-92ab-44d4-b6e5-8f22dd585ece';
+ const dueAt=new Date(Date.now()+3*86400000).toISOString();
+ const dueOn=new Date(Date.parse(dueAt)+3*3600000).toISOString().slice(0,10);
+ const created=await call('/api/follow-up/create','owner',{requestId:ticketId,name:'Check the training schedule',
+   criteria:'Verify training slots',assigneeId:'s',branchId:'a',dueOn,dueAt,priority:'normal'});
+ assert.equal(created.status,200);
+ const itemId='ticket:'+ticketId;
+ const session=(await call('/api/employee/session','s')).data;
+ assert.ok(session.ticketWorkflowNotices.some(notice=>notice.itemId===itemId));
+ const matching=(await call(feed+'&q=training','s')).data.tasks;
+ assert.deepEqual(matching.map(({id,kind,stage})=>({id,kind,stage})),[{id:itemId,kind:'followup-ticket',stage:'new'}]);
+ assert.ok(!(await call(feed+'&view=personal','s')).data.tasks.some(task=>task.id===itemId));
+ assert.ok(!(await call(feed+'&view=projects','s')).data.tasks.some(task=>task.id===itemId));
+ assert.ok(!(await call(feed,'other')).data.tasks.some(task=>task.id===itemId));
+ const detail='/api/employee/follow-up/tickets?itemId='+encodeURIComponent(itemId);
+ assert.equal((await call(detail,'s')).status,200);
+ assert.equal((await call(detail,'other')).status,404);
+}));
+
 test('assigned workspace tasks support review, postponement, scoped mentions and attachments',async()=>fixture(async({call,base,tokens})=>{
  const feed='/api/team-boards?space=tasks', id='19ee0547-a6d4-4a6f-9780-a277be12d6ab';
  const itemId='ticket:'+id, details=feed+'&taskId='+itemId;

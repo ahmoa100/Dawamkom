@@ -3087,6 +3087,13 @@ export async function handleRequest(req, res, punchBatch) {
               projectId:board.id,project:board.name,stage:stages.get(item.sectionId)??''}));
         });
       const view=url.searchParams.get('view');
+      const assignedTickets=taskViewer&&(!view||['all','completed'].includes(view))
+        ? followUpItems(source,date(),taskViewer).filter(item=>item.kind==='ticket'&&!item.workspaceTask&&
+          item.assignment?.assigneeId===taskViewer.id&&item.status!=='cancelled'&&!followUpReminderDeferred(item))
+          .map(item=>({kind:'followup-ticket',id:item.id,title:item.name,due:item.dueOn,
+            stage:item.ticketWorkflow?.stage??item.status,completedAt:item.assignment.completedAt}))
+        : [];
+      mine.push(...assignedTickets);
       const tasks=view==='completed'?mine.filter(task=>task.completedAt):
         [...(view==='projects'?[]:mine.filter(task=>!task.completedAt)),...(view==='personal'?[]:projects)];
       const query=(url.searchParams.get('q')??'').trim().slice(0,250).toLocaleLowerCase();

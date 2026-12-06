@@ -244,6 +244,14 @@ function mountTasks() {
       meta.append(make('span','workspace-task-stage',ticketStageLabel(task.stage,label)));
       if(task.joined)meta.append(make('span','',label('مشارك في الدردشة','Chat participant')));
       else if(task.assigneeName)meta.append(make('span','',english?task.assigneeNameEn:task.assigneeName));
+    }else if(task.kind==='followup-ticket'){
+      const link=make('a','workspace-task-title');
+      link.href=prefix+'/employee?'+new URLSearchParams({followUpTicket:task.id});
+      link.append(title);
+      info.append(link);
+      meta.append(make('span','workspace-task-stage',ticketStageLabel(task.stage,label)),
+        make('span','',label('مركز المتابعة','Follow-up centre')));
+      row.append(make('span','workspace-task-project-marker'));
     }else if (task.kind === 'project') {
       const link = make('a', '', task.project);
       link.href = workspaceLink({ space: 'workflow', board: task.projectId, task: String(task.id) });

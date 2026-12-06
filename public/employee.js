@@ -22,7 +22,10 @@ import { checkoutClosesAt, punchSession, punchTiming, attendanceDayTimes, period
 
 const $ = selector => document.querySelector(selector);
 // Explicit presentation-only preview; server authorization remains unchanged.
-const mobilePreviewMode = new URLSearchParams(location.search).get('mobile-preview') === '1';
+const employeeQuery = new URLSearchParams(location.search);
+const mobilePreviewMode = employeeQuery.get('mobile-preview') === '1';
+const followUpTicket = employeeQuery.get('followUpTicket');
+let openFollowUpFromTasks = /^ticket:[a-f0-9-]{36}(?::\d{4}-\d{2}-\d{2})?$/i.test(followUpTicket ?? '');
 const form = $('#employee-auth');
 try {
   const key = 'dawamkom-login-email:' + location.pathname;
@@ -2337,11 +2340,14 @@ function openTeamBoard(id) {
  if(window.ReactNativeWebView)location.assign(url);
  else window.open(url,'_blank','noopener');
 }
-function openWorkspaceTasks(id) {
+function workspaceTasksUrl(id) {
  const prefix=location.pathname.replace(/\/employee\/?$/, '');
  const query=new URLSearchParams({audience:'employee',space:'tasks'});
  if(id)query.set('taskId',id);
- location.assign(prefix+'/team-boards?'+query);
+ return prefix+'/team-boards?'+query;
+}
+function openWorkspaceTasks(id) {
+ location.assign(workspaceTasksUrl(id));
 }
 function updateEmployeeBell(latest=session){
  const count=$('#employee-device-count');
@@ -2598,7 +2604,7 @@ async function show(forceLogin = false) {
     location.replace('/?signed-out=1');
     return;
   }
-  if (session?.canManageCompany && !isMobileDevice() && !mobilePreviewMode) {
+  if (session?.canManageCompany && !isMobileDevice() && !mobilePreviewMode && !openFollowUpFromTasks) {
     location.replace(location.pathname.replace(/\/employee\/?$/, '/#home'));
     return;
   }
@@ -2627,6 +2633,10 @@ async function show(forceLogin = false) {
     showHomeTab(homeTab);
     renderTeamHome();
     showEmployeeView(employeeView);
+    if(openFollowUpFromTasks){
+      openFollowUpFromTasks=false;
+      void showEmployeeFollowUp(api,employeeLanguage,followUpTicket,{onClose:()=>location.replace(workspaceTasksUrl())});
+    }
     return;
   }
   status.textContent = session?.pending ? L('تم إرسال طلب تغيير الجهاز، وهو بانتظار الموافقة.', 'Your device change request has been sent and is awaiting approval.') : '';

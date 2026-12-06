@@ -6,7 +6,7 @@ import {runTicketWorkflowAction,ticketStageLabel,ticketPhaseLabel,ticketWorkflow
 import {dateText,notificationDateText} from './date-format.js';
 
 const route='follow-up/tickets';
-export async function showEmployeeFollowUp(api, language, itemId) {
+export async function showEmployeeFollowUp(api, language, itemId, {onClose} = {}) {
   const L=(ar,en)=>employeeText(language, ar, en);
   const mentionName=person=>(language==='ar'?person.name:person.nameEn)||person.name;
   const dialog=employeeActionDialog(L('مركز المتابعة','Follow-up centre'),L('إغلاق','Close'),'employee-follow-up');
@@ -17,6 +17,7 @@ export async function showEmployeeFollowUp(api, language, itemId) {
   notice.hidden=true;
   let noticeTimer;
   dialog.addEventListener('close',()=>clearTimeout(noticeTimer),{once:true});
+  if(onClose)dialog.addEventListener('close',onClose,{once:true});
   dialog.append(notice,content);
   dialog.showModal();
   const labels={new:L('بانتظار الإجراء','Awaiting action'),'in-progress':L('قيد التنفيذ','In progress'),completed:L('مكتملة','Completed')};
