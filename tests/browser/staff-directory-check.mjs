@@ -300,16 +300,22 @@ try {
     }
     await page.reload();
     await page.locator('[data-recruit=mode][data-id=pool]').click();
-    const toolbar=page.locator('.recruitment-pool-toolbar');
+    const toolbar=page.locator('.recruitment-contact-filters');
     const importButton=page.getByRole('button',{name:'إضافة من ملف',exact:true});
-    const sourceTab=label=>toolbar.getByRole('button',{name:label,exact:true});
-    assert.equal(await sourceTab('الكل').getAttribute('aria-pressed'),'true');
+    const classification=toolbar.getByRole('combobox',{name:'تخصيص',exact:true});
+    const clearFilters=toolbar.getByRole('button',{name:'مسح المرشحات',exact:true});
+    const addTab=toolbar.getByRole('button',{name:'+ إضافة تبويب',exact:true});
+    assert.equal(await classification.inputValue(),'all');
+    assert.equal(await clearFilters.isDisabled(),true);
     for (const label of ['جدارات','تمهير','أخرى']) {
-      await sourceTab(label).click();
-      assert.equal(await sourceTab(label).getAttribute('aria-pressed'),'true');
+      await classification.selectOption({label});
+      assert.equal(await classification.locator('option:checked').textContent(),label);
     }
-    assert.equal(await sourceTab('+ إضافة تبويب').count(),1);
-    await sourceTab('الكل').click();
+    assert.equal(await addTab.count(),1);
+    assert.ok((await addTab.boundingBox()).x<(await clearFilters.boundingBox()).x);
+    await clearFilters.click();
+    assert.equal(await classification.inputValue(),'all');
+    assert.equal(await clearFilters.isDisabled(),true);
     await importButton.click();
     const drawer=page.locator('dialog.recruitment-drawer[open]');
     const source=drawer.locator('[name=source]');
@@ -352,7 +358,7 @@ try {
       const message=await drawer.locator('[role=alert]').first().textContent();
       throw new Error(message||'Import dialog stayed open after saving.',{cause:failure});
     });
-    await page.locator('.recruitment-filters input[name=query]').fill(name);
+    await toolbar.getByRole('searchbox',{name:'بحث بالاسم أو الجوال',exact:true}).fill(name);
     await page.getByRole('button',{name,exact:true}).click();
     const card=page.getByRole('complementary',{name:'بطاقة المتقدم'});
     await card.getByText('بيانات إضافية',{exact:true}).click();
