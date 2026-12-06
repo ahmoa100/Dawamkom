@@ -4498,7 +4498,7 @@ function openFollowUpTicket(firstTicket,previousDialog) {
         ...(fields.has('recurring')?{recurrence:{frequency:fields.get('frequency'),firstOn:fields.get('firstOn')}}:{})};
       if(fields.has('linked')){openFollowUpTicket(ticket,dialog);return;}
       const result=await save('follow-up/create',firstTicket?{...firstTicket,nextTicket:ticket}:ticket);
-      activeTicket='ticket:'+(firstTicket?.requestId??requestId);ticketFilter='all';ticketSearch='';
+      ticketInspectorOpen=true;activeTicket='ticket:'+(firstTicket?.requestId??requestId);ticketFilter='all';ticketSearch='';
       followUpFilter='new';followUpAssignee=followUpKind='all';
       render();dialog.close();previousDialog?.close();
       say((fields.has('recurring')?L('تمت جدولة المهمة المستمرة ','Recurring task scheduled '):L('تم فتح التذكرة ','Ticket opened '))+result.ticketNumber);
@@ -5447,7 +5447,7 @@ $('#management-notification-list').onclick = async event => {
       if(!response.ok)throw new Error();
       state=await response.json();
       if(opened.ticketWorkflowId){
-        ticketSubview='tickets';ticketSearch='';activeTicket=opened.ticketWorkflowId;
+        ticketSubview='tickets';ticketSearch='';ticketInspectorOpen=true;activeTicket=opened.ticketWorkflowId;
         ticketFilter=ticketIsArchived(manualTickets().find(item=>item.id===activeTicket))?'archive':'all';
         if(route()==='followup')render();else location.hash='#followup';
       }else openFollowUp(comment.itemId,false,comment.commentId);
