@@ -344,7 +344,7 @@ async function fitCameraImage(file,L){
   finally{URL.revokeObjectURL(url);}
 }
 
-async function readFiles(files,L){
+export async function readFiles(files,L){
   if(files.length>3)throw Error(L('اختر ثلاثة مرفقات كحد أقصى.','Choose up to three attachments.'));
   return Promise.all([...files].map(async file=>{
     if(file.size>2*1024*1024||!['application/pdf','image/png','image/jpeg'].includes(file.type))throw Error(L('اختر PDF أو صورة حتى 2 ميجابايت.','Choose a PDF or image up to 2 MB.'));

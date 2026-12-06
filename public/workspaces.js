@@ -1,3 +1,7 @@
+import {attachTicketMentions} from './ticket-mentions.js';
+import {readFiles} from './employee-follow-up.js';
+import {runTicketWorkflowAction,ticketStageLabel,ticketTime,ticketWorkflowButtons} from './ticket-workflow-view.js';
+
 const params = new URLSearchParams(location.search);
 const prefix = location.pathname.replace(/\/team-boards\/?$/, '');
 const employee = params.get('audience') === 'employee';
@@ -31,26 +35,28 @@ document.querySelector('.workspace-head h1').textContent = label('مساحات �
 const back = document.getElementById('back');
 back.textContent = label('العودة إلى حسابي', 'Back to my account');
 if (prefix) {
-  back.href = employee ? prefix + '/employee#view/more' : prefix + '/';
+  back.href = employee ? prefix + '/employee' : prefix + '/';
   back.hidden = window.top !== window;
 }
-const tabs = document.getElementById('workspaceTabs');
-tabs.setAttribute('aria-label', label('مساحات العمل', 'Workspaces'));
-for (const [key, name] of [
-  ['boards', label('لوحات', 'Boards')], ['tasks', label('مهام', 'Tasks')], ['workflow', label('مشاريع', 'Projects')],
-]) {
-  const tab = make('a', '', name);
-  tab.href = workspaceLink({ space: key });
-  tab.dataset.workspaceSpace = key;
-  if (key === space) tab.setAttribute('aria-current', 'page');
-  tab.onclick = event => {
-    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    const saving = window.dawamkomFinishBoardEdits?.();
-    if (!saving) return;
-    event.preventDefault();
-    void saving.then(() => location.assign(tab.href));
-  };
-  tabs.append(tab);
+function mountWorkspaceTabs() {
+  const tabs = document.getElementById('workspaceTabs');
+  tabs.setAttribute('aria-label', label('مساحات العمل', 'Workspaces'));
+  for (const [key, name] of [
+    ['boards', label('لوحات', 'Boards')], ['tasks', label('مهام', 'Tasks')], ['workflow', label('مشاريع', 'Projects')],
+  ]) {
+    const tab = make('a', '', name);
+    tab.href = workspaceLink({ space: key });
+    tab.dataset.workspaceSpace = key;
+    if (key === space) tab.setAttribute('aria-current', 'page');
+    tab.onclick = event => {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const saving = window.dawamkomFinishBoardEdits?.();
+      if (!saving) return;
+      event.preventDefault();
+      void saving.then(() => location.assign(tab.href));
+    };
+    tabs.append(tab);
+  }
 }
 
 function mountTasks() {
@@ -74,6 +80,7 @@ function mountTasks() {
   const add = button(label('+ مهمة', '+ Task'), () => {
     if (!composer.open) composer.show();
     taskTitle.focus();
+    if (current?.canAssign && !assigneeLoaded) void loadAssignees();
   }, 'primary');
   heading.append(identity, add);
   const tools = make('div', 'workspace-task-controls');
@@ -127,24 +134,67 @@ function mountTasks() {
     return wrap;
   }
   const error = make('p', 'flow-error');
+  const assigneeField=make('section','workspace-assignee');
+  assigneeField.hidden=true;
+  const assignee=make('input');
+  assignee.type='hidden';assignee.name='assigneeId';
+  const picker=make('details');
+  const self=label('أنا','Me');
+  const selected=make('summary','',self);
+  const finder=make('input');finder.type='search';finder.placeholder=label('ابحث باسم الموظف','Search by employee name');
+  const peopleList=make('div','workspace-assignee-list');
+  const peopleStatus=make('p','muted');peopleStatus.setAttribute('role','status');
+  picker.append(selected,field(label('أسماء الموظفين','Employees'),finder),peopleList,peopleStatus);
+  assigneeField.append(make('strong','',label('إسناد إلى','Assign to')),assignee,picker);
+  let assigneeLoaded=false,assigneeTimer,assigneeReading;
+  function selectAssignee(person){
+    assignee.value=person?.id??'';
+    selected.textContent=person?(english?(person.nameEn||person.name):person.name):self;
+    picker.open=false;
+    selected.focus();
+  }
+  async function loadAssignees(directoryPage=1){
+    assigneeReading?.abort();
+    const controller=new AbortController();
+    assigneeReading=controller;
+    peopleStatus.textContent=label('جارٍ تحميل الأسماء…','Loading names…');
+    try{
+      const {people,page:loadedPage,hasMore}=await request(null,controller.signal,{directory:'assignees',search:finder.value,page:directoryPage});
+      if(assigneeReading!==controller)return;
+      assigneeLoaded=true;
+      const choose=person=>button(english?(person.nameEn||person.name):person.name,()=>selectAssignee(person));
+      peopleList.replaceChildren(button(self,()=>selectAssignee(null)),...people.map(choose));
+      if(loadedPage>1)peopleList.append(button(label('السابق','Previous'),()=>loadAssignees(loadedPage-1)));
+      if(hasMore)peopleList.append(button(label('التالي','Next'),()=>loadAssignees(loadedPage+1)));
+      peopleStatus.textContent=people.length?'':label('لا توجد أسماء مطابقة.','No matching employees.');
+    }catch{
+      if(!controller.signal.aborted)peopleStatus.replaceChildren(button(label('إعادة تحميل الأسماء','Retry loading names'),()=>loadAssignees(directoryPage)));
+    }
+  }
+  finder.oninput=()=>{
+    assigneeReading?.abort();
+    clearTimeout(assigneeTimer);
+    assigneeTimer=setTimeout(loadAssignees,180);
+  };
   error.setAttribute('role', 'alert');
   const submit = make('button', 'primary', label('حفظ المهمة', 'Save task'));
   submit.type = 'submit';
-  form.append(field(label('عنوان المهمة', 'Task title'), taskTitle), field(label('تاريخ الاستحقاق · اختياري', 'Due date · optional'), due),
+  form.append(field(label('عنوان المهمة', 'Task title'), taskTitle), assigneeField,field(label('تاريخ الاستحقاق · اختياري', 'Due date · optional'), due),
     field(label('ملاحظات · اختياري', 'Notes · optional'), description), error, submit);
   composer.append(composerHeader, form);
   document.body.append(composer);
 
-  async function request(payload, signal) {
+  async function request(payload, signal, extra={}) {
     const searchParams = new URLSearchParams({ space: 'tasks', view, page: String(page), q: query });
     if (employee) searchParams.set('audience', 'employee');
+    for(const [key,value] of Object.entries(extra))searchParams.set(key,String(value));
     const response = await fetch(prefix + '/api/team-boards?' + searchParams, {
       cache: 'no-store',
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(15000),
       ...(payload ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : {}),
     });
     const data = await response.json();
-    if (!response.ok) throw Error(data.error);
+    if (!response.ok) throw Object.assign(Error(data.error),{status:response.status});
     return data;
   }
   function showReadError() {
@@ -161,6 +211,8 @@ function mountTasks() {
       const result = await request(null, controller.signal);
       if (reading !== controller) return;
       current = result;
+      assigneeField.hidden=!result.canAssign;
+      if(composer.open&&result.canAssign&&!assigneeLoaded)void loadAssignees();
       page = result.page;
       if (status.querySelector('button') || status.textContent === label('جارٍ تحميل المهام…', 'Loading tasks…')) status.textContent = '';
       render(result);
@@ -178,7 +230,21 @@ function mountTasks() {
     const title = make('strong', '', task.title);
     const info = make('div', 'workspace-task-info');
     const meta = make('div', 'workspace-task-meta');
-    if (task.kind === 'project') {
+    if(task.kind==='assigned'){
+      const link=make('a','workspace-task-title');
+      link.href=workspaceLink({space:'tasks',taskId:task.id});
+      link.append(title);
+      link.onclick=event=>{
+        if(event.button!==0||event.metaKey||event.ctrlKey||event.altKey||event.shiftKey)return;
+        event.preventDefault();
+        openTask(task.id);
+      };
+      row.append(make('span','workspace-task-project-marker'));
+      info.append(link);
+      meta.append(make('span','workspace-task-stage',ticketStageLabel(task.stage,label)));
+      if(task.joined)meta.append(make('span','',label('مشارك في الدردشة','Chat participant')));
+      else if(task.assigneeName)meta.append(make('span','',english?task.assigneeNameEn:task.assigneeName));
+    }else if (task.kind === 'project') {
       const link = make('a', '', task.project);
       link.href = workspaceLink({ space: 'workflow', board: task.projectId, task: String(task.id) });
       const taskLink = make('a', 'workspace-task-title');
@@ -268,9 +334,11 @@ function mountTasks() {
     submit.textContent = label('جارٍ الحفظ…', 'Saving…');
     const draft = Object.fromEntries(new FormData(form));
     for (const input of [taskTitle, due, description]) input.readOnly = true;
+    assigneeField.inert=true;
     try {
       await request({ operation: 'create-personal', id: creationId, ...draft });
       form.reset();
+      if(current?.canAssign)selectAssignee(null);
       creationId = null;
       composer.close();
       status.textContent = label('حُفظت المهمة.', 'Task saved.');
@@ -283,13 +351,212 @@ function mountTasks() {
     } finally {
       saving = false;
       for (const input of [taskTitle, due, description]) input.readOnly = false;
+      assigneeField.inert=false;
       submit.disabled = false;
       submit.textContent = label('حفظ المهمة', 'Save task');
     }
   };
   taskTitle.oninput = () => taskTitle.setCustomValidity('');
+
+  function openTask(id){
+    const dialog=make('dialog','flow-drawer workspace-task-detail');
+    const header=make('header','flow-drawer-head');
+    const heading=make('h3','',label('تفاصيل المهمة','Task details'));
+    heading.id='workspace-task-detail-title';
+    dialog.setAttribute('aria-labelledby',heading.id);
+    const close=button('×',()=>dialog.close());close.setAttribute('aria-label',label('إغلاق','Close'));
+    header.append(heading,close);
+    const body=make('div','workspace-task-detail-body');
+    const facts=make('section','workspace-task-facts');
+    const actions=make('div','workspace-task-action-bar');
+    const feedback=make('p','muted');feedback.setAttribute('role','status');
+    const chat=make('section','workspace-task-chat');
+    const messages=make('div','workspace-task-messages');
+    chat.append(make('h4','',label('الدردشة','Chat')),messages);
+    const reply=make('form','workspace-task-reply');
+    const message=make('textarea');message.rows=2;message.maxLength=2000;
+    const replyTools=make('div','workspace-task-reply-tools');
+    const attachments=make('div','workspace-task-attachments');
+    const fileInput=make('input');
+    fileInput.type='file';fileInput.multiple=true;fileInput.hidden=true;
+    fileInput.accept='application/pdf,image/png,image/jpeg';
+    const attach=button(label('إرفاق ملفات','Attach files'),()=>fileInput.click());
+    attach.title=label('PDF أو PNG أو JPEG، حتى ٢ ميجابايت لكل ملف','PDF, PNG or JPEG, up to 2 MB per file');
+    const mention=button('@',()=>{
+      message.focus();
+      message.setRangeText(message.selectionStart?' @':'@',message.selectionStart,message.selectionEnd,'end');
+      message.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    mention.setAttribute('aria-label',label('الإشارة إلى موظف','Mention an employee'));
+    const send=make('button','primary',label('إرسال','Send'));send.type='submit';
+    const replyStatus=make('p','muted');replyStatus.setAttribute('role','status');
+    const replyOptions=make('div');
+    replyOptions.append(mention,attach,fileInput);
+    replyTools.append(replyOptions,send);
+    reply.append(field(label('الرسالة','Message'),message),attachments,replyTools,replyStatus);
+    reply.hidden=true;
+    chat.append(reply);
+    body.append(facts,actions,feedback,chat);
+    chat.hidden=true;
+    dialog.append(header,body);
+    document.body.append(dialog);
+    dialog.showModal();
+    dialog.addEventListener('close',()=>{
+      dialog.remove();
+      if(params.get('taskId')===id)history.replaceState(history.state,'',workspaceLink({space:'tasks'}));
+    },{once:true});
+    let task,messageId,writing=false,updating=false,files=[];
+    function renderFiles(){
+      attachments.replaceChildren(...files.map((file,index)=>{
+        const row=make('div');
+        const name=make('bdi','',file.name);
+        const remove=button('×',()=>{files=files.filter((_,i)=>i!==index);renderFiles();attach.focus();});
+        remove.disabled=writing;
+        remove.setAttribute('aria-label',label('إزالة ','Remove ')+file.name);
+        row.append(name,remove);
+        return row;
+      }));
+    }
+    fileInput.onchange=()=>{
+      const next=[...files,...fileInput.files];
+      fileInput.value='';
+      if(next.length>3){
+        replyStatus.textContent=label('اختر ثلاثة مرفقات كحد أقصى.','Choose up to three attachments.');
+        return;
+      }
+      if(next.some(file=>file.size>2*1024*1024||!['application/pdf','image/png','image/jpeg'].includes(file.type))){
+        replyStatus.textContent=label('اختر PDF أو صورة PNG أو JPEG حتى ٢ ميجابايت لكل ملف.','Choose PDF, PNG or JPEG files up to 2 MB each.');
+        return;
+      }
+      files=next;replyStatus.textContent='';renderFiles();
+    };
+    const mentions=attachTicketMentions(message,async search=>(await request(null,null,{taskId:id,directory:'mentions',search,page:1})).people,
+      person=>english?(person.nameEn||person.name):person.name,{searchDirectory:true});
+    async function refresh(){
+      task=await request(null,null,{taskId:id});
+      if(!dialog.open)return;
+      heading.textContent=task.name;
+      const workflow=task.ticketWorkflow;
+      facts.hidden=task.chatOnly===true;
+      if(workflow){
+        facts.replaceChildren(make('span','workspace-task-stage',ticketStageLabel(workflow.stage,label)));
+        if(task.description)facts.append(make('p','workspace-task-notes',task.description));
+        const metadata=make('dl');
+        for(const [key,value] of [
+          [label('إسناد إلى','Assigned to'),english?task.assigneeNameEn:task.assigneeName],
+          [label('أسندها','Assigned by'),english?task.createdByNameEn:task.createdByName],
+          [label('موعد التسليم','Delivery deadline'),workflow.dueAt&&ticketTime(workflow.dueAt,label)],
+        ])if(value){
+          const row=make('div');row.append(make('dt','',key),make('dd','',value));metadata.append(row);
+        }
+        facts.append(metadata);
+        const delivery=workflow.submission??workflow.lastSubmission;
+        if(delivery)facts.append(make('strong','',label('ملخص التسليم','Delivery summary')),make('p','workspace-task-notes',delivery.note));
+        if(workflow.extension)facts.append(make('p','workspace-task-request',label('طلب تأجيل إلى ','Postponement requested until ')+ticketTime(workflow.extension.dueAt,label)+' · '+workflow.extension.reason));
+        actions.innerHTML=ticketWorkflowButtons(task.workflowActions,label,updating,true);
+        for(const control of actions.querySelectorAll('button'))control.onclick=async()=>{
+          const operation=control.dataset.ticketOperation;
+          if(['ticket-receive','ticket-approve','ticket-resume'].includes(operation)){
+            try{await saveAction({operation});}catch(failure){feedback.textContent=failure.message;}
+          }else runTicketWorkflowAction(operation,workflow,label,saveAction,{workspaceTask:true});
+        };
+      }
+      messages.replaceChildren(...task.comments.map(comment=>{
+        const mine=comment.by===task.viewerId;
+        const article=make('article',mine?'is-mine':'');
+        const name=mine?label('أنت','You'):(english?comment.actorNameEn:comment.actorName)||label('موظف سابق','Former employee');
+        const meta=make('div');
+        meta.append(make('strong','',name),make('time','',ticketTime(comment.at,label)));
+        article.append(meta);
+        if(comment.text){
+          const text=make('p','',comment.text);text.dir='auto';
+          article.append(text);
+        }
+        for(const [index,attachment] of (comment.attachments??[]).entries()){
+          const url=new URLSearchParams({space:'tasks',taskId:id,commentId:comment.id,file:String(index)});
+          if(employee)url.set('audience','employee');
+          if(window.ReactNativeWebView)url.set('view','inline');
+          const link=make('a','workspace-task-file',attachment.name);
+          link.href=prefix+'/api/team-boards?'+url;
+          if(!window.ReactNativeWebView)link.download=attachment.name;
+          link.dir='auto';
+          article.append(link);
+        }
+        return article;
+      }));
+      if(!task.comments.length)messages.append(make('p','muted',label('لا توجد رسائل بعد.','No messages yet.')));
+      reply.hidden=!task.canReply;
+      mention.hidden=!task.canInvite;
+      chat.hidden=false;
+    }
+    async function saveAction(payload){
+      if(updating)throw Error(label('جارٍ حفظ إجراء آخر.','Another action is being saved.'));
+      updating=true;
+      actions.querySelectorAll('button').forEach(control=>control.disabled=true);
+      feedback.textContent=label('جارٍ الحفظ…','Saving…');
+      try{
+        await request({...payload,itemId:id,expectedVersion:task.version});
+        feedback.textContent=label('تم الحفظ.','Saved.');
+        try{await refresh();}catch{feedback.textContent=label('تم الحفظ. تعذّر تحديث العرض.','Saved. The view could not be refreshed.');}
+        void load();
+      }catch(failure){
+        feedback.textContent=failure.message;
+        try{await refresh();}catch{}
+        throw failure;
+      }finally{
+        updating=false;
+        actions.querySelectorAll('button').forEach(control=>control.disabled=false);
+      }
+    }
+    reply.onsubmit=async event=>{
+      event.preventDefault();
+      if(writing)return;
+      if(!message.value.trim()&&!files.length){
+        replyStatus.textContent=label('اكتب رسالة أو أرفق ملفًا.','Write a message or attach a file.');
+        return;
+      }
+      writing=true;
+      send.disabled=true;
+      message.readOnly=true;mention.disabled=attach.disabled=true;renderFiles();
+      messageId??=crypto.randomUUID();
+      replyStatus.textContent=label('جارٍ الإرسال…','Sending…');
+      try{
+        const encoded=await readFiles(files,label);
+        await request({operation:'comment',itemId:id,expectedVersion:task.version,messageId,text:message.value.trim(),mentionIds:mentions(),attachments:encoded},null,{taskId:id});
+        message.value='';messageId=null;files=[];
+        replyStatus.textContent=label('تم الإرسال.','Sent.');
+        try{await refresh();messages.lastElementChild?.scrollIntoView({block:'nearest'});}
+        catch{replyStatus.textContent=label('أُرسلت الرسالة. تعذّر تحديث المحادثة.','Message sent. The chat could not be refreshed.');}
+      }catch(failure){
+        replyStatus.textContent=failure.message||label('تعذّر تأكيد الإرسال. حاول مرة أخرى.','Could not confirm sending. Try again.');
+        if(failure.status===409)try{await refresh();}catch{}
+      }finally{
+        writing=false;send.disabled=false;message.readOnly=false;mention.disabled=attach.disabled=false;renderFiles();
+      }
+    };
+    async function start(){
+      feedback.textContent=label('جارٍ تحميل المهمة…','Loading task…');
+      try{await refresh();feedback.textContent='';}
+      catch(failure){feedback.replaceChildren(document.createTextNode(failure.message+' '),button(label('إعادة المحاولة','Retry'),start));}
+    }
+    const pull=button(label('تحديث الدردشة','Refresh chat'),async()=>{
+      if(pull.disabled)return;
+      pull.disabled=true;
+      try{await refresh();replyStatus.textContent='';}catch(failure){feedback.textContent=failure.message;}
+      finally{pull.disabled=false;}
+    });
+    chat.firstElementChild.append(pull);
+    void start();
+  }
+  const selectedTask=params.get('taskId');
+  if(selectedTask)openTask(selectedTask);
   void load();
 }
 
-if (space === 'tasks') mountTasks();
-else await import('./team-boards.js');
+if (space === 'tasks') {
+  document.getElementById('workspaceTabs').remove();
+  mountTasks();
+} else {
+  mountWorkspaceTabs();
+  await import('./team-boards.js');
+}

@@ -4,7 +4,7 @@ import {employeeText} from './employee-chinese.js';
 import {escapeHtml as esc,attendanceStaffName,requestCounts,filterRequests,availableLeave,cardIcons,requestIcon,iconBox,requestCardMarkup,recordedDuration,employeeActionDialog,enableCommentDismiss} from './employee-experience.js';
 import {enableCardSharing,attendanceCardImage,downloadSeparateFiles} from './card-sharing.js';
 import {renderDocumentWallet} from './document-wallet.js';
-import {ticketNoticeLabel} from './ticket-workflow-view.js';
+import {ticketNoticeLabel,ticketStageLabel} from './ticket-workflow-view.js';
 import {showEmployeeFollowUp, showEmployeeFollowUpThread} from './employee-follow-up.js';
 import {futureAnnualLeave} from './leave-balance.js';
 import {documentAlertPresenter} from './document-alert-popup.js';
@@ -1443,12 +1443,16 @@ function manageTaskButton(task){
 }
 function renderAssignedTasks(latest=session){
  const panel=$('#employee-assigned-tasks'),list=$('#employee-assigned-tasks-list');if(!panel||!list)return;
- const tasks=latest.assignedTasks??[];panel.hidden=!latest.canManageCompany||!tasks.length;
+ const tasks=(latest.assignedTasks??[]).filter(task=>task.workspaceTask||latest.canManageCompany);panel.hidden=!tasks.length;
  list.replaceChildren(...tasks.map(task=>{
   const item=document.createElement('li');item.className='employee-assigned-task-card';
-  const state=task.status==='in-progress'?L('قيد التنفيذ','In progress'):L('بانتظار الاستلام','Awaiting receipt');
+  const state=task.workspaceTask?ticketStageLabel(task.stage,L):task.status==='in-progress'?L('قيد التنفيذ','In progress'):L('بانتظار الاستلام','Awaiting receipt');
   item.innerHTML='<div class="employee-card-top"><span class="badge '+(task.overdue?'red':task.status==='new'?'amber':'green')+'">'+esc(task.overdue?L('متأخرة','Overdue'):state)+'</span></div><strong>'+esc(({residence:L('تجديد الإقامة','Residence renewal'),'work-permit':L('تجديد رخصة العمل','Work permit renewal'),staff:L('استكمال البيانات','Complete information'),document:L('تجديد مستند','Renew document')}[task.kind]||'')+' · '+task.name)+'</strong><small>'+esc(L('موعد الإنجاز: ','Completion deadline: ')+(dateText(task.dueOn)||'—'))+'</small>'+(task.expiresOn?'<small>'+esc(L('تاريخ الانتهاء: ','Expiry date: ')+dateText(task.expiresOn))+'</small>':'');
-  if(latest.canManageFollowUp){const actions=document.createElement('div');actions.className='employee-task-actions';if(task.status==='new')actions.append(receiveTaskButton(task));actions.append(manageTaskButton(task));item.append(actions);}
+  if(task.workspaceTask){
+   item.querySelector('strong').textContent=task.name;
+   const link=document.createElement('button');link.type='button';link.className='button secondary compact';
+   link.textContent=L('فتح المهمة','Open task');link.onclick=()=>openWorkspaceTasks(task.id);item.append(link);
+  }else if(latest.canManageFollowUp){const actions=document.createElement('div');actions.className='employee-task-actions';if(task.status==='new')actions.append(receiveTaskButton(task));actions.append(manageTaskButton(task));item.append(actions);}
   return item;
  }));
 }
@@ -2206,6 +2210,7 @@ $('#employee-home-tabs').addEventListener('click', event => {
 });
 
 dashboard.addEventListener('click', event => {
+  if(event.target.closest('[data-staff-tasks],[data-manager-more=tasks]')){openWorkspaceTasks();return;}
   if(event.target.closest('[data-staff-followup]')&&session?.canUseFollowUp){void showEmployeeFollowUp(api,employeeLanguage);return;}
   const more = event.target.closest('[data-manager-more]');
   if(more?.dataset.managerMore==='boards'){openTeamBoard();return;}
@@ -2214,21 +2219,6 @@ dashboard.addEventListener('click', event => {
       case 'settings': showEmployeeView('profile'); break;
       case 'documents': if(session.canViewDocuments || session.canManageDocuments) $('#employee-document-wallet').click(); break;
       case 'followup': if(session.canUseFollowUp) void showEmployeeFollowUp(api,employeeLanguage); break;
-      case 'tasks': {
-        const tasks=$('#employee-assigned-tasks');
-        if (!tasks.hidden) {
-          showHomeTab('personal');
-          showEmployeeView('home');
-          requestAnimationFrame(()=>tasks.scrollIntoView({block:'start'}));
-        } else {
-          const dialog=employeeActionDialog(tr('مهامي المسندة'),tr('إغلاق'),'manager-preview-empty-tasks');
-          const message=document.createElement('p');
-          message.textContent=L('لا توجد مهام مسندة إليك.', 'No tasks are assigned to you.');
-          dialog.append(message);
-          dialog.showModal();
-        }
-        break;
-      }
     }
     return;
   }
@@ -2320,11 +2310,11 @@ function employeeNotices(latest) {
  for(const notice of latest.ticketWorkflowNotices??[])items.push({id:'ticket-workflow:'+notice.itemId+':'+notice.id,action:notice.type!=='reminder',title:ticketNoticeLabel(notice,L),body:notice.name,date:notice.at,ticketWorkflowId:notice.itemId});
  for(const comment of latest.followUpCommentAlerts??[])items.push({
   id:'task-comment:'+comment.itemId+':'+comment.commentId,action:false,
-  title:L('تعليق جديد على مهمة','New task comment'),body:comment.name,
-  date:comment.at,markAfterLoad:true,open:onRead=>openFollowUpCommentNotice(comment,onRead),
+  title:comment.mentioned?L('ذُكرت في دردشة مهمة','You were mentioned in a task chat'):L('تعليق جديد على مهمة','New task comment'),body:comment.name,
+  date:comment.at,markAfterLoad:!comment.workspaceTask,open:comment.workspaceTask?()=>openWorkspaceTasks(comment.itemId):onRead=>openFollowUpCommentNotice(comment,onRead),
  });
  for(const board of latest.teamBoardInvites??[])items.push({id:'team-board:'+board.id+':'+(board.noticeId||board.at),action:true,title:L('إشارة إليك في لوحة','Board mention'),body:board.name,date:board.at,boardId:board.id});
- for(const task of latest.assignedTasks??[]){if(task.status==='completed')continue;items.push({id:'task:'+task.id+':'+task.version,action:task.status==='new',title:task.deliveryPending?L('بانتظار اعتماد التسليم','Awaiting delivery approval'):L('مهمة مسندة إليك','Assigned task'),body:task.name,date:task.assignedAt||task.dueOn||task.expiresOn,task});}
+ for(const task of latest.assignedTasks??[]){if(task.status==='completed')continue;items.push({id:'task:'+task.id+':'+(task.workspaceTask?task.stage:task.version),action:task.status==='new',title:task.deliveryPending?L('بانتظار اعتماد التسليم','Awaiting delivery approval'):L('مهمة مسندة إليك','Assigned task'),body:task.name,date:task.assignedAt||task.dueOn||task.expiresOn,...(task.workspaceTask?{open:()=>openWorkspaceTasks(task.id)}:{task})});}
  for(const r of pendingTeamRequests(latest.teamRequests??[]))items.push({id:r.browser?'browser:'+r.id+':'+r.approvalIndex:'approval:'+r.id,action:true,title:r.browser?L('طلب تغيير متصفح','Browser change request'):L('طلب يحتاج موافقتك','Request awaiting your approval'),body:r.employee+' · '+employeeRequestLabel(r.type),employee:r.employee,requestType:r.browser?null:employeeRequestLabel(r.type),date:r.submittedAt||r.submittedOn,open:()=>openTeamApproval(r)});
  for(const alert of latest.documentAlerts??[])items.push({id:'document:'+alert.id+':'+alert.name+':'+alert.expiresOn,documentAlert:true,action:true,title:L('مستند يحتاج انتباهك','Document needs attention'),body:alert.name,date:alert.expiresOn});
  for(const r of latest.ownRequests??[])items.push({id:'request:'+r.id+':'+r.status,action:false,title:employeeRequestLabel(r.type),body:tr(ar[r.status]??r.status),date:r.decidedAt||r.submittedAt||r.submittedOn||r.date,open:()=>openRequestDetails(r)});
@@ -2336,6 +2326,12 @@ function openTeamBoard(id) {
  const url=prefix+'/team-boards?audience=employee'+(id?'&board='+encodeURIComponent(id):'');
  if(window.ReactNativeWebView)location.assign(url);
  else window.open(url,'_blank','noopener');
+}
+function openWorkspaceTasks(id) {
+ const prefix=location.pathname.replace(/\/employee\/?$/, '');
+ const query=new URLSearchParams({audience:'employee',space:'tasks'});
+ if(id)query.set('taskId',id);
+ location.assign(prefix+'/team-boards?'+query);
 }
 function updateEmployeeBell(latest=session){
  const count=$('#employee-device-count');

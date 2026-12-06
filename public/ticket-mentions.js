@@ -1,5 +1,5 @@
 // Supply the eligible directory when a comment is first tagged.
-export function attachTicketMentions(field, loadChoices, displayName) {
+export function attachTicketMentions(field, loadChoices, displayName, {searchDirectory=false}={}) {
   const anchor = document.createElement('div');
   anchor.className = 'ticket-mention-anchor';
   const label = field.closest('label') ?? field;
@@ -20,14 +20,17 @@ export function attachTicketMentions(field, loadChoices, displayName) {
     const caret = field.selectionStart;
     const match = field.value.slice(0, caret).match(/(?:^|[\s،,؛;:(])@([^@\n]*)$/u);
     if (!match || !field.matches(':focus')) return;
-    choices ??= Promise.resolve().then(loadChoices);
+    if(searchDirectory){
+      await new Promise(resolve=>setTimeout(resolve,150));
+      if(current!==revision)return;
+    }else choices ??= Promise.resolve().then(loadChoices);
     let people;
-    try { people = await choices; } catch { choices = undefined; return; }
+    try { people = await (searchDirectory?loadChoices(match[1]):choices); } catch { choices = undefined; return; }
     if (current !== revision || !field.isConnected || field.selectionStart !== caret) return;
     menu.replaceChildren();
     for (const person of people) {
       const name = displayName(person);
-      if (!name || !name.toLowerCase().includes(match[1].toLowerCase())) continue;
+      if (!name || (!searchDirectory&&!name.toLowerCase().includes(match[1].toLowerCase()))) continue;
       const choice = document.createElement('button');
       choice.type = 'button';
       choice.className = 'button secondary compact';

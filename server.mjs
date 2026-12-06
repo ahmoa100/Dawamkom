@@ -9,8 +9,9 @@ import { recruitmentPhoneKey } from './public/recruitment-phone.js';
 import { recruitmentSuggestionHeaders, suggestRecruitmentColumns } from './recruitment-column-suggestions.mjs';
 import {hasAdministration,hasRolePermission,hasDocumentWalletAccess,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
 import {enrichmentPatch} from './public/employee-enrichment.js';
-import {advanceTicketWorkflows,ticketOperations,ticketWorkflowActions,ticketNotices} from './public/ticket-workflow.js';
+import {advanceTicketWorkflows,ticketOperations,ticketWorkflowActions,ticketNotices,ticketWorkflowView} from './public/ticket-workflow.js';
 import {followUpItems,followUpCommentAlerts,followUpReminderDeferred,eligibleFollowUpAssignees,followUpMentionChoices,assignFollowUp,assignFollowUpBatch,receiveFollowUp,updateFollowUp,publicFollowUpRecords,createFollowUpTicket,deleteFollowUpTicket,materializeRecurringFollowUps,canManageTicketClosure} from './public/follow-up.js';
+import {workspaceTaskPeople,workspaceTaskCanInvite,workspaceTaskParticipant} from './public/follow-up.js';
 import {claimAttendanceSummaryMessages,finishAttendanceSummaryMessage} from './attendance-summary-mail.mjs';
 import {residencyAlerts} from './public/residency-alerts.js';
 import {officialHolidays,holidaySettings,officialHolidaysOn,holidayCalendarSnapshot,refreshHolidayCalendar} from './public/official-holidays.js';
@@ -2417,7 +2418,7 @@ function employeeFollowUpThread(workspace, item, employee) {
   const canReply = canRead && !item.autoCompleted && (item.kind !== 'ticket' || !['completed','cancelled'].includes(item.status));
   const result = {name:item.name, number:item.number, ticketStatus:item.status, dueOn:item.dueOn,ticketWorkflow:item.ticketWorkflow,
     version:record?.version ?? 0, viewerId:employee.id, canReadThread:canRead, canReply, events:[], comments:[],
-    mentionChoices:canReply && item.kind === 'ticket' ? publicTicketMentionChoices(workspace) : []};
+    mentionChoices:canReply && item.kind === 'ticket' && !item.workspaceTask ? publicTicketMentionChoices(workspace) : []};
   if (!canRead || !record) return result;
   const people = new Map(workspace.staff.map(person => [person.id, person]));
   function names(id, prefix) {
@@ -2438,9 +2439,10 @@ function employeeFollowUpThread(workspace, item, employee) {
   return {...result, branchName:workspace.locations.find(branch => branch.id === item.branchId)?.name ?? null,
     assigneeId:record.assigneeId ?? null, ...names(record.assigneeId,'assignee'),
     createdBy:record.createdBy ?? null, ...names(record.createdBy,'createdBy'),
-    comments:(record.comments ?? []).map(({id,at,by,text,attachment,mentionIds}) => ({id,at,by,text,
+    comments:(record.comments ?? []).map(({id,at,by,text,attachment,attachments,mentionIds}) => ({id,at,by,text,
       ...names(by,'actor'), ...(mentionIds ? {mentionIds} : {}),
-      ...(attachment ? {attachment:{name:attachment.name,mime:attachment.mime}} : {})})),
+      ...(attachment ? {attachment:{name:attachment.name,mime:attachment.mime}} : {}),
+      ...(attachments?.length?{attachments:attachments.map(({name,mime})=>({name,mime}))}:{})})),
     events:(record.events ?? []).map(({type,at,by,from,to,note}) => ({type,at,by,...names(by,'actor'),
       ...(from ? {from:eventState(from)} : {}), ...(to ? {to:eventState(to)} : {}), ...(note ? {note} : {})}))
       .sort((a,b) => Date.parse(a.at) - Date.parse(b.at))};
@@ -2454,7 +2456,7 @@ function visibleTicketNotices(workspace,today,viewer){
   const actor=viewer?.id??'account-administrator';
   return followUpItems(workspace,today,viewer).flatMap(item=>{
     const record=item.assignment;
-    if(!record?.ticketWorkflow)return [];
+    if(!record?.ticketWorkflow||item.workspaceTask)return [];
     const notices=ticketNotices(record,actor);
     if(item.ticketWorkflow.stage==='new'&&record.assigneeId===actor)
       notices.push({id:'assigned:'+record.assignedAt,type:'assigned',at:record.assignedAt});
@@ -3063,9 +3065,34 @@ export async function handleRequest(req, res, punchBatch) {
       return member&&member.access!=='none'?[{id:board.id,name:board.name,at:member.mentionedAt??member.at,noticeId:member.noticeId}]:[];
     });
     const boardSpace = url.searchParams.get('space');
-    function myWorkspaceTasks(personal) {
-      const mine=personal.filter(task=>task.ownerId===boardActor.id)
+    const taskViewer=boardActor?.id==='account-owner'?null:employee;
+    const taskActor=boardActor?.id==='account-owner'?'account-administrator':boardActor?.id;
+    const canAssignTask=Boolean(boardActor&&(!taskViewer||hasRolePermission(workspace,taskViewer,'tasks')));
+    const workspaceTaskRecords=(source=workspace)=>(source.followUpAssignments??[]).filter(record=>record.snapshot?.workspaceTask&&workspaceTaskParticipant(record,taskActor));
+    const workspaceTaskDto=(record,people)=>({
+      id:record.itemId,kind:'assigned',title:record.snapshot.name,description:workspaceTaskCanInvite(record,taskActor)?record.snapshot.description:undefined,
+      assigneeName:people.get(record.assigneeId)?.nameAr||people.get(record.assigneeId)?.name,
+      assigneeNameEn:people.get(record.assigneeId)?.nameEn||people.get(record.assigneeId)?.name,
+      due:record.dueOn,stage:ticketWorkflowView(record).stage,
+      completedAt:record.completedAt??record.ticketWorkflow?.cancellation?.at,joined:!workspaceTaskCanInvite(record,taskActor),
+    });
+    function workspaceTaskDirectory(record) {
+      const people=record
+        ? workspaceTaskCanInvite(record,taskActor)&&!['completed','cancelled'].includes(record.status)
+          ? workspaceTaskPeople(workspace,record.snapshot.branchId) : []
+        : canAssignTask?workspaceTaskPeople(workspace,null,taskViewer).filter(person=>person.id!==taskActor):[];
+      const query=(url.searchParams.get('search')??'').trim().slice(0,150).toLocaleLowerCase();
+      const matches=people.filter(person=>[person.name,person.nameAr,person.nameEn].some(name=>name?.toLocaleLowerCase().includes(query)));
+      const size=25;
+      const page=Math.min(Math.max(1,Math.ceil(matches.length/size)),Math.max(1,Math.trunc(Number(url.searchParams.get('page'))||1)));
+      return {people:matches.sort((a,b)=>(a.nameAr||a.name||'').localeCompare(b.nameAr||b.name||'','ar')).slice((page-1)*size,page*size)
+        .map(person=>({id:person.id,name:person.nameAr||person.name,nameEn:person.nameEn||person.name})),page,hasMore:page*size<matches.length};
+    }
+    function myWorkspaceTasks(source=workspace) {
+      const people=new Map(source.staff.map(person=>[person.id,person]));
+      const mine=(source.personalWorkspaceTasks??[]).filter(task=>task.ownerId===boardActor.id)
         .map(({ownerId,...task})=>({...task,kind:'personal'}));
+      mine.push(...workspaceTaskRecords(source).map(record=>workspaceTaskDto(record,people)));
       const projects=(workspace.teamBoards??[]).filter(board=>board.space==='workflow'&&boardAccess(board,boardActor.id)!=='none')
         .flatMap(board=>{
           const stages=new Map(board.items.filter(item=>item.type==='section').map(item=>[item.id,item.text]));
@@ -3083,7 +3110,7 @@ export async function handleRequest(req, res, punchBatch) {
       const size=25;
       const pages=Math.max(1,Math.ceil(matches.length/size));
       const page=Math.min(pages,Math.max(1,Math.trunc(Number(url.searchParams.get('page'))||1)));
-      return {actor:boardActor,today:date(),total:matches.length,page,pages,tasks:matches.slice((page-1)*size,page*size)};
+      return {actor:boardActor,canAssign:canAssignTask,today:date(),total:matches.length,page,pages,tasks:matches.slice((page-1)*size,page*size)};
     }
     const boardPayload = boards => ({
       actor:boardActor,
@@ -3102,7 +3129,34 @@ export async function handleRequest(req, res, punchBatch) {
     });
     if(req.method==='GET'&&path==='/api/team-boards'){
       if(!boardActor)return send(401,{error:'سجّل الدخول للوصول إلى اللوحات.'});
-      if(boardSpace==='tasks')return send(200,myWorkspaceTasks(workspace.personalWorkspaceTasks??[]));
+      if(boardSpace==='tasks'){
+        const itemId=url.searchParams.get('taskId');
+        const record=itemId?workspaceTaskRecords().find(item=>item.itemId===itemId):null;
+        if(itemId&&!record)return send(404,{error:'المهمة غير متاحة.'});
+        if(url.searchParams.has('directory'))return send(200,workspaceTaskDirectory(record));
+        if(record){
+          if(url.searchParams.has('file')){
+            const index=url.searchParams.get('file');
+            const comment=record.comments.find(message=>message.id===url.searchParams.get('commentId'));
+            const file=/^[0-2]$/.test(index)?comment?.attachments?.[Number(index)]:null;
+            if(!file)return send(404,{error:'المرفق غير متاح.'});
+            const name=encodeURIComponent(file.name.toWellFormed()).replace(/['()]/g,ch=>'%'+ch.charCodeAt(0).toString(16));
+            const mode=url.searchParams.get('view')==='inline'?'inline':'attachment';
+            res.writeHead(200,{'Content-Type':file.mime,'X-Content-Type-Options':'nosniff','Cache-Control':'no-store',
+              'Content-Disposition':mode+"; filename*=UTF-8''"+name});
+            return res.end(Buffer.from(file.data,'base64'));
+          }
+          const ticketWorkflow=ticketWorkflowView(record);
+          const item={...record.snapshot,assignment:record,ticketWorkflow,status:record.status,dueOn:record.dueOn};
+          const thread=employeeFollowUpThread(workspace,item,{id:taskActor});
+          const participant=workspaceTaskCanInvite(record,taskActor);
+          if(!participant)return send(200,{name:thread.name,version:thread.version,viewerId:thread.viewerId,canReply:thread.canReply,
+            canInvite:false,chatOnly:true,comments:thread.comments});
+          return send(200,{...thread,description:record.snapshot.description,canInvite:thread.canReply,
+            workflowActions:ticketWorkflowActions(record,taskActor,canAssignTask&&(!taskViewer||managesBranch(taskViewer,item.branchId)))});
+        }
+        return send(200,myWorkspaceTasks());
+      }
       if(url.searchParams.get('library')==='templates'){
         return send(200,{templates:(workspace.teamBoardTemplates??[]).filter(t=>t.ownerId===boardActor.id)});
       }
@@ -3327,7 +3381,7 @@ export async function handleRequest(req, res, punchBatch) {
         : employee;
       return send(200, { teamBoardInvites:boardNotices(signedIntoCompany?'account-owner':employee?.id), payrollAlerts:payrollAlerts(source,employee), documentAlerts:documentAlerts(demo?.state??workspace,date(),signedIntoCompany?null:employee),requests: current.requests.map(item=>requestSummary(item,source)), leaveTypes: current.leaveTypes,
         residencyAlerts: residencyAlerts(current,date(),signedIntoCompany?null:employee),
-        followUpCommentAlerts:followUpCommentAlerts(source,date(),employee,signedIntoCompany),
+        followUpCommentAlerts:followUpCommentAlerts(source,date(),employee,signedIntoCompany).filter(item=>!item.workspaceTask),
         ticketWorkflowNotices:visibleTicketNotices(source,date(),signedIntoCompany?null:employee),
         followUpAlerts:followUpItems(current,date()).filter(i=>i.status!=='completed'&&(signedIntoCompany?i.overdue&&!followUpReminderDeferred(i)||i.assignment?.closureRequest:i.assignment?.assigneeId===employee?.id&&!followUpReminderDeferred(i)||i.assignment?.mentionIds?.includes(employee?.id)||(canManageTicketClosure(i.assignment,employee?.id)&&i.assignment?.closureRequest))).map(i=>({id:i.id,name:i.name,overdue:i.overdue,dueOn:i.dueOn,at:i.assignment?.closureRequest?.at??i.assignment?.assignedAt,version:i.assignment?.version??0,mentioned:!signedIntoCompany&&i.assignment?.mentionIds?.includes(employee?.id),closureRequested:Boolean(i.assignment?.closureRequest&&(signedIntoCompany||canManageTicketClosure(i.assignment,employee?.id))),receivable:!signedIntoCompany&&hasRolePermission(workspace,employee,'tasks')&&i.assignment?.assigneeId===employee?.id&&i.status==='new'})),
         ...deviceRequestInbox(current, employee, signedIntoCompany), deviceReviewerId: employee?.id,
@@ -3515,8 +3569,13 @@ export async function handleRequest(req, res, punchBatch) {
           locations:punchLocationRules,
         } : undefined,
         queuedPunchEnabled:queuedPunchEnabled(employee),
-        assignedTasks:hasAdministration(workspace,employee)?followUpItems(workspace,today,employee).filter(item=>(item.assignment?.assigneeId===employee.id||item.assignment?.delivery?.state==='pending'&&item.assignment.delivery.reviewerId===employee.id)&&item.status!=='completed'&&(!followUpReminderDeferred(item)||item.assignment?.delivery?.state==='pending')).map(({id,name,kind,expiresOn,dueOn,status,overdue,assignment})=>({id,name,kind,expiresOn,dueOn,status,overdue,assignedAt:assignment?.assignedAt,deliveryPending:assignment?.delivery?.state==='pending',version:assignment?.version??0})):[],
-        ticketNotices:hasRolePermission(workspace,employee,'tasks')?followUpItems(workspace,today,employee).filter(item=>item.kind==='ticket'&&item.status!=='completed').flatMap(({id,name,assignment})=>{
+        assignedTasks:followUpItems(workspace,today,employee).filter(item=>!['completed','cancelled'].includes(item.status)&&
+          (item.workspaceTask
+            ? item.assignment.assigneeId===employee.id||item.ticketWorkflow.submission?.reviewer===employee.id
+            : hasAdministration(workspace,employee)&&(item.assignment?.assigneeId===employee.id||item.assignment?.delivery?.state==='pending'&&item.assignment.delivery.reviewerId===employee.id)&&(!followUpReminderDeferred(item)||item.assignment?.delivery?.state==='pending')))
+          .map(({id,name,kind,expiresOn,dueOn,status,overdue,assignment,workspaceTask,ticketWorkflow})=>({id,name,kind,expiresOn,dueOn,status,overdue,assignedAt:assignment?.assignedAt,
+            ...(workspaceTask?{workspaceTask:true,stage:ticketWorkflow.stage}:{}),deliveryPending:workspaceTask?ticketWorkflow.stage==='review':assignment?.delivery?.state==='pending',version:assignment?.version??0})),
+        ticketNotices:hasRolePermission(workspace,employee,'tasks')?followUpItems(workspace,today,employee).filter(item=>item.kind==='ticket'&&!item.workspaceTask&&item.status!=='completed').flatMap(({id,name,assignment})=>{
           const mention=assignment.comments?.findLast(comment=>comment.mentionIds?.includes(employee.id));
           const closure=canManageTicketClosure(assignment,employee.id)?assignment.closureRequest:null;
           return [...(mention?[{id,name,key:mention.id,at:mention.at}]:[]),...(closure?[{id,name,key:closure.at,at:closure.at,closure:true}]:[])];
@@ -3547,7 +3606,7 @@ export async function handleRequest(req, res, punchBatch) {
       const canManage=hasRolePermission(workspace,employee,'tasks');
       const branches=workspace.locations.filter(branch=>canManage&&managesBranch(employee,branch.id)).map(({id,name})=>({id,name}));
       const assignees=item=>eligibleFollowUpAssignees(workspace,item,employee).map(p=>({id:p.id,name:p.nameAr||p.name,nameEn:p.nameEn||p.name}));
-      const items=followUpItems(workspace,date(),employee).filter(item=>canManage||item.kind==='ticket'&&item.assignment?.assigneeId===employee.id);
+      const items=followUpItems(workspace,date(),employee).filter(item=>!item.workspaceTask&&(canManage||item.kind==='ticket'&&item.assignment?.assigneeId===employee.id));
       const itemId=url.searchParams.get('itemId');
       if(itemId){
         const item=items.find(candidate=>candidate.id===itemId);
@@ -3629,7 +3688,7 @@ export async function handleRequest(req, res, punchBatch) {
       const chunks = [];
       for await (const part of req) {
         size += part.length;
-        if (size > (path === '/api/organization' ? organizationBodyLimit : path === '/api/documents' ? documentBodyLimit : path === '/api/recruitment' ? 1024 * 1024 : path === '/api/team-boards' ? 512 * 1024 : path === '/api/documents/suggest' ? 160000 : ['/api/account/avatar','/api/employee/avatar'].includes(path) ? 700000 : ['/api/follow-up/create','/api/employee/follow-up/tickets'].includes(path) ? 6 * attachmentBodyLimit : ['/api/employee/requests', '/api/payroll', '/api/work-assignments', '/api/follow-up/update','/api/follow-up/choices'].includes(path) ? attachmentBodyLimit :
+        if (size > (path === '/api/organization' ? organizationBodyLimit : path === '/api/documents' ? documentBodyLimit : path === '/api/recruitment' ? 1024 * 1024 : path === '/api/team-boards' ? (boardSpace==='tasks'&&boardActor&&url.searchParams.has('taskId')?3*attachmentBodyLimit:512*1024) : path === '/api/documents/suggest' ? 160000 : ['/api/account/avatar','/api/employee/avatar'].includes(path) ? 700000 : ['/api/follow-up/create','/api/employee/follow-up/tickets'].includes(path) ? 6 * attachmentBodyLimit : ['/api/employee/requests', '/api/payroll', '/api/work-assignments', '/api/follow-up/update','/api/follow-up/choices'].includes(path) ? attachmentBodyLimit :
           path === '/api/issued-reports' ? 2 * 1024 * 1024 : path === '/api/encouragement-settings' ? 256 * 1024 : 8192)) {
           return send(413, { error: 'Request too large.' });
         }
@@ -3649,28 +3708,62 @@ export async function handleRequest(req, res, punchBatch) {
       if(!boardActor)return send(401,{error:'سجّل الدخول للوصول إلى اللوحات.'});
       if(boardSpace==='tasks'){
         const tasks=workspace.personalWorkspaceTasks??[];
+        if(body.operation==='comment'||ticketOperations.has(body.operation)){
+          const record=workspaceTaskRecords().find(item=>item.itemId===body.itemId);
+          if(!record)return send(404,{error:'المهمة غير متاحة.'});
+          const messageId=body.messageId;
+          if(body.operation==='comment'){
+            if(typeof messageId!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(messageId)||body.attachment)return send(400,{error:'الرسالة غير صالحة.'});
+            if(record.comments.some(comment=>comment.by===taskActor&&comment.messageId===messageId))return send(200,{saved:true});
+          }
+          if(body.expectedVersion!==record.version)return send(409,{error:'تحدّثت المهمة. أعد المحاولة.'});
+          const updated={...workspace};
+          try{
+            const result=updateFollowUp(updated,body,taskViewer,date(),undefined,{workspaceTask:true});
+            if(body.operation==='comment')result.comments.at(-1).messageId=messageId;
+          }catch(error){return send(400,{error:error.message});}
+          await saveWorkspace(updated);
+          return send(200,{saved:true});
+        }
         if(typeof body.id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.id))
           return send(400,{error:'معرّف المهمة غير صالح.'});
         const existing=tasks.find(task=>task.id===body.id);
         if(existing&&existing.ownerId!==boardActor.id)return send(404,{error:'المهمة غير متاحة.'});
         let next;
         if(body.operation==='create-personal'){
-          if(existing)return send(200,myWorkspaceTasks(tasks));
+          if(existing)return send(200,myWorkspaceTasks());
           const title=typeof body.title==='string'?body.title.trim():'';
           const description=body.description??'';
           const due=body.due??'';
           if(!title||title.length>240||typeof description!=='string'||description.length>1000||
               (due!==''&&!validDate(due)))
             return send(400,{error:'تحقق من العنوان وتاريخ الاستحقاق.'});
+          const previous=(workspace.followUpAssignments??[]).find(record=>record.itemId==='ticket:'+body.id);
+          if(previous){
+            if(previous.snapshot.workspaceTask&&previous.createdBy===taskActor)return send(200,myWorkspaceTasks());
+            return send(404,{error:'المهمة غير متاحة.'});
+          }
+          if(body.assigneeId&&body.assigneeId!==boardActor.id){
+            const assignee=canAssignTask&&workspaceTaskPeople(workspace,null,taskViewer).find(person=>person.id===body.assigneeId);
+            if(!assignee)return send(403,{error:'اختر موظفًا نشطًا ضمن صلاحياتك.'});
+            const updated={...workspace};
+            try{
+              createFollowUpTicket(updated,{requestId:body.id,name:title,description:description.trim(),branchId:assignee.branchId,
+                assigneeId:assignee.id,dueOn:due||null},taskViewer,date(),undefined,null,{workspaceTask:true});
+            }catch(error){return send(400,{error:error.message});}
+            await saveWorkspace(updated);
+            return send(200,myWorkspaceTasks(updated));
+          }
           next=[...tasks,{id:body.id,ownerId:boardActor.id,title,description:description.trim(),due,completedAt:null}];
         }else if(body.operation==='set-personal-completed'){
           if(!existing)return send(404,{error:'المهمة غير متاحة.'});
           if(typeof body.completed!=='boolean')return send(400,{error:'حالة المهمة غير صالحة.'});
-          if(Boolean(existing.completedAt)===body.completed)return send(200,myWorkspaceTasks(tasks));
+          if(Boolean(existing.completedAt)===body.completed)return send(200,myWorkspaceTasks());
           next=tasks.map(task=>task===existing?{...task,completedAt:body.completed?new Date().toISOString():null}:task);
         }else return send(400,{error:'الإجراء غير صالح.'});
-        await saveWorkspace({...workspace,personalWorkspaceTasks:next});
-        return send(200,myWorkspaceTasks(next));
+        const updated={...workspace,personalWorkspaceTasks:next};
+        await saveWorkspace(updated);
+        return send(200,myWorkspaceTasks(updated));
       }
       const boards=structuredClone(workspace.teamBoards??[]);
       let mentionRecipient;

@@ -18,7 +18,7 @@ function auditFixture(workspace) {
 async function fixture(run,configure,extraEnv={}){
  const root=path.resolve(import.meta.dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'dawamkom-approved-ux-'));
  for(const f of fs.readdirSync(root).filter(f=>f.endsWith('.mjs')))fs.copyFileSync(path.join(root,f),path.join(dir,f));fs.cpSync(path.join(root,'public'),path.join(dir,'public'),{recursive:true});
- const id='11111111-1111-4111-8111-111111111111',tokens={owner:'a'.repeat(64),s:'b'.repeat(64),m:'c'.repeat(64),hr:'d'.repeat(64),other:'e'.repeat(64)},hash=v=>createHash('sha256').update(v).digest('hex');
+ const id='11111111-1111-4111-8111-111111111111',tokens={owner:'a'.repeat(64),s:'b'.repeat(64),m:'c'.repeat(64),hr:'d'.repeat(64),other:'e'.repeat(64),g:'f'.repeat(64)},hash=v=>createHash('sha256').update(v).digest('hex');
  const account=t=>({salt:'fictional-test',passwordHash:scryptSync('FixtureOnly123!','fictional-test',64).toString('hex'),browser:hash(t),sessionHash:hash(t),sessionExpires:Date.now()+3600000,employeeSessionExpires:Date.now()+3600000});
  const person=(key,role,branchId='a')=>({id:key,name:key,email:key+'@example.com',status:'Active',role,branchId,managerId:'m',account:account(tokens[key]),nationality:'EG',residencyExpiryDate:'2026-12-01',joinDate:'2025-01-01',annualLeaveDays:21,periodIds:['day']});
  const today=new Date(Date.now()+10800000).toISOString().slice(0,10),yesterday=new Date(Date.parse(today)-86400000).toISOString().slice(0,10);
@@ -2735,6 +2735,66 @@ test('workspace task feed shows only personal and assigned accessible project ta
  }));
 }));
 
+test('assigned workspace tasks support review, postponement, scoped mentions and attachments',async()=>fixture(async({call,base,tokens})=>{
+ const feed='/api/team-boards?space=tasks', id='19ee0547-a6d4-4a6f-9780-a277be12d6ab';
+ const itemId='ticket:'+id, details=feed+'&taskId='+itemId;
+ const read=async who=>(await call(details,who)).data;
+ const create={operation:'create-personal',id,title:'Review training records',assigneeId:'s'};
+ assert.equal((await call(feed+'&directory=assignees','m')).data.people.some(person=>person.id==='s'),true);
+ assert.equal((await call(feed,'s',{...create,assigneeId:'m'})).status,403);
+ assert.equal((await call(feed,'m',{...create,assigneeId:'other'})).status,403);
+ assert.equal((await call(feed,'m',create)).status,200);
+ assert.equal((await call(feed,'m',create)).data.total,1);
+ assert.equal((await call(feed,'s')).data.tasks[0].id,itemId);
+ assert.equal((await call(details,'other')).status,404);
+ const session=(await call('/api/employee/session','s')).data;
+ assert.ok(session.assignedTasks.some(task=>task.id===itemId&&task.workspaceTask));
+ assert.deepEqual((await read('s')).workflowActions,['ticket-receive']);
+ const action=async(who,operation,fields={})=>call(feed,who,{operation,itemId,expectedVersion:(await read(who)).version,...fields});
+ assert.equal((await action('s','ticket-receive')).status,200);
+ const later=new Date(Date.now()+3*86400000).toISOString();
+ assert.equal((await action('s','ticket-request-extension',{note:'Need a supplier response',dueAt:later})).status,200);
+ assert.equal((await read('m')).ticketWorkflow.extension.reason,'Need a supplier response');
+ assert.equal((await action('m','ticket-approve-extension',{note:'Approved'})).status,200);
+ const comment={operation:'comment',itemId,expectedVersion:(await read('s')).version,text:'Can you check the schedule?',
+   messageId:'91403273-8420-48ff-8dbd-92fc09369005',mentionIds:['g']};
+ assert.equal((await call(details,'g')).status,404);
+ assert.equal((await call(feed,'s',{...comment,mentionIds:['other']})).status,400);
+ assert.equal((await call(feed,'s',comment)).status,200);
+ assert.equal((await call(feed,'s',comment)).status,200);
+ assert.equal((await read('g')).comments.length,1);
+ assert.equal((await read('g')).ticketWorkflow,undefined);
+ assert.equal((await read('g')).chatOnly,true);
+ assert.equal((await read('g')).canInvite,false);
+ assert.equal((await action('g','ticket-submit',{note:'Unavailable to chat participants'})).status,400);
+ const file=Buffer.from('%PDF-1.4\nFictional test attachment');
+ const attachment={name:'schedule.pdf',mime:'application/pdf',data:file.toString('base64')};
+ const replyId='81403273-8420-48ff-8dbd-92fc09369005';
+ assert.equal((await action('g','comment',{messageId:replyId,attachments:[{...attachment,mime:'text/html'}]})).status,400);
+ const reply=await action('g','comment',{messageId:replyId,attachments:[attachment]});
+ assert.equal(reply.status,200);
+ const posted=(await read('s')).comments.at(-1);
+ assert.deepEqual(posted.attachments,[{name:attachment.name,mime:attachment.mime}]);
+ const fileUrl=base+details+'&commentId='+encodeURIComponent(posted.id)+'&file=0';
+ const download=who=>fetch(fileUrl,{headers:{Cookie:`dawamkom_employee=${tokens[who]}; dawamkom_employee_session=${tokens[who]}`}});
+ assert.equal((await download('other')).status,404);
+ const response=await download('s');
+ assert.match(response.headers.get('content-disposition'),/^attachment;/);
+ assert.deepEqual(Buffer.from(await response.arrayBuffer()),file);
+ const guestSession=(await call('/api/employee/session','g')).data;
+ assert.ok(guestSession.followUpCommentAlerts.some(alert=>alert.itemId===itemId&&alert.mentioned));
+ assert.equal((await action('s','ticket-submit',{note:'Training schedule attached in the workspace.'})).status,200);
+ assert.equal((await read('m')).ticketWorkflow.submission.reviewer,'m');
+ assert.equal((await action('m','ticket-approve')).status,200);
+ assert.equal((await read('s')).ticketWorkflow.stage,'completed');
+ assert.equal((await read('s')).canReply,false);
+ assert.equal((await call(feed+'&view=completed','s')).data.tasks[0].id,itemId);
+},workspace=>{
+ const original=workspace.staff.find(person=>person.id==='s');
+ const hash=createHash('sha256').update('f'.repeat(64)).digest('hex');
+ workspace.staff.push({...original,id:'g',name:'Guest',email:'guest@example.test',account:{...original.account,browser:hash,sessionHash:hash}});
+}));
+
 test('task flows persist stage and task fields with project access, conflict and retry checks',async()=>fixture(async({call})=>{
  const api='/api/team-boards?space=workflow',id='4afede41-ed46-4e8f-bbec-ebcd836eb609';
  const mutate=(who,data)=>call(api,who,{id,...data});
@@ -3010,7 +3070,11 @@ test('HTTP team boards persist edits, share with a mentioned employee, and isola
  assert.deepEqual(read().teamBoards[0].items,[]);
  const page=await fetch(base+'/team-boards',{headers:{Cookie:'dawamkom_company='+tokens.owner}});
  assert.equal(page.status,200);
- assert.match(await page.text(),/team-boards\.js/);
+ const entry=(await page.text()).match(/src="([^"]*\/workspaces\.js[^"]*)"/)?.[1];
+ assert.ok(entry);
+ const module=await fetch(new URL(entry,base));
+ assert.equal(module.status,200);
+ assert.match(await module.text(),/import\('\.\/team-boards\.js/);
 }));
 
 test('each attendance surface keeps original shift ownership after changes and across workdays', async()=>fixture(async({call,read,yesterday,today})=>{

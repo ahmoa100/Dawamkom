@@ -26,8 +26,10 @@ export async function checkWorkspaceMenu(page) {
       links.getByRole('link',{name:label,exact:true}).click(),
     ]);
     await tab.waitForURL(new URL('team-boards?space='+space,company).href);
-    await tab.locator('#workspaceTabs [aria-current=page]').waitFor();
-    if(space==='tasks')await tab.getByRole('heading',{name:'مهامي',exact:true}).waitFor();
+    if(space==='tasks'){
+      await tab.getByRole('heading',{name:'مهامي',exact:true}).waitFor();
+      assert.equal(await tab.locator('#workspaceTabs').count(),0);
+    }else await tab.locator('#workspaceTabs [aria-current=page]').waitFor();
     assert.equal(await tab.evaluate(()=>window.opener===null),true);
     await tab.close();
     await checkMenu(true);

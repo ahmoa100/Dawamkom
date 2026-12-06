@@ -100,7 +100,12 @@ export function ticketWorkflowView(record,now=Date.now()){
   extension:workflow.extension??null,cancellation:workflow.cancellation??null};
 }
 
-export function initializeTicketWorkflow(body,now,{recurring=false}={}){
+export function initializeTicketWorkflow(body,now,{recurring=false,workspaceTask=false}={}){
+ if(workspaceTask){
+  const due=dayDeadline(body.dueOn);
+  return {priority:'normal',dueAt:Number.isFinite(due)?iso(due):null,
+   receiptAt:iso(Number.isFinite(due)?Math.min(due,addTicketWorkHours(now,ticketPolicy.receiptHours)):addTicketWorkHours(now,ticketPolicy.receiptHours)),cycle:1,notices:[]};
+ }
  if(body.criteria===undefined&&body.priority===undefined&&body.dueAt===undefined)return undefined;
  const criteria=boundedText(body.criteria,'Enter the completion criteria.');
  if(!['normal','high'].includes(body.priority))throw Error('Choose a valid priority.');

@@ -72,8 +72,20 @@ export function ticketWorkflowSummary(workflow,L){
  (w.cancellation?'<p class="ticket-wf-message">'+L('سبب الإلغاء · ','Cancellation reason · ')+e(w.cancellation.reason)+'</p>':'');
 }
 
-export function ticketWorkflowButtons(available,L,disabled=false){
- return available.map(operation=>'<button type="button" class="button '+(['ticket-receive','ticket-submit','ticket-approve','ticket-resume'].includes(operation)?'primary':'secondary')+'" data-ticket-operation="'+e(operation)+'"'+(disabled?' disabled':'')+'>'+L(...actions[operation].label)+'</button>').join('');
+function actionLabels(operation,workspaceTask){
+ if(!workspaceTask)return actions[operation];
+ const overrides={
+  'ticket-request-extension':{label:['طلب تأجيل','Request postponement'],note:['سبب طلب التأجيل','Reason for postponement']},
+  'ticket-approve-extension':{label:['اعتماد التأجيل','Approve postponement']},
+  'ticket-reject-extension':{label:['رفض التأجيل','Decline postponement']},
+  'ticket-defer':{label:['تأجيل المهمة','Defer task']},
+  'ticket-cancel':{label:['إلغاء المهمة','Cancel task']},
+  'ticket-reopen':{label:['إعادة فتح المهمة','Reopen task']},
+ };
+ return {...actions[operation],...overrides[operation]};
+}
+export function ticketWorkflowButtons(available,L,disabled=false,workspaceTask=false){
+ return available.map(operation=>'<button type="button" class="button '+(['ticket-receive','ticket-submit','ticket-approve','ticket-resume'].includes(operation)?'primary':'secondary')+'" data-ticket-operation="'+e(operation)+'"'+(disabled?' disabled':'')+'>'+L(...actionLabels(operation,workspaceTask).label)+'</button>').join('');
 }
 
 export function ticketLocalInput(date){
@@ -84,12 +96,13 @@ export function ticketInputIso(value){
  return Number.isFinite(time)?new Date(time).toISOString():null;
 }
 
-export function runTicketWorkflowAction(operation,workflow,L,send){
- const action=actions[operation];
- if(!action)return;
+export function runTicketWorkflowAction(operation,workflow,L,send,{workspaceTask=false}={}){
+ if(!actions[operation])return;
+ const action=actionLabels(operation,workspaceTask);
  if(!action.note)return send({operation});
  const dialog=document.createElement('dialog');
  dialog.className='catalog-dialog follow-up-dialog ticket-wf-action-dialog';
+ if(workspaceTask)dialog.classList.add('workspace-task-action-dialog');
  const title=L(...action.label), caption=L(...action.note);
  dialog.setAttribute('aria-label',title);
  const defaultDue=ticketLocalInput(addTicketWorkHours(Math.max(Date.now(),Date.parse(workflow.dueAt)||0),4));

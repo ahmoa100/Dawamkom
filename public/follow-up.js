@@ -39,7 +39,18 @@ function validMentionIds(workspace, ids = [], kind = 'ticket') {
  if(ids.some(id=>!eligible.has(id)))throw Error('Choose active administrators for mentions.');
  return [...new Set(ids)];
 }
-const visibleItem=(workspace,item,viewer,record)=>!viewer||
+export const workspaceTaskParticipant=(record,actor)=>Boolean(actor&&
+ (record.createdBy===actor||record.assigneeId===actor||record.mentionIds?.includes(actor)));
+export function workspaceTaskPeople(workspace,branchId,viewer=null){
+ return (workspace.staff??[]).filter(person=>person.status==='Active'&&
+  (branchId==null||person.branchId===branchId)&&(!viewer||managesBranch(viewer,person.branchId)));
+}
+export function workspaceTaskCanInvite(record,actor){
+ return actor===record.createdBy||actor===record.assigneeId;
+}
+const visibleItem=(workspace,item,viewer,record)=>item.workspaceTask
+ ? !viewer||viewer.status==='Active'&&workspaceTaskParticipant(record,viewer.id)
+ : !viewer||
  (item.kind==='ticket'&&viewer.status==='Active'&&record.assigneeId===viewer.id)||(hasAdministration(workspace,viewer)&&(item.kind==='ticket'?managesBranch(viewer,item.branchId)||(hasRolePermission(workspace,viewer,'tasks')&&record.mentionIds?.includes(viewer.id)):item.kind==='document'?record.assigneeId===viewer.id:workspace.staff.some(p=>p.id===item.staffId&&p.status!=='Removed'&&managesBranch(viewer,p.branchId))));
 export function followUpTicketNumber(id) {
  let hash=2166136261;
@@ -74,7 +85,7 @@ export function followUpItems(workspace,today,viewer=null,now=Date.now()){
 export function eligibleFollowUpAssignees(workspace,item,viewer=null){
  return (workspace.staff??[]).filter(person=>person.status==='Active'&&(item.kind==='ticket'&&person.branchId===item.branchId||hasRolePermission(workspace,person,'tasks')&&(!item.branchId||managesBranch(person,item.branchId)))&&(!viewer||item.kind!=='document'||person.id===viewer.id));
 }
-export function publicFollowUpRecords(records=[]){return records.filter(r=>!r.waitsForTicket).map(r=>({...r,comments:(r.comments??[]).map(c=>({...c,...(c.attachment?{attachment:{name:c.attachment.name,mime:c.attachment.mime}}:{})}))}));}
+export function publicFollowUpRecords(records=[]){return records.filter(r=>!r.waitsForTicket&&!r.snapshot?.workspaceTask).map(r=>({...r,comments:(r.comments??[]).map(c=>({...c,...(c.attachment?{attachment:{name:c.attachment.name,mime:c.attachment.mime}}:{})}))}));}
 function followUpAttachment(file){
  const signatures={'application/pdf':'25504446','image/png':'89504e470d0a1a0a','image/jpeg':'ffd8ff'};
  const bytes=typeof file?.data==='string'&&/^[A-Za-z0-9+/]+={0,2}$/.test(file.data)?Buffer.from(file.data,'base64'):null;
@@ -118,19 +129,19 @@ export function materializeRecurringFollowUps(workspace,today,now=new Date().toI
  return changed;
 }
 
-export function createFollowUpTicket(workspace,body,viewer,today,now=new Date().toISOString(),occurrence=null,{unassigned=false}={}){
+export function createFollowUpTicket(workspace,body,viewer,today,now=new Date().toISOString(),occurrence=null,{unassigned=false,workspaceTask=false}={}){
  if(viewer&&!hasRolePermission(workspace,viewer,'tasks'))throw Error('Follow-up centre permission is required.');
  const {requestId,branchId,assigneeId,dueOn,attachments=[]}=body;
  const name=typeof body.name==='string'?body.name.trim():'';
  const text=typeof body.text==='string'?body.text.trim():'';
- if(typeof requestId!=='string'||!/^[-a-f0-9]{36}$/.test(requestId)||!name||name.length>180||text.length>2000)throw Error('Enter a valid subject and comment.');
+ if(typeof requestId!=='string'||!/^[-a-f0-9]{36}$/.test(requestId)||!name||name.length>(workspaceTask?240:180)||text.length>2000)throw Error('Enter a valid subject and comment.');
  if((!(unassigned&&branchId===null)&&!workspace.locations.some(branch=>branch.id===branchId))||(viewer&&!managesBranch(viewer,branchId)))throw Error('Choose an authorized branch.');
  const id='ticket:'+requestId+(occurrence?':'+occurrence:'');
  const records=workspace.followUpAssignments??[];
  const previous=records.find(record=>record.itemId===id);
  const actor=viewer?.id??'account-administrator';
  if(previous){
-  if(previous.createdBy!==actor||previous.snapshot.branchId!==branchId)throw Error('Ticket already exists.');
+  if(previous.createdBy!==actor||Boolean(previous.snapshot.workspaceTask)!==workspaceTask||(!workspaceTask&&previous.snapshot.branchId!==branchId))throw Error('Ticket already exists.');
   return previous;
  }
  if(!occurrence&&(workspace.recurringFollowUps??[]).some(series=>series.id===requestId))throw Error('Ticket already exists.');
@@ -138,9 +149,9 @@ export function createFollowUpTicket(workspace,body,viewer,today,now=new Date().
  if(recurrence!=null&&(!['daily','weekly','monthly'].includes(recurrence.frequency)||
    !validDay(recurrence.firstOn)||recurrence.firstOn<today||dueOn<recurrence.firstOn))
   throw Error('Choose a valid recurring start date on or before the completion deadline.');
- const snapshot={id,kind:'ticket',name,branchId,...(recurrence?{recurring:true,opensOn:recurrence.firstOn}:{})};
+ const snapshot={id,kind:'ticket',name,branchId,...(workspaceTask?{workspaceTask:true,description:body.description}:{}),...(recurrence?{recurring:true,opensOn:recurrence.firstOn}:{})};
  if(!(unassigned&&assigneeId===null)&&!eligibleFollowUpAssignees(workspace,snapshot,viewer).some(person=>person.id===assigneeId))throw Error('Choose an active administrator authorized for this branch.');
- if(!(unassigned&&dueOn===null)&&(!/^\d{4}-\d{2}-\d{2}$/.test(dueOn??'')||!Number.isFinite(Date.parse(dueOn))||new Date(dueOn).toISOString().slice(0,10)!==dueOn||dueOn<today))throw Error('Choose today or a future completion deadline.');
+ if(!((unassigned||workspaceTask)&&dueOn===null)&&(!validDay(dueOn)||dueOn<today))throw Error('Choose today or a future completion deadline.');
  if(!Array.isArray(attachments)||attachments.length>3)throw Error('Choose up to three attachments.');
  const mentionIds=validMentionIds(workspace,body.mentionIds);
  if(mentionIds.length&&!text)throw Error('Enter a valid subject and comment.');
@@ -149,7 +160,7 @@ export function createFollowUpTicket(workspace,body,viewer,today,now=new Date().
  const used=new Set([...followUpItems(workspace,today).map(item=>item.number),...records.map(record=>record.snapshot?.number).filter(Boolean)]);
  let index=0;
  do{snapshot.number=followUpTicketNumber(id+':'+index++);}while(used.has(snapshot.number));
- const ticketWorkflow=initializeTicketWorkflow(body,recurrence?Math.max(Date.parse(now),Date.parse(recurrence.firstOn+'T09:00:00+03:00')):Date.parse(now),{recurring:Boolean(occurrence||recurrence)});
+ const ticketWorkflow=initializeTicketWorkflow(body,recurrence?Math.max(Date.parse(now),Date.parse(recurrence.firstOn+'T09:00:00+03:00')):Date.parse(now),{recurring:Boolean(occurrence||recurrence),workspaceTask});
  const event={at:now,by:actor};
  const comments=files.length?files.map((file,index)=>({...event,id:'initial-'+index,text:index===0?text:'',...(index===0?mentions:{}),attachment:file})):
   text?[{...event,id:'initial-0',text,...mentions}]:[];
@@ -189,6 +200,13 @@ export function followUpCommentAlerts(workspace, today, viewer, owner=false) {
   const record=item.assignment;
   if(!record || (!owner && item.kind==='document' && record.assigneeId!==viewer.id))continue;
   for(const comment of record.comments??[]){
+   if(item.workspaceTask){
+    if(comment.by===recipient||!workspaceTaskParticipant(record,recipient))continue;
+    const mentioned=comment.mentionIds?.includes(recipient);
+    if(mentioned||record.createdBy===recipient||record.assigneeId===recipient)
+     result.push({itemId:item.id,commentId:comment.id,name:item.name,by:comment.by,at:comment.at,workspaceTask:true,mentioned:Boolean(mentioned)});
+    continue;
+   }
    if(comment.notifyTo!==recipient || (comment.by!==record.assigneeId && !owner && record.assigneeId!==recipient))continue;
    result.push({itemId:item.id,commentId:comment.id,name:item.name,by:comment.by,at:comment.at});
   }
@@ -206,11 +224,13 @@ export function canManageTicketClosure(record, actor) {
    (actor!==record?.assigneeId&&(actor===record?.assignedBy||actor===record?.delivery?.reviewerId))));
 }
 
-export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().toISOString()){
+export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().toISOString(),{workspaceTask=false}={}){
  const item=followUpItems(workspace,today,viewer,Date.parse(now)).find(i=>i.id===body.itemId);
+ if(item&&Boolean(item.workspaceTask)!==workspaceTask)throw Error('This task action is unavailable.');
  const manager=!viewer||hasRolePermission(workspace,viewer,'tasks');
  const assigned=Boolean(viewer&&item?.kind==='ticket'&&item.assignment?.assigneeId===viewer.id);
- if(!manager&&!(assigned&&(ticketOperations.has(body.operation)||['comment','delete-comment'].includes(body.operation))))throw Error('Follow-up centre permission is required.');
+ const workspaceChat=item?.workspaceTask&&workspaceTaskParticipant(item.assignment,viewer?.id??'account-administrator')&&body.operation==='comment';
+ if(!manager&&!workspaceChat&&!(assigned&&(ticketOperations.has(body.operation)||['comment','delete-comment'].includes(body.operation))))throw Error('Follow-up centre permission is required.');
  if(!item)throw Error('Follow-up item not found or outside your branch permissions.');
  const records=workspace.followUpAssignments??[],old=records.find(r=>r.itemId===item.id);
  if(viewer&&item.kind==='document'&&old?.assigneeId!==viewer.id)throw Error('Only the assigned administrator can update this company document follow-up.');
@@ -218,6 +238,7 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
  if(item.autoCompleted)throw Error('This follow-up was completed automatically after its source was updated.');
  const record={...old,itemId:item.id,snapshot:old?.snapshot??Object.fromEntries(Object.entries(item).filter(([key])=>!['assignment','status','dueOn','overdue','reminderOn','reminderPending','reminderActive'].includes(key))),version:(old?.version??0)+1,status:old?.status??'new',comments:[...(old?.comments??[])],events:[...(old?.events??[])]};
  const actor=viewer?.id??'account-administrator',event={at:now,by:actor};
+ if(item.workspaceTask&&(!workspaceTaskParticipant(old,actor)||(!workspaceChat&&!ticketOperations.has(body.operation))))throw Error('This task action is unavailable.');
  const mentionOnly=viewer&&item.kind==='ticket'&&!managesBranch(viewer,item.branchId)&&viewer.id!==old?.assigneeId;
  if(mentionOnly&&!['comment','delete-comment'].includes(body.operation))throw Error('Mentioned administrators can only comment.');
  if(ticketOperations.has(body.operation)){
@@ -302,12 +323,23 @@ export function updateFollowUp(workspace,body,viewer=null,today,now=new Date().t
  if(comment!=null){
   if(item.kind==='ticket'&&['completed','cancelled'].includes(item.status))throw Error('This ticket is closed.');
   const text=typeof comment.text==='string'?comment.text.trim():'';
-  if(text.length>2000||(!text&&!comment.attachment))throw Error('Enter a comment up to 2000 characters or attach a file.');
+  const files=item.workspaceTask?comment.attachments??[]:[];
+  if(!Array.isArray(files)||files.length>3)throw Error('Choose up to three attachments.');
+  if(text.length>2000||(!text&&!comment.attachment&&!files.length))throw Error('Enter a comment up to 2000 characters or attach a file.');
   if(record.comments.length>=100)throw Error('The comment limit for this follow-up has been reached.');
   const file=comment.attachment?followUpAttachment(comment.attachment):null;
-  const mentionIds=validMentionIds(workspace,comment.mentionIds??[],item.kind);
+  const attachments=files.map(followUpAttachment);
+  let mentionIds;
+  if(item.workspaceTask){
+   const ids=comment.mentionIds??[];
+   if(!Array.isArray(ids)||ids.length>30)throw Error('Choose valid mentions.');
+   const people=workspaceTaskCanInvite(record,actor)?workspaceTaskPeople(workspace,item.branchId):[];
+   if(ids.some(id=>!people.some(person=>person.id===id)))throw Error('Choose an active employee in this branch.');
+   mentionIds=[...new Set(ids)];
+  }else mentionIds=validMentionIds(workspace,comment.mentionIds??[],item.kind);
   if(mentionIds.length)record.mentionIds=[...new Set([...(record.mentionIds??[]),...mentionIds])];
-  record.comments.push({...event,id:record.version+'-'+now,text,notifyTo:followUpCommentRecipient(record,actor),...(mentionIds.length?{mentionIds}:{}),...(file?{attachment:file}:{})});
+  record.comments.push({...event,id:record.version+'-'+now,text,notifyTo:followUpCommentRecipient(record,actor),...(mentionIds.length?{mentionIds}:{}),...(file?{attachment:file}:{}),
+   ...(attachments.length?{attachments}:{})});
   record.events.push({...event,type:'comment'});
  }
  workspace.followUpAssignments=[...records.filter(r=>r.itemId!==item.id),record];
