@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { formatRecruitmentPhone, recruitmentPhoneKey as candidatePhone } from './public/recruitment-phone.js';
+import { formatRecruitmentPhone, recruitmentPhoneKey as candidatePhone, recruitmentPhoneList, recruitmentPhoneListLimit } from './public/recruitment-phone.js';
 import {filterRecruitmentContacts, matchesRecruitmentContact, recruitmentLookup} from './public/recruitment-contacts.js';
 
 export const recruitmentSources = {jadarat:'جدارات',tamheer:'تمهير',other:'أخرى'};
@@ -123,14 +123,29 @@ export function recruitmentSuggestions(data, campaign, assessments) {
 
 export function recruitmentContactPage(data, today, search) {
   const campaignId = search.get('campaign');
-  const query = (search.get('query') ?? '').slice(0,300);
-  let matches;
+  const rawQuery = search.get('query') ?? '';
+  const query = rawQuery.slice(0,300);
+  let matches, unmatchedPhones;
   if (campaignId) {
     const campaign = data.campaigns.find(item => item.id === campaignId);
     if (!campaign) return {contacts:[],total:0,page:0};
     const members = new Set(campaign.members.map(member => member.candidateId));
-    matches = data.candidates.filter(item => !item.removedFromContactsOn && !item.excluded && !item.doNotContact &&
-      !members.has(item.id) && matchesRecruitmentContact(item,query));
+    if (rawQuery.length > 4000) return {contacts:[],total:0,page:0,phoneLimit:recruitmentPhoneListLimit};
+    const phones = recruitmentPhoneList(rawQuery);
+    if (phones) {
+      if (phones.length > recruitmentPhoneListLimit)
+        return {contacts:[],total:0,page:0,phoneLimit:recruitmentPhoneListLimit};
+      const byPhone = new Map(phones.map(phone=>[phone,[]]));
+      for (const item of data.candidates) {
+        if (item.removedFromContactsOn || item.excluded || item.doNotContact || members.has(item.id)) continue;
+        byPhone.get(candidatePhone(item.phone))?.push(item);
+      }
+      matches = [...byPhone.values()].flat();
+      unmatchedPhones = [...byPhone.values()].filter(contacts=>!contacts.length).length;
+    } else {
+      matches = data.candidates.filter(item => !item.removedFromContactsOn && !item.excluded && !item.doNotContact &&
+        !members.has(item.id) && matchesRecruitmentContact(item,query));
+    }
   } else {
     matches = filterRecruitmentContacts(data,{
       source:search.get('source') ?? 'all', city:search.get('city') ?? '', owner:search.get('owner') ?? '',
@@ -145,7 +160,7 @@ export function recruitmentContactPage(data, today, search) {
     : {id:item.id,name:item.name,source:item.source,city:item.city,intakeStatus:item.intakeStatus,
       excluded:item.excluded,doNotContact:item.doNotContact,contactOwnerId:item.contactOwnerId,
       lastContactOn:item.lastContactOn,englishAssessment:assessmentIds.has(item.id)});
-  return {contacts,total:matches.length,page};
+  return {contacts,total:matches.length,page,...(unmatchedPhones===undefined?{}:{unmatchedPhones})};
 }
 
 export function updateRecruitment(data, body, actor, today, branches, access, actorId = actor, contactOwners = [], stageEvaluators = [], stageAssignees = stageEvaluators) {

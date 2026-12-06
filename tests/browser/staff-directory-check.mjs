@@ -173,6 +173,17 @@ try {
       await picker.locator('input[type=search]').fill(largeDirectory.at(-1).phone.replace(/^966/,'0'));
       await picker.getByText(largeDirectory.at(-1).name,{exact:true}).waitFor();
       assert.equal(await picker.locator('[data-stage-contact-results] input[type=checkbox]').count(),1);
+      const field=picker.locator('input[type=search]');
+      const earlier=largeDirectory[2], later=largeDirectory.at(-1);
+      await field.fill('');
+      await field.evaluate((input,phones)=>{
+        const clipboardData=new DataTransfer();
+        clipboardData.setData('text/plain',phones);
+        input.dispatchEvent(new ClipboardEvent('paste',{clipboardData,cancelable:true,bubbles:true}));
+      },later.phone.replace(/^966/,'0')+'\n+'+earlier.phone+' 0509999999');
+      await picker.getByText(earlier.name,{exact:true}).waitFor();
+      assert.deepEqual(await picker.locator('.stage-contact-person strong').allTextContents(),[later.name,earlier.name]);
+      assert.match(await picker.locator('[data-stage-contact-total]').textContent(),/بلا نتيجة/);
       await picker.getByRole('button',{name:'إغلاق',exact:true}).click();
       await picker.waitFor({state:'hidden'});
       const suggestions=await context.request.get(base+'api/recruitment?view=suggestions&campaign=candidate-review-fixture');

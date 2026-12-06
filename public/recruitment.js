@@ -4,7 +4,7 @@ import { dateText } from './date-format.js';
 import { downloadReport } from './report-files.js';
 import { nationalityCodes } from './staff-options.js';
 import { maxSuggestionHeaders, suggestionHeader } from './recruitment-import-headers.js';
-import { formatRecruitmentPhone, recruitmentPhoneKey as phoneKey } from './recruitment-phone.js';
+import { formatRecruitmentPhone, recruitmentPhoneKey as phoneKey, recruitmentPhoneList, recruitmentPhoneListLimit } from './recruitment-phone.js';
 import {matchesRecruitmentContact as matchesQuery, recruitmentLookup as lookup} from './recruitment-contacts.js';
 import { isMobileDevice } from './device-interface.js';
 
@@ -31,6 +31,81 @@ const importTemplateHeaders = {
   tamheer: ['اسم المتقدم على التدريب','رقم الجوال','رقم الفرصة التدريبية'],
 };
 const normalizeHeader = value => lookup(value).replace(/[\u064b-\u065f\u0640]/g,'').replace(/[ة]/g,'ه').replace(/[^\p{L}\p{N}]/gu,'');
+const decimalDigits=value=>String(value??'').replace(/[٠-٩۰-۹]/g,digit=>String(digit.charCodeAt(0)%16));
+const contactGender=value=>({انثى:'أنثى',ذكر:'ذكر',female:'أنثى',male:'ذكر'})[normalizeHeader(value)]??'';
+const contactMaritalStatus=value=>{
+  const status=normalizeHeader(value);
+  if(['single','اعزب','عزباء','عازب','عازبه','عازبة','اعزبعزباء'].includes(status))return 'single';
+  if(['married','متزوج','متزوجه','متزوجمتزوجه'].includes(status))return 'married';
+  return '';
+};
+
+function pastedRecruitmentContact(text) {
+  const firstLine=text.trimStart().split(/\r?\n/,1)[0];
+  const rows=(firstLine.startsWith('|')
+    ? text.trim().split(/\r?\n/).map(line=>line.trim().replace(/^\||\|$/g,'').split('|').map(cell=>cell.trim()))
+    : delimitedRows(text))
+    .filter(row=>row.some(Boolean)&&!row.every(cell=>!cell||/^:?-+:?$/.test(cell)));
+  if(!rows.length)throw Error('الصق بيانات جهة اتصال واحدة.');
+  const byHeader=Object.fromEntries(Object.entries(candidateLabels).map(([key,label])=>[
+    key,rows[0].findIndex(header=>[key,label,...(aliases[key]??[])].some(alias=>normalizeHeader(alias)===normalizeHeader(header))),
+  ]));
+  if(Object.values(byHeader).filter(index=>index>=0).length>=2){
+    if(rows.length!==2)throw Error('الصق صف العناوين وصف بيانات شخص واحد.');
+    return Object.fromEntries(Object.entries(byHeader).filter(([,index])=>index>=0).map(([key,index])=>[key,rows[1][index]??'']));
+  }
+  if(rows.length!==1)throw Error('الصق صفًا واحدًا لشخص واحد، أو أضف صف العناوين.');
+  const row=rows[0];
+  const start=/^\d{1,4}[/-]\d{1,2}[/-]\d{1,4}(?:\s|$)/.test(decimalDigits(row[0]))?1:0;
+  const age=decimalDigits(row[start+1]);
+  const gender=contactGender(row[start+2]);
+  const values={};
+  if(row[start]&&/^\d{2}$/.test(age)&&gender)Object.assign(values,{name:row[start],age,gender});
+  const phones=new Set(row.filter(cell=>/^[+\d٠-٩۰-۹()\s-]+$/.test(cell))
+    .map(phoneKey).filter(key=>/^9665\d{8}$/.test(key)));
+  if(phones.size===1)values.phone=[...phones][0];
+  const emails=new Set(row.filter(cell=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cell)));
+  if(emails.size===1)values.email=[...emails][0];
+  const marital=new Set(row.map(contactMaritalStatus).filter(Boolean));
+  if(marital.size===1)values.maritalStatus=[...marital][0];
+  const specialties=row.map(cell=>cell.match(/^حاصل(?:ة)?\s+على\s+(?:درجة\s+)?(?:ال)?(?:بكالوريوس|ماجستير|دكتوراه)\s+في\s+([^،.!؟]+)[.!؟]?$/u)?.[1]).filter(Boolean);
+  if(specialties.length===1)values.specialty=specialties[0].trim();
+  return values;
+}
+
+function bindPastedRecruitmentContact(dialog,numbers) {
+  const field=dialog.querySelector('[data-contact-paste]');
+  const status=dialog.querySelector('[data-contact-paste-status]');
+  const controls=field.closest('form').elements;
+  dialog.querySelector('[data-fill-contact]').onclick=()=>{
+    try {
+      const data=pastedRecruitmentContact(field.value);
+      const normalize={phone:phoneKey,age:decimalDigits,gender:contactGender,maritalStatus:contactMaritalStatus,
+        children:decimalDigits,experience:decimalDigits};
+      let filled=0;
+      for(const key of Object.keys(candidateLabels)){
+        const input=controls.namedItem(key);
+        if(!input||input.value.trim()||!data[key])continue;
+        const value=normalize[key]?.(data[key])??data[key].trim();
+        if(!value||value.length>(key==='phone'?40:200))continue;
+        if(input instanceof HTMLSelectElement&&!Array.from(input.options).some(option=>option.value===value))continue;
+        input.value=value;
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+        input.dispatchEvent(new Event('change',{bubbles:true}));
+        filled++;
+      }
+      status.textContent=filled?'تمت تعبئة '+numbers.format(filled)+' من الحقول الفارغة. راجع البيانات قبل الحفظ.':
+        'لم تُعبّأ خانات. الصق صف بيانات بعناوين واضحة أو أكمل الخانات يدويًا.';
+      if(filled){
+        field.value='';
+        const panel=field.closest('details');
+        panel.open=false;
+        panel.querySelector('summary').focus({preventScroll:true});
+        dialog.scrollTop=0;
+      }
+    }catch(error){status.textContent=error.message;}
+  };
+}
 const stageNames = { hr: 'مقابلة الموارد البشرية', language: 'اختبار اللغة', manager: 'مقابلة المدير العام', decision: 'مراجعة القرار' };
 const intakeStatuses = {contact:'تواصل أولي',form:'النموذج مكتمل',pool:'بنك المرشحين'};
 const criterionGlyphs = {
@@ -2437,7 +2512,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       const dialog=drawer('إضافة مرشحين إلى '+stageTitle,
         '<form class="stage-contact-form">'+
         '<div class="stage-contact-search"><label>البحث بالاسم أو رقم الجوال'+
-        '<input type="search" data-stage-contact-search autofocus autocomplete="off" placeholder="اكتب اسم المرشح أو رقم جواله"></label>'+
+        '<input type="search" data-stage-contact-search dir="auto" autofocus autocomplete="off" placeholder="اكتب اسمًا أو الصق أرقام الجوال"></label>'+
         '<div class="stage-contact-results-heading"><strong>نتائج البحث</strong><span role="status" data-stage-contact-total></span></div></div>'+
         '<div data-stage-contact-results></div>'+
         '<footer class="stage-contact-footer"><p role="alert"></p><div>'+
@@ -2465,16 +2540,28 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         pickerRead?.abort();
         const request=pickerRead=new AbortController();
         total.textContent='جارٍ البحث…';
+        results.inert=true;
+        results.setAttribute('aria-busy','true');
         searchTimer=setTimeout(async()=>{
           try {
-            const result=await readView('contacts',{campaign:current.id,query:search.value,page:pickerPage},request.signal);
+            const phones=search.value.length<=4000?recruitmentPhoneList(search.value):null;
+            search.dir=phones?'ltr':'auto';
+            const limitMessage='الصق حتى '+numbers.format(recruitmentPhoneListLimit)+' رقم جوال في البحث الواحد.';
+            if(search.value.length>4000||phones?.length>recruitmentPhoneListLimit){
+              total.textContent='';
+              results.innerHTML='<p class="stage-contact-empty">'+limitMessage+'</p>';
+              return;
+            }
+            const result=await readView('contacts',{campaign:current.id,
+              query:phones ? phones.join(' ') : search.value.slice(0,300),page:pickerPage},request.signal);
             if(request.signal.aborted||!dialog.open)return;
             pickerPage=result.page;
-            total.textContent=numbers.format(result.total);
+            total.textContent=result.phoneLimit?'':numbers.format(result.total)+
+              (result.unmatchedPhones?' · '+numbers.format(result.unmatchedPhones)+' أرقام بلا نتيجة':'');
             results.innerHTML=result.contacts.map(item=>'<label class="stage-contact-row"><input type="checkbox" value="'+esc(item.id)+
               '"'+(chosen.has(item.id)?' checked':'')+'><span class="stage-contact-person"><strong dir="auto">'+esc(item.name)+'</strong>'+
               (item.phone?'<bdi dir="ltr">'+esc(item.phone)+'</bdi>':'')+'</span></label>').join('')+
-              (result.contacts.length?'' : '<p class="stage-contact-empty">'+(search.value.trim()?'لا توجد نتائج مطابقة.':'لا توجد جهات اتصال متاحة للإضافة.')+'</p>')+
+              (result.contacts.length?'' : '<p class="stage-contact-empty">'+(result.phoneLimit?limitMessage:search.value.trim()?'لا توجد نتائج مطابقة.':'لا توجد جهات اتصال متاحة للإضافة.')+'</p>')+
               (result.total>50?'<div class="recruitment-pagination">'+
                 (pickerPage?button('السابق','stage-contact-prev'):'')+
                 ((pickerPage+1)*50<result.total?button('التالي','stage-contact-next'):'')+'</div>':'');
@@ -2483,11 +2570,23 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
             if(request.signal.aborted||!dialog.open)return;
             total.textContent='';
             results.innerHTML='<p role="alert">'+readError+' '+button('إعادة المحاولة','stage-contact-retry')+'</p>';
+          } finally {
+            if(pickerRead===request){
+              results.inert=false;
+              results.removeAttribute('aria-busy');
+            }
           }
         },delay);
       };
       dialog.querySelector('form').addEventListener('recruitment-save-finished',refresh);
       search.oninput=()=>{pickerPage=0;renderContacts(200);};
+      search.onpaste=event=>{
+        const text=event.clipboardData?.getData('text/plain');
+        if(!text||!/[\r\n\t]/.test(text))return;
+        event.preventDefault();
+        search.setRangeText(text.trim().replace(/[\r\n\t]+/g,', '),search.selectionStart,search.selectionEnd,'end');
+        search.oninput();
+      };
       results.onclick=event=>{
         const action=event.target.closest('button')?.dataset.recruit;
         if(!action)return;
@@ -2561,6 +2660,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       }
       if(!control.isConnected) return;
       const dialog=drawer('إضافة شخص',form(
+        '<div><details><summary>لصق بيانات جهة اتصال</summary>'+
+        '<label>صف البيانات<textarea data-contact-paste rows="3" maxlength="10000" placeholder="الصق صفًا من النموذج أو جدول البيانات"></textarea></label>'+
+        '<button type="button" class="button secondary" data-fill-contact>تعبئة الحقول</button></details>'+
+        '<p class="hint" role="status" data-contact-paste-status></p></div>'+
         field('name',candidateLabels.name,true)+field('phone',candidateLabels.phone,true,'tel')+
         '<label>المصدر<select name="source">'+options(sources(),contactSource==='all'?'jadarat':contactSource)+'</select></label>'+
         eligibilityMarkup+
@@ -2584,6 +2687,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         contactPage=0;query='';
       });
       const phone=dialog.querySelector('[name="phone"]');
+      bindPastedRecruitmentContact(dialog,numbers);
       const source=dialog.querySelector('[name="source"]');
       const note=dialog.querySelector('[data-contact-source-note]');
       const eligibility=bindTamheerEligibility(dialog,source.value);

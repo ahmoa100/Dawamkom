@@ -2229,6 +2229,13 @@ test('HTTP recruitment archives selection criteria, keeps scores, and saves sele
 
 test('HTTP recruitment adds picked contacts directly to a stage without changing intake status',async()=>fixture(async({call})=>{
  const path='/api/recruitment';
+ const search=async query=>(await call(path+'?view=contacts&campaign=campaign&query='+encodeURIComponent(query),'owner')).data;
+ const matched=await search('٠٥٠١٢٣٤٥٦٨ +966 50 123 4567،0501234569\n00966501234568');
+ assert.deepEqual(matched.contacts.map(contact=>contact.id),['completed','new']);
+ assert.equal(matched.unmatchedPhones,1);
+ assert.equal((await search('1234567')).contacts[0].id,'new');
+ assert.equal((await search('Completed Form')).contacts[0].id,'completed');
+ assert.equal((await search(Array(101).fill('0501234567').join(' '))).phoneLimit,100);
  const add={operation:'add-contacts-to-stage',campaignId:'campaign',stage:'hr',version:0};
  const mixed=await call(path,'owner',{...add,contactIds:['new','blocked']});
  assert.equal(mixed.status,400);
