@@ -122,6 +122,7 @@ dialog.workspace-task-detail { width:min(500px,100%); }
 .workspace-task-messages article div { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 10px; }
 .workspace-task-messages article p { margin:4px 0 0; white-space:pre-wrap; }
 .workspace-task-reply { margin-block-start:12px; }
+.workspace-task-reply input[hidden] { display:none; }
 .workspace-task-reply textarea,.workspace-task-action-dialog :is(input,textarea) { display:block; width:100%; font:inherit; color:var(--fg); background:var(--control); padding:8px; border:1px solid var(--line); border-radius:8px; }
 .workspace-task-reply-tools { justify-content:space-between; margin-block-start:6px; }
 .workspace-task-reply-tools > div { display:flex; flex-wrap:wrap; gap:6px; }

@@ -401,7 +401,12 @@ function mountTasks() {
     dialog.append(header,body);
     document.body.append(dialog);
     dialog.showModal();
+    const chatTimer=setInterval(()=>{
+      if(task&&document.visibilityState==='visible'&&!writing&&!updating&&!document.querySelector('.workspace-task-action-dialog[open]'))
+        void refresh(true).catch(()=>{});
+    },15000);
     dialog.addEventListener('close',()=>{
+      clearInterval(chatTimer);
       dialog.remove();
       if(params.get('taskId')===id)history.replaceState(history.state,'',workspaceLink({space:'tasks'}));
     },{once:true});
@@ -432,9 +437,10 @@ function mountTasks() {
     };
     const mentions=attachTicketMentions(message,async search=>(await request(null,null,{taskId:id,directory:'mentions',search,page:1})).people,
       person=>english?(person.nameEn||person.name):person.name,{searchDirectory:true});
-    async function refresh(){
-      task=await request(null,null,{taskId:id});
-      if(!dialog.open)return;
+    async function refresh(checkForChanges=false){
+      const result=await request(null,null,{taskId:id,...(checkForChanges?{since:task.version}:{})});
+      if(!dialog.open||result.unchanged||result.version<task?.version)return;
+      task=result;
       heading.textContent=task.name;
       const workflow=task.ticketWorkflow;
       facts.hidden=task.chatOnly===true;

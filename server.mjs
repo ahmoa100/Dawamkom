@@ -3146,6 +3146,7 @@ export async function handleRequest(req, res, punchBatch) {
               'Content-Disposition':mode+"; filename*=UTF-8''"+name});
             return res.end(Buffer.from(file.data,'base64'));
           }
+          if(url.searchParams.get('since')===String(record.version))return send(200,{unchanged:true});
           const ticketWorkflow=ticketWorkflowView(record);
           const item={...record.snapshot,assignment:record,ticketWorkflow,status:record.status,dueOn:record.dueOn};
           const thread=employeeFollowUpThread(workspace,item,{id:taskActor});
