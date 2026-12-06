@@ -3229,7 +3229,6 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 
 .recruitment-breadcrumbs { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:.875rem; }
 .recruitment-breadcrumbs button { border:0; padding:2px 0; background:none; color:var(--mint); font:inherit; text-decoration:underline; }
-.recruitment-pool-toolbar > label { margin:0; }
 .recruitment-pool-actions { display:flex; flex-wrap:wrap; gap:8px; margin-right:auto; }
 
 .recruitment-stage-grip { color:var(--muted); font-size:1.3rem; cursor:grab; user-select:none; touch-action:none; }
@@ -3444,14 +3443,27 @@ button[data-save-pending]::after {
 .recruitment-contacts-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:10px 14px; }
 .recruitment-contacts-heading h1 { margin:0; }
 .recruitment-contacts-heading .recruitment-pool-actions { margin:0; }
-.recruitment-contact-controls { padding:9px 12px; margin-block:8px 10px; border:1px solid var(--line); border-radius:10px; }
-.recruitment-contact-controls .recruitment-pool-toolbar { margin-block-end:7px; }
-.recruitment-pool-layout .recruitment-contact-controls .recruitment-contact-filters {
-  grid-template-columns:minmax(200px,1.6fr) repeat(3,minmax(100px,1fr)) auto; align-items:end; margin:0;
+.recruitment-contact-controls {
+  container-type:inline-size;
+  padding:9px 12px;
+  margin-block:8px 10px;
+  border:1px solid var(--line);
+  border-radius:10px;
 }
-.recruitment-contact-controls [data-recruit=contact-clear-filters] { margin:0; min-block-size:40px; }
-@media(max-width:950px){
-  .recruitment-pool-layout .recruitment-contact-controls .recruitment-contact-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.recruitment-contact-filters {
+  display:grid;
+  grid-template-columns:minmax(0,1.6fr) repeat(2,minmax(0,1fr)) auto;
+  align-items:end;
+  gap:8px;
+}
+.recruitment-contact-filters label { margin:0; min-inline-size:0; }
+.recruitment-contact-filters :is(input,select) { inline-size:100%; min-inline-size:0; }
+.recruitment-contact-filter-actions { display:flex; justify-content:space-between; gap:8px; }
+.recruitment-contact-filter-actions .button { margin:0; min-block-size:42px; white-space:nowrap; }
+@container (max-width:620px) {
+  .recruitment-contact-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .recruitment-contact-filters label:has([name=query]),
+  .recruitment-contact-filter-actions { grid-column:1 / -1; }
 }
 @media(max-width:640px){
   .payroll-heading.payroll-summary-header { grid-template-columns:minmax(0,1fr); }
@@ -4314,20 +4326,9 @@ html[data-theme="dark"] .candidate-stage-stars > span { color:#f5c16a; }
 .recruitment-contact-profile > .recruitment-contact-actions { display:flex; flex-wrap:wrap; gap:7px; padding:10px 12px; border-block-start:1px solid var(--line); }
 .recruitment-contact-profile > .recruitment-contact-actions > .button { min-block-size:36px; margin:0; }
 .recruitment-contact-profile > .recruitment-contact-actions > .primary { flex:1 0 auto; }
-.recruitment-pool-sources { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
-.recruitment-pool-layout .recruitment-pool-toolbar :is(.recruitment-pool-sources,.recruitment-pool-actions) .button {
-  padding-inline:9px;
-  margin-block:0;
-}
-.recruitment-pool-layout .recruitment-contact-filters {
-  display:grid; grid-template-columns:minmax(135px,1.65fr) repeat(3,minmax(0,1fr)); align-items:end; gap:8px;
-}
-.recruitment-contact-filters label,
-.recruitment-contact-filters :is(input,select) { min-inline-size:0; inline-size:100%; }
 @media(max-width:800px) {
   .recruitment-pool-layout:has(.recruitment-contact-profile) { grid-template-columns:minmax(0,1fr); }
   .recruitment-contact-profile { position:relative; inset-block-start:auto; max-block-size:min(780px,85dvh); }
-  .recruitment-pool-layout .recruitment-contact-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
 
 #recruitment-candidate-popover {
