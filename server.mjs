@@ -3373,6 +3373,7 @@ export async function handleRequest(req, res, punchBatch) {
       const todayAttendance = readAttendance(today,now);
       const firstArrivalWindow = !todayAttendance.leave && !todayAttendance.holidays.length && !employee.attendanceExempt
         ? todayAttendance.shifts.find(item=>item.period && !item.arrivalExcused) : undefined;
+      const arrivalOpensAt = firstArrivalWindow?.arrivalStart ?? null;
       const arrivalClosesAt = firstArrivalWindow ? firstArrivalWindow.arrivalEnd + 1 : null;
       const overnightShift = !shift || shift.assignment.date !== today || now < shift.start
         ? punchWindows.findLast(window => window.start < midnight && window.departureEnd >= midnight) : undefined;
@@ -3479,7 +3480,7 @@ export async function handleRequest(req, res, punchBatch) {
         manager: workspace.staff.find(person => person.id === employee.managerId && person.status !== 'Removed')?.name,
         recentPunches: workspace.punches.filter(entry => entry.staffId === employee.id).slice(-15).reverse()
           .map(({ kind, time }) => ({ kind, time })),
-        shiftStartsAt, shiftEndsAt, scheduledPeriods, punchWindows, openShiftStart, arrivalClosesAt, departureClosesAt:openPunch ? departureClosesAt : null, serverNow: now,
+        shiftStartsAt, shiftEndsAt, scheduledPeriods, punchWindows, openShiftStart, arrivalOpensAt, arrivalClosesAt, departureClosesAt:openPunch ? departureClosesAt : null, serverNow: now,
         timeFormat: workspace.timeFormat,
         flexibleDay: scheduledPeriods.some(period => period.flexible) || Boolean(openPunch?.flexible),
         flexibleCompletedMilliseconds: flexibleTotals.completedMilliseconds,

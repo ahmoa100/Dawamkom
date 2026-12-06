@@ -817,7 +817,9 @@ test('fixed shift closes both windows and recovers a queued arrival and departur
  await fixture(async({call,read})=>{
   const team=async()=>(await call('/api/employee/team-attendance?date='+day,'m')).data.statusByStaff;
   const own=async()=>(await call('/api/employee/session','s')).data;
-  assert.equal((await own()).arrivalClosesAt,at('14:15:00')+1);
+  const session=await own();
+  assert.equal(session.arrivalOpensAt,session.punchWindows.find(window=>window.start===at('14:00:00')).arrivalStart);
+  assert.equal(session.arrivalClosesAt,at('14:15:00')+1);
   assert.equal((await team()).s,'Absent');
   assert.equal((await team()).hr,'Incomplete record');
   assert.equal((await call('/api/employee/punches?date='+day,'hr')).data.inProgress,false);

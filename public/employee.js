@@ -1833,6 +1833,7 @@ function updateTime() {
   const cutoffPassed = checkoutDeadline != null && now >= checkoutDeadline;
   const times = attendanceDayTimes(session.today, pending.map(entry => entry.punch), session.todayPunchTimes);
   const absent = times.arrival === null && session.arrivalClosesAt != null && now >= session.arrivalClosesAt;
+  const beforeArrivalWindow = times.arrival === null && session.arrivalOpensAt != null && now < session.arrivalOpensAt;
   const started = queuedWindow?.start ?? Date.parse(session.shiftStartsAt);
   const startPunch = queued ? (queued.kind === 'in' ? queued.capturedAt : NaN) : Date.parse(session.punchedInAt);
   const confirmedDeparture = session.todayPunchTimes?.departure;
@@ -1874,7 +1875,8 @@ function updateTime() {
     $('#manager-preview-work').textContent=(missingCheckout || syncingCheckout) && !elapsed ? '—' : clock;
     $('#manager-preview-punch-state').textContent=syncingCheckout ? syncingLabel : working ? tr('في العمل') :
       missingCheckout ? L('سجل غير مكتمل', 'Incomplete record') : absent ? tr('غائب') :
-      times.departure != null ? tr('خارج وقت العمل') : L('لم تسجل بعد', 'Not clocked in');
+      times.departure != null ? tr('خارج وقت العمل') : times.arrival != null ? L('تم تسجيل الحضور', 'Clock-in recorded') :
+      beforeArrivalWindow ? L('لم يبدأ الدوام', 'Shift not started') : L('لم تسجل بعد', 'Not clocked in');
   }
 }
 function queuedPunchForCurrentShift(entries) {
@@ -2486,7 +2488,8 @@ async function refreshVisibleSession(afterPunch = false) {
       leaveTypes: latest.leaveTypes, attendanceTypes: latest.attendanceTypes, availablePunchSites:latest.availablePunchSites,
       canReviewTeam: latest.canReviewTeam, canViewDocuments: latest.canViewDocuments, canManageDocuments: latest.canManageDocuments, teamRequests: latest.teamRequests, deviceRequests: latest.deviceRequests, teamRequestHistory:latest.teamRequestHistory,
       clockOffset: Number.isFinite(latest.serverNow) ? latest.serverNow - Date.now() : 0,
-      shiftStartsAt: latest.shiftStartsAt, shiftEndsAt: latest.shiftEndsAt, arrivalClosesAt:latest.arrivalClosesAt, departureClosesAt:latest.departureClosesAt,
+      shiftStartsAt: latest.shiftStartsAt, shiftEndsAt: latest.shiftEndsAt, arrivalOpensAt:latest.arrivalOpensAt,
+      arrivalClosesAt:latest.arrivalClosesAt, departureClosesAt:latest.departureClosesAt,
       attendanceWork:latest.attendanceWork, checkoutMissing:latest.checkoutMissing,
       todayPunchTimes: latest.todayPunchTimes, punchedInAt: latest.punchedInAt, punchedOutToday: latest.punchedOutToday });
     current.attendanceReminders = latest.attendanceReminders;
