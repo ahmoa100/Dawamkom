@@ -4195,6 +4195,7 @@ function automaticFollowUps(){
  (canManageFollowUpUI()&&Boolean(accountIdentity?.id)&&item.status==='new'&&item.assignment?.assigneeId===accountIdentity.id?'<button type="button" class="button primary compact" data-follow-up-receive="'+esc(item.id)+'" data-version="'+(item.assignment?.version??0)+'">'+L('استلام','Receive')+'</button>':'')+(item.kind==='ticket'&&(!item.recurring||item.status==='completed')&&canManageFollowUpUI()?'<button type="button" class="button secondary compact" data-delete-follow-up="'+esc(item.id)+'">'+L('حذف','Delete')+'</button>':'') )+'</td></tr>').join('')+'</tbody></table></div>':'<p class="empty">'+L('لا يوجد','No items')+'</p>')+'</section>';
 }
 let ticketSubview='tickets',ticketFilter='all',ticketSearch='',activeTicket=null;
+let ticketInspectorOpen=false;
 let ticketDetailShare=null;
 const pendingTicketActions=new Set();
 const ticketFilters=['all','new','in-progress','review','overdue','waiting','archive'];
@@ -4207,13 +4208,11 @@ function followup(){
  lastFollowUpRenderDate=followUpDate.format(Date.now());
  const subsections=[['tickets',L('التذاكر','Tickets')],['automatic',L('متابعات آلية','Automatic follow-ups')]];
  const markup=ticketSubview==='tickets'?manualTicketParts():null;
- return title(L('مركز المتابعة','Follow-up centre'),'')+
- '<div class="schedule-tabs" role="group">'+subsections.map(([key,label])=>'<button type="button" data-ticket-view="'+key+'" aria-pressed="'+(ticketSubview===key)+'">'+label+'</button>').join('')+'</div>'+
- (markup?'<div class="ticket-wf-shell"><div class="ticket-wf-layout"'+(ticketDetailShare==null?'':' style="--ticket-detail-share:'+ticketDetailShare+'"')+'><section class="card ticket-wf-list"><div class="ticket-wf-head"><input type="search" data-ticket-search aria-label="'+L('البحث في التذاكر','Search tickets')+'" placeholder="'+L('ابحث بالعنوان أو رقم التذكرة','Search by title or ticket number')+'" value="'+esc(ticketSearch)+'">'+
- (canManageFollowUpUI()?'<button type="button" class="button primary" data-create-follow-up>＋ '+L('فتح تذكرة','Open ticket')+'</button>':'')+
- '</div><div data-ticket-queue>'+markup.queue+'</div></section>'+
- '<div class="ticket-wf-divider" data-ticket-divider role="separator" tabindex="0" aria-orientation="vertical" aria-controls="ticket-wf-detail-panel" aria-label="'+L('عرض تفاصيل التذكرة','Ticket details width')+'"></div>'+
- '<section id="ticket-wf-detail-panel" class="card ticket-wf-detail" data-ticket-detail>'+markup.detail+'</section></div></div>':automaticFollowUps());
+ const create=markup&&canManageFollowUpUI()?'<button type="button" class="button primary" data-create-follow-up>＋ '+L('فتح تذكرة','Open ticket')+'</button>':'';
+ return '<header class="ticket-wf-page-head"><h1>'+L('مركز المتابعة','Follow-up centre')+'</h1>'+
+ '<div class="schedule-tabs" role="group">'+subsections.map(([key,label])=>'<button type="button" data-ticket-view="'+key+'" aria-pressed="'+(ticketSubview===key)+'">'+label+'</button>').join('')+'</div>'+create+'</header>'+
+ (markup?'<div class="ticket-wf-card-zone"><div data-ticket-stats>'+markup.filters+'</div><div class="ticket-wf-card-body"><div class="ticket-wf-main-queue"><div class="ticket-wf-search-bar"><input type="search" data-ticket-search aria-label="'+L('البحث في التذاكر','Search tickets')+'" placeholder="'+L('ابحث بالعنوان أو رقم التذكرة','Search by title or ticket number')+'" value="'+esc(ticketSearch)+'"></div><div data-ticket-queue>'+markup.queue+'</div></div><div data-ticket-attention-list>'+markup.attention+'</div></div></div>'+
+ '<section id="ticket-wf-detail-panel" class="card ticket-wf-detail ticket-wf-inspector" aria-label="'+L('تفاصيل التذكرة','Ticket details')+'"'+(!ticketInspectorOpen||!activeTicket?' hidden':'')+'><header class="ticket-wf-inspector-head"><strong>'+L('تفاصيل التذكرة','Ticket details')+'</strong><button type="button" class="button secondary compact" data-ticket-close aria-label="'+L('إغلاق التفاصيل','Close details')+'">×</button></header><div data-ticket-detail>'+markup.detail+'</div></section>':automaticFollowUps());
 }
 function mountTicketDivider(divider){
  const layout=divider.parentElement,detail=divider.nextElementSibling;
@@ -4280,28 +4279,43 @@ function mountTicketDivider(divider){
 }
 function manualTicketParts(){
  const L=followUpLabel,query=ticketSearch.trim().toLowerCase();
- const items=manualTickets().filter(item=>!query||[item.name,item.number,followUpPerson(item.assignment.assigneeId)].some(value=>String(value).toLowerCase().includes(query)));
+ const all=manualTickets();
+ const items=all.filter(item=>!query||[item.name,item.number,followUpPerson(item.assignment.assigneeId)].some(value=>String(value).toLowerCase().includes(query)));
+ const actor=state.isCompanyOwner?'account-administrator':accountIdentity?.id;
+ const canManage=canManageFollowUpUI();
+ const actionsFor=item=>ticketWorkflowActions(item.assignment,actor,state.isCompanyOwner||canManage&&state.locations.some(branch=>branch.id===item.branchId));
+ const nextLabel={ 'ticket-approve':L('راجع التسليم','Review delivery'), 'ticket-receive':L('استلم التذكرة','Receive ticket'),
+  'ticket-approve-extension':L('راجع طلب التمديد','Review extension request'), 'ticket-resume':L('استأنف العمل','Resume work') };
+ const reminders=all.map(item=>({item,operation:actionsFor(item).find(action=>Object.hasOwn(nextLabel,action))})).filter(entry=>entry.operation);
+ const attention=reminders.length?'<aside class="ticket-wf-attention"><header><h2>'+L('بانتظار إجراء منك','Needs your action')+'</h2><bdi>'+reminders.length+'</bdi></header><div>'+reminders.map(({item,operation})=>
+  '<button type="button" data-ticket-attention="'+esc(item.id)+'"><small>'+nextLabel[operation]+'</small><strong dir="auto">'+esc(item.name)+'</strong><bdi>'+esc(item.number)+'</bdi></button>').join('')+'</div></aside>':'';
  const matches=(item,filter)=>filter==='archive'?ticketIsArchived(item):!ticketIsArchived(item)&&
   (filter==='all'||(filter==='overdue'?item.ticketWorkflow.overdue:item.ticketWorkflow.stage===filter));
  const visible=items.filter(item=>matches(item,ticketFilter));
- const selected=visible.find(item=>item.id===activeTicket)??visible[0];
+ const selected=(ticketInspectorOpen?all.find(item=>item.id===activeTicket):null)??visible.find(item=>item.id===activeTicket)??visible[0];
  activeTicket=selected?.id??null;
  const filters='<div class="ticket-wf-filters" role="group">'+ticketFilters.map(key=>{
   const label=key==='archive'?L('الأرشيف','Archive'):key==='all'?L('الكل','All'):
    key==='overdue'?L('متأخرة','Overdue'):ticketStageLabel(key,L);
-  return '<button type="button" class="button secondary compact" data-ticket-filter="'+key+'" aria-pressed="'+(key===ticketFilter)+'">'+label+' <bdi>'+items.filter(item=>matches(item,key)).length+'</bdi></button>';
+  return '<button type="button" class="ticket-wf-stat" data-ticket-filter="'+key+'" aria-pressed="'+(key===ticketFilter)+'"><span>'+label+'</span><bdi>'+items.filter(item=>matches(item,key)).length+'</bdi></button>';
  }).join('')+'</div>';
- const queue=filters+(visible.length?visible.map(item=>{
+ const queue=visible.length?'<div class="ticket-wf-card-grid">'+visible.map(item=>{
   const w=item.ticketWorkflow;
   const person=item.assignment.assigneeId?followUpPerson(item.assignment.assigneeId):L('غير مسند','Unassigned');
-  return '<button type="button" class="ticket-wf-row" data-ticket-select="'+esc(item.id)+'" aria-current="'+(item===selected)+'"><span class="ticket-wf-row-name"><bdi>'+esc(item.number)+'</bdi> '+esc(item.name)+'</span><span class="ticket-wf-pill '+w.stage+'">'+ticketStageLabel(w.stage,L)+'</span>'+
-   '<small>'+esc(person)+' · '+esc(state.locations.find(branch=>branch.id===item.branchId)?.name??L('المنشأة','Company'))+'</small>'+
-   (w.overdue?'<span class="ticket-wf-pill danger">'+L('تأخر ','Overdue · ')+ticketPhaseLabel(w.phase,L)+'</span>':'')+'</button>';
- }).join(''):'<p class="empty">'+L('ما فيه تذاكر في هذا العرض.','No tickets in this view.')+'</p>');
- if(!selected)return {queue,detail:'<p class="empty">'+L('اختر تذكرة لعرض تفاصيلها.','Select a ticket to view its details.')+'</p>'};
+  const due=w.stage==='waiting'?w.wait?.until:w.phase==='receipt'?w.receiptAt:w.phase==='review'?w.submission?.reviewAt:w.dueAt;
+  const dueLabel=w.stage==='waiting'?L('الاستئناف','Resumes'):w.phase==='receipt'?L('مهلة الاستلام','Receipt deadline'):w.phase==='review'?L('مهلة المراجعة','Review deadline'):L('موعد التسليم','Delivery deadline');
+  const active=ticketInspectorOpen&&item===selected;
+  const quickMenu=rowActionMenu('ticket-card-actions-'+item.id,'<button type="button" class="button secondary" data-ticket-attention="'+esc(item.id)+'">'+L('فتح التفاصيل','Open details')+'</button>'+
+    '<button type="button" class="button secondary" data-follow-up-open="'+esc(item.id)+'">'+L('التعليقات والمرفقات','Comments and attachments')+'</button>'+ticketWorkflowButtons(actionsFor(item),L,pendingTicketActions.has(item.id)));
+  return '<article class="ticket-wf-card-tile"><button type="button" class="ticket-wf-grid-card" data-ticket-select="'+esc(item.id)+'" aria-controls="ticket-wf-detail-panel" aria-current="'+active+'"><span class="ticket-wf-card-top"><span class="ticket-wf-pill '+w.stage+'">'+ticketStageLabel(w.stage,L)+'</span>'+(w.overdue?'<span class="ticket-wf-pill danger">'+L('متأخرة','Overdue')+'</span>':w.priority==='high'?'<span class="ticket-wf-priority">'+L('أولوية عالية','High priority')+'</span>':'')+'</span>'+
+   '<strong dir="auto">'+esc(item.name)+'</strong>'+
+   '<small class="ticket-wf-card-branch">'+esc(state.locations.find(branch=>branch.id===item.branchId)?.name??L('المنشأة','Company'))+'</small>'+
+   (due&&!ticketIsArchived(item)?'<span class="ticket-wf-card-due"><small>'+dueLabel+'</small><bdi>'+esc(ticketTime(due,L))+'</bdi></span>':'')+
+   '<span class="ticket-wf-card-owner"><span aria-hidden="true">'+esc(person.match(/\p{L}/u)?.[0]??'–')+'</span><small dir="auto">'+esc(person)+'</small><bdi class="ticket-wf-number">'+esc(item.number)+'</bdi></span></button><div class="ticket-wf-card-menu" data-ticket-menu="'+esc(item.id)+'">'+quickMenu+'</div></article>';
+ }).join('')+'</div>':'<p class="ticket-wf-grid-empty">'+L('ما فيه تذاكر في هذا العرض.','No tickets in this view.')+'</p>';
+ if(!selected)return {queue,filters,attention,detail:''};
  const r=selected.assignment,w=selected.ticketWorkflow;
- const actor=state.isCompanyOwner?'account-administrator':accountIdentity?.id;
- const actions=ticketWorkflowActions(r,actor,state.isCompanyOwner||canManageFollowUpUI()&&state.locations.some(branch=>branch.id===selected.branchId));
+ const actions=actionsFor(selected);
  const pending=pendingTicketActions.has(selected.id);
  const decisions=actions.filter(operation=>operation==='ticket-approve'||operation==='ticket-return');
  const reviewerId=w.submission?.reviewer??[r.assignedBy,r.createdBy].find(id=>id&&id!==r.assigneeId)??'account-administrator';
@@ -4313,23 +4327,33 @@ function manualTicketParts(){
    '<p class="ticket-wf-review-help">'+L('بانتظار قرار المراجع المخوّل.','Waiting for a decision from an authorized reviewer.')+'</p>')+
   '<p class="ticket-wf-review-status" data-ticket-review-status role="status">'+(pending?L('جارٍ حفظ قرار المراجعة…','Saving the review decision…'):'')+'</p></section>':'';
  const history=(r.events??[]).slice(-6).reverse();
- const details='<div class="ticket-wf-heading"><h2>'+esc(selected.name)+'</h2><span class="ticket-wf-pill '+w.stage+'">'+ticketStageLabel(w.stage,L)+'</span></div>'+
- '<p class="hint"><bdi>'+esc(selected.number)+'</bdi> · '+esc(followUpPerson(r.assigneeId)||L('غير مسند','Unassigned'))+' · '+(w.priority==='high'?L('أولوية عالية','High priority'):L('أولوية عادية','Normal priority'))+'</p>'+
- review+ticketWorkflowSummary(w,L)+'<div class="actions ticket-wf-actions">'+ticketWorkflowButtons(actions.filter(operation=>!decisions.includes(operation)),L,pending)+
- '<button class="button secondary" type="button" data-follow-up-open="'+esc(selected.id)+'">'+L('التعليقات والتفاصيل','Comments and details')+'</button></div>'+
- '<h3>'+L('سجل التغييرات','Activity history')+'</h3><ol class="ticket-wf-history">'+history.map(event=>'<li><strong>'+esc(ticketEventLabel(event.type,L)??L('نشاط التذكرة','Ticket activity'))+'</strong> <small><bdi>'+esc(ticketTime(event.at,L))+'</bdi></small>'+(event.note?'<p dir="auto">'+esc(event.note)+'</p>':'')+'</li>').join('')+'</ol>';
- return {queue,detail:details};
+ const titleFor=event=>ticketEventLabel(event.type,L)??L('نشاط التذكرة','Ticket activity');
+ const direct=actions.filter(operation=>['ticket-receive','ticket-submit','ticket-resume','ticket-approve-extension','ticket-reject-extension'].includes(operation));
+ const more=actions.filter(operation=>!decisions.includes(operation)&&!direct.includes(operation));
+ const milestone=w.stage==='waiting'?w.wait?.until:w.phase==='receipt'?w.receiptAt:w.phase==='review'?w.submission?.reviewAt:w.dueAt;
+ const milestoneTitle=w.stage==='waiting'?L('استئناف العمل','Resume work'):w.phase==='receipt'?L('مهلة الاستلام','Receipt deadline'):
+  w.phase==='review'?L('مهلة المراجعة','Review deadline'):L('موعد التسليم','Delivery deadline');
+ const details='<div class="ticket-wf-detail-content" data-ticket-id="'+esc(selected.id)+'"><div class="ticket-wf-heading"><div><div class="ticket-wf-detail-meta"><bdi>'+esc(selected.number)+'</bdi><span class="ticket-wf-pill '+w.stage+'">'+ticketStageLabel(w.stage,L)+'</span></div><h2>'+esc(selected.name)+'</h2></div></div>'+
+ '<p class="ticket-wf-owner">'+L('المسؤول','Assignee')+' <strong>'+esc(followUpPerson(r.assigneeId)||L('غير مسند','Unassigned'))+'</strong><span>'+ (w.priority==='high'?L('أولوية عالية','High priority'):L('أولوية عادية','Normal priority'))+'</span></p>'+
+ review+(milestone&&!ticketIsArchived(selected)?'<div class="ticket-wf-milestone'+(w.overdue?' is-overdue':'')+'"><span>'+milestoneTitle+'</span><strong><bdi>'+esc(ticketTime(milestone,L))+'</bdi></strong>'+(w.overdue?'<span class="ticket-wf-pill danger">'+L('تجاوز الموعد','Overdue')+'</span>':'')+'</div>':'')+
+ (w.criteria?'<section class="ticket-wf-task-copy"><h3>'+L('المطلوب لإنجاز التذكرة','Completion criteria')+'</h3><p dir="auto">'+esc(w.criteria)+'</p></section>':'')+
+ '<div class="ticket-wf-next-actions">'+ticketWorkflowButtons(direct,L,pending)+
+ '<button class="button '+(!direct.length&&!decisions.length?'primary':'secondary')+'" type="button" data-follow-up-open="'+esc(selected.id)+'">'+L('التعليقات والمرفقات','Comments and attachments')+'</button>'+
+ (more.length?'<details class="ticket-wf-more" data-ticket-disclosure="more"><summary class="button secondary">'+L('إجراءات أخرى','More actions')+' <span aria-hidden="true">⌄</span></summary><div role="group">'+ticketWorkflowButtons(more,L,pending)+'</div></details>':'')+'</div>'+
+ '<details class="ticket-wf-disclosure" data-ticket-disclosure="dates"><summary>'+L('كل المواعيد والتفاصيل','All deadlines and details')+'</summary>'+ticketWorkflowSummary({...w,criteria:''},L)+'</details>'+
+ (history.length?'<details class="ticket-wf-disclosure" data-ticket-disclosure="history"><summary>'+L('سجل التغييرات','Activity history')+' <span>'+esc(titleFor(history[0]))+' · <bdi>'+esc(ticketTime(history[0].at,L))+'</bdi></span></summary><ol class="ticket-wf-history">'+history.map(event=>'<li><strong>'+esc(titleFor(event))+'</strong> <small><bdi>'+esc(ticketTime(event.at,L))+'</bdi></small>'+(event.note?'<p dir="auto">'+esc(event.note)+'</p>':'')+'</li>').join('')+'</ol></details>':'')+'</div>';
+ return {queue,filters,attention,detail:details};
 }
 let refreshingTicketWorkflow=false;
 async function refreshVisibleTicketWorkflow(){
  const queue=document.querySelector('[data-ticket-queue]'),before=state;
- if(!queue||!before||document.hidden||refreshingTicketWorkflow||document.querySelector('dialog[open]'))return;
+ if(!queue||!before||document.hidden||refreshingTicketWorkflow||document.querySelector('dialog[open],.ticket-wf-card-menu :popover-open'))return;
  refreshingTicketWorkflow=true;
  try{
   const response=await fetch(companyPrefix+'/api/follow-up/workflow',{cache:'no-store',signal:AbortSignal.timeout(8000)});
   if(!response.ok)return;
   const data=await response.json();
-  if(state!==before||!queue.isConnected||document.querySelector('dialog[open]')||queue.querySelector('button:disabled'))return;
+  if(state!==before||!queue.isConnected||document.querySelector('dialog[open],.ticket-wf-card-menu :popover-open')||queue.querySelector('button:disabled'))return;
   state={...state,today:data.today,followUpAssignments:[...(state.followUpAssignments??[]).filter(record=>record.snapshot?.kind!=='ticket'),...data.tickets]};
   paintManualTickets();
  }catch{ /* Wait for the next refresh when the workspace is unreachable. */ }
@@ -4338,9 +4362,32 @@ async function refreshVisibleTicketWorkflow(){
 function paintManualTickets(){
  const queue=document.querySelector('[data-ticket-queue]'),detail=document.querySelector('[data-ticket-detail]');
  if(!queue||!detail)return;
+ const stats=document.querySelector('[data-ticket-stats]');
+ const currentId=detail.firstElementChild?.dataset.ticketId;
+ const expanded=[...detail.querySelectorAll('[data-ticket-disclosure][open]')].map(el=>el.dataset.ticketDisclosure);
+ const queuePosition=queue.scrollTop;
+ const focus=document.activeElement;
+ const focusKey=focus?.dataset.ticketFilter ? ['ticket-filter',focus.dataset.ticketFilter] :
+  focus?.dataset.ticketSelect ? ['ticket-select',focus.dataset.ticketSelect] : null;
  const markup=manualTicketParts();
- queue.innerHTML=markup.queue;detail.innerHTML=markup.detail;
+ stats.innerHTML=markup.filters;queue.innerHTML=markup.queue;detail.innerHTML=markup.detail;
+ document.querySelector('[data-ticket-attention-list]').innerHTML=markup.attention;
+ detail.parentElement.hidden=!ticketInspectorOpen||!activeTicket;
+ queue.scrollTop=queuePosition;
+ if(focusKey)(focusKey[0]==='ticket-filter'?stats:queue).querySelector('[data-'+focusKey[0]+'="'+CSS.escape(focusKey[1])+'"]')?.focus({preventScroll:true});
+ if(currentId===activeTicket)for(const key of expanded){
+  const section=detail.querySelector('[data-ticket-disclosure="'+key+'"]');
+  if(section)section.open=true;
+ }
 }
+function closeTicketInspector(){
+ ticketInspectorOpen=false;
+ paintManualTickets();
+ if(activeTicket)document.querySelector('[data-ticket-select="'+CSS.escape(activeTicket)+'"]')?.focus({preventScroll:true});
+}
+document.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&ticketInspectorOpen&&document.querySelector('.ticket-wf-inspector:not([hidden])')&&!document.querySelector('dialog[open]'))closeTicketInspector();
+});
 function submitWorkflowAction(button){
  const item=manualTickets().find(entry=>entry.id===activeTicket);
  if(!item||pendingTicketActions.has(item.id))return;
@@ -4629,10 +4676,22 @@ document.addEventListener('click',event=>{
   };
   document.body.append(dialog);dialog.showModal();return;
  }
- const ticketView=event.target.closest('[data-ticket-view]');if(ticketView){ticketSubview=ticketView.dataset.ticketView;render();return;}
- const workflowFilter=event.target.closest('[data-ticket-filter]');if(workflowFilter){ticketFilter=workflowFilter.dataset.ticketFilter;paintManualTickets();return;}
- const workflowRow=event.target.closest('[data-ticket-select]');if(workflowRow){activeTicket=workflowRow.dataset.ticketSelect;paintManualTickets();return;}
- const workflowAction=event.target.closest('[data-ticket-operation]');if(workflowAction&&workflowAction.closest('[data-ticket-detail]')){submitWorkflowAction(workflowAction);return;}
+ const ticketView=event.target.closest('[data-ticket-view]');if(ticketView){ticketInspectorOpen=false;ticketSubview=ticketView.dataset.ticketView;render();return;}
+ if(event.target.closest('[data-ticket-close]')){closeTicketInspector();return;}
+ const workflowFilter=event.target.closest('[data-ticket-filter]');if(workflowFilter){ticketInspectorOpen=false;ticketFilter=workflowFilter.dataset.ticketFilter;paintManualTickets();return;}
+ const workflowRow=event.target.closest('[data-ticket-select],[data-ticket-attention]');if(workflowRow){ticketInspectorOpen=true;activeTicket=workflowRow.dataset.ticketSelect??workflowRow.dataset.ticketAttention;paintManualTickets();document.querySelector('[data-ticket-close]')?.focus({preventScroll:true});return;}
+ const workflowAction=event.target.closest('[data-ticket-operation]');
+ if(workflowAction){
+   const menu=workflowAction.closest('[data-ticket-menu]');
+   if(menu){
+     const operation=workflowAction.dataset.ticketOperation;
+     ticketInspectorOpen=true;activeTicket=menu.dataset.ticketMenu;paintManualTickets();
+     const control=document.querySelector('[data-ticket-detail] [data-ticket-operation="'+CSS.escape(operation)+'"]');
+     if(control)submitWorkflowAction(control);
+     return;
+   }
+   if(workflowAction.closest('[data-ticket-detail]')){submitWorkflowAction(workflowAction);return;}
+ }
  if(event.target.closest('[data-create-follow-up]')){openFollowUpTicket();return;}
  const receive=event.target.closest('[data-follow-up-receive]');if(receive){void run(receive,async()=>{await save('follow-up/receive',{itemId:receive.dataset.followUpReceive,expectedVersion:Number(receive.dataset.version)});await refreshManagementAlerts();});return;}
  const bulk=event.target.closest('[data-follow-up-bulk]');if(bulk){openBulkFollowUp(JSON.parse(bulk.dataset.followUpBulk));return;}
