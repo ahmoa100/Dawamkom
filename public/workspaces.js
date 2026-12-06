@@ -481,10 +481,25 @@ function mountTasks() {
         for(const [index,attachment] of (comment.attachments??[]).entries()){
           const url=new URLSearchParams({space:'tasks',taskId:id,commentId:comment.id,file:String(index)});
           if(employee)url.set('audience','employee');
-          if(window.ReactNativeWebView)url.set('view','inline');
           const link=make('a','workspace-task-file',attachment.name);
           link.href=prefix+'/api/team-boards?'+url;
-          if(!window.ReactNativeWebView)link.download=attachment.name;
+          link.download=attachment.name;
+          if(window.ReactNativeWebView){
+            url.set('view','inline');
+            link.onclick=event=>{
+              event.preventDefault();
+              const preview=make('dialog','workspace-task-preview');
+              preview.setAttribute('aria-label',attachment.name);
+              const bar=make('header','flow-drawer-head');
+              bar.append(make('strong','',attachment.name),button(label('إغلاق','Close'),()=>preview.close()));
+              const frame=make('iframe');
+              frame.title=attachment.name;frame.src=prefix+'/api/team-boards?'+url;
+              preview.append(bar,frame);
+              document.body.append(preview);
+              preview.addEventListener('close',()=>preview.remove(),{once:true});
+              preview.showModal();
+            };
+          }
           link.dir='auto';
           article.append(link);
         }
