@@ -581,7 +581,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const canRemove=({member})=>data.access.decide||member.outcome==='active';
   const contactTabDestinations=picked=>picked.some(({item})=>item.removedFromContactsOn)?{}:
     Object.fromEntries(Object.entries(sources()).filter(([source])=>picked.some(({item})=>item.source!==source)));
-  const moveControls=()=>data.access.edit?'<div class="recruitment-board-move" data-board-move'+(selectingMove?'':' hidden')+'>'+
+  const moveControls=()=>data.access.edit?'<div class="recruitment-board-move" data-board-move'+(selectingMove?'':' inert')+'>'+
       '<label class="recruitment-move-all"><input type="checkbox" data-board-select-all>تحديد كل النتائج</label>'+
       '<span role="status" data-board-move-count></span>'+
       '<button type="button" class="button secondary compact recruitment-board-delete" data-recruit="remove-selected">حذف</button>'+
@@ -591,11 +591,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const controls=host.querySelector('[data-board-move]');
     if(!controls||!data.access.edit)return;
     const entries=boardEntries(groups);
-    controls.hidden=!selectingMove;
-    const start=host.querySelector('[data-recruit=move-start]');
-    if(start){start.setAttribute('aria-pressed',String(selectingMove));start.disabled=movePending||(!selectingMove&&!entries.length);}
     const visible=new Set(entries.map(({member})=>member.candidateId));
     for(const id of moveSelection)if(!visible.has(id))moveSelection.delete(id);
+    if(!moveSelection.size)clearMoveSelection();
+    controls.inert=!selectingMove;
     for(const input of host.querySelectorAll('[data-board-move-pick]')){
       input.checked=moveSelection.has(input.value);
       input.disabled=movePending;
@@ -1039,19 +1038,18 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const branch=current.branch==='all'?'كل الفروع':data.branches.find(item=>item.id===current.branch)?.name||'';
     return '<div class="recruitment-split"><section class="recruitment-workspace recruitment-campaign"><header class="recruitment-campaign-header">'+
       '<div class="recruitment-campaign-identity">'+breadcrumbs+'<div class="recruitment-campaign-title"><h1>'+esc(current.title)+'</h1>'+
-      '<p class="hint">'+[current.job,branch].filter(Boolean).map(esc).join(' · ')+'</p></div></div>'+
-      '<div class="recruitment-campaign-actions">'+(data.access.edit?button('تعديل المراحل','stages')+
-      (firstStage?'<button type="button" class="button primary" data-recruit="stage-add-contact" data-id="'+esc(firstStage.id)+'">+ إضافة مرشحين</button>':''):'')+'</div></header>'+
+      '<p class="hint">'+[current.job,branch].filter(Boolean).map(esc).join(' · ')+'</p></div></div></header>'+
       '<div class="recruitment-campaign-toolbar"><label class="recruitment-campaign-search"><span class="recruitment-search-label">بحث عن مرشح</span>'+
       '<input type="search" name="boardQuery" placeholder="بحث بالاسم أو رقم الجوال"></label>'+
       '<select class="recruitment-campaign-source" data-board-source aria-label="المصدر">'+options({...sourceOptions(),all:'كل المصادر'},boardSource)+'</select>'+filters+
       '<p class="hint recruitment-campaign-count" data-board-result-count role="status">'+resultCount(boardResultCount(groups))+'</p>'+
-      '<div class="recruitment-campaign-actions">'+button(suggestionsOpen?'إخفاء الأسماء المقترحة':'الأسماء المقترحة','show-suggestions')+
-      (data.access.edit?button('تحديد مرشحين','move-start'):'')+'</div></div>'+opportunity+
-      (moveFeedback?.campaignId===current.id?'<p class="recruitment-move-feedback" role="'+(moveFeedback.failed?'alert':'status')+'">'+esc(moveFeedback.text)+'</p>':'')+
-      moveControls()+(savedStageReview?'<p class="hint" role="status">'+savedStageReview+'</p>':'')+
       '<button type="button" class="button secondary compact recruitment-stage-fit" data-recruit="fit-stages"'+
-        (scale===1?' hidden':'')+'>ملاءمة المراحل للعرض</button>'+
+        (scale===1?' hidden':'')+'>ملاءمة المراحل للعرض</button>'+moveControls()+
+      (data.access.edit?'<div class="recruitment-campaign-actions">'+button('تعديل المراحل','stages')+
+      (firstStage?'<button type="button" class="button primary" data-recruit="stage-add-contact" data-id="'+esc(firstStage.id)+'">+ إضافة مرشحين</button>':'')+'</div>':'')+
+      '</div>'+opportunity+
+      (moveFeedback?.campaignId===current.id?'<p class="recruitment-move-feedback" role="'+(moveFeedback.failed?'alert':'status')+'">'+esc(moveFeedback.text)+'</p>':'')+
+      (savedStageReview?'<p class="hint" role="status">'+savedStageReview+'</p>':'')+
       '<div class="recruitment-board" role="region" aria-label="مراحل الترشيح" style="--stage-count:'+
         Math.max(current.stages.length,1)+';--stage-scale:'+scale+'">'+boardMembers(current,groups)+'</div></section></div>';
   };
@@ -2330,11 +2328,6 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       board.querySelector('[data-stage-resize]')?.focus({preventScroll:true});
     }
     else if(action==='clear-board-filters'){boardFilters={};boardSource='all';boardQuery='';draw();}
-    else if(action==='move-start'){
-      const startSelecting=!selectingMove;
-      clearMoveSelection();selectingMove=startSelecting;boardId='';draw();
-      host.querySelector(startSelecting?'[data-board-select-all]':'[data-recruit=move-start]')?.focus({preventScroll:true});
-    }
     else if(action==='move-destination'){
       const current=campaign();
       const picked=pickedEntries(boardGroups(current));

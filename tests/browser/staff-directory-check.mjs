@@ -163,32 +163,44 @@ try {
     }
     await page.locator('[data-recruit=mode][data-id=campaigns]').click();
     await page.locator('[data-recruit=open]').click();
+    const campaignToolbar=page.locator('.recruitment-campaign-toolbar');
+    await campaignToolbar.getByRole('button',{name:'تعديل المراحل',exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'تحديد مرشحين',exact:true}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'الأسماء المقترحة',exact:true}).count(),0);
     if(width===1240){
-      await page.locator('.recruitment-campaign-header [data-recruit=stage-add-contact]').click();
+      await campaignToolbar.getByRole('button',{name:/إضافة مرشحين/}).click();
       const picker=page.locator('#stage-contact-dialog');
       await picker.locator('input[type=search]').fill(largeDirectory.at(-1).phone.replace(/^966/,'0'));
       await picker.getByText(largeDirectory.at(-1).name,{exact:true}).waitFor();
       assert.equal(await picker.locator('[data-stage-contact-results] input[type=checkbox]').count(),1);
       await picker.getByRole('button',{name:'إغلاق',exact:true}).click();
       await picker.waitFor({state:'hidden'});
-      const suggestions=page.waitForResponse(response=>response.url().includes('view=suggestions')&&response.ok());
-      await page.locator('[data-recruit=show-suggestions]').click();
-      const suggested=await (await suggestions).json();
+      const suggestions=await context.request.get(base+'api/recruitment?view=suggestions&campaign=candidate-review-fixture');
+      assert.equal(suggestions.status(),200);
+      const suggested=await suggestions.json();
       assert.equal(suggested.matches.length,50);
       assert.ok(suggested.total>19000);
-      await page.locator('[data-recruit=next-suggestions]').waitFor();
-      await page.locator('[data-recruit=show-suggestions]').click();
     }
     const stageList=page.locator('.recruitment-stage-body').first();
     const cards=stageList.locator('[data-recruit=board-card]');
     await cards.first().waitFor();
     const candidateChoice=stageList.locator('[data-board-move-pick]').first();
+    const selectedActions=campaignToolbar.locator('[data-board-move]');
+    const board=page.locator('.recruitment-board');
+    const boardTop=()=>board.evaluate(element=>element.getBoundingClientRect().top+window.scrollY);
+    const beforeSelection=await boardTop();
+    await selectedActions.waitFor({state:'hidden'});
     await candidateChoice.check();
-    const selectedActions=page.locator('[data-board-move]');
     await selectedActions.getByRole('button',{name:'حذف',exact:true}).waitFor();
     await selectedActions.getByRole('button',{name:'نقل إلى',exact:true}).waitFor();
-    await candidateChoice.uncheck();
+    assert.equal(await boardTop(),beforeSelection);
+    const selectAll=selectedActions.getByRole('checkbox',{name:'تحديد كل النتائج'});
+    await selectAll.check();
+    assert.equal(await board.locator('[data-board-move-pick]:not(:checked)').count(),0);
+    assert.equal(await boardTop(),beforeSelection);
+    await selectAll.uncheck();
     await selectedActions.waitFor({state:'hidden'});
+    assert.equal(await boardTop(),beforeSelection);
     const assertCardEdges=async()=>{
       assert.ok(await stageList.evaluate(list=>{
         const left=list.getBoundingClientRect().left+list.clientLeft;
