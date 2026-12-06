@@ -2562,7 +2562,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
               if(item.alreadyAdded)chosen.delete(item.id);
               const status=item.alreadyAdded?'مضاف للترشيح'+(item.stage?.id?' · '+stageName(item.stage):''):'';
               return '<label class="stage-contact-row"><input type="checkbox" value="'+esc(item.id)+
-                '"'+(item.alreadyAdded?' disabled':chosen.has(item.id)?' checked':'')+'><span class="stage-contact-person"><strong dir="auto">'+esc(item.name)+'</strong>'+
+                '"'+(item.alreadyAdded?' checked disabled':chosen.has(item.id)?' checked':'')+'><span class="stage-contact-person"><strong dir="auto">'+esc(item.name)+'</strong>'+
                 (item.phone?'<bdi dir="ltr">'+esc(item.phone)+'</bdi>':'')+
                 (status?'<small class="muted">'+esc(status)+'</small>':'')+'</span></label>';
             }).join('')+

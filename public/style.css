@@ -3823,8 +3823,8 @@ html[data-theme=dark] .stage-review-star-scale label.is-filled span { color:#e6b
   border-block-end-color:var(--line);
   cursor:pointer;
 }
-.stage-contact-row:has(:checked) { border-color:var(--ui-positive,var(--forest)); border-radius:8px; background:var(--ui-raised,var(--card)); }
-.stage-contact-row:has(:focus-visible), .stage-contact-row:hover { border-radius:8px; background:var(--ui-hover,var(--card)); }
+.stage-contact-row:has(:checked:enabled) { border-color:var(--ui-positive,var(--forest)); border-radius:8px; background:var(--ui-raised,var(--card)); }
+.stage-contact-row:has(:focus-visible), .stage-contact-row:has(input:enabled):hover { border-radius:8px; background:var(--ui-hover,var(--card)); }
 .stage-contact-row input[type=checkbox] {
   inline-size:18px;
   block-size:18px;
@@ -3836,6 +3836,27 @@ html[data-theme=dark] .stage-review-star-scale label.is-filled span { color:#e6b
 .stage-contact-person { display:grid; justify-items:start; gap:2px; min-inline-size:0; text-align:start; }
 .stage-contact-person strong { font-weight:650; overflow-wrap:anywhere; }
 .stage-contact-person bdi { font-size:.8rem; font-weight:500; color:var(--muted); font-variant-numeric:tabular-nums; }
+.stage-contact-row:has(input:disabled), .stage-contact-row input:disabled { cursor:default; }
+.stage-contact-row:has(input:disabled) .stage-contact-person strong { color:var(--muted); }
+@media (forced-colors: none) {
+  .stage-contact-row input:checked:disabled {
+    appearance:none;
+    display:grid;
+    place-items:center;
+    border:1px solid var(--muted);
+    border-radius:3px;
+    background:var(--card);
+    color:var(--muted);
+  }
+  .stage-contact-row input:checked:disabled::after {
+    content:"";
+    inline-size:8px;
+    block-size:5px;
+    border-left:2px solid currentColor;
+    border-bottom:2px solid currentColor;
+    transform:translateY(-1px) rotate(-45deg);
+  }
+}
 .stage-contact-empty { margin-block:18px; color:var(--muted); }
 .stage-contact-footer { padding:12px var(--candidate-drawer-inset) 16px; border-block-start:1px solid var(--line); }
 .stage-contact-footer > div { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
