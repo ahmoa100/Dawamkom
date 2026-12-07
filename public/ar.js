@@ -734,6 +734,8 @@ export default {
   "Sick leave": "إجازة مرضية",
   "Missed punch": "تصحيح تسجيل مفقود",
   "Attendance excuse": "استئذان",
+  "Late arrival permission": "استئذان حضور متأخر",
+  "Early departure permission": "استئذان انصراف مبكر",
   "Choose a valid permission time.": "اختر وقتًا صحيحًا للاستئذان. الفترات المتاحة بصيغة ساعة:دقيقة.",
   "Employee": "موظف",
   "Management": "إدارة",

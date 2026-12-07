@@ -58,8 +58,6 @@ ${passwordRules('employee-password-rules', true)}
 <svg viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path d="M33 32a16.5 16.5 0 1 1 4-10M20 11v10l6 3"/><path class="employee-quick-accent" d="m26 38 13-13 5 5-13 13-6 1z"/></svg>تصحيح البصمة</button>
 <button type="button" class="button secondary" data-quick-request="leave" aria-haspopup="dialog">
 <svg viewBox="0 0 48 48" aria-hidden="true" focusable="false"><rect x="7" y="13" width="34" height="26" rx="2"/><path d="M19 13V7h10v6M13 39v4m22-4v4"/><path class="employee-quick-accent" d="M15 18v16m18-16v16"/></svg>إجازة</button>
-<button type="button" class="button secondary" data-quick-request="Attendance excuse" aria-haspopup="dialog">
-<svg viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path d="M33 35a17 17 0 1 1 3-20M21 14v9l5 3"/><path class="employee-quick-accent" d="M31 28h13m-5-5 5 5-5 5"/></svg>الاستئذان</button>
 <button type="button" class="button secondary" id="employee-document-wallet" aria-haspopup="dialog" hidden><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 13h15l4 5h17v21H6z"/><path class="employee-quick-accent" d="M15 26h18m-18 6h12"/></svg>محفظة المستندات</button>
 </div>
 </section>
@@ -180,7 +178,6 @@ ${passwordRules('employee-change-password-rules')}
 <label id="employee-punch-location-change" hidden><span>مكان التحضير المطلوب</span><select name="punchSiteId" disabled></select></label>
 <label id="employee-cancel-leave" hidden><span>الإجازة المراد إلغاؤها</span><select name="leaveRequestId" disabled></select></label>
 <p id="employee-cancel-leave-empty" class="hint" role="status" hidden></p>
-<label id="employee-excuse-type" hidden>النوع<select name="excuseType"></select></label>
 <label id="employee-excuse-time" hidden><span>وقت الاستئذان</span><input name="excuseTime" type="time" disabled></label>
 <div id="employee-request-dates"><label><span id="employee-request-date-label">التاريخ</span><input name="date" type="date" required></label>
 <label id="employee-request-end"><span id="employee-request-end-label">انتهاء</span><input name="end" type="date"></label></div>

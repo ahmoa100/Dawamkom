@@ -1,5 +1,25 @@
 import { isAnnualLeaveType } from './leave-balance.js';
 
+const permissionSubtypes = new Map([
+  ['Late arrival permission', 'Late arrival'],
+  ['Early departure permission', 'Early departure'],
+]);
+const permissionChoices = [...permissionSubtypes.keys()];
+
+export const attendancePermissionSubtype = type => permissionSubtypes.get(type);
+
+export const requestChoiceTypes = (types, enabledPermissions = permissionChoices) => types.flatMap(type =>
+  type === 'Attendance excuse' ? enabledPermissions : [type]);
+
+const permissionFallback = type => attendancePermissionSubtype(type) ? 'Attendance excuse' : type;
+const settingFor = (settings,type) => settings?.[type] ?? settings?.[permissionFallback(type)];
+export const configuredRequestApproval = (workspace,type) => settingFor(workspace.approvalChains,type);
+
+export const requestDisplayType = ({type, excuseType}) =>
+  type === 'Attendance excuse'
+    ? permissionChoices.find(choice => attendancePermissionSubtype(choice) === excuseType) ?? type
+    : type;
+
 export const standardEmployeeRequests = ['Missed punch','Attendance excuse','Leave cancellation','Loan request','Shift change','Punch location change'];
 export const legacySickLeave = type =>
   /^(?:إجاز(?:ة|ات) مرضي(?:ة|ه)\s*[-–—]?\s*قديم(?:ة|ه)|(?:legacy|old) sick leave|sick leave\s*[-–—]?\s*old)$/iu.test(String(type ?? '').trim());
@@ -10,13 +30,13 @@ export function displayLeaveType(type) {
   return type;
 }
 export function employeeRequestTypes(workspace) {
- return [...new Set([...(workspace.leaveTypes??[]),...standardEmployeeRequests])];
+ return [...new Set([...(workspace.leaveTypes??[]),...requestChoiceTypes(standardEmployeeRequests)])];
 }
 export function employeeRequestEnabled(workspace, person, type) {
  if(type==='Device change')return true;
- const global = workspace.requestPreferences?.[type] ?? workspace.leaveSettings?.[type]?.active ?? true;
+ const global = settingFor(workspace.requestPreferences,type) ?? workspace.leaveSettings?.[type]?.active ?? true;
  const allowed=requestContractTypes(workspace,type,person?.branchId);
- return global !== false && workspace.branchRequestPreferences?.[person?.branchId]?.[type] !== false && (!person?.id || allowed===null || allowed.includes(person.contractType));
+ return global !== false && settingFor(workspace.branchRequestPreferences?.[person?.branchId],type) !== false && (!person?.id || allowed===null || allowed.includes(person.contractType));
 }
 export function effectiveRequestPreferences(workspace, branchId) {
  return Object.fromEntries(employeeRequestTypes(workspace).map(type=>[type,employeeRequestEnabled(workspace,{branchId},type)]));
@@ -30,7 +50,7 @@ export function loanRequestTerms(body) {
 }
 
 export function requestContractTypes(workspace,type,branchId) {
- return workspace.branchRequestContracts?.[branchId]?.[type] ?? workspace.requestContracts?.[type] ?? null;
+ return settingFor(workspace.branchRequestContracts?.[branchId],type) ?? settingFor(workspace.requestContracts,type) ?? null;
 }
 
 export function correctionMonthlyLimit(workspace, branchId) {

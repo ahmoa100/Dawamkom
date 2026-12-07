@@ -1,3 +1,4 @@
+import { attendancePermissionSubtype, requestChoiceTypes, requestDisplayType } from './request-settings.js';
 import {beginSaveControl, saveInBackground} from './background-save.js';
 import {correctionApprovals} from './correction-approval.js';
 import {employeeText} from './employee-chinese.js';
@@ -196,14 +197,19 @@ function employeeToast(message, tone = 'success') {
 
 document.addEventListener('profile-photo-status',event=>employeeToast(event.detail.message,event.detail.tone));
 
-function employeeRequestLabel(type) { return type === futureAnnualLeave && employeeLanguage === 'en' ? type : tr(requestLabels[type] ?? ar[type] ?? type); }
+function employeeRequestLabel(type, excuseType) {
+  type = requestDisplayType({type, excuseType});
+  if (attendancePermissionSubtype(type)) return L(ar[type], type, type === 'Late arrival permission' ? '迟到请假' : '早退请假');
+  return type === futureAnnualLeave && employeeLanguage === 'en' ? type : tr(requestLabels[type] ?? ar[type] ?? type);
+}
 const walletShortcut = 'document-wallet';
 const followUpShortcut = 'follow-up';
-const defaultShortcuts = ['Missed punch','leave','Attendance excuse',walletShortcut];
+const staticShortcuts = ['Missed punch','leave',walletShortcut];
+const defaultShortcuts = requestChoiceTypes(['Missed punch','leave','Attendance excuse',walletShortcut]);
 const shortcutTypes = () => [...new Set([
   ...defaultShortcuts.filter(type => type === walletShortcut ? (session.canViewDocuments || session.canManageDocuments) :
-    type === 'leave' ? session.leaveTypes.length : session.attendanceTypes.includes(type)),
-  ...(session.canUseFollowUp ? [followUpShortcut] : []), ...session.leaveTypes, ...session.attendanceTypes,
+    type === 'leave' ? session.leaveTypes.length : requestChoiceTypes(session.attendanceTypes,session.permissionRequestTypes).includes(type)),
+  ...(session.canUseFollowUp ? [followUpShortcut] : []), ...session.leaveTypes, ...requestChoiceTypes(session.attendanceTypes,session.permissionRequestTypes),
 ])];
 const shortcutLabel = type => type === walletShortcut ? tr('محفظة المستندات') :
   type === followUpShortcut ? (L('مركز المتابعة', 'Follow-up centre')) :
@@ -224,7 +230,8 @@ function renderExtraShortcuts() {
   }
   const choices = shortcutTypes();
   $('#employee-quick-customize').hidden = !choices.length;
-  const enabled = [...new Set(extraShortcuts)].filter(type => choices.includes(type));
+  extraShortcuts = [...new Set(requestChoiceTypes(extraShortcuts))];
+  const enabled = extraShortcuts.filter(type => choices.includes(type));
   for (const button of grid.querySelectorAll('[data-quick-request]:not([data-extra-shortcut]), #employee-document-wallet')) {
     button.hidden = !enabled.includes(button.dataset.quickRequest ?? walletShortcut);
   }
@@ -232,7 +239,7 @@ function renderExtraShortcuts() {
   if (grid.dataset.extraShortcuts === signature) return;
   grid.dataset.extraShortcuts = signature;
   for (const button of grid.querySelectorAll('[data-extra-shortcut]')) button.remove();
-  for (const type of enabled.filter(type => !defaultShortcuts.includes(type))) {
+  for (const type of enabled.filter(type => !staticShortcuts.includes(type))) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'button secondary';
@@ -241,7 +248,7 @@ function renderExtraShortcuts() {
     if(type===followUpShortcut)button.onclick=()=>void showEmployeeFollowUp(api,employeeLanguage);
     else button.dataset.quickRequest = type;
     button.setAttribute('aria-haspopup','dialog');
-    button.innerHTML = iconBox(session.leaveTypes.includes(type) ? cardIcons.leave : requestIcon(type));
+    button.innerHTML = iconBox(session.leaveTypes.includes(type) ? cardIcons.leave : attendancePermissionSubtype(type) ? cardIcons.excuse : requestIcon(type));
     button.append(shortcutLabel(type));
     grid.append(button);
   }
@@ -319,7 +326,7 @@ shortcutGrid.addEventListener('click',event=>{
   }
 },true);
 function applyRequestAvailability() {
- const available=[...session.leaveTypes,...session.attendanceTypes];
+ const available=[...session.leaveTypes,...requestChoiceTypes(session.attendanceTypes,session.permissionRequestTypes)];
  for(const button of document.querySelectorAll('[data-quick-request]')) {
  const kind=button.dataset.quickRequest;
  button.hidden=kind==='all'?!available.length&&!session.canSubmitForStaff:kind==='leave'?!session.leaveTypes.length:!available.includes(kind);
@@ -1171,13 +1178,13 @@ function renderTeamHome() {
  for(const request of pending){
   if (preview) { list.append(managerApprovalCard(request,L)); continue; }
   const item=document.createElement('li'),button=document.createElement('button');item.className='employee-home-approval';button.type='button';button.className='employee-approval-card';
-  button.innerHTML='<span class="employee-card-top"><span class="employee-request-person"><span class="employee-initial" aria-hidden="true">'+esc(Array.from(request.employee?.trim()??'')[0]??'•')+'</span><strong>'+compactRequestName(request.employee)+'</strong></span><span class="badge neutral">'+esc(employeeRequestLabel(request.type))+'</span></span><strong class="employee-approval-date">'+esc(requestDates(request))+'</strong>'+((request.excuseTime||request.proposedIn||request.proposedOut)?'<small>'+esc(L('الوقت المطلوب: ','Requested time: ')+(request.excuseTime||request.proposedIn||request.proposedOut))+'</small>':'')+'<span class="employee-card-foot"><span>'+esc(dateText(request.submittedOn)||'')+'</span><strong>'+L('مراجعة الطلب ‹','Review request ›')+'</strong></span>';
+  button.innerHTML='<span class="employee-card-top"><span class="employee-request-person"><span class="employee-initial" aria-hidden="true">'+esc(Array.from(request.employee?.trim()??'')[0]??'•')+'</span><strong>'+compactRequestName(request.employee)+'</strong></span><span class="badge neutral">'+esc(employeeRequestLabel(request.type, request.excuseType))+'</span></span><strong class="employee-approval-date">'+esc(requestDates(request))+'</strong>'+((request.excuseTime||request.proposedIn||request.proposedOut)?'<small>'+esc(L('الوقت المطلوب: ','Requested time: ')+(request.excuseTime||request.proposedIn||request.proposedOut))+'</small>':'')+'<span class="employee-card-foot"><span>'+esc(dateText(request.submittedOn)||'')+'</span><strong>'+L('مراجعة الطلب ‹','Review request ›')+'</strong></span>';
   button.onclick=()=>openTeamApproval(request);
   item.append(button,teamApprovalActions(request));list.append(item);
  }
  const leaves=requests.filter(r=>r.status==='Approved').sort((a,b)=>a.date.localeCompare(b.date));
  const leaveList=$('#employee-team-leave');leaveList.parentElement.hidden=!leaves.length;
- leaveList.replaceChildren(...leaves.map(request=>{const item=document.createElement('li'),button=document.createElement('button');button.type='button';button.className='employee-approval-card';button.innerHTML='<strong>'+esc(request.employee)+'</strong><small>'+esc(employeeRequestLabel(request.type)+' · '+requestDates(request))+'</small>';button.onclick=()=>openRequestDetails(request);item.append(button);return item;}));
+ leaveList.replaceChildren(...leaves.map(request=>{const item=document.createElement('li'),button=document.createElement('button');button.type='button';button.className='employee-approval-card';button.innerHTML='<strong>'+esc(request.employee)+'</strong><small>'+esc(employeeRequestLabel(request.type, request.excuseType)+' · '+requestDates(request))+'</small>';button.onclick=()=>openRequestDetails(request);item.append(button);return item;}));
 }
 
 function managerApprovalCard(request,L,preview=true,tag='li',own=false) {
@@ -1185,7 +1192,7 @@ function managerApprovalCard(request,L,preview=true,tag='li',own=false) {
   item.className='employee-home-approval';
   button.type='button';
   button.className='employee-approval-card';
-  const title=employeeRequestLabel(request.type);
+  const title=employeeRequestLabel(request.type, request.excuseType);
   const name=own ? session.name : request.employee;
   const status=own ? tr(ar[request.status]??request.status) : preview?L('قيد المراجعة','Pending'):title;
   button.innerHTML='<span class="employee-card-top"><span class="employee-request-person"><span class="employee-initial" aria-hidden="true">'+esc(Array.from(name?.trim()??'')[0]??'•')+'</span><span><strong>'+compactRequestName(name||title)+'</strong><small>'+esc(title)+'</small></span></span><span class="badge '+(request.status==='Pending'?'amber':'neutral')+'">'+esc(status)+'</span></span><strong class="employee-approval-date">'+esc(requestDates(request))+'</strong>';
@@ -1477,7 +1484,7 @@ function requestDates(request){
  const start=Date.parse(request.date),end=Date.parse(request.end);
  return Number.isFinite(start)?(end>start?formatter.formatRange(start,end):formatter.format(start)):(dateText(request.submittedOn)||'—');
 }
-function requestTitleLabel(request){return employeeRequestLabel(request.type)+(request.punchSiteName?' · '+request.punchSiteName:'')+(request.periodName?' · '+request.periodName:'')+(request.loanAmount?' · '+request.loanAmount+' SAR · '+request.repaymentInstallments+' '+(L('دفعات', 'installments')):'');}
+function requestTitleLabel(request){return employeeRequestLabel(request.type, request.excuseType)+(request.punchSiteName?' · '+request.punchSiteName:'')+(request.periodName?' · '+request.periodName:'')+(request.loanAmount?' · '+request.loanAmount+' SAR · '+request.repaymentInstallments+' '+(L('دفعات', 'installments')):'');}
 function requestProgress(request){
  const pending=request.approvalSteps?.find(step=>step.status==='Pending');
  if(request.status==='Pending')return pending?(L('لدى: ', 'With: '))+(employeeLanguage==='ar'?(ar[pending.name]??pending.name??'—'):(pending.nameEn||pending.name||'—')):tr(ar.Pending);
@@ -1531,11 +1538,11 @@ function renderTeamRequestPage() {
  input.placeholder=mobileOwn?L('ابحث بنوع الطلب','Search by request type'):L('ابحث باسم الموظف أو نوع الطلب','Search by employee or request type');
  const query=search.hidden?'':input.value.trim().toLocaleLowerCase();
  const rows=teamRequestFilter==='approved'?all.filter(row=>row.status==='Approved'):teamRequestFilter==='declined'?all.filter(row=>row.status==='Declined'):teamRequestFilter==='all'?all:pending;
- panel.replaceChildren(...rows.filter(item=>!query||[item.employee,employeeRequestLabel(item.type)].some(value=>String(value??'').toLocaleLowerCase().includes(query))).map(item=>{
+ panel.replaceChildren(...rows.filter(item=>!query||[item.employee,employeeRequestLabel(item.type, item.excuseType)].some(value=>String(value??'').toLocaleLowerCase().includes(query))).map(item=>{
   if(mobileOwn)return managerApprovalCard(item,L,true,'article',true);
   const button=ownRequestButton(item,true);
   const detail=actionable.has(item.id)?L('مراجعة الطلب ‹','Review request ›'):tr(ar[item.status]??item.status);
-  button.innerHTML='<strong>'+compactRequestName(item.employee)+'</strong><span class="badge neutral">'+esc(employeeRequestLabel(item.type))+'</span><small>'+esc([requestDates(item)||dateText(item.submittedOn),detail].filter(Boolean).join(' · '))+'</small>';
+  button.innerHTML='<strong>'+compactRequestName(item.employee)+'</strong><span class="badge neutral">'+esc(employeeRequestLabel(item.type, item.excuseType))+'</span><small>'+esc([requestDates(item)||dateText(item.submittedOn),detail].filter(Boolean).join(' · '))+'</small>';
   button.onclick=()=>actionable.has(item.id)?openTeamApproval(item):openRequestDetails(item);
   if(!preview)return button;
   if(actionable.has(item.id))return managerApprovalCard(item,L,true,'article');
@@ -1605,8 +1612,8 @@ function requestApprovalTimeline(request) {
 }
 
 function openRequestDetails(request) {
-  const dialog=document.createElement('dialog');dialog.className='employee-sheet';dialog.setAttribute('aria-label',employeeRequestLabel(request.type));
-  const header=document.createElement('header'),heading=document.createElement('h2'),close=document.createElement('button');heading.textContent=employeeRequestLabel(request.type);close.type='button';close.className='button secondary';close.textContent=L('إغلاق', 'Close');close.onclick=()=>dialog.close();header.append(heading,close);dialog.append(header);
+  const dialog=document.createElement('dialog');dialog.className='employee-sheet';dialog.setAttribute('aria-label',employeeRequestLabel(request.type, request.excuseType));
+  const header=document.createElement('header'),heading=document.createElement('h2'),close=document.createElement('button');heading.textContent=employeeRequestLabel(request.type, request.excuseType);close.type='button';close.className='button secondary';close.textContent=L('إغلاق', 'Close');close.onclick=()=>dialog.close();header.append(heading,close);dialog.append(header);
   const fields=[['الحالة',tr(ar[request.status]??request.status)],['الاعتماد',request.autoApproved?(L('اعتماد تلقائي بواسطة النظام — إداري دون مدير مباشر', 'Automatically approved by the system — administrator without a direct manager')):null],['المدة',requestDates(request)],['مكان التحضير',request.punchSiteName],['السبب',request.note],['ملاحظات الرفض',request.rejectionNote]];
   for(const [label,value]of fields){if(!value)continue;const paragraph=document.createElement('p');paragraph.textContent=tr(label)+': '+value;dialog.append(paragraph);}
   for (const period of request.periodCorrections ?? []) {
@@ -1685,7 +1692,7 @@ function renderEmployeeLeaveProfile() {
     const dateFormat = dateFormatter(employeeLanguage, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
     const formatDate = date => dateFormat.format(new Date(date + 'T00:00:00Z'));
     const days = Number.isFinite(item.days) ? item.days : Math.round((Date.parse(end + 'T00:00:00Z') - Date.parse(item.date + 'T00:00:00Z')) / 86400000) + 1;
-    for (const [label, content] of [['النوع', employeeRequestLabel(item.type)], ['الحالة', badge],
+    for (const [label, content] of [['النوع', employeeRequestLabel(item.type, item.excuseType)], ['الحالة', badge],
       ['المدة', formatDate(item.date) + ' — ' + formatDate(end)], ['عدد الأيام', number.format(days)]]) {
       const field = document.createElement('div'), term = document.createElement('dt'), definition = document.createElement('dd');
       term.textContent = tr(label);
@@ -1946,7 +1953,7 @@ function fillRequestOptions(types, options) {
   requestForm.elements.punchSiteId.replaceChildren(new Option(L('اختر مكان التحضير','Choose attendance location'),''),
     ...(options.availablePunchSites??[]).map(site=>new Option(site.id==='anywhere'?L('أي مكان','Anywhere'):site.name,site.id)));
   requestForm.elements.leaveRequestId.replaceChildren(new Option(tr('اختر الإجازة'), ''),
-    ...(options.cancellableLeaves??[]).map(item=>new Option(employeeRequestLabel(item.type)+' · '+item.date+' — '+(item.end??item.date),item.id)));
+    ...(options.cancellableLeaves??[]).map(item=>new Option(employeeRequestLabel(item.type, item.excuseType)+' · '+item.date+' — '+(item.end??item.date),item.id)));
   requestForm.elements.periodId.replaceChildren(new Option(tr('اختر الفترة'), ''),
     ...(options.availablePeriods??[]).map(period=>new Option(employeePeriodName(period)+(period.start&&period.end?' · '+period.start+' — '+period.end:''),period.id)));
   requestForm.elements.type.replaceChildren(...types.map(type=>new Option(employeeRequestLabel(type),type)));
@@ -1962,9 +1969,9 @@ function resetRequestApplicant(kind) {
   mode.replaceChildren(new Option(L('أنا','Me'),''),new Option(L('موظف آخر','Another employee'),'other'));
   const feedback=$('#employee-request-status');
   const resetFields=()=>{
-    for(const name of ['date','end','note','attachment','loanAmount','repaymentInstallments','excuseType','excuseTime','reason','correctionReason'])requestForm.elements[name].value='';
+    for(const name of ['date','end','note','attachment','loanAmount','repaymentInstallments','excuseTime','reason','correctionReason'])requestForm.elements[name].value='';
     const options=requestOptions();
-    fillRequestOptions([...options.leaveTypes,...options.attendanceTypes],options);
+    fillRequestOptions([...options.leaveTypes,...requestChoiceTypes(options.attendanceTypes,options.permissionRequestTypes)],options);
     requestForm.elements.type.prepend(new Option(tr('اختر النوع'),'',true,true));
     requestForm.elements.date.value=session.today;
     updateRequestFields();loadCorrectionTimes();
@@ -2013,7 +2020,11 @@ function updateRequestFields() {
   const type = requestForm.elements.type.value;
   const leave = requestForm.dataset.kind === 'leave' || requestOptions().leaveTypes.includes(type);
   const cancellation = type === 'Leave cancellation';
-  const excuse = type === 'Attendance excuse';
+  const permissionSubtype = attendancePermissionSubtype(type);
+  const excuse = Boolean(permissionSubtype);
+  $('#employee-excuse-time span').textContent = permissionSubtype === 'Late arrival'
+    ? L('وقت الحضور المتوقع','Expected arrival time','预计到岗时间')
+    : L('وقت الانصراف المطلوب','Requested departure time','申请离岗时间');
   const correction = type === 'Missed punch';
   const loan = type === 'Loan request';
   const shiftChange = type === 'Shift change';
@@ -2041,7 +2052,7 @@ function updateRequestFields() {
     ['employee-shift-change', 'periodId', shiftChange, shiftChange],
     ['employee-punch-location-change','punchSiteId',locationChange,locationChange],
     ['employee-loan-amount','loanAmount',loan,loan], ['employee-loan-repayment','repaymentInstallments',loan,loan],
-    ['employee-request-end', 'end', leave || shiftChange, leave || shiftChange], ['employee-excuse-type', 'excuseType', excuse, excuse], ['employee-excuse-time', 'excuseTime', excuse, excuse],
+    ['employee-request-end', 'end', leave || shiftChange, leave || shiftChange], ['employee-excuse-time', 'excuseTime', excuse, excuse],
     ['employee-excuse-reason', 'reason', excuse, excuse],
     ['employee-attachment', 'attachment', excuse || correction || type === 'Sick leave', false],
     ['employee-correction-reason', 'correctionReason', correction, correction], ['employee-request-note', 'note', showsNote, showsNote && !leave],
@@ -2202,11 +2213,10 @@ function openRequest(kind, selectedDate) {
   resetRequestApplicant(kind);
   requestForm.dataset.kind = kind;
   $('#employee-request-status').textContent = '';
-  const available = [...requestOptions().leaveTypes, ...requestOptions().attendanceTypes];
+  const available = [...requestOptions().leaveTypes, ...requestChoiceTypes(requestOptions().attendanceTypes,requestOptions().permissionRequestTypes)];
   const types = kind === 'all' ? available : kind === 'leave' ? requestOptions().leaveTypes : [kind].filter(type=>available.includes(type));
   if(!types.length && (kind!=='all'||!session.canSubmitForStaff))return;
   fillRequestOptions(types,requestOptions());
-  requestForm.elements.excuseType.replaceChildren(new Option(tr('اختر نوع الاستئذان'), ''), ...session.excuseTypes.map(value => new Option(tr(ar[value] ?? value), value)));
   requestForm.elements.reason.replaceChildren(new Option(tr('اختر فئة السبب'), ''), ...session.excuseReasons.map(value => new Option(tr(ar[value] ?? value), value)));
   requestForm.elements.correctionReason.replaceChildren(new Option(tr('اختر السبب'), ''),
     ...session.correctionReasons.map(value => new Option(tr(ar[value] ?? value), value)));
@@ -2264,7 +2274,11 @@ dashboard.addEventListener('click', event => {
   const close = event.target.closest('[data-employee-close]');
   if (close) close.closest('dialog').close();
 });
-requestForm.elements.type.addEventListener('change', () => { updateRequestFields(); loadCorrectionTimes(); });
+requestForm.elements.type.addEventListener('change', () => {
+  requestForm.elements.excuseTime.value = '';
+  updateRequestFields();
+  loadCorrectionTimes();
+});
 requestForm.elements.correctionReason.addEventListener('change', updateRequestFields);
 requestForm.elements.leaveRequestId.addEventListener('change',()=>{
   const leave=requestOptions().cancellableLeaves?.find(item=>item.id===requestForm.elements.leaveRequestId.value);
@@ -2334,9 +2348,9 @@ function employeeNotices(latest) {
  });
  for(const board of latest.teamBoardInvites??[])items.push({id:'team-board:'+board.id+':'+(board.noticeId||board.at),action:true,title:L('إشارة إليك في لوحة','Board mention'),body:board.name,date:board.at,boardId:board.id});
  for(const task of latest.assignedTasks??[]){if(task.status==='completed')continue;items.push({id:'task:'+task.id+':'+(task.workspaceTask?task.stage:task.version),action:task.status==='new',title:task.deliveryPending?L('بانتظار اعتماد التسليم','Awaiting delivery approval'):L('مهمة مسندة إليك','Assigned task'),body:task.name,date:task.assignedAt||task.dueOn||task.expiresOn,...(task.workspaceTask?{open:()=>openWorkspaceTasks(task.id)}:{task})});}
- for(const r of pendingTeamRequests(latest.teamRequests??[]))items.push({id:r.browser?'browser:'+r.id+':'+r.approvalIndex:'approval:'+r.id,action:true,title:r.browser?L('طلب تغيير متصفح','Browser change request'):L('طلب يحتاج موافقتك','Request awaiting your approval'),body:r.employee+' · '+employeeRequestLabel(r.type),employee:r.employee,requestType:r.browser?null:employeeRequestLabel(r.type),date:r.submittedAt||r.submittedOn,open:()=>openTeamApproval(r)});
+ for(const r of pendingTeamRequests(latest.teamRequests??[]))items.push({id:r.browser?'browser:'+r.id+':'+r.approvalIndex:'approval:'+r.id,action:true,title:r.browser?L('طلب تغيير متصفح','Browser change request'):L('طلب يحتاج موافقتك','Request awaiting your approval'),body:r.employee+' · '+employeeRequestLabel(r.type, r.excuseType),employee:r.employee,requestType:r.browser?null:employeeRequestLabel(r.type, r.excuseType),date:r.submittedAt||r.submittedOn,open:()=>openTeamApproval(r)});
  for(const alert of latest.documentAlerts??[])items.push({id:'document:'+alert.id+':'+alert.name+':'+alert.expiresOn,documentAlert:true,action:true,title:L('مستند يحتاج انتباهك','Document needs attention'),body:alert.name,date:alert.expiresOn});
- for(const r of latest.ownRequests??[])items.push({id:'request:'+r.id+':'+r.status,action:false,title:employeeRequestLabel(r.type),body:tr(ar[r.status]??r.status),date:r.decidedAt||r.submittedAt||r.submittedOn||r.date,open:()=>openRequestDetails(r)});
+ for(const r of latest.ownRequests??[])items.push({id:'request:'+r.id+':'+r.status,action:false,title:employeeRequestLabel(r.type, r.excuseType),body:tr(ar[r.status]??r.status),date:r.decidedAt||r.submittedAt||r.submittedOn||r.date,open:()=>openRequestDetails(r)});
  for(const r of latest.attendanceReminders??[])items.push({id:'reminder:'+r.id+':'+r.bodyAr,action:false,title:L('تذكير الدوام','Attendance reminder'),body:L(r.bodyAr,r.bodyEn),date:r.createdAt,expiresAt:r.expiresAt});
  return items.filter(i=>!i.expiresAt||i.expiresAt>Date.now());
 }
@@ -2520,7 +2534,7 @@ async function refreshVisibleSession(afterPunch = false) {
       lastFlexiblePunch: latest.lastFlexiblePunch,
       flexibleDay: latest.flexibleDay,
       flexibleRequiredMinutes: latest.flexibleRequiredMinutes,
-      leaveTypes: latest.leaveTypes, attendanceTypes: latest.attendanceTypes, availablePunchSites:latest.availablePunchSites,
+      leaveTypes: latest.leaveTypes, attendanceTypes: latest.attendanceTypes, permissionRequestTypes:latest.permissionRequestTypes, availablePunchSites:latest.availablePunchSites,
       canReviewTeam: latest.canReviewTeam, canViewDocuments: latest.canViewDocuments, canManageDocuments: latest.canManageDocuments, teamRequests: latest.teamRequests, deviceRequests: latest.deviceRequests, teamRequestHistory:latest.teamRequestHistory,
       clockOffset: Number.isFinite(latest.serverNow) ? latest.serverNow - Date.now() : 0,
       shiftStartsAt: latest.shiftStartsAt, shiftEndsAt: latest.shiftEndsAt, arrivalOpensAt:latest.arrivalOpensAt,
@@ -2537,7 +2551,7 @@ async function refreshVisibleSession(afterPunch = false) {
     applyRequestAvailability();
     if (requestDialog.open && requestForm.dataset.kind === 'all' && !requestApplicantId && !requestApplicantPending) {
       const select = requestForm.elements.type;
-      const available = [...current.leaveTypes, ...current.attendanceTypes];
+      const available = [...current.leaveTypes, ...requestChoiceTypes(current.attendanceTypes,current.permissionRequestTypes)];
       const displayed = [...select.options].map(option => option.value).filter(Boolean);
       if (JSON.stringify(available) !== JSON.stringify(displayed)) {
         const selected = select.value;
@@ -2781,6 +2795,8 @@ requestForm.onsubmit = event => {
   }
   run(event.submitter, async () => {
     const values = Object.fromEntries(new FormData(requestForm));
+    const permissionSubtype = attendancePermissionSubtype(values.type);
+    if (permissionSubtype) Object.assign(values, {type:'Attendance excuse', excuseType:permissionSubtype});
     if(requestApplicantId)values.onBehalfOf=requestApplicantId;
     if (values.type === 'Missed punch') {
       const edits = correctionPeriods.flatMap((period, index) => {

@@ -22,7 +22,7 @@ import { isAdministrator, roleBranches, roleIsAdministrator, eligibleDirectManag
 import { recruitmentMarkup, mountRecruitment, resetRecruitmentNavigation } from './recruitment.js';
 import {mountAccountWallet} from './wallet-accounts.js';
 import { payrollMarkup, mountPayroll } from './payroll.js';
-import { employeeRequestTypes, effectiveRequestPreferences, requestContractTypes, displayLeaveType } from './request-settings.js';
+import { employeeRequestTypes, effectiveRequestPreferences, requestContractTypes, displayLeaveType, attendancePermissionSubtype, requestChoiceTypes, requestDisplayType, configuredRequestApproval } from './request-settings.js';
 import { isMobileDevice } from './device-interface.js';
 import { displayProfileAvatar } from './profile-avatar.js';
 import { normalizeIban, validSaudiIban, ibanBank } from './saudi-iban.js';
@@ -416,7 +416,7 @@ async function openDesktopRequest(profilePerson) {
     '<div class="fields">'+input('date',t('Start date'),'date')+input('end',t('End date'),'date')+'</div>'+
     select('periodId',L('الفترة','Shift'))+select('secondPeriodId',L('الفترة الثانية','Second shift'))+select('punchSiteId',L('مكان التحضير المطلوب','Requested attendance location'))+select('leaveRequestId',L('الإجازة المعتمدة','Approved leave'))+
     input('loanAmount',L('المبلغ','Amount'),'number')+input('repaymentInstallments',L('عدد الدفعات','Installments'),'number')+
-    select('excuseType',L('نوع الاستئذان','Permission type'))+input('excuseTime',L('وقت الاستئذان','Permission time'),'time')+select('reason',t('Reason'))+select('correctionReason',L('سبب التصحيح','Correction reason'))+
+    input('excuseTime',L('وقت الاستئذان','Permission time'),'time')+select('reason',t('Reason'))+select('correctionReason',L('سبب التصحيح','Correction reason'))+
     '<div data-correction-times></div><label><span data-request-note-label></span><textarea name="note" maxlength="1000"></textarea></label>'+
     input('attachment',L('مرفق اختياري (حتى 2 ميجابايت)','Optional attachment (up to 2 MB)'),'file')+
     '<p role="status"></p><button type="submit" class="button primary">'+t('Submit request')+'</button></form>';
@@ -464,11 +464,14 @@ async function openDesktopRequest(profilePerson) {
   };
   const updateFields=()=>{
     const type=fields.type.value;
-    const leave=context?.leaveTypes.includes(type), shift=type==='Shift change', loan=type==='Loan request', excuse=type==='Attendance excuse';
+    const leave=context?.leaveTypes.includes(type), shift=type==='Shift change', loan=type==='Loan request';
+    const permissionSubtype=attendancePermissionSubtype(type), excuse=Boolean(permissionSubtype);
+    fields.excuseTime.previousSibling.textContent=permissionSubtype==='Late arrival'
+      ? L('وقت الحضور المتوقع','Expected arrival time') : L('وقت الانصراف المطلوب','Requested departure time');
     show('end',leave||shift, true);show('periodId',shift,true);show('secondPeriodId',shift);
     show('punchSiteId',type==='Punch location change',true);
     show('loanAmount',loan,true);show('repaymentInstallments',loan,true);
-    show('excuseType',excuse,true);show('excuseTime',excuse,true);show('reason',excuse,true);
+    show('excuseTime',excuse,true);show('reason',excuse,true);
     show('correctionReason',type==='Missed punch',true);show('leaveRequestId',type==='Leave cancellation',true);
     form.querySelector('[data-request-note-label]').textContent=leave?L('ملاحظات','Notes'):t('Reason');
     fields.note.placeholder=leave?L('اختياري','Optional'):'';
@@ -485,7 +488,7 @@ async function openDesktopRequest(profilePerson) {
       const data=await api('request-applicants?staffId='+encodeURIComponent(applicant));
       if(rev!==revision||!dialog.open)return;
       context=data;
-      fill('type',[...data.leaveTypes,...data.attendanceTypes].map(type=>[type,t(type)]),L('اختر نوع الطلب','Choose request type'));
+      fill('type',[...data.leaveTypes,...requestChoiceTypes(data.attendanceTypes,data.permissionRequestTypes)].map(type=>[type,t(type)]),L('اختر نوع الطلب','Choose request type'));
       const available=data.availablePeriods.map(period=>[period.id,period.name]);
       fill('periodId',available,L('اختر الفترة','Choose shift'));fill('secondPeriodId',available,'—');
       fill('punchSiteId',(data.availablePunchSites??[]).map(site=>[site.id,site.id==='anywhere'?L('أي مكان','Anywhere'):site.name]),L('اختر مكان التحضير','Choose attendance location'));
@@ -499,9 +502,8 @@ async function openDesktopRequest(profilePerson) {
     show('person',Boolean(branch),true);void loadContext();
   };
   fill('correctionReason',['Forgot to punch','Mobile app issue','Internet issue','Off-site visit','Other'].map(value=>[value,t(value)]),t('Reason'));
-  fill('excuseType',['Late arrival','Early departure','During work'].map(value=>[value,t(value)]),L('اختر النوع','Choose type'));
   fill('reason',['Personal','Medical','Other'].map(value=>[value,t(value)]),t('Reason'));
-  fields.branch.onchange=selectBranch;fields.person.onchange=loadContext;fields.type.onchange=updateFields;
+  fields.branch.onchange=selectBranch;fields.person.onchange=loadContext;fields.type.onchange=()=>{fields.excuseTime.value='';updateFields();};
   fields.date.onchange=()=>{status.textContent='';void loadTimes();};
   form.onsubmit=async event=>{
     event.preventDefault();
@@ -512,6 +514,8 @@ async function openDesktopRequest(profilePerson) {
       fields.note.focus();
       return;
     }
+    const permissionSubtype=attendancePermissionSubtype(body.type);
+    if(permissionSubtype)Object.assign(body,{type:'Attendance excuse',excuseType:permissionSubtype});
     body.onBehalfOf=applicant;
     if(periods.length>1){
       body.periodCorrections=periods.map((period,i)=>({periodId:period.id,shiftStart:period.start,shiftEnd:period.end,
@@ -575,7 +579,7 @@ function requestDetailTemplate(item, employee, approver, attachment) {
     [t('Rejection notes'), item.rejectionNote],
     [t('Cancellation reason'), item.cancellationReason],
   ];
-  return '<template data-request-detail><header><h2>' + esc(t(item.type)) + '</h2><button type="button" class="button secondary compact" data-close-request-detail aria-label="' +
+  return '<template data-request-detail><header><h2>' + esc(t(requestDisplayType(item))) + '</h2><button type="button" class="button secondary compact" data-close-request-detail aria-label="' +
     esc(t('Close')) + '">×</button></header><dl class="request-detail-fields">' +
     rows.filter(([,value]) => value).map(([label,value]) => '<div><dt>' + esc(label) + '</dt><dd>' + esc(value) + '</dd></div>').join('') +
     '</dl>' + attachment + '</template>';
@@ -613,10 +617,11 @@ function requestInbox(session) {
       .map(step => step.stepIndex ?? step.approverId));
     const approvalCompleted = item.status === 'Approved' ? approvalTotal :
       Math.min(approvalTotal, Math.max(item.approvalIndex ?? 0, approvedSteps.size));
-    const tags = [item.type]; if (item.punchSiteName) tags.push(item.punchSiteName); if (item.periodName) tags.push(item.periodName); if(item.loanAmount) tags.push(item.loanAmount+' SAR · '+item.repaymentInstallments+' دفعات');
+    const displayedType=requestDisplayType(item);
+    const tags = [displayedType]; if (item.punchSiteName) tags.push(item.punchSiteName); if (item.periodName) tags.push(item.periodName); if(item.loanAmount) tags.push(item.loanAmount+' SAR · '+item.repaymentInstallments+' دفعات');
     if (directory.leaveTypes.includes(item.type)) tags.unshift('Leave');
     if (item.date) tags.push(!item.end || item.date === item.end ? dateText(item.date) : `${dateText(item.date)} – ${dateText(item.end)}`);
-    if (item.excuseType) tags.push(item.excuseType);
+    if (item.excuseType && displayedType===item.type) tags.push(item.excuseType);
     if (item.excuseTime) tags.push(L('وقت الاستئذان','Permission time') + ' ' + item.excuseTime);
     if (item.reason) tags.push(item.reason);
     if (item.correctionReason) tags.push(item.correctionReason);
@@ -1094,7 +1099,7 @@ async function refreshManagementAlerts() {
     documentNotices.update(unreadManagementDocuments(),managementDocumentIdentity);
     const staff = new Map(snapshot.staff.map(person => [person.id, person]));
     managementAlerts = snapshot.requests.filter(request => canDecideInboxRequest(request, snapshot, staff.get(request.staffId))).map(request => ({
-        id: 'request-' + request.id + '-' + (request.approverId ?? ''), page: 'requests', label: t(request.type), at:request.submittedAt??request.submittedOn, detail: staff.get(request.staffId) ? staffName(staff.get(request.staffId)) : '',
+        id: 'request-' + request.id + '-' + (request.approverId ?? ''), page: 'requests', label: t(requestDisplayType(request)), at:request.submittedAt??request.submittedOn, detail: staff.get(request.staffId) ? staffName(staff.get(request.staffId)) : '',
       })).concat(browserRequestAlerts(snapshot, t('Browser change')), (snapshot.documentAlerts ?? []).map(document => ({
         id: 'document-' + document.id + '-' + document.expiresOn, page: 'followup', label: document.kind?(language==='ar'?(document.kind==='residence'?'تنبيه انتهاء إقامة':'تنبيه انتهاء رخصة عمل'):(document.kind==='residence'?'Residence permit expiry':'Work permit expiry')):t(document.days<0?'Expired documents':'Document expiring soon'), detail: document.name+' · '+dateText(document.expiresOn),
       })), (snapshot.residencyAlerts??[]).filter(alert=>!(snapshot.documentAlerts??[]).some(d=>d.id==='residence:'+alert.staffId)).map(alert=>({
@@ -1813,7 +1818,7 @@ function openAttendanceDetails(trigger) {
       const name = reviewer ? staffName(reviewer) : step.approverId === 'system' ? label('النظام','System') : '';
       return '<li>' + esc([name, t(step.status), dateText(step.at?.slice(0,10))].filter(Boolean).join(' · ')) + '</li>';
     }).join('');
-    return '<li class="attendance-detail-metric"><div><strong>' + esc(t(request.type)) + '</strong> ' +
+    return '<li class="attendance-detail-metric"><div><strong>' + esc(t(requestDisplayType(request))) + '</strong> ' +
       badge(request.status) + (details.length ? '<p>' + details.map(detail => esc(t(detail))).join(' · ') + '</p>' : '') +
       (history ? '<details><summary>' + esc(label('مسار الموافقة','Approval history')) + '</summary><ul>' + history + '</ul></details>' : '') +
       '</div><small><bdi>' + esc(dateText(request.submittedOn) || '—') + '</bdi></small></li>';
@@ -2221,7 +2226,7 @@ let approvalDraft;
 function approvalChain() {
   return requestSettingsColumns(approvalRequestTypes(state), type => {
     const label = t(approvalTypeLabels[type] ?? type);
-    const steps = state.approvalChains?.[type] ?? [directApprovalStep];
+    const steps = configuredRequestApproval(state,type) ?? [directApprovalStep];
     const path = steps.map((step, index) => {
       const person = state.staff.find(item => item.id === step);
       const approver = step === directApprovalStep ? t('Direct manager') :
@@ -5837,7 +5842,7 @@ $('#main').addEventListener('click', (event) => {
   if (target?.dataset.editApproval) {
     if(!state.isCompanyOwner&&!state.canEditApprovalChains)return;
     const type = target.dataset.editApproval;
-    approvalDraft = { type, steps: [...new Set((state.approvalChains?.[type] ?? [directApprovalStep]).map(step=>{const person=state.staff.find(p=>p.id===step);return person?.role?approvalRoleStep(person.role):step;}))] };
+    approvalDraft = { type, steps: [...new Set((configuredRequestApproval(state,type) ?? [directApprovalStep]).map(step=>{const person=state.staff.find(p=>p.id===step);return person?.role?approvalRoleStep(person.role):step;}))] };
     drawApprovalDialog();
     return;
   }
