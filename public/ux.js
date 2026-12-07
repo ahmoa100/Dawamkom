@@ -114,7 +114,7 @@ function mountFilters(root, { key, items, target, groups = [], statuses = [], st
         : format.format(rows.length);
       if (filtered && visible) group.open = true;
     }
-    empty.hidden = matches > 0 || items.length === 0;
+    empty.hidden = matches > 0 || (items.length === 0 && !(tabs && filtered));
     count.textContent = words(`${matches} of ${items.length}`, `${matches} من ${items.length}`) + (filtered ? words(' · filters active', ' · مرشحات مفعّلة') : '');
     reset.disabled = !filtered;
     if(tabs)for(const button of tabs.children)button.setAttribute('aria-pressed',String(button.dataset.walletStatus===(status.value||'all')));
