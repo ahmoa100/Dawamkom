@@ -701,6 +701,7 @@ export default {
   "Attendance": "الحضور والانصراف",
   "Present": "حاضر",
   "Present with permission": "حاضر باستئذان",
+  "Approved attendance permission": "استئذان معتمد",
   "Absent": "غائب",
   "Not required": "غير مطلوب",
   "Not scheduled": "غير مجدول",

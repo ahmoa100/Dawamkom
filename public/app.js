@@ -1722,11 +1722,11 @@ function attendanceStatusDisplay(result, person, now) {
   const label = status === 'Approved leave' ? result.leaveTypes.map(t).join(' / ') :
     waitingWithPunches ? L('قيد الانتظار','Pending') :
     status === 'Absent' ? L('غياب','Absent') :
-    result.complete && result.shifts.some(shift => shift.arrivalExcused) ? L('مكتمل','Complete') :
+    status === 'Present' && result.shifts.some(shift => shift.arrivalExcused) ? L('مكتمل','Complete') :
     status === 'Insufficient hours' ? t(status) + ' · ' + formatDuration(result.shifts.reduce((sum,shift)=>sum+(shift.status==='shortfall'?shift.shortfall:0),0)) :
     t(status === 'Working' ? 'At work' : status);
   const tone = waitingWithPunches || ['Working','Between shifts'].includes(status) ? 'neutral' :
-    ['Present','Present with permission'].includes(status) ? 'green' : ['Absent','Incomplete record'].includes(status) ? 'red' : 'amber';
+    ['Present','Present with permission','Approved attendance permission'].includes(status) ? 'green' : ['Absent','Incomplete record'].includes(status) ? 'red' : 'amber';
   const badge = '<span data-attendance-status="' + esc(waitingWithPunches ? 'Pending attendance' : status) + '" class="badge ' + tone + '">' + esc(label) + '</span>';
   const permission = result.hasApprovedLateArrival ? '<span class="badge green">' + L('استئذان تأخر معتمد','Approved late-arrival permission') + '</span>' : '';
   return {status, markup: '<span class="attendance-status-badges">' + badge + permission + '</span>'};

@@ -3562,3 +3562,57 @@ test('wallet accounts encrypt secrets and keep reading, copying, and management 
  workspace.rolePermissions.HR.values.walletAccountsView=true;
  workspace.rolePermissions.Employee={values:{walletAccountsManage:true}};
 },{DAWAMAK_WALLET_KEY:'34'.repeat(32)}));
+
+
+test('during-work permission removes absence only after final approval and preserves the checkout',async()=>fixture(async({call,read,yesterday})=>{
+  const endpoint='/api/employee/team-attendance?date='+yesterday;
+  const review=reviewer=>call('/api/employee/team-decision',reviewer,{id:'during-work-permission',status:'Approved'});
+  const team=async()=>{
+    const response=await call(endpoint,'m');
+    assert.equal(response.status,200);
+    return response.data;
+  };
+  const raw=read().punches;
+  assert.equal((await team()).statusByStaff.s,'Absent');
+  assert.equal((await review('m')).status,200);
+  assert.equal(read().requests[0].status,'Pending');
+  assert.equal((await team()).statusByStaff.s,'Absent');
+  assert.equal((await review('hr')).status,200);
+  assert.equal(read().requests[0].status,'Approved');
+  const summary=await team();
+  assert.equal(summary.statusByStaff.s,'Present with permission');
+  assert.equal(summary.workedMinutesByStaff.s,undefined);
+  assert.equal(summary.punches.filter(p=>p.staffId==='s').length,1);
+  const checkout=summary.punches.find(p=>p.staffId==='s');
+  assert.equal(checkout.kind,'out');
+  assert.equal(checkout.time,raw[0].time);
+  assert.equal(checkout.duringWorkExcused,true);
+  const response=await call('/api/employee/calendar?month='+yesterday.slice(0,7),'s');
+  const day=response.data.days.find(d=>d.date===yesterday);
+  assert.equal(day.teamCard.status,summary.statusByStaff.s);
+  assert.equal(day.workedMinutes,0);
+  assert.deepEqual(day.missingPunchKinds,[]);
+  assert.deepEqual(read().punches,raw);
+},(w,{yesterday})=>{
+  w.punches=w.punches.filter(p=>p.kind==='out');
+  w.requests=[{id:'during-work-permission',staffId:'s',type:'Attendance excuse',excuseType:'During work',excuseTime:'09:00',
+    date:yesterday,status:'Pending',approvalSteps:['m','hr'],approvalIndex:0}];
+}));
+
+test('during-work permission excuses an empty shift without recording attendance or covering other shifts',()=>{
+  const day='2026-12-07',timestamp=time=>Date.parse(day+'T'+time+':00+03:00'),now=timestamp('23:00');
+  const person={id:'s',periodIds:['am']};
+  const w={workPeriods:[{id:'am',start:'09:00',end:'13:00'},{id:'pm',start:'14:00',end:'17:00'}],
+    workSchedule:{days:[0,1,2,3,4,5,6]},punches:[],requests:[
+      {staffId:'s',date:day,type:'Attendance excuse',excuseType:'During work',excuseTime:'09:00',status:'Approved'}]};
+  const read=()=>attendanceReader(w,person)(day,now);
+  const approved=read();
+  assert.equal(attendanceCardState(approved,person,now).status,'Approved attendance permission');
+  assert.equal(approved.complete,false);
+  assert.equal(approved.workedMinutes,0);
+  assert.deepEqual(approved.records,[]);
+  person.periodIds.push('pm');
+  const split=attendanceCardState(read(),person,now);
+  assert.equal(split.status,'Absent');
+  assert.deepEqual([...split.absent].map(shift=>shift.period.id),['pm']);
+});

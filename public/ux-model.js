@@ -49,11 +49,11 @@ export function approvedEarlyDepartureStarts(requests, staffId, day, ranges) {
   return new Set(approvedDeparturesByShift(requests,staffId,day,ranges).keys());
 }
 
-function approvedArrivalsByShift(requests, staffId, day, ranges) {
+function approvedArrivalsByShift(requests, staffId, day, ranges, excuseType = 'Late arrival') {
   const arrivals = new Map();
   for (const request of requests ?? []) {
     if (request.staffId !== staffId || request.date !== day || request.status !== 'Approved' ||
-        request.type !== 'Attendance excuse' || request.excuseType !== 'Late arrival') continue;
+        request.type !== 'Attendance excuse' || request.excuseType !== excuseType) continue;
     if (!request.excuseTime) {
       if (ranges.length === 1 && !arrivals.has(ranges[0].start)) arrivals.set(ranges[0].start, ranges[0].start);
       continue;
@@ -75,7 +75,7 @@ function arrivalPermissionCoversCheckout({records, start, end}, permissions, now
   return checkout >= approvedAt && checkout <= now;
 }
 
-const attendanceStatusOrder = new Map(['Present', 'Present with permission', 'Working', 'Incomplete record', 'Insufficient hours', 'Absent',
+const attendanceStatusOrder = new Map(['Present', 'Present with permission', 'Approved attendance permission', 'Working', 'Incomplete record', 'Insufficient hours', 'Absent',
   'Between shifts', 'Awaiting clock-in', 'Not started', 'Approved leave', 'Not required'].map((status, index) => [status, index]));
 
 export function compareAttendanceRows(a, b, sort) {
@@ -156,6 +156,7 @@ export function attendanceReader(workspace, person, staffPunches) {
     records.sort(byTime);
     const excused = approvedDeparturesByShift(approved,person.id,day,ranges);
     const approvedArrivals = approvedArrivalsByShift(approved,person.id,day,ranges);
+    const approvedDuringWork = approvedArrivalsByShift(approved,person.id,day,ranges,'During work');
     const missingKinds = new Set();
     let elapsed = 0;
     for (const group of groups.values()) {
@@ -180,7 +181,9 @@ export function attendanceReader(workspace, person, staffPunches) {
       elapsed += group.elapsed;
       const paired = Boolean(group.arrival && group.departure && open === null && !orphanExit);
       group.shortfall = paired && group.flexible ? Math.max(0,(group.period.duration ?? 0)-Math.floor(group.elapsed/minute)) : 0;
-      group.arrivalExcused = arrivalPermissionCoversCheckout(group,approvedArrivals,now);
+      group.duringWorkExcused = !group.arrival && approvedDuringWork.has(group.start) && now >= group.start;
+      const checkedOutWithPermission = group.duringWorkExcused && group.departure && Date.parse(group.departure.time) <= now;
+      group.arrivalExcused = Boolean(checkedOutWithPermission || arrivalPermissionCoversCheckout(group,approvedArrivals,now));
       const recordedEnd = group.period ? undefined : rows.find(r => Number.isFinite(r.shiftEnd))?.shiftEnd;
       const shiftEnd = group.end ?? recordedEnd ?? (ranges.length === 1 ? ranges[0].end : undefined);
       const dayEnd = Date.parse(day+'T00:00:00+03:00')+dayMs;
@@ -190,7 +193,7 @@ export function attendanceReader(workspace, person, staffPunches) {
       group.departureExcused = hasApprovedDeparture && !group.departure && !group.closed;
       if (hasApprovedDeparture && group.arrival && Number.isFinite(excused.get(group.start))) group.approvedDepartureAt = excused.get(group.start);
       group.complete = group.excused || group.arrivalExcused || paired && group.shortfall === 0 && (group.start !== null || !ranges.length);
-      group.issue = !group.complete && group.closed;
+      group.issue = !group.complete && group.closed && !group.duringWorkExcused;
       const working = open !== null && open <= now && Number.isFinite(group.start) && group.start <= now && !group.closed && !orphanExit;
       group.status = group.excused ? 'excused' : group.complete ? 'complete' :
         group.issue ? (group.shortfall ? 'shortfall' : 'incomplete') : working ? 'working' : 'pending';
@@ -205,8 +208,9 @@ export function attendanceReader(workspace, person, staffPunches) {
     const leaveTypes = [...new Set(dayLeaves.map(item => item.type).filter(type => typeof type === 'string' && type.trim()))];
     const holidays = officialHolidaysOn(workspace,person,day);
     const allClosed = shifts.length && shifts.every(g => now > (g.departureEnd ?? -Infinity));
-    const complete = records.length > 0 && shifts.every(g => g.complete || !g.records.length && (leave || holidays.length || person.attendanceExempt));
-    const withPermission = complete && shifts.some(g => g.excused);
+    const complete = records.length > 0 && shifts.every(g => g.complete || !g.records.length &&
+      (g.duringWorkExcused || leave || holidays.length || person.attendanceExempt));
+    const withPermission = complete && shifts.some(g => g.excused || g.duringWorkExcused);
     let status;
     if (records.length) {
       if (complete) status = withPermission ? 'Present with permission' : 'Present';
@@ -219,6 +223,8 @@ export function attendanceReader(workspace, person, staffPunches) {
     else if (holidays.length) status = holidays.map(h => h.name).join(' / ');
     else if (leave) status = 'Approved leave';
     else if (!ranges.length || person.attendanceExempt) status = 'Not required';
+    else if (shifts.some(g => g.duringWorkExcused) && shifts.every(g => g.duringWorkExcused || now < g.arrivalStart))
+      status = 'Approved attendance permission';
     else if (allClosed) status = 'Absent';
     else status = ranges.every(r => now < r.start) ? 'Not started' : 'Awaiting clock-in';
     let required = 0, late = 0, excusedLate = 0, early = 0, excusedEarly = 0;
@@ -242,7 +248,7 @@ export function attendanceCardState(day, employee, now) {
     // Saved punches still belong to their original shift after schedule edits.
     const arrived = shift.records.some(punch => punch.kind === 'in' && Date.parse(punch.time) <= now);
     if (arrived || shift.arrivalExcused) attended.add(shift);
-    else if (!shift.period) continue;
+    else if (!shift.period || shift.duringWorkExcused) continue;
     else if (now > shift.arrivalEnd) absent.add(shift);
     else if (now >= shift.arrivalStart) waiting.add(shift);
     else upcoming.add(shift);

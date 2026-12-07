@@ -604,6 +604,7 @@ function openPunchShift(windows, lastPunch) {
 function attendanceCardPunch(shift,punch,missedArrival) {
   const flags={kind:punch.kind,shiftStatus:missedArrival?'absent':shift.status,shiftClosed:shift.closed};
   if(shift.arrivalExcused)flags.arrivalExcused=true;
+  if(shift.duringWorkExcused)flags.duringWorkExcused=true;
   if(shift.departureExcused)flags.departureExcused=true;
   if(shift.arrivalWithPermission&&punch===shift.arrival)flags.arrivalWithPermission=true;
   if(shift.departureWithPermission&&punch===shift.departure)flags.departureWithPermission=true;
@@ -630,8 +631,9 @@ function employeeCalendar(workspace, employee, firstDay, today, now) {
     const punchPeriods = new Map(result.shifts.flatMap(group => group.records.map(record => [record,group.period?.name])));
     const cardRows=result.shifts.flatMap(shift=>shift.records.length
       ? shift.records.map(punch=>({...attendanceCardPunch(shift,punch,absent.has(shift)),time:punch.time}))
-      : absent.has(shift) || waiting.has(shift)
-        ? [{shiftStatus:absent.has(shift)?'absent':'awaiting-arrival',shiftClosed:shift.closed}] : []);
+      : shift.duringWorkExcused ? [{duringWorkExcused:true,shiftClosed:shift.closed}]
+        : absent.has(shift) || waiting.has(shift)
+          ? [{shiftStatus:absent.has(shift)?'absent':'awaiting-arrival',shiftClosed:shift.closed}] : []);
     const teamCard={status,rows:cardRows,leaveTypes:result.leaveTypes,hasScheduledShift:!employee.attendanceExempt&&ranges.length>0,
       hasApprovedLateArrival:result.hasApprovedLateArrival,
       allScheduledShiftsRecorded:result.shifts.every(shift=>!shift.period||shift.records.length>0)};
@@ -646,6 +648,7 @@ function employeeCalendar(workspace, employee, firstDay, today, now) {
           ...(absent.has(shift) ? {missedArrival:true} : {}),
           ...(waiting.has(shift) ? {awaitingArrival:true} : {}),
           ...(shift?.arrivalExcused ? {arrivalExcused:true,checkoutTime:shift.departure.time} : {}),
+          ...(shift?.duringWorkExcused ? {duringWorkExcused:true} : {}),
           ...(shift?.arrivalWithPermission ? {arrivalWithPermissionTime:shift.arrival.time} : {}),
           ...(shift?.departureWithPermission ? {departureWithPermissionTime:shift.departure.time} : {}),
           ...(shift?.departureExcused ? {departureExcused:true} : {})};
@@ -686,7 +689,8 @@ function teamAttendanceSummary(workspace,employee,metricStaff,branchManager,sign
       const period = shift.period;
       const times = {shiftStart:shift.start,periodName:period?.name ?? null,periodNameEn:period?.nameEn,
         scheduledStart:period?.start && period?.end ? shift.start : null,scheduledEnd:period?.start && period?.end ? shift.end : null,
-        ...(shift.departureExcused ? {departureExcused:true} : {})};
+        ...(shift.departureExcused ? {departureExcused:true} : {}),
+        ...(shift.duringWorkExcused ? {duringWorkExcused:true} : {})};
       const missedArrival=absent.has(shift);
       if (period) {
         const awaitingArrival=waiting.has(shift), beforeArrival=upcoming.has(shift);
@@ -3463,7 +3467,7 @@ export async function handleRequest(req, res, punchBatch) {
       const readAttendance = attendanceReader(workspace,employee,ownPunches);
       const todayAttendance = readAttendance(today,now);
       const firstArrivalWindow = !todayAttendance.leave && !todayAttendance.holidays.length && !employee.attendanceExempt
-        ? todayAttendance.shifts.find(item=>item.period && !item.arrivalExcused) : undefined;
+        ? todayAttendance.shifts.find(item=>item.period && !item.arrivalExcused && !item.duringWorkExcused) : undefined;
       const arrivalOpensAt = firstArrivalWindow?.arrivalStart ?? null;
       const arrivalClosesAt = firstArrivalWindow ? firstArrivalWindow.arrivalEnd + 1 : null;
       const overnightShift = !shift || shift.assignment.date !== today || now < shift.start
