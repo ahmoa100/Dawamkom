@@ -242,8 +242,10 @@ try {
     assert.equal(await page.getByRole('button',{name:'نقل للمرحلة التالية',exact:true}).count(),0);
     const stageReview=page.locator('#recruitment-candidate-popover [data-review-stage=hr]');
     assert.equal(await stageReview.locator('summary bdi').innerText(),'7.5/10');
-    assert.equal(await stageReview.locator('.candidate-stage-score-row:visible').count(),0);
-    await stageReview.locator('summary').click();
+    assert.equal(await stageReview.evaluate(element=>element.open),true);
+    assert.equal(await stageReview.locator('.candidate-stage-score-row:visible').count(),5);
+    const path=page.locator('#recruitment-candidate-popover .candidate-path');
+    assert.equal(await path.evaluate(element=>element.open),false);
     assert.deepEqual(await stageReview.locator('.candidate-stage-score-row bdi').allTextContents(),['8/10','6/10','9/10','7/10','7.5/10']);
     assert.equal(await stageReview.locator('.candidate-stage-evaluator').innerText(),'مقيّم تجريبي');
     if(width===1240){
@@ -282,7 +284,7 @@ try {
       await card.click();
       const popup=page.locator('#recruitment-candidate-popover');
       const stage=popup.locator('[data-review-stage=language]');
-      await stage.locator('summary').click();
+      assert.equal(await stage.evaluate(element=>element.open),true);
       await stage.getByText('لا توجد معايير تقييم لهذه المرحلة.',{exact:true}).waitFor();
       assert.equal(await stage.locator('.candidate-stage-score-row,.candidate-stage-stars').count(),0);
       assert.equal(await popup.locator('.candidate-compact-scorecard').count(),0);
@@ -294,7 +296,7 @@ try {
       await note.waitFor({state:'hidden'});
       const openCard=popup.locator('[data-review-stage=language]');
       if(!await popup.isVisible())await card.click();
-      await openCard.locator('summary').click();
+      assert.equal(await openCard.evaluate(element=>element.open),true);
       await openCard.getByText('تم إرسال موعد الزيارة.',{exact:true}).waitFor();
       assert.equal(await openCard.locator('.candidate-stage-score-row').count(),0);
     }
