@@ -174,7 +174,7 @@ export function recruitmentContactPage(data, today, search) {
         ? {alreadyAdded:true,stage:campaignStages.get(members.get(item.id))??{id:members.get(item.id)}} : {})}
     : {id:item.id,name:item.name,source:item.source,city:item.city,intakeStatus:item.intakeStatus,
       excluded:item.excluded,doNotContact:item.doNotContact,contactOwnerId:item.contactOwnerId,
-      lastContactOn:item.lastContactOn,englishAssessment:assessmentIds.has(item.id)});
+      lastContactOn:item.lastContactOn,applicationsCount:item.applications?.length??0,englishAssessment:assessmentIds.has(item.id)});
   return {contacts,total:matches.length,page,...(unmatchedPhones===undefined?{}:{unmatchedPhones})};
 }
 

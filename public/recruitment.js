@@ -1,3 +1,4 @@
+import { applicationFormCards, applicationFormEditor, applicationEditorValues, initializeApplicationEditor, applicationResponses } from './recruitment-application-builder.js';
 import {beginSaveControl, saveInBackground} from './background-save.js';
 import {contactChannelIcon as stageChannelIcon} from './ux.js';
 import {xlsxRows, delimitedRows} from './employee-import.js';
@@ -471,12 +472,13 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     '<p class="hint">'+englishMarker(item)+' '+englishPending+'</p>';
   const contactPanel = item => {
     if (!item) return '';
-    const panels={info:'البيانات',activity:'سجل التواصل',scores:'التقييمات',campaigns:'الترشيحات'};
+    const panels={info:'البيانات',activity:'سجل التواصل',scores:'التقييمات',campaigns:'الترشيحات',...(item.applications?.length?{applications:'نماذج التقديم'}:{})};
     const ratings=Object.entries(latestScores(item.id));
     const memberships=history(item.id);
     const stageReviews=cardTab==='scores'?contactStageReviews(memberships):'';
     const detailFields=Object.keys(candidateLabels).filter(key=>!['name','phone','email','city'].includes(key)&&item[key]);
     const contents={
+      applications:cardTab==='applications'?applicationResponses(item):'',
       info:'<dl class="recruitment-contact-essentials"><div><dt>الجوال</dt><dd><bdi dir="ltr">'+esc(item.phone||'—')+'</bdi></dd></div>'+
         '<div><dt>المسؤول</dt><dd>'+esc(ownerName(item.contactOwnerId)||'غير مسند')+'</dd></div>'+
         '<div class="recruitment-contact-email"><dt>البريد الإلكتروني</dt><dd><bdi dir="ltr">'+esc(item.email||'—')+'</bdi></dd></div>'+
@@ -527,7 +529,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       people.map(item=>'<tr data-recruit="contact-card" data-id="'+
       esc(item.id)+'"'+(item.id===contactId?' class="is-selected"':'')+'>'+
       (pick?'<td class="recruitment-contact-pick"><input type="checkbox" data-contact-pick="'+esc(item.id)+'" aria-label="تحديد '+esc(item.name)+'"></td>':'')+'<td>'+
-      '<button type="button" class="table-action" aria-expanded="'+(item.id===contactId)+'"'+englishDescription(item)+'>'+esc(item.name)+englishMarker(item)+'</button></td><td>'+
+      '<button type="button" class="table-action" aria-expanded="'+(item.id===contactId)+'"'+englishDescription(item)+'>'+esc(item.name)+englishMarker(item)+'</button>'+(item.applicationsCount?'<small class="hint"> · طلب تقديم</small>':'')+'</td><td>'+
       esc(contactSources(item))+'</td><td>'+esc(item.city||'—')+'</td><td><span class="recruitment-status">'+esc(contactStatus(item))+
       '</span></td><td>'+esc(ownerName(item.contactOwnerId)||'—')+'</td><td><bdi>'+esc(item.lastContactOn?dateText(item.lastContactOn):'—')+'</bdi></td></tr>').join('')+
       '</tbody></table></div>'+(people.length||contactLoading||contactError?'':'<p class="empty">لا توجد جهات اتصال مطابقة.</p>')+
@@ -1149,6 +1151,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       '<button type="button" class="button secondary compact recruitment-stage-fit" data-recruit="fit-stages"'+
         (scale===1?' hidden':'')+'>ملاءمة المراحل للعرض</button>'+moveControls()+
       (data.access.edit?'<div class="recruitment-campaign-actions">'+button('تعديل المراحل','stages')+
+      button(current.applicationForm?'تعديل نموذج التقديم':'إنشاء نموذج تقديم','edit-application-form')+
+      (current.applicationForm?.active?button('نسخ رابط التقديم','copy-application-link'):'')+
       (firstStage?'<button type="button" class="button primary" data-recruit="stage-add-contact" data-id="'+esc(firstStage.id)+'">+ إضافة مرشحين</button>':'')+'</div>':'')+
       '</div>'+opportunity+
       (moveFeedback?.campaignId===current.id?'<p class="recruitment-move-feedback" role="'+(moveFeedback.failed?'alert':'status')+'">'+esc(moveFeedback.text)+'</p>':'')+
@@ -1165,11 +1169,12 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       ['pool','جهات الاتصال','جدارات · تمهير · أخرى'],
       ['campaigns','الترشيحات','إنشاء ترشيح ومتابعة مراحله'],
       ['criteria','معايير الاختيار','المعايير المستخدمة في الترشيحات'],
+      ['forms','نماذج التقديم','إنشاء رابط تقديم للمتقدمين'],
     ].map(([id,title,description])=>'<button type="button" class="settings-tile" data-recruit="mode" data-id="'+id+'"'+
       (id==='pool'?' aria-description="إجمالي جهات الاتصال '+contactCount+'"':'')+'><span><strong>'+title+'</strong><span class="hint">'+
       esc(description)+'</span></span>'+(id==='pool'?'<bdi class="recruitment-contact-count" aria-hidden="true">'+contactCount+'</bdi>':'')+
       '</button>').join('')+'</div>';
-    const section = {pool:'جهات الاتصال',campaigns:'الترشيحات',criteria:'معايير الاختيار'}[mode];
+    const section = {pool:'جهات الاتصال',campaigns:'الترشيحات',criteria:'معايير الاختيار',forms:'نماذج التقديم'}[mode];
     const current = mode==='campaigns' ? campaign() : null;
     if(current&&suggestionsOpen)void loadSuggestions();
     if(mode==='campaigns'&&campaignId&&!current)void ensureCampaign();
@@ -1197,7 +1202,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         '<p class="hint">لا توجد معايير اختيار.</p>')+'</section>';
     host.classList.toggle('is-campaign-board',Boolean(current));
     host.innerHTML = (current?'':back)+
-      (mode==='landing'?home:mode==='criteria'?criteria:mode==='pool'?pool():current?campaignView(current,filtersOpen,back):campaignStatus+list())+'<p role="alert" data-recruit-error></p>';
+      (mode==='landing'?home:mode==='criteria'?criteria:mode==='pool'?pool():mode==='forms'?applicationFormCards(data.campaigns,data.access.edit,companyPrefix):current?campaignView(current,filtersOpen,back):campaignStatus+list())+'<p role="alert" data-recruit-error></p>';
     savedStageReview='';
     const input = host.querySelector('[name=query]');
     if (input) {
@@ -2699,6 +2704,34 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       drawer('حذف معيار من المكتبة','<form><p>حذف «'+esc(item.label)+'»؟ يبقى المعيار في الترشيحات التي تستخدمه وتبقى درجاته محفوظة.</p>'+
         '<p role="alert"></p>'+submit('حذف من المكتبة')+'</form>',
         async()=>update({operation:'delete-criterion',criterionId:id}));
+    }
+    else if(action==='copy-application-link') {
+      const item=data.campaigns.find(entry=>entry.id===(id||campaignId));
+      if(!item?.applicationForm?.active)return;
+      const url=new URL(companyPrefix+'/apply/'+item.applicationForm.id,location.origin).href;
+      const status=control.closest('.job-form-card')?.querySelector('[data-job-form-status]')??host.querySelector('[data-recruit-error]');
+      status.hidden=false;
+      try{await navigator.clipboard.writeText(url);status.textContent='تم نسخ الرابط.';}
+      catch{status.replaceChildren();const selectable=document.createElement('input');selectable.value=url;selectable.readOnly=true;
+        selectable.setAttribute('aria-label','رابط التقديم');status.append(selectable);selectable.select();}
+    }
+    else if(action==='edit-application-form') {
+      if(!data.access.edit)return;
+      const selected=id||campaignId;
+      if(!selected&&!data.campaigns.some(item=>!item.applicationForm)){
+        host.querySelector('[data-recruit-error]').textContent='أنشئ ترشيحًا جديدًا لإضافة نموذج تقديم له.';
+        return;
+      }
+      control.disabled=true;
+      try{
+        const existing=selected?(await readView('application-form',{campaign:selected})).form:null;
+        const dialog=drawer(existing?'تعديل نموذج التقديم':'إنشاء نموذج تقديم',
+          form(applicationFormEditor(data.campaigns,selected,existing)),
+          async(_,editor)=>update(applicationEditorValues(editor,selected)));
+        dialog.id='recruitment-application-editor';
+        initializeApplicationEditor(dialog.querySelector('form'),data.campaigns,selected,existing);
+      }catch(error){host.querySelector('[data-recruit-error]').textContent=error.message;}
+      finally{control.disabled=false;}
     }
     else if(action==='edit-criteria'){drawer('معايير الاختيار',form('<label>المعايير الافتراضية<textarea name="criteria" maxlength="500">'+esc(data.criteria)+'</textarea></label>'),null, values=>({operation:'criteria',criteria:values.get('criteria').trim()}));}
     else if (action==='mode') {

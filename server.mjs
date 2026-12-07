@@ -19,6 +19,7 @@ import {officialHolidays,holidaySettings,officialHolidaysOn,holidayCalendarSnaps
 import {runtime, assertRuntimeWrite} from './runtime-mode.mjs';
 import {effectiveNotificationPreferences,effectiveNotificationSettings,documentReminderDays,documentExpiryStatus} from './public/notification-preferences.js';
 import {applyPunchCorrection, correctionPeriods, periodPunches} from './public/punch-correction.js';
+import { applicationFormPage, findApplicationForm, saveApplicationForm, submitApplication } from './recruitment-application-forms.mjs';
 import {requestRecovery,consumeRecovery,RecoveryThrottle,recoveryMessage} from './password-recovery.mjs';
 import {accountEmail,payrollApprovedEmail,followUpAssignmentEmail,followUpMentionEmail,newEmploymentEmail,endedEmploymentEmail,activationEmailSent,recordActivationEmail} from './public/account-email.js';
 import { ibanBank, normalizeIban, validSaudiIban } from './public/saudi-iban.js';
@@ -111,6 +112,8 @@ const files = new Map([
   ['/board-sketch.js', ['board-sketch.js', 'text/javascript']],
   ['/board-thinking.js', ['board-thinking.js', 'text/javascript']],
   ['/recruitment.js', ['recruitment.js', 'text/javascript']],
+  ['/public-job-application.js', ['public-job-application.js', 'text/javascript']],
+  ['/recruitment-application-builder.js', ['recruitment-application-builder.js', 'text/javascript']],
   ['/recruitment-phone.js', ['recruitment-phone.js', 'text/javascript']],
   ['/recruitment-contacts.js', ['recruitment-contacts.js', 'text/javascript']],
   ['/recruitment-import-headers.js', ['recruitment-import-headers.js', 'text/javascript']],
@@ -2372,6 +2375,7 @@ async function deliverRecoveryMail(job, changed=false) {
   }catch(error){console.error('Password recovery mail unavailable:',error.name);return false;}
 }
 const recoveryThrottle=new RecoveryThrottle();
+const applicationThrottle=new RecoveryThrottle();
 
 function employmentMailRecipients(workspace, endingStaffId) {
   const settings=workspace.employmentMailSettings;
@@ -2603,6 +2607,7 @@ export async function handleRequest(req, res, punchBatch) {
   const url = new URL(req.url, 'http://localhost');
   const companyRoute = url.pathname.match(/^\/company\/([a-f0-9-]{36})(\/.*)?$/);
   const path = companyRoute ? companyRoute[2] || '/' : url.pathname;
+  const applicationSubmitRoute = path.match(/^\/api\/job-application\/([a-f0-9-]{36})$/i);
   if (privateManagerPreview && !companyRoute &&
       ['/demo','/preview-access','/super-admin'].includes(path.replace(/\/+$/g,''))) {
     res.writeHead(404, { 'Cache-Control': 'no-store' });
@@ -2715,6 +2720,12 @@ export async function handleRequest(req, res, punchBatch) {
     if (companyRoute) {
       if (!partner) return send(404, { error: 'الشركة غير موجودة.' });
       if (partner.suspended) return send(403, { error: 'تم إيقاف الوصول إلى حساب الشركة.' });
+      const applicationRoute = path.match(/^\/apply\/([a-f0-9-]{36})\/?$/i);
+      if (req.method === 'GET' && applicationRoute) {
+        const active = findApplicationForm(partner.workspace.recruitment, applicationRoute[1]);
+        return send(active ? 200 : 404, applicationFormPage(partner.name,active?.campaign,active?.form,
+          companyPrefix+'/api/job-application/'+applicationRoute[1]),'text/html');
+      }
       if (req.method === 'GET' && path === '/api/company-session') {
         return send(hasCompanyAccess ? 200 : 401, { signedIn: hasCompanyAccess });
       }
@@ -2801,6 +2812,7 @@ export async function handleRequest(req, res, punchBatch) {
         return send(200, { url: companyPrefix + '/' });
       }
       if (path !== '/employee' && !path.startsWith('/api/employee/') &&
+          !(req.method==='POST' && applicationSubmitRoute) &&
           !(companyEmployee?.status==='Active' && ['/team-boards','/api/team-boards'].includes(path))) {
         if (!hasCompanyAccess) {
           if (path.startsWith('/api/')) return send(401, { error: 'سجّل الدخول إلى حساب الشركة.' });
@@ -3224,11 +3236,16 @@ export async function handleRequest(req, res, punchBatch) {
         ...candidate,englishAssessment:assessments.get(candidate.id),
         ...(recruitmentAccess.edit?{accommodation}:{}),
       }));
-      const campaigns=data.campaigns.map(({evaluationResets,members,removedMembers,...campaign})=>
-        paginated && campaign.id!==campaignId
+      const campaigns=data.campaigns.map(({evaluationResets,members,removedMembers,applicationForm,...campaign})=>{
+        if (applicationForm) {
+          const {id,title,active:published,submissionCount}=applicationForm;
+          campaign.applicationForm={id,title,active:published,submissionCount};
+        }
+        return paginated && campaign.id!==campaignId
           ? {...campaign,memberCount:members.length,members:contactId ? members.filter(member=>member.candidateId===contactId) : [],
             removedMembers:contactId ? removedMembers?.filter(member=>member.candidateId===contactId) : undefined}
-          : {...campaign,members,removedMembers});
+          : {...campaign,members,removedMembers};
+      });
       let contactCount=0;
       const contactCities=new Set();
       if (paginated) for (const item of data.candidates) if (!item.removedFromContactsOn) {
@@ -3255,6 +3272,12 @@ export async function handleRequest(req, res, punchBatch) {
     if (req.method === 'GET' && path === '/api/recruitment') {
       if (!demo && (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view)) return send(403,{error:'لا تملك صلاحية الاطلاع على التوظيف.'});
       const view=url.searchParams.get('view');
+      if (view==='application-form') {
+        if (!recruitmentAccess.edit) return send(403,{error:'لا تملك صلاحية تعديل نماذج التقديم.'});
+        const campaign = recruitmentState(workspace).campaigns.find(item=>item.id===url.searchParams.get('campaign'));
+        if (!campaign) return send(404,{error:'الترشيح غير موجود.'});
+        return send(200,{form:campaign.applicationForm??null});
+      }
       if (view==='contacts') return send(200,recruitmentContactPage(recruitmentState(workspace),date(),url.searchParams));
       if (view==='suggestions') {
         const data=recruitmentState(workspace);
@@ -3729,7 +3752,7 @@ export async function handleRequest(req, res, punchBatch) {
       for await (const part of req) {
         size += part.length;
         if (size > (path === '/api/organization' ? organizationBodyLimit : path === '/api/documents' ? documentBodyLimit : path === '/api/recruitment' ? 1024 * 1024 : path === '/api/team-boards' ? (boardSpace==='tasks'&&boardActor&&url.searchParams.has('taskId')?3*attachmentBodyLimit:512*1024) : path === '/api/documents/suggest' ? 160000 : ['/api/account/avatar','/api/employee/avatar'].includes(path) ? 700000 : ['/api/follow-up/create','/api/employee/follow-up/tickets'].includes(path) ? 6 * attachmentBodyLimit : ['/api/employee/requests', '/api/payroll', '/api/work-assignments', '/api/follow-up/update','/api/follow-up/choices'].includes(path) ? attachmentBodyLimit :
-          path === '/api/issued-reports' ? 2 * 1024 * 1024 : path === '/api/encouragement-settings' ? 256 * 1024 : 8192)) {
+          path.startsWith('/api/job-application/') ? 65536 : path === '/api/issued-reports' ? 2 * 1024 * 1024 : path === '/api/encouragement-settings' ? 256 * 1024 : 8192)) {
           return send(413, { error: 'Request too large.' });
         }
         chunks.push(part);
@@ -3744,6 +3767,20 @@ export async function handleRequest(req, res, punchBatch) {
       return send(409, { error: 'تغيّرت بيانات الشركة. أعد المحاولة.' });
     }
     if (!body || typeof body !== 'object' || Array.isArray(body)) return send(400, { error: 'Invalid request.' });
+    if (applicationSubmitRoute) {
+      const token=applicationSubmitRoute[1];
+      const current=partner && workspace.recruitment;
+      if (!findApplicationForm(current,token)) return send(404,{error:'رابط التقديم غير متاح.'});
+      if (body.website) return send(400,{error:'تحقق من بيانات النموذج.'});
+      const source=hash(String(req.headers['x-forwarded-for']??req.socket.remoteAddress??'').split(',').at(-1).trim());
+      if (!applicationThrottle.allow(partner.id+'|'+source)) return send(429,{error:'محاولات كثيرة. حاول لاحقًا.'});
+      const recruitment=structuredClone(current);
+      let changed;
+      try { changed=submitApplication(recruitment,token,body,date()); }
+      catch(error){return send(400,{error:error.message});}
+      if(changed)await saveWorkspace({...workspace,recruitment});
+      return send(200,{ok:true});
+    }
     if(path==='/api/wallet-accounts'){
       if (!walletCanManage) return send(403,{error:'ليست لديك صلاحية تعديل الحسابات.'});
       if (!credentialsVault||!walletScope) return send(503,{error:'الحسابات غير متاحة حاليًا.'});
@@ -4034,7 +4071,12 @@ export async function handleRequest(req, res, punchBatch) {
       if(!moveOnly)normalizeRecruitmentPhones(next);
       const actor = demo ? 'مسؤول المعاينة' : signedIntoCompany ? partner.contactName || partner.name : employee.nameAr || employee.name;
       let result;
-      try { result=updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,
+      try {
+        if(body.operation==='save-application-form'){
+          if(body.version!==next.recruitment.version)return send(409,{error:'تغيّرت بيانات التوظيف. حدّث الصفحة وحاول مرة أخرى.'});
+          saveApplicationForm(next.recruitment.campaigns.find(item=>item.id===body.campaignId),body.form);
+          next.recruitment.version++;
+        } else result=updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,
         demo ? 'public-demo' : signedIntoCompany ? `company:${partner.id}` : `employee:${employee.id}`,
         ...(moveOnly?[]:[recruitmentContactOwners(workspace),recruitmentStageEvaluators(workspace),recruitmentStageAssignees(workspace)])); }
       catch (error) { return send(400,{error:error.message}); }
