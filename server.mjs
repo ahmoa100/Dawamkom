@@ -135,6 +135,7 @@ const files = new Map([
   ['/employee-notifications-sw.js', ['employee-notifications-sw.js', 'text/javascript']],
   ['/company-auth.js', ['company-auth.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],
+  ['/manager-stitch.css', ['manager-stitch.css', 'text/css']],
   ['/leaflet.css', ['leaflet.css', 'text/css']],
   ['/brand-reference.png', ['brand-reference.png', 'image/png']],
   ['/apple-touch-icon.png', ['apple-touch-icon.png', 'image/png']],
@@ -168,6 +169,7 @@ files.set('/document-reader.js',['document-reader.js','text/javascript']);
 const dataFile = new URL('./.dawamak-demo.json', import.meta.url);
 const tempFile = new URL('./.dawamak-demo.tmp', import.meta.url);
 const host = process.env.DAWAMAK_HOST || '127.0.0.1';
+const privateManagerPreview = runtime.mode === 'preview' && process.env.DAWAMAK_ISOLATED_SERVICE === 'dawamkom-design-staging';
 const hostedDemo = host !== '127.0.0.1';
 const previewLifetime = 8 * 60 * 60;
 const digest = (value) => createHash('sha256').update(value).digest();
@@ -2589,6 +2591,11 @@ export async function handleRequest(req, res, punchBatch) {
   const url = new URL(req.url, 'http://localhost');
   const companyRoute = url.pathname.match(/^\/company\/([a-f0-9-]{36})(\/.*)?$/);
   const path = companyRoute ? companyRoute[2] || '/' : url.pathname;
+  if (privateManagerPreview && !companyRoute &&
+      ['/demo','/preview-access','/super-admin'].includes(path.replace(/\/+$/g,''))) {
+    res.writeHead(404, { 'Cache-Control': 'no-store' });
+    return res.end('Not found');
+  }
   const requestPartners = punchBatch?.partners ?? partners;
   const partner = companyRoute && requestPartners.find(item => item.id === companyRoute[1]);
   const companyPrefix = partner ? '/company/' + partner.id : '';
@@ -2945,7 +2952,8 @@ export async function handleRequest(req, res, punchBatch) {
     }
     if (path === '/admin' || path.startsWith('/admin/')) return await handleAdmin(req, res, url);
     if (!companyRoute && req.method === 'GET' && path === '/') {
-      return send(200, readFileSync(new URL('./public/workspace-login.html', import.meta.url)), 'text/html');
+      const login = readFileSync(new URL('./public/workspace-login.html', import.meta.url), 'utf8');
+      return send(200, privateManagerPreview ? login.replace('id="workspace-demo"', 'id="workspace-demo" hidden') : login, 'text/html');
     }
     if (!companyRoute && path === '/api/workspace-lookup') {
       if (req.method !== 'POST') return send(405, { error: 'Method not allowed.' });

@@ -1,0 +1,258 @@
+/* Stitch manager preview. The employee portal and the platform console keep their own themes. */
+html[data-stitch-manager]:not(.super-admin-layout) {
+  --stitch-page:#101c21;
+  --stitch-sidebar:#0f2a2f;
+  --ui-surface:#192b32;
+  --ui-control:#25414a;
+  --ui-ink:#f2f7f7;
+  --muted:#acc4c8;
+  --line:#39545c;
+  --ui-accent:#39b67f;
+  --ui-on-accent:#0d2a21;
+  --ui-positive:#74e5a0;
+  --stitch-focus:#74e5a0;
+  --stitch-on-sidebar:#f2f7f7;
+  --stitch-sidebar-muted:#c0d8d5;
+  --ui-hover:color-mix(in srgb,var(--ui-accent) 14%,var(--ui-surface));
+  --dark-surface:var(--ui-surface);
+  --dark-raised:var(--ui-control);
+  --local-divider:var(--line);
+  --panel:var(--ui-surface);
+  --text:var(--ui-ink);
+  --font-en:var(--font-ar);
+  background:var(--stitch-page);
+  color:var(--ui-ink);
+}
+html[data-stitch-manager][data-theme="light"]:not(.super-admin-layout) {
+  --stitch-page:#e8e5dc;
+  --stitch-sidebar:#245e57;
+  --ui-surface:#efede5;
+  --ui-control:#d8e1d6;
+  --ui-ink:#263e3c;
+  --muted:#536c67;
+  --line:#b9c8bd;
+  --ui-accent:#286e60;
+  --ui-on-accent:#fff;
+  --ui-positive:#205a43;
+  --stitch-focus:#286e60;
+}
+html[data-stitch-manager][data-appearance="medium"]:not(.super-admin-layout) {
+  --stitch-page:#899e9c;
+  --stitch-sidebar:#245e57;
+  --ui-surface:#afbfba;
+  --ui-control:#93aaa5;
+  --ui-ink:#183532;
+  --muted:#29473f;
+  --line:#7b9690;
+  --ui-accent:#245e57;
+  --ui-on-accent:#fff;
+  --ui-positive:#174942;
+  --stitch-focus:#174942;
+}
+html[data-stitch-manager][data-design]:not(.super-admin-layout) body { background:var(--stitch-page); }
+html[data-stitch-manager][data-design]:not(.super-admin-layout) .sidebar {
+  width:260px;
+  gap:22px;
+  padding:20px 16px;
+  background:var(--stitch-sidebar);
+  color:var(--stitch-on-sidebar);
+  border:0;
+}
+html[data-stitch-manager][data-design] .sidebar :is(.brand,.sidebar-foot,.local-nav-label) { color:var(--stitch-sidebar-muted); }
+html[data-stitch-manager][data-design] .sidebar .brand {color:var(--stitch-on-sidebar);}
+html[data-stitch-manager][data-design] .sidebar .workspace {
+  background:#ffffff14;
+  border-color:#ffffff38;
+  border-radius:12px;
+  min-height:48px;
+  color:var(--stitch-on-sidebar);
+}
+html[data-stitch-manager][data-design] .sidebar #nav { gap:12px; }
+html[data-stitch-manager][data-design] .sidebar #nav .local-nav-group { border-color:#ffffff30; }
+html[data-stitch-manager][data-design] .sidebar #nav :is(a,.workspace-nav-toggle) {
+  color:var(--stitch-on-sidebar);
+  padding:8px 12px;
+  min-height:38px;
+  font-size:14px;
+  border-radius:9px;
+}
+html[data-stitch-manager][data-design] .sidebar #nav :is(a,.workspace-nav-toggle):hover {background:#ffffff18;}
+html[data-stitch-manager][data-design] .sidebar #nav a[aria-current] {
+  background:#ffffff20;
+  border-inline-start:3px solid #74e5a0;
+  box-shadow:none;
+}
+html[data-stitch-manager][data-design] .sidebar #nav :focus-visible { outline-color:#74e5a0; }
+html[data-stitch-manager][data-design]:not(.super-admin-layout) .shell { margin-inline-start:260px; }
+html[data-stitch-manager][data-design]:not(.super-admin-layout) .topbar {
+  min-height:64px;
+  background:var(--ui-surface);
+  color:var(--ui-ink);
+  border-color:var(--line);
+  justify-content:flex-start;
+}
+html[data-stitch-manager][data-design]:not(.super-admin-layout) .topbar .management-topbar-actions { margin-inline-start:auto; }
+html[data-stitch-manager][data-design]:not(.super-admin-layout) .topbar #crumb { display:none; }
+.stitch-page-search { position:relative; flex:0 1 336px; min-inline-size:130px; }
+.stitch-page-search input { width:100%; }
+#stitch-search-results {
+  position:absolute;
+  inset:calc(100% + 6px) 0 auto;
+  z-index:30;
+  border:1px solid var(--line);
+  background:var(--ui-surface);
+  color:var(--ui-ink);
+  border-radius:12px;
+  padding:8px;
+  box-shadow:0 12px 30px #0002;
+}
+#stitch-search-results a { display:block; padding:8px 10px; border-radius:8px; }
+#stitch-search-results a:is(:hover,:focus-visible) { background:var(--ui-hover); }
+html[data-stitch-manager][data-design]:not(.super-admin-layout) #main { padding:28px clamp(16px,2.35vw,36px) 40px; }
+html[data-stitch-manager][data-design] #main :is(h1,.stitch-heading h1) { font-size:26px; font-weight:800; }
+html[data-stitch-manager][data-design] #main h2 { font-size:17px; font-weight:700; }
+.stitch-heading { margin-block-end:22px; }
+html[data-stitch-manager][data-design] #main .stitch-heading h1 { margin:0 0 4px; }
+.stitch-heading p { margin:0; font-size:14px; color:var(--muted); }
+html[data-stitch-manager][data-design] #main .payroll-heading .stitch-heading,
+html[data-stitch-manager][data-design] #main .settings-page-header .stitch-heading { margin:0; }
+html[data-stitch-manager][data-design] #main :is(.payroll-heading,.settings-page-header):has(.stitch-heading) { align-items:center; margin-block-end:22px; }
+html[data-stitch-manager][data-design]:not(.super-admin-layout) :is(#main,.topbar,dialog) :is(input:not([type=checkbox],[type=radio],[type=file]),select,textarea) {
+  background:var(--ui-surface);
+  color:var(--ui-ink);
+  border-color:var(--line);
+  border-radius:9px;
+}
+html[data-stitch-manager][data-design]:not(.super-admin-layout) :is(#main,.topbar,dialog) :is(input:not([type=checkbox],[type=radio],[type=file]),select,.button:not(.compact)) { min-block-size:40px; }
+html[data-stitch-manager][data-design]:not(.super-admin-layout) :is(#main,dialog,.topbar) .button.primary {
+  background:var(--ui-accent);
+  color:var(--ui-on-accent);
+  border-color:var(--ui-accent);
+  border-radius:9px;
+}
+html[data-stitch-manager][data-design]:not(.super-admin-layout) :is(#main,dialog,.topbar) .button.secondary { border-radius:9px; }
+html[data-stitch-manager][data-design]:not(.super-admin-layout) :is(#main,dialog,.topbar) :focus-visible { outline-color:var(--stitch-focus); }
+html[data-stitch-manager][data-design] #main :is(.card,.settings-tile,.metric) {
+  background:var(--ui-surface);
+  color:var(--ui-ink);
+  border:1px solid var(--line);
+  border-radius:16px;
+}
+html[data-stitch-manager][data-design] #main :is(.card,.metric,.settings-tile) { padding:20px; }
+html[data-stitch-manager][data-design] #main .workspace-home-hero {
+  padding:24px;
+  margin-block:0 24px;
+  min-block-size:116px;
+  border:1px solid #ffffff26;
+  border-radius:16px;
+  background:linear-gradient(112deg,#245e57,#123c39);
+  color:#f2f7f7;
+}
+html[data-stitch-manager][data-design] #main .workspace-home-hero span { color:#e2f3ed; background:#ffffff1e; border:1px solid #ffffff31; border-radius:999px; padding:7px 14px; }
+html[data-stitch-manager][data-design] #main .metrics { grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; margin-block:0 24px; }
+html[data-stitch-manager][data-design] #main .metric strong { font-size:30px; font-weight:800; color:var(--ui-ink); line-height:1.1; }
+html[data-stitch-manager][data-design] #main .metric span { color:var(--muted); font-size:14px; }
+html[data-stitch-manager][data-design] #main a.metric:is(:hover,:focus-visible) { background:var(--ui-hover); }
+html[data-stitch-manager][data-design] #main .stitch-metric-icon {
+  display:inline-grid;
+  place-items:center;
+  inline-size:34px;
+  block-size:34px;
+  margin-block-end:8px;
+  border-radius:10px;
+  background:var(--ui-hover);
+  color:var(--ui-positive);
+}
+.stitch-metric-icon svg { width:19px; height:19px; }
+html[data-stitch-manager][data-design] #main .local-overview-queue { gap:20px; }
+html[data-stitch-manager][data-design] #main .local-overview-queue .home-review-card { inline-size:100%; }
+html[data-stitch-manager][data-design] #main[data-manager-page="home"] > section.card { position:relative; }
+.stitch-section-link { display:inline-flex; gap:5px; align-items:center; color:var(--ui-positive); margin-block-end:8px; font-weight:700; }
+html[data-stitch-manager][data-design] #main :is(.card,.table-wrap) { overflow-wrap:anywhere; }
+html[data-stitch-manager][data-design] #main .table-wrap { border:1px solid var(--line); border-radius:12px; }
+html[data-stitch-manager][data-design] #main table :is(th,td) { border-color:var(--line); padding:10px 12px; }
+html[data-stitch-manager][data-design] #main table th { background:var(--ui-control); }
+html[data-stitch-manager][data-design] #main :is(.request-filters,.schedule-tabs) {
+  gap:6px;
+  border-radius:12px;
+  border:1px solid var(--line);
+  background:var(--stitch-page);
+  padding:5px;
+  margin-block-end:16px;
+  width:fit-content;
+  max-width:100%;
+}
+html[data-stitch-manager][data-design] #main :is(.request-filters,.schedule-tabs) button {
+  background:transparent;
+  border:1px solid transparent;
+  border-radius:8px;
+  color:var(--ui-ink);
+  padding:7px 11px;
+  min-block-size:38px;
+}
+html[data-stitch-manager][data-design] #main :is(.request-filters,.schedule-tabs) button[aria-pressed=true] {
+  background:var(--ui-surface);
+  border-color:var(--line);
+  color:var(--ui-ink);
+  font-weight:800;
+}
+html[data-stitch-manager][data-design] #main .ux-tab-count { background:var(--ui-control); color:var(--ui-ink); border-radius:999px; }
+html[data-stitch-manager][data-design] #main .daily-attendance-header { margin-block-end:12px; }
+html[data-stitch-manager][data-design] #main .settings-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; margin-block-end:24px; }
+html[data-stitch-manager][data-design] #main .settings-tile { min-block-size:112px; align-items:center; gap:13px; }
+html[data-stitch-manager][data-design] #main .settings-tile::after {
+  content:'';
+  flex:none;
+  width:7px;
+  height:7px;
+  margin-inline-start:auto;
+  border-top:1.5px solid var(--muted);
+  border-inline-end:1.5px solid var(--muted);
+  rotate:45deg;
+}
+html[data-stitch-manager][dir=rtl] #main .settings-tile::after { rotate:-45deg; }
+html[data-stitch-manager][data-design] #main .settings-icon {
+  min-width:40px;
+  min-height:40px;
+  display:grid;
+  place-items:center;
+  border-radius:11px;
+  background:var(--ui-hover);
+  color:var(--ui-positive);
+}
+html[data-stitch-manager][data-design] #main .settings-tile .hint { margin-block-start:4px; font-size:13px; }
+@media (max-width:1080px) {
+  html[data-stitch-manager][data-design] #main .settings-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width:800px) {
+  html[data-stitch-manager][data-design]:not(.super-admin-layout) .sidebar { width:100%; gap:8px; padding:10px 14px; }
+  html[data-stitch-manager][data-design]:not(.super-admin-layout) .shell { margin-inline-start:0; }
+}
+@media (max-width:640px) {
+  html[data-stitch-manager][data-design] #main .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  html[data-stitch-manager][data-design] #main .local-overview-queue { grid-template-columns:minmax(0,1fr); }
+  html[data-stitch-manager][data-design] #main .workspace-home-hero { flex-wrap:wrap; }
+  html[data-stitch-manager][data-design] #main .settings-grid { grid-template-columns:minmax(0,1fr); }
+  html[data-stitch-manager][data-design] #main .settings-page-header { flex-wrap:wrap; }
+}
+
+html[data-stitch-manager][data-design] #main .local-overview-queue {
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-items:stretch;
+  margin-block-end:20px;
+}
+.stitch-pending-row {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:10px 0;
+  border-bottom:1px solid var(--line);
+}
+.stitch-pending-row:last-child { border:0; }
+.stitch-pending-row small { display:block; color:var(--muted); }
+.stitch-pending-row :is(.badge,.actions) { white-space:nowrap; }
+html[data-stitch-manager][data-design] #main .stitch-pending-row .actions { margin-block-start:4px; }
+@media (max-width:1050px) {
+  html[data-stitch-manager][data-design] #main .local-overview-queue { grid-template-columns:minmax(0,1fr); }
+}

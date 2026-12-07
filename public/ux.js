@@ -132,6 +132,24 @@ export function mountAttendanceFilters(options=latest) {
   if(!filters)return;
   const key=options.companyPrefix+':attendance-status';
   const count=q('#ux-attendance-count');
+  const metrics=q('.stitch-attendance-metrics');
+  if(metrics){
+    const statuses=all('#attendance-results [data-attendance-status]').map(badge=>badge.dataset.attendanceStatus);
+    const tiles=[
+      [words('Employees','الموظفون'),statuses.length,'staff'],
+      [words('Present / at work','حاضر / على رأس العمل'),statuses.filter(status=>['Present','Present with permission','Working','Between shifts'].includes(status)).length,'attendance'],
+      [words('Awaiting clock-in','بانتظار تسجيل الحضور'),statuses.filter(status=>['Awaiting clock-in','Pending attendance'].includes(status)).length,'followup'],
+      [words('Absent','غياب'),statuses.filter(status=>status==='Absent').length,'leaves'],
+    ];
+    metrics.replaceChildren(...tiles.map(([label,value,mark])=>{
+      const tile=el('div',null,'metric');
+      const glyph=el('span',null,'stitch-metric-icon');
+      glyph.setAttribute('aria-hidden','true');
+      glyph.innerHTML=icon(mark);
+      tile.append(glyph,el('span',label),el('strong',new Intl.NumberFormat(options.language).format(value)));
+      return tile;
+    }));
+  }
   let select=q('#ux-attendance-status',filters);
   if(!select){
     select=el('select');select.id='ux-attendance-status';
@@ -548,7 +566,12 @@ export function mountManagerUX(options) {
     if(name){button.innerHTML=icon(name);if(!button.hasAttribute('aria-label'))button.setAttribute('aria-label',words(name==='close'?'Close':name==='edit'?'Edit':'Copy',name==='close'?'إغلاق':name==='edit'?'تعديل':'نسخ'));}
   }
   for(const [selector,name,label]of [['#account-profile-link','user',options.t('View personal profile')],['#account-password-link','key',options.t('Change password')]]){const link=q(selector);if(link)link.innerHTML=label+' '+icon(name);}
-  const environment = q('#demo-label'); if (environment) environment.textContent = ['localhost','127.0.0.1'].includes(location.hostname) ? words('Local preview','معاينة محلية') : '';
+  const environment = q('#demo-label');
+  if (environment) {
+    environment.textContent = location.hostname.startsWith('dawamkom-design-staging.')
+      ? words('Private preview','معاينة خاصة')
+      : ['localhost','127.0.0.1'].includes(location.hostname) ? words('Local preview','معاينة محلية') : '';
+  }
   if (environment?.textContent === '') environment.closest('.sidebar-foot').hidden = true;
   const topbar = q('.management-topbar-actions');
   q('.ux-scope')?.remove();

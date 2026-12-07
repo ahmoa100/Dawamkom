@@ -48,6 +48,13 @@ const pages = {
   mobile: ['Staff view', '◉'],
 };
 const localDesign = document.documentElement.dataset.design === 'local';
+const stitchManager = document.documentElement.hasAttribute('data-stitch-manager') && location.pathname !== '/super-admin';
+const stitchNavigation = [
+  ['Daily work', 'العمل اليومي', ['home','requests','attendance','followup','tasks']],
+  ['Team', 'الفريق', ['staff','leaves','recruitment','documents']],
+  ['Finance and reports', 'المالية والتقارير', ['reports','payroll']],
+  ['', '', ['settings']],
+];
 const workspaceNavigation = [
   ['Workspace','مساحة العمل'], ['People','الموظفون والدوام'], ['Operations','العمليات'],
   ['Finance and reports','المالية والتقارير'], ['Administration','الإدارة'],
@@ -304,6 +311,46 @@ function mountDirectManagerAssignment(dialog,list,L){
  refresh();
 }
 document.addEventListener('click',event=>{const button=event.target.closest('[data-home-review]');if(button)openHomeReview(button.dataset.homeReview);});
+function stitchHeading(heading, description) {
+  return '<div class="stitch-heading"><h1>'+esc(heading)+'</h1><p>'+esc(description)+'</p></div>';
+}
+function mountStitchNavigationSearch() {
+  const box = $('.stitch-page-search');
+  const input = box.querySelector('input');
+  const results = $('#stitch-search-results');
+  const label = L('ابحث عن صفحة','Find a page');
+  box.hidden = false;
+  input.placeholder = label;
+  input.setAttribute('aria-label',label);
+  const close = () => { results.hidden = true; };
+  const update = () => {
+    const query = normalizeSearch(input.value);
+    if (!query) { close(); return; }
+    const links = [...$('#nav').querySelectorAll('a')].filter(link => normalizeSearch(link.textContent).includes(query));
+    results.replaceChildren(...links.map(link => {
+      const result = document.createElement('a');
+      result.href = link.href;
+      result.textContent = [...link.childNodes].filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join('').trim() || link.textContent.trim();
+      result.target = link.target;
+      result.rel = link.rel;
+      return result;
+    }));
+    if (!links.length) results.textContent = L('لا توجد صفحات مطابقة.','No matching pages.');
+    results.hidden = false;
+  };
+  input.oninput = input.onfocus = update;
+  box.onfocusout = event => { if (!box.contains(event.relatedTarget)) close(); };
+  box.onkeydown = event => {
+    if (event.key === 'Escape') { input.value = ''; input.focus(); close(); }
+    if (event.key === 'ArrowDown' && event.target === input && !results.hidden && results.querySelector('a')) {
+      event.preventDefault();
+      results.querySelector('a').focus();
+    }
+    if (event.key === 'Enter' && event.target === input && !results.hidden) results.querySelector('a')?.click();
+  };
+  results.onclick = event => { if (event.target.closest('a')) { input.value = ''; close(); } };
+  close();
+}
 function home() {
   const active = state.staff.filter((person) => person.status === 'Active');
   const pending = state.requests.filter((item) => item.status === 'Pending');
@@ -317,8 +364,25 @@ function home() {
   const greeting = language === 'ar' ? (name ? 'أهلًا بك يا ' : 'أهلًا بك') : (name ? 'Welcome, ' : 'Welcome');
   const overview = '<section class="hero workspace-home-hero"><div><h1>' + greeting + (name ? '<bdi>' + esc(name) + '</bdi>' : '') + '</h1></div><span>' +
     esc(dateText(state.today)) + '</span></section><div class="metrics">' + metrics.map(([label, count, route]) =>
-      '<a class="metric" href="#' + route + '"><span>' + t(label) + '</span><strong>' + count + '</strong></a>').join('') +
+      '<a class="metric" href="#' + route + '">' + (stitchManager ? '<span class="stitch-metric-icon" aria-hidden="true">'+icon(route)+'</span>' : '') + '<span>' + t(label) + '</span><strong>' + count + '</strong></a>').join('') +
     '</div>';
+  if (stitchManager) {
+    const todayPunches = punchesByEmployee(state.punches);
+    const attendance = active.filter(person => present.has(person.id)).slice(0,5).map(person => {
+      const now = Date.now();
+      const entry = attendanceReader(state,person,todayPunches.get(person.id) ?? [])(state.today,now);
+      return [esc(staffName(person)), attendanceStatusDisplay(entry,person,now).markup,
+        time(entry.records.find(punch => punch.kind === 'in')?.time)];
+    });
+    return stitchHeading(L('الرئيسية','Dashboard'), L('نظرة عامة على الحضور والطلبات وفريق العمل.','An overview of attendance, requests and your team.')) + overview +
+      '<div class="local-overview-queue">'+card(L('تحتاج انتباهك','Needs your attention'),'<div id="home-review-cards">'+homeReviewCards()+'</div>')+
+      card(t('Awaiting approval'),'<a class="stitch-section-link" href="#requests">'+L('عرض الطلبات','View requests')+' <span aria-hidden="true">'+L('←','→')+'</span></a>'+
+        '<div class="stitch-pending-list">'+requestRows(pending.slice(0,5),true).map(row=>
+          '<div class="stitch-pending-row"><div><strong>'+row[0]+'</strong><small>'+row[1]+'</small></div><div>'+row[3]+(row[4]==='—'?'':row[4])+'</div></div>').join('')+
+          (!pending.length?'<p class="empty">'+t('No requests to show.')+'</p>':'')+'</div>')+'</div>' +
+      card(L('الحضور اليوم','Today’s attendance'),'<a class="stitch-section-link" href="#attendance">'+esc(t('Attendance'))+' <span aria-hidden="true">'+L('←','→')+'</span></a>'+
+        table([t('Staff member'),t('Status'),t('First punch-in')],attendance,L('لا توجد بصمات دخول اليوم.','No clock-ins today.')));
+  }
   if (localDesign) {
     return overview +
       '<div class="local-overview-queue">'+card(t('Awaiting approval'),requestTable(pending,true))+
@@ -327,7 +391,7 @@ function home() {
   return overview + card(language==='ar'?'تحتاج انتباهك':'Needs your attention', '<div id="home-review-cards">'+homeReviewCards()+'</div>') + card(t('Awaiting approval'), requestTable(pending, true));
 }
 function requests() {
-  return '<div class="payroll-heading"><h1>' + t('Requests') + '</h1><button type="button" class="button primary" data-new-desktop-request>' + t('New request') + '</button></div><section id="manager-device-requests" class="card">' + requestInbox(requestManagerSession) + '</section>';
+  return '<div class="payroll-heading">' + (stitchManager ? stitchHeading(t('Requests'), L('راجع طلبات الفريق وتابع مسار الموافقة.','Review team requests and track approvals.')) : '<h1>' + t('Requests') + '</h1>') + '<button type="button" class="button primary" data-new-desktop-request>' + t('New request') + '</button></div><section id="manager-device-requests" class="card">' + requestInbox(requestManagerSession) + '</section>';
 }
 async function openDesktopRequest(profilePerson) {
   const L=(ar,en)=>language==='ar'?ar:en;
@@ -1796,7 +1860,7 @@ function branchFilter(id, selected, minimum = 2) {
 }
 
 function attendance() {
-  const heading = '<h1>' + t('Attendance') + '</h1>' +
+  const heading = (stitchManager ? stitchHeading(t('Attendance'), L('تابع حضور الفريق والورديات اليومية.','Track team attendance and daily shifts.')) : '<h1>' + t('Attendance') + '</h1>') +
     '<div class="schedule-tabs" role="group" aria-label="' + esc(t('Attendance')) + '">' +
     [['daily', 'Attendance'], ['schedule', 'Work schedules']].map(([id, label]) =>
       '<button type="button" data-attendance-tab="' + id + '" aria-pressed="' + (attendanceTab === id) + '">' +
@@ -1808,7 +1872,7 @@ function attendance() {
     weekday: 'long', timeZone: 'UTC',
   }).format(new Date(day + 'T00:00:00Z'));
   const hasSelection=Boolean(attendanceListBranch || attendanceJobTitle || attendanceSelectedEmployees);
-  return heading + '<section class="card daily-attendance-card"><header class="daily-attendance-header"><div class="daily-attendance-day">' +
+  return heading + (stitchManager ? '<div class="metrics stitch-attendance-metrics" aria-live="polite"></div>' : '') + '<section class="card daily-attendance-card"><header class="daily-attendance-header"><div class="daily-attendance-day">' +
       '<h2><time datetime="'+esc(day)+'">'+esc(weekday)+'</time></h2>' +
       '<div class="attendance-date-controls" role="group" aria-label="' + t('Date') + '">' +
       '<button type="button" data-attendance-step="-1" aria-label="' + t('Previous day') + '">' + (language === 'ar' ? '→' : '←') + '</button>' +
@@ -2509,7 +2573,7 @@ function mountSettingsSearch() {
 }
 function settings() {
   const sections = Object.entries(settingsSections).filter(([path]) => path !== 'settings/leave-types' && (!superAdmin || path === 'settings/organization'));
-  return '<div class="settings-page-header"><h1>' + t('Settings') + '</h1>' +
+  return '<div class="settings-page-header">' + (stitchManager ? stitchHeading(t('Settings'), L('أدر إعدادات المنشأة والصلاحيات وتفضيلات العمل.','Manage company settings, permissions, and work preferences.')) : '<h1>' + t('Settings') + '</h1>') +
     '<input type="search" id="settings-search" aria-label="' + L('ابحث في الإعدادات','Search settings') +
     '" placeholder="' + L('ابحث في الإعدادات','Search settings') + '"></div>' +
     (state.isCompanyOwner && !superAdmin && canResumeSetupGuide(state) ? '<p><button type="button" class="button secondary" id="restart-setup-guide">' + t('Resume / restart setup tour') + '</button></p>' : '') +
@@ -3541,6 +3605,7 @@ function reportLinks(sections) {
       '</span></a>').join('') + '</div>';
 }
 function reports() {
+  if (stitchManager) return stitchHeading(t('Reports'), L('أنشئ تقارير الحضور وراجع التقارير الصادرة.','Create attendance reports and review issued exports.')) + reportLinks({...reportTypes,'reports/catalog':reportSections['reports/catalog']}) + card(t('Issued report history'), issuedReports());
   return '<h1>' + t('Reports') + '</h1>' + reportLinks(reportSections);
 }
 function reportExportToolbar(periodButtonId, start, end) {
@@ -4859,15 +4924,16 @@ function render() {
     esc(t('Expired documents') + ': ' + expiredLabel) + '">' + expiredLabel + '</span>' : '';
   const pendingFollowUps=pendingFollowUpCount(state,state.today);
   const followUpBadge=pendingFollowUps?'<span class="nav-follow-up-badge" role="img" aria-label="'+esc((language==='ar'?'مهام متابعة غير مكتملة: ':'Pending follow-ups: ')+new Intl.NumberFormat(language).format(pendingFollowUps))+'"><bdi>'+esc(pendingFollowUps>99?'99+':new Intl.NumberFormat(language).format(pendingFollowUps))+'</bdi></span>':'';
-  $('#nav').innerHTML = sidebarGroups.map((group,index) => {
+  const navigation = stitchManager ? stitchNavigation : sidebarGroups.map((keys,index) => [...workspaceNavigation[index],keys]);
+  $('#main').dataset.managerPage = page;
+  $('#nav').innerHTML = navigation.map(([en, ar, group]) => {
     const links = group.filter(key => key !== 'payroll' || state.canViewPayroll !== false).map(key => {
     if (key === 'tasks') return workspaceNav();
     const [name, mark] = pages[key];
     return '<a href="#' + key + '"' + (navPage === key ? ' aria-current="page"' : '') + '><span aria-hidden="true">' +
     (localDesign ? icon(key==='mobile'?'user':key) : mark) + '</span>' + t(name) + (key === 'documents' ? documentAlert : key==='followup'?followUpBadge:'') + '</a>';
     }).join('');
-    return localDesign ? '<div class="local-nav-group"><span class="local-nav-label">'+
-      workspaceNavigation[index][language==='ar'?1:0]+'</span>'+links+'</div>' : links;
+    return localDesign ? '<div class="local-nav-group">'+(en ? '<span class="local-nav-label">'+L(ar,en)+'</span>' : '')+links+'</div>' : links;
   }).join(localDesign?'':'<span class="sidebar-group-divider" aria-hidden="true"></span>');
   $('#main').innerHTML = section
     ? '<a class="settings-back" href="#settings">' + t('Back to Settings') + '</a><h1>' +
@@ -4877,6 +4943,7 @@ function render() {
       (page === 'reports/catalog' ? reportLinks(reportTypes) : followUp ? attendanceFollowUp() : page === 'reports/attendance' ?
         '<div id="attendance-report-result"></div>' + attendanceReportDialog() : page === 'reports/absence' ?
         '<div id="absence-report-result"></div>' + absenceReportDialog() : page === 'reports/issued' ? issuedReports() : '') : views[page]();
+  if (stitchManager) mountStitchNavigationSearch();
   const ticketDivider = $('#main [data-ticket-divider]');
   if (ticketDivider) mountTicketDivider(ticketDivider);
   if (page === 'settings') mountSettingsSearch();
@@ -4889,7 +4956,7 @@ function render() {
     const panel = $('#attendance-follow-up');
     mountAttendanceFollowUp(panel, page.slice('reports/'.length));
   }
-  if (page === 'reports/issued') mountIssuedReports();
+  if (page === 'reports/issued' || (stitchManager && page === 'reports')) mountIssuedReports();
   const documentDialog = $('#document-upload-dialog');
   if (page === 'documents') {
     for (const group of document.querySelectorAll('[data-document-branch]')) {
@@ -4923,6 +4990,7 @@ function render() {
   if (page === 'requests') {
     const panel = $('#manager-device-requests');
     panel.requestMarkup = requestInbox(requestManagerSession);
+    if (stitchManager) mountRequestFilters({ state, language, companyPrefix, t, staffName, bindSideDrawer });
     refreshRequestInbox(panel);
   }
   const branchDrawer = $('#branch-edit-drawer');
