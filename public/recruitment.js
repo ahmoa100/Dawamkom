@@ -605,7 +605,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const classifications=Object.fromEntries(Object.entries(sourceOptions()).map(([id,label])=>
       [id,label.replace(/^(تمهير سابق|موظف سابق) معنا$/,'$1')]));
     return '<div class="recruitment-split recruitment-pool-layout"><section class="recruitment-workspace" aria-labelledby="recruitment-contacts-title">'+
-      '<header class="recruitment-contacts-heading"><h1 id="recruitment-contacts-title">جهات الاتصال</h1>'+
+      '<header class="recruitment-contacts-heading stitch-page-header"><div class="stitch-heading"><h1 id="recruitment-contacts-title">جهات الاتصال</h1></div>'+
       (data.access.edit?'<div class="recruitment-pool-actions">'+button('إضافة شخص','candidate',true)+button('إضافة من ملف','import')+'</div>':'')+
       '</header><div class="recruitment-contact-controls"><div class="recruitment-contact-filters">'+field('query','بحث بالاسم أو الجوال',false,'search')+
       '<label>تخصيص<select data-contact-source-filter>'+options(classifications,contactSource)+'</select></label>'+

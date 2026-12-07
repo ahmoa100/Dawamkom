@@ -63,7 +63,7 @@ export function actionError(message, root = q('dialog[open] form') ?? q('#main')
   note.textContent = message;
 }
 
-function mountFilters(root, { key, items, target, groups = [], statuses = [], statusTabs = false, onFiltered }) {
+function mountFilters(root, { key, items, target, groups = [], statuses = [], statusCounts, onFiltered }) {
   if (!root || q('.ux-list-toolbar', root)) return;
   const saved = readPageFilter(key, { search: '', branch: '', status: '' });
   const params=new URLSearchParams(location.hash.split('?')[1]??'');
@@ -79,13 +79,15 @@ function mountFilters(root, { key, items, target, groups = [], statuses = [], st
   status.append(new Option(words('All statuses', 'كل الحالات'), ''), ...statuses.map(([id, name]) => new Option(name, id))); status.value = saved.status;
   const reset = el('button', words('Reset filters', 'مسح المرشحات'), 'button secondary compact'); reset.type = 'button';
   const count = el('output', '', 'ux-result-count'); count.setAttribute('aria-live', 'polite');
-  const tabs=statusTabs?el('div',null,'document-wallet-statuses'):null;
+  const tabs=statusCounts?el('div',null,'document-wallet-statuses'):null;
   if(tabs) {
     tabs.setAttribute('role','group');
     tabs.setAttribute('aria-label',words('Document status','حالة المستند'));
+    const format = new Intl.NumberFormat(document.documentElement.lang || 'ar');
     for (const {value,text} of status.options) {
       const button=el('button',text,'button secondary compact');
       button.type='button'; button.dataset.walletStatus=value||'all';
+      button.append(el('bdi',format.format(value ? statusCounts[value] : items.length),'ux-tab-count'));
       button.onclick=()=>{status.value=value;update();};
       tabs.append(button);
     }
@@ -198,9 +200,9 @@ function mountDocuments(options) {
   });
   const format=new Intl.NumberFormat(document.documentElement.lang||'ar');
   const groups=[{id:'_company',name:words('Company documents','مستندات المنشأة')},...state.locations];
-  mountFilters(root, { key: companyPrefix + ':documents', items, target: item => rows.get(item.id), groups, statusTabs:true, statuses: [
+  mountFilters(root, { key: companyPrefix + ':documents', items, target: item => rows.get(item.id), groups, statusCounts:counts, statuses: [
     ['expired', words('Expired', 'منتهية')], ['soon', words('Expiring soon', 'قريبة الانتهاء')], ['valid', words('Valid', 'سارية')], ['none', words('No expiry date', 'بدون تاريخ')],
-  ].map(([key, label]) => [key, label + ' (' + format.format(counts[key]) + ')']), onFiltered:filtered=>{
+  ], onFiltered:filtered=>{
     for(const group of all('[data-document-branch]',root)){
       const visible=all('tr:not([hidden]) [data-wallet-document]',group).length;
       group.hidden=filtered&&!visible;

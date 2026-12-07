@@ -5,6 +5,7 @@ import {runTicketWorkflowAction,ticketStageLabel,ticketTime,ticketWorkflowButton
 const params = new URLSearchParams(location.search);
 const prefix = location.pathname.replace(/\/team-boards\/?$/, '');
 const employee = params.get('audience') === 'employee';
+if (!employee) document.documentElement.dataset.stitchWorkspace = '';
 const space = !params.has('board') && params.get('space') === 'tasks' ? 'tasks'
   : params.get('space') === 'workflow' ? 'workflow' : 'boards';
 let english = false;

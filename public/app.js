@@ -312,7 +312,7 @@ function mountDirectManagerAssignment(dialog,list,L){
 }
 document.addEventListener('click',event=>{const button=event.target.closest('[data-home-review]');if(button)openHomeReview(button.dataset.homeReview);});
 function stitchHeading(heading, description) {
-  return '<div class="stitch-heading"><h1>'+esc(heading)+'</h1><p>'+esc(description)+'</p></div>';
+  return '<div class="stitch-heading"><h1>'+esc(heading)+'</h1>'+(description ? '<p>'+esc(description)+'</p>' : '')+'</div>';
 }
 function mountStitchNavigationSearch() {
   const box = $('.stitch-page-search');
@@ -1688,9 +1688,11 @@ function staff() {
       '<p class="empty staff-branch-no-matches">' + (language === 'ar' ? 'لا يوجد موظفون يطابقون المرشحات في هذا الفرع.' : 'No employees in this branch match the filters.') + '</p>' +
       staffTable(group.people) + '</details>').join('');
   }
-  return title(t('Staff'), t('Manage your staff list and prepare invitations.')) +
-      '<div class="period-toolbar staff-add-toolbar"><button type="button" id="add-staff" class="button primary" aria-expanded="' +
-      addingStaff + '" aria-haspopup="dialog">' + t('Add employee') + '</button><button type="button" id="import-staff" class="button secondary">'+(language==='ar'?'استيراد موظفين':'Import employees')+'</button></div>' +
+  const heading = t('Staff'), description = t('Manage your staff list and prepare invitations.');
+  const actions = '<div class="period-toolbar staff-add-toolbar"><button type="button" id="add-staff" class="button primary" aria-expanded="' +
+    addingStaff + '" aria-haspopup="dialog">' + t('Add employee') + '</button><button type="button" id="import-staff" class="button secondary">'+L('استيراد موظفين','Import employees')+'</button></div>';
+  return (stitchManager ? '<header class="stitch-page-header">'+stitchHeading(heading,description)+actions+'</header>' :
+    title(heading,description)+actions) +
     (addingStaff || editingStaff ? staffEditor(branches) : '') +
     '<section class="card staff-directory"><h2>' + t('Staff directory') + '</h2>' +
     staffDirectory + '</section>' +
@@ -2091,7 +2093,7 @@ function openPunchAudit(){
   document.body.append(dialog);dialog.showModal();void load();
 }
 function leaves() {
-  return title(t('Leave balances'), '') + annualLeaveBalances();
+  return (stitchManager ? stitchHeading(t('Leave balances'), '') : title(t('Leave balances'), '')) + annualLeaveBalances();
 }
 
 const settingsSections = {
@@ -4143,7 +4145,8 @@ function documents() {
     '><summary>' + esc(branches.get(id)) + ' <small>' + new Intl.NumberFormat(language).format(files.length) + '</small></summary>' +
     table(['Document name','Document expiry date','Reminder status','Actions'].map(t),files.map(documentRow),
       t('No documents uploaded yet.'),'document-wallet-table') + '</details>').join('');
-  return '<header class="document-wallet-heading"><h1>' + t('Documents') + '</h1><div class="actions document-wallet-toolbar">' + (canManage ? '<button type="button" class="button primary" id="open-document-upload">' + t('Upload document') +
+  const heading = stitchManager ? stitchHeading(t('Documents'), '') : '<h1>'+t('Documents')+'</h1>';
+  return '<header class="document-wallet-heading'+(stitchManager?' stitch-page-header':'')+'">'+heading+'<div class="actions document-wallet-toolbar">' + (canManage ? '<button type="button" class="button primary" id="open-document-upload">' + t('Upload document') +
     '</button>' : '') + (walletUrl ? '<button type="button" class="button secondary" id="copy-document-wallet" data-wallet-url="' + esc(walletUrl) + '">' +
       (arabic ? 'نسخ الرابط' : 'Copy link') + '</button><span id="copy-document-wallet-status" role="status"></span>' : '') +
     '</div></header><section class="card document-wallet" data-can-view="' + canView + '" data-can-manage="' + canManage + '"><div class="document-wallet-controls"></div>' +
@@ -4285,7 +4288,9 @@ function followup(){
  const subsections=[['tickets',L('التذاكر','Tickets')],['automatic',L('متابعات آلية','Automatic follow-ups')]];
  const markup=ticketSubview==='tickets'?manualTicketParts():null;
  const create=markup&&canManageFollowUpUI()?'<button type="button" class="button primary" data-create-follow-up>＋ '+L('فتح تذكرة','Open ticket')+'</button>':'';
- return '<header class="ticket-wf-page-head"><h1>'+L('مركز المتابعة','Follow-up centre')+'</h1>'+
+ const heading=L('مركز المتابعة','Follow-up centre');
+ return '<header class="ticket-wf-page-head'+(stitchManager?' stitch-page-header':'')+'">'+
+ (stitchManager?stitchHeading(heading,''):'<h1>'+heading+'</h1>')+
  '<div class="schedule-tabs" role="group">'+subsections.map(([key,label])=>'<button type="button" data-ticket-view="'+key+'" aria-pressed="'+(ticketSubview===key)+'">'+label+'</button>').join('')+'</div>'+create+'</header>'+
  (markup?'<div class="ticket-wf-card-zone"><div data-ticket-stats>'+markup.filters+'</div><div class="ticket-wf-card-body"><div class="ticket-wf-main-queue"><div class="ticket-wf-search-bar"><input type="search" data-ticket-search aria-label="'+L('البحث في التذاكر','Search tickets')+'" placeholder="'+L('ابحث بالعنوان أو رقم التذكرة','Search by title or ticket number')+'" value="'+esc(ticketSearch)+'"></div><div data-ticket-queue>'+markup.queue+'</div></div><div data-ticket-attention-list>'+markup.attention+'</div></div></div>'+
  '<section id="ticket-wf-detail-panel" class="card ticket-wf-detail ticket-wf-inspector" aria-label="'+L('تفاصيل التذكرة','Ticket details')+'"'+(!ticketInspectorOpen||!activeTicket?' hidden':'')+'><header class="ticket-wf-inspector-head"><strong>'+L('تفاصيل التذكرة','Ticket details')+'</strong><button type="button" class="button secondary compact" data-ticket-close aria-label="'+L('إغلاق التفاصيل','Close details')+'">×</button></header><div data-ticket-detail>'+markup.detail+'</div></section>':automaticFollowUps());
@@ -4370,10 +4375,10 @@ function manualTicketParts(){
  const visible=items.filter(item=>matches(item,ticketFilter));
  const selected=(ticketInspectorOpen?all.find(item=>item.id===activeTicket):null)??visible.find(item=>item.id===activeTicket)??visible[0];
  activeTicket=selected?.id??null;
- const filters='<div class="ticket-wf-filters" role="group">'+ticketFilters.map(key=>{
+ const filters='<div class="ticket-wf-filters" role="group" aria-label="'+L('حالة التذكرة','Ticket status')+'">'+ticketFilters.map(key=>{
   const label=key==='archive'?L('الأرشيف','Archive'):key==='all'?L('الكل','All'):
    key==='overdue'?L('متأخرة','Overdue'):ticketStageLabel(key,L);
-  return '<button type="button" class="ticket-wf-stat" data-ticket-filter="'+key+'" aria-pressed="'+(key===ticketFilter)+'"><span>'+label+'</span><bdi>'+items.filter(item=>matches(item,key)).length+'</bdi></button>';
+  return '<button type="button" class="ticket-wf-stat" data-ticket-filter="'+key+'" aria-pressed="'+(key===ticketFilter)+'"><span>'+label+'</span><bdi class="ux-tab-count">'+items.filter(item=>matches(item,key)).length+'</bdi></button>';
  }).join('')+'</div>';
  const queue=visible.length?'<div class="ticket-wf-card-grid">'+visible.map(item=>{
   const w=item.ticketWorkflow;

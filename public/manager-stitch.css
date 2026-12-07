@@ -1,5 +1,5 @@
-/* Stitch manager preview. The employee portal and the platform console keep their own themes. */
-html[data-stitch-manager]:not(.super-admin-layout) {
+/* Shared design for the desktop manager website and workspace surfaces. */
+html:is([data-stitch-manager],[data-stitch-workspace]):not(.super-admin-layout) {
   --stitch-page:#101c21;
   --stitch-sidebar:#0f2a2f;
   --ui-surface:#192b32;
@@ -23,7 +23,7 @@ html[data-stitch-manager]:not(.super-admin-layout) {
   background:var(--stitch-page);
   color:var(--ui-ink);
 }
-html[data-stitch-manager][data-theme="light"]:not(.super-admin-layout) {
+html:is([data-stitch-manager],[data-stitch-workspace])[data-theme="light"]:not(.super-admin-layout) {
   --stitch-page:#e8e5dc;
   --stitch-sidebar:#245e57;
   --ui-surface:#efede5;
@@ -36,7 +36,7 @@ html[data-stitch-manager][data-theme="light"]:not(.super-admin-layout) {
   --ui-positive:#205a43;
   --stitch-focus:#286e60;
 }
-html[data-stitch-manager][data-appearance="medium"]:not(.super-admin-layout) {
+html:is([data-stitch-manager],[data-stitch-workspace])[data-appearance="medium"]:not(.super-admin-layout) {
   --stitch-page:#899e9c;
   --stitch-sidebar:#245e57;
   --ui-surface:#afbfba;
@@ -172,7 +172,7 @@ html[data-stitch-manager][data-design] #main :is(.card,.table-wrap) { overflow-w
 html[data-stitch-manager][data-design] #main .table-wrap { border:1px solid var(--line); border-radius:12px; }
 html[data-stitch-manager][data-design] #main table :is(th,td) { border-color:var(--line); padding:10px 12px; }
 html[data-stitch-manager][data-design] #main table th { background:var(--ui-control); }
-html[data-stitch-manager][data-design] #main :is(.request-filters,.schedule-tabs) {
+html[data-stitch-manager][data-design] #main :is(.request-filters,.schedule-tabs,.ticket-wf-filters,.document-wallet-statuses) {
   gap:6px;
   border-radius:12px;
   border:1px solid var(--line);
@@ -182,7 +182,7 @@ html[data-stitch-manager][data-design] #main :is(.request-filters,.schedule-tabs
   width:fit-content;
   max-width:100%;
 }
-html[data-stitch-manager][data-design] #main :is(.request-filters,.schedule-tabs) button {
+html[data-stitch-manager][data-design] #main :is(.request-filters,.schedule-tabs,.ticket-wf-filters,.document-wallet-statuses) button {
   background:transparent;
   border:1px solid transparent;
   border-radius:8px;
@@ -190,7 +190,7 @@ html[data-stitch-manager][data-design] #main :is(.request-filters,.schedule-tabs
   padding:7px 11px;
   min-block-size:38px;
 }
-html[data-stitch-manager][data-design] #main :is(.request-filters,.schedule-tabs) button[aria-pressed=true] {
+html[data-stitch-manager][data-design] #main :is(.request-filters,.schedule-tabs,.ticket-wf-filters,.document-wallet-statuses) button[aria-pressed=true] {
   background:var(--ui-surface);
   border-color:var(--line);
   color:var(--ui-ink);
@@ -256,3 +256,107 @@ html[data-stitch-manager][data-design] #main .stitch-pending-row .actions { marg
 @media (max-width:1050px) {
   html[data-stitch-manager][data-design] #main .local-overview-queue { grid-template-columns:minmax(0,1fr); }
 }
+
+/* Status filters use the same selected surface and round count badges as Requests. */
+html[data-stitch-manager][data-design] #main [data-ticket-stats] .ticket-wf-filters,
+html[data-stitch-manager][data-design] #main .document-wallet-statuses {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  position:static;
+  margin:0;
+}
+html[data-stitch-manager][data-design] #main :is(.ticket-wf-filters,.document-wallet-statuses) button,
+html[data-stitch-manager][data-design] #main .ticket-wf-page-head [data-ticket-view] {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex-wrap:nowrap;
+  gap:6px;
+  white-space:nowrap;
+  font-size:inherit;
+  box-shadow:none;
+}
+html[data-stitch-manager][data-design] #main [data-ticket-view][aria-pressed=true]:not(:focus-visible) {
+  outline:none;
+}
+html[data-stitch-manager][data-design] #main :is(.ticket-wf-filters,.document-wallet-statuses) button:not([aria-pressed=true]):hover {
+  background:var(--ui-hover);
+}
+html[data-stitch-manager][data-design] #main :is(.ticket-wf-filters,.document-wallet-statuses) [aria-pressed=true] .ux-tab-count {
+  background:var(--ui-control);
+  color:var(--ui-ink);
+}
+html[data-stitch-manager][data-design] #main .ticket-wf-card-zone {
+  --ticket-card-fill:var(--ui-surface);
+  --ticket-corner:16px;
+}
+html[data-stitch-manager][data-design] #main .ticket-wf-attention > header bdi {
+  background:var(--ui-control);
+  border-radius:999px;
+}
+html[data-stitch-manager][data-design] #main .stitch-page-header {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  justify-content:space-between;
+  gap:12px 16px;
+  padding:0;
+  margin-block:0 22px;
+}
+html[data-stitch-manager][data-design] #main .stitch-page-header .stitch-heading { margin:0; }
+html[data-stitch-manager][data-design] #main .stitch-page-header .staff-add-toolbar {
+  gap:8px;
+  flex-wrap:wrap;
+  margin:0;
+}
+html[data-stitch-manager][data-design] #main .stitch-page-header :is(.payroll-eye,.document-wallet-toolbar) {
+  margin:0;
+}
+html[data-stitch-manager][data-design] #main :is(.document-wallet-heading,.recruitment-contacts-heading).stitch-page-header {
+  position:static;
+  background:transparent;
+  border:0;
+}
+html[data-stitch-manager][data-design] #main .ticket-wf-page-head .schedule-tabs { margin:0; }
+html[data-stitch-manager][data-design] #main .document-wallet-controls .ux-no-results {
+  margin-block:0;
+}
+
+/* Match the manager palette inside the independently rendered workspace canvas. */
+html[data-stitch-workspace] {
+  --page:var(--stitch-page);
+  --control:var(--ui-control);
+  --fg:var(--ui-ink);
+  --dots:var(--line);
+  --active:var(--ui-control);
+  --focus:var(--stitch-focus);
+}
+html[data-stitch-workspace] body { font-family:"Dawamkom Workspace",Tahoma,"Segoe UI",sans-serif; }
+html[data-stitch-workspace] :is(.workspace,.layout aside,#workspaceTasks,dialog) { border-radius:16px; }
+html[data-stitch-workspace] .workspace-head h1 { font-size:26px; }
+html[data-stitch-workspace] #workspaceTasks {
+  inline-size:min(100%,1190px);
+  padding-inline:20px;
+}
+html[data-stitch-workspace] :is(.workspace-task-controls,.workspace-task-views) { gap:8px; }
+html[data-stitch-workspace] .workspace-task-views {
+  padding:5px;
+  border:1px solid var(--line);
+  border-radius:12px;
+  background:var(--page);
+}
+html[data-stitch-workspace] .workspace-task-views button {
+  min-block-size:38px;
+  padding-inline:11px;
+}
+html[data-stitch-workspace] .workspace-task-views button[aria-pressed=true] { font-weight:700; }
+html[data-stitch-workspace] :is(#workspaceTasks,.workspace-task-composer) .primary {
+  min-block-size:40px;
+  background:var(--ui-accent);
+  border-color:var(--ui-accent);
+  color:var(--ui-on-accent);
+  border-radius:9px;
+}
+html[data-stitch-workspace] :is(.workspace-task-row,.flow-job):hover { background:var(--ui-hover); }
+html[data-stitch-workspace] :is(button,input,select,textarea,a):focus-visible { outline-color:var(--stitch-focus); }
