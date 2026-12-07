@@ -4,7 +4,7 @@ umask 077
 [[ "$(aws sts get-caller-identity --query Account --output text)" == 905106554499 ]]
 
 work=$(mktemp -d)
-trap 'rm -f "$work"/service.json "$work"/containers.json "$work"/endpoint.json "$work"/deployments.json "$work"/images.json; rmdir "$work"' EXIT
+trap 'rm -f "$work"/service.json "$work"/containers.json "$work"/endpoint.json; rmdir "$work"' EXIT
 
 verify_public() {
   curl -fsS --max-time 10 "$SITE/health" >/dev/null &&
@@ -36,45 +36,7 @@ if verify_public; then
 fi
 
 label="gha-${GITHUB_SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-register_image() {
-  aws lightsail push-container-image --service-name "$SERVICE" --label "$label" --image "dawamkom:$GITHUB_SHA"
-}
-
-if ! upload=$(register_image 2>&1); then
-  printf '%s\n' "$upload"
-  [[ "$SERVICE" == dawamkom-production && "$upload" == *"Maximum number of container service images has been reached"* ]]
-  previous=$(jq -er '.containerServices[0].currentDeployment.version' "$work/service.json")
-  aws lightsail get-container-images --service-name "$SERVICE" > "$work/images.json"
-  if [[ "$(jq -er '.containerImages | length' "$work/images.json")" -ge 150 ]]; then
-    aws lightsail get-container-services --service-name "$SERVICE" > "$work/service.json"
-    jq -e "$ready" "$work/service.json" >/dev/null
-    jq -e --argjson version "$previous" '.containerServices[0].currentDeployment.version == $version' "$work/service.json" >/dev/null
-    aws lightsail get-container-service-deployments --service-name "$SERVICE" > "$work/deployments.json"
-    unused=$(jq -er --slurpfile state "$work/service.json" --slurpfile history "$work/deployments.json" '
-      [([$state[0].containerServices[0].currentDeployment, $state[0].containerServices[0].nextDeployment] +
-        $history[0].deployments)[] | .containers[]? | .image] as $protected
-      | .containerImages
-      | map(select(.image | test("^:dawamkom-production\\.[a-zA-Z0-9-]+\\.[0-9]+$") and
-        (test("rollback|keep|retain|pin|previous|baseline|reserve|backup|stable|golden"; "i") | not)))
-      | map(select(.image as $image | $protected | index($image) | not))
-      | sort_by(.createdAt) | first | .image
-    ' "$work/images.json")
-    head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
-    [[ "$head" == "$GITHUB_SHA" ]]
-    aws lightsail get-container-services --service-name "$SERVICE" > "$work/service.json"
-    jq -e "$ready" "$work/service.json" >/dev/null
-    jq -e --argjson version "$previous" --arg image "$unused" '
-      .containerServices[0].currentDeployment | .version == $version and ([.containers[].image] | index($image) | not)
-    ' "$work/service.json" >/dev/null
-    aws lightsail delete-container-image --service-name "$SERVICE" --image "$unused" >/dev/null
-    aws lightsail get-container-images --service-name "$SERVICE" > "$work/images.json"
-    jq -e --arg image "$unused" '.containerImages | length < 150 and ([.[].image] | index($image) | not)' "$work/images.json" >/dev/null
-    printf 'Removed oldest unreferenced Lightsail image %s.\n' "$unused"
-  fi
-  register_image
-else
-  printf '%s\n' "$upload"
-fi
+aws lightsail push-container-image --service-name "$SERVICE" --label "$label" --image "dawamkom:$GITHUB_SHA"
 image=$(aws lightsail get-container-images --service-name "$SERVICE" |
   jq -er --arg label "$label" '.containerImages[] | select(.image | split(".") | .[-2] == $label) | .image')
 
