@@ -4,7 +4,7 @@ umask 077
 [[ "$(aws sts get-caller-identity --query Account --output text)" == 905106554499 ]]
 
 work=$(mktemp -d)
-trap 'rm -f "$work"/{service,containers,endpoint,deployments,images}.json "$work/push.log"; rmdir "$work"' EXIT
+trap 'rm -f "$work"/service.json "$work"/containers.json "$work"/endpoint.json; rmdir "$work"' EXIT
 
 verify_public() {
   curl -fsS --max-time 10 "$SITE/health" >/dev/null &&
@@ -35,33 +35,12 @@ if verify_public; then
   exit 0
 fi
 
-baseline=$(jq -er '.containerServices[0].currentDeployment.version' "$work/service.json")
 label="gha-${GITHUB_SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-push_image() {
-  aws lightsail push-container-image --service-name "$SERVICE" --label "$label" --image "dawamkom:$GITHUB_SHA"
-}
-if ! push_image 2>&1 | tee "$work/push.log"; then
-  grep -Fq 'Maximum number of container service images has been reached' "$work/push.log" || exit 1
-  aws lightsail get-container-service-deployments --service-name "$SERVICE" > "$work/deployments.json"
-  aws lightsail get-container-images --service-name "$SERVICE" > "$work/images.json"
-  aws lightsail get-container-services --service-name "$SERVICE" > "$work/service.json"
-  jq -e --argjson baseline "$baseline" "($ready)"' and (.containerServices[0].currentDeployment.version == $baseline)' "$work/service.json" >/dev/null
-  oldest=$(jq -ner --arg prefix ":$SERVICE." --slurpfile d "$work/deployments.json" --slurpfile i "$work/images.json" --slurpfile s "$work/service.json" '
-    ([$d[0].deployments[].containers[].image, $s[0].containerServices[0].currentDeployment.containers[].image] | unique) as $protected
-    | $i[0].containerImages | sort_by(.createdAt) | map(
-      .image as $image
-      | select(($image|startswith($prefix)) and ($protected|index($image))==null
-        and ($image|test("rollback|retain|keep|baseline|golden|backup|pin";"i")|not))
-    ) | first | .image')
-  head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
-  [[ "$head" == "$GITHUB_SHA" ]]
-  echo "Removing one unreferenced stored image: $oldest"
-  aws lightsail delete-container-image --service-name "$SERVICE" --image "$oldest" --query 'operations[0].status' --output text
-  push_image
-fi
+aws lightsail push-container-image --service-name "$SERVICE" --label "$label" --image "dawamkom:$GITHUB_SHA"
 image=$(aws lightsail get-container-images --service-name "$SERVICE" |
   jq -er --arg label "$label" '.containerImages[] | select(.image | split(".") | .[-2] == $label) | .image')
 
+baseline=$(jq -er '.containerServices[0].currentDeployment.version' "$work/service.json")
 aws lightsail get-container-services --service-name "$SERVICE" > "$work/service.json"
 jq -e --argjson baseline "$baseline" '.containerServices[0] | .currentDeployment.version == $baseline and .nextDeployment == null' "$work/service.json" >/dev/null
 head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
