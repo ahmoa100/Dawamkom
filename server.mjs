@@ -4,6 +4,7 @@ import {monthlyEmployeeSummary} from './monthly-employee-mail.mjs';
 import {documentAlerts} from './public/document-alerts.js';
 import {documentMaxBytes,documentDisplayName} from './public/document-reader.js';
 import {documentSuggestionTextLimit,suggestDocument} from './document-suggestions.mjs';
+import {accountWallet} from './account-wallet.mjs';
 import { recruitmentCriteria, recruitmentEnglishAssessments, recruitmentState, updateRecruitment, recruitmentSources, normalizeRecruitmentPhones, recruitmentContactPage, recruitmentSuggestions } from './recruitment.mjs';
 import { recruitmentPhoneKey } from './public/recruitment-phone.js';
 import { recruitmentSuggestionHeaders, suggestRecruitmentColumns } from './recruitment-column-suggestions.mjs';
@@ -79,6 +80,7 @@ const files = new Map([
   ['/employee-experience.js', ['employee-experience.js', 'text/javascript']],
   ['/card-sharing.js', ['card-sharing.js', 'text/javascript']],
   ['/document-wallet.js', ['document-wallet.js', 'text/javascript']],
+  ['/wallet-accounts.js', ['wallet-accounts.js', 'text/javascript']],
   ['/profile-avatar.js', ['profile-avatar.js', 'text/javascript']],
   ['/update-notice.js', ['update-notice.js', 'text/javascript']],
   ['/notification-display.js', ['notification-display.js', 'text/javascript']],
@@ -342,6 +344,7 @@ const attachmentBodyLimit = Math.ceil(attachmentMaxBytes / 3) * 4 + 8192;
 const documentBase64Limit = Math.ceil(documentMaxBytes / 3) * 4;
 const documentBodyLimit = documentBase64Limit + 8192;
 const documentAiKey = process.env.DAWAMAK_DOCUMENT_AI_KEY?.trim();
+const credentialsVault = accountWallet(process.env.DAWAMAK_WALLET_KEY);
 const documentAiOllama = process.env.DAWAMAK_DOCUMENT_AI_OLLAMA_URL?.trim();
 const documentAiModel = process.env.DAWAMAK_DOCUMENT_AI_MODEL?.trim() || (documentAiOllama ? '' : 'gpt-4.1-mini');
 const documentAiProvider = documentAiOllama ? (documentAiModel ? 'Ollama' : null) : documentAiKey ? 'OpenAI' : null;
@@ -2255,6 +2258,7 @@ const publicState = workspace => ({
   teamBoards: undefined,
   teamBoardTemplates: undefined,
   personalWorkspaceTasks: undefined,
+  walletAccounts: undefined,
   pendingApprovals: undefined,
   approvalQueueFailures: undefined,
   correctionReceipts: undefined,
@@ -3021,7 +3025,16 @@ export async function handleRequest(req, res, punchBatch) {
     const employee = partner ? companyEmployee : signedInEmployee(workspace, browser, sessionHash);
     const branchManager = partner && !signedIntoCompany && canManageCompany ? { ...employee,
       branchId: managesBranch(employee, employee.branchId) ? employee.branchId : roleBranches(employee)[0] ?? null } : null;
-    const visibleWorkspace = source => ({...(branchManager ? branchWorkspace(source, branchManager) : source),branchAdministratorChoices:branchManager&&canDistributePermissions(source,employee)?source.staff.filter(p=>p.status==='Active'&&isAdministrator(p,source)).map(p=>({id:p.id,name:p.name,nameAr:p.nameAr,nameEn:p.nameEn,role:p.role,status:p.status,roleBranchIds:{[p.role]:roleBranches(p).filter(id=>managesBranch(branchManager,id))}})):undefined,canManageRolePermissions:Boolean(signedIntoCompany||canDistributePermissions(source,employee)),canEditApprovalChains:Boolean(signedIntoCompany||!partner||hasRolePermission(source,employee,'approvalChains'))});
+    const visibleWorkspace = source => ({...(branchManager ? branchWorkspace(source, branchManager) : source),branchAdministratorChoices:branchManager&&canDistributePermissions(source,employee)?source.staff.filter(p=>p.status==='Active'&&isAdministrator(p,source)).map(p=>({id:p.id,name:p.name,nameAr:p.nameAr,nameEn:p.nameEn,role:p.role,status:p.status,roleBranchIds:{[p.role]:roleBranches(p).filter(id=>managesBranch(branchManager,id))}})):undefined,canManageRolePermissions:Boolean(signedIntoCompany||canDistributePermissions(source,employee)),canEditApprovalChains:Boolean(signedIntoCompany||!partner||hasRolePermission(source,employee,'approvalChains')),canViewWalletAccounts:walletCanView,canManageWalletAccounts:walletCanManage});
+    const walletOwner=Boolean(signedIntoCompany&&!companyView||demo);
+    const walletAccess = key => walletOwner || Boolean(partner&&employee&&hasRolePermission(workspace,employee,key));
+    const walletCanView = walletAccess('walletAccountsView');
+    const walletCanManage = walletAccess('walletAccountsManage');
+    const walletScope = partner?.id ?? demoSessionId(req);
+    const walletRows = workspace.walletAccounts ?? [];
+    const walletList = rows => ({
+      accounts:credentialsVault.list(walletScope,rows,walletCanView),canView:walletCanView,canManage:walletCanManage
+    });
     const indexedAttempts = Boolean(partner && storage?.getPunchAttempt);
     const getAttempt = async (staffId, attemptId) => {
       if (!indexedAttempts) return workspace.punchAttempts?.find(row => row.staffId === staffId && row.attemptId === attemptId);
@@ -3338,6 +3351,17 @@ export async function handleRequest(req, res, punchBatch) {
       return send(200, {documents, canView:signedIntoCompany || hasRolePermission(workspace,employee,'documents'),
         canManage:signedIntoCompany || hasRolePermission(workspace,employee,'documentsManage')});
     }
+    if (req.method === 'GET' && path === '/api/wallet-accounts') {
+      if (!walletCanView&&!walletCanManage) return send(403,{error:'ليست لديك صلاحية الحسابات.'});
+      if (!credentialsVault||!walletScope) return send(503,{error:'الحسابات غير متاحة حاليًا.'});
+      if (url.searchParams.has('password')) {
+        if (!walletCanView) return send(403,{error:'ليست لديك صلاحية عرض بيانات الحساب.'});
+        const row=walletRows.find(item=>item.id===url.searchParams.get('id'));
+        if(!row)return send(404,{error:'الحساب غير موجود.'});
+        return send(200,{password:credentialsVault.password(walletScope,row)});
+      }
+      return send(200,walletList(walletRows));
+    }
     if (req.method === 'GET' && path === '/api/documents') {
       if (partner && !signedIntoCompany && !hasRolePermission(workspace,employee,'documents')) return send(404, {error:'Document not found.'});
       const document = visibleWorkspace(demo?.state ?? workspace).documents?.find(item => item.id === url.searchParams.get('id'));
@@ -3586,7 +3610,9 @@ export async function handleRequest(req, res, punchBatch) {
           return [...(mention?[{id,name,key:mention.id,at:mention.at}]:[]),...(closure?[{id,name,key:closure.at,at:closure.at,closure:true}]:[])];
         }):[],
         canManageFollowUp:hasRolePermission(workspace,employee,'tasks'), canViewDocuments:Boolean(partner && hasRolePermission(workspace,employee,'documents')),
-        canManageDocuments:Boolean(partner && hasRolePermission(workspace,employee,'documentsManage')), ownRequestsTruncated:ownRequests.length>30, teamSummary,
+        canManageDocuments:Boolean(partner && hasRolePermission(workspace,employee,'documentsManage')),
+        canViewWalletAccounts:Boolean(partner && employee && hasRolePermission(workspace,employee,'walletAccountsView')),
+        canManageWalletAccounts:Boolean(partner && employee && hasRolePermission(workspace,employee,'walletAccountsManage')), ownRequestsTruncated:ownRequests.length>30, teamSummary,
         homeRequests, canReviewTeam: canReviewTeam(employee,workspace), canManageCompany,
         canSubmitForStaff:isAdministrator(employee,workspace), reviewerId: eligibleApprover(employee,workspace) ? employee.id : undefined, teamRequests, teamRequestHistory,
         ownRequests: ownRequests.slice(0, 30).map(request => displayRequest({ ...request, status: requestStatus(request, now) })),
@@ -3709,6 +3735,15 @@ export async function handleRequest(req, res, punchBatch) {
       return send(409, { error: 'تغيّرت بيانات الشركة. أعد المحاولة.' });
     }
     if (!body || typeof body !== 'object' || Array.isArray(body)) return send(400, { error: 'Invalid request.' });
+    if(path==='/api/wallet-accounts'){
+      if (!walletCanManage) return send(403,{error:'ليست لديك صلاحية تعديل الحسابات.'});
+      if (!credentialsVault||!walletScope) return send(503,{error:'الحسابات غير متاحة حاليًا.'});
+      let accounts;
+      try{ accounts=credentialsVault.save(walletScope,walletRows,body); }
+      catch(error){ return send(error.status??400,{error:error.message}); }
+      if(accounts!==walletRows)await saveWorkspace({...workspace,walletAccounts:accounts});
+      return send(200,walletList(accounts));
+    }
     if(path==='/api/team-boards'){
       if(!boardActor)return send(401,{error:'سجّل الدخول للوصول إلى اللوحات.'});
       if(boardSpace==='tasks'){
@@ -4779,7 +4814,7 @@ export async function handleRequest(req, res, punchBatch) {
 const workspaceReadPaths = new Set([
   '/', '/employee', '/api/company-session', '/api/account', '/api/state', '/api/requests',
   '/api/approval-queue', '/api/employee/session', '/api/employee/calendar',
-  '/api/employee/punches', '/api/employee/team-attendance', '/api/recruitment',
+  '/api/employee/punches', '/api/employee/team-attendance', '/api/recruitment', '/api/wallet-accounts',
 ]);
 let requestQueue = Promise.resolve();
 let readRefreshPending = false;

@@ -46,6 +46,12 @@ const icons = {
 };
 export function icon(name) { return '<svg viewBox="0 0 24 24" class="ux-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (icons[name] ?? icons.requests) + '</svg>'; }
 
+const contactChannelPaths = {
+  whatsapp:'<path fill="currentColor" d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.64.07-.3-.15-1.26-.46-2.4-1.48-.88-.79-1.48-1.76-1.65-2.05-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.03-.52-.08-.15-.67-1.62-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.49s1.07 2.88 1.22 3.08c.15.2 2.1 3.21 5.09 4.5.71.31 1.26.49 1.69.63.71.23 1.36.2 1.87.12.57-.08 1.76-.72 2.01-1.42.25-.69.25-1.29.17-1.41-.07-.12-.27-.2-.57-.35ZM12 0a11.9 11.9 0 0 0-10.32 17.84L0 24l6.29-1.65A11.91 11.91 0 1 0 12 0Zm0 21.79c-1.77 0-3.51-.48-5.03-1.38l-.36-.21-3.73.98 1-3.64-.23-.37A9.93 9.93 0 1 1 12 21.79Z"/>',
+  email:'<path d="M3 5h18v14H3Zm0 1 9 7 9-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>'
+};
+export const contactChannelIcon = channel => '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">'+contactChannelPaths[channel]+'</svg>';
+
 export function fieldError(field, message) {
   if (!field) return;
   field.setAttribute('aria-invalid', 'true');
@@ -97,11 +103,11 @@ function mountFilters(root, { key, items, target, groups = [], statuses = [], st
   const empty = el('p', words('No results. Try another name or clear filters.', 'لا توجد نتائج. جرّب اسمًا آخر أو امسح المرشحات.'), 'ux-no-results'); empty.hidden = true; root.append(empty);
   const update = () => {
     const query = normalizeSearch(input.value), filtered = Boolean(query || branch.value || status.value);
-    let matches = 0;
+    const matches = [];
     for (const item of items) {
       const visible = (!query || normalizeSearch(item.search).includes(query)) && (!branch.value || item.branch === branch.value) && (!status.value || item.status === status.value);
       const row = target(item); if (row) row.hidden = !visible;
-      if (visible) matches++;
+      if (visible) matches.push(item);
     }
     for (const group of all('[data-staff-branch]', root)) {
       const rows = all('.staff-profile-name', group).map(link => link.closest('tr'));
@@ -114,12 +120,12 @@ function mountFilters(root, { key, items, target, groups = [], statuses = [], st
         : format.format(rows.length);
       if (filtered && visible) group.open = true;
     }
-    empty.hidden = matches > 0 || (items.length === 0 && !(tabs && filtered));
-    count.textContent = words(`${matches} of ${items.length}`, `${matches} من ${items.length}`) + (filtered ? words(' · filters active', ' · مرشحات مفعّلة') : '');
+    empty.hidden = matches.length > 0 || (items.length === 0 && !(tabs && filtered));
+    count.textContent = words(`${matches.length} of ${items.length}`, `${matches.length} من ${items.length}`) + (filtered ? words(' · filters active', ' · مرشحات مفعّلة') : '');
     reset.disabled = !filtered;
     if(tabs)for(const button of tabs.children)button.setAttribute('aria-pressed',String(button.dataset.walletStatus===(status.value||'all')));
     writePageFilter(key, { search: input.value, branch: branch.value, status: status.value });
-    onFiltered?.(filtered);
+    onFiltered?.(filtered, matches);
     root.dispatchEvent(new Event('ux-filtered'));
   };
   input.oninput = branch.onchange = status.onchange = update;
@@ -171,8 +177,43 @@ function mountStaff(options) {
   const root = q('.staff-directory'); if (!root) return;
   const rows = new Map(all('.staff-profile-name', root).map(link => [link.getAttribute('href').split('/')[1], link.closest('tr')]));
   const statuses = [...new Set(state.staff.filter(p => p.status !== 'Removed').map(p => p.status))].map(status => [status, t(status)]);
+  const copyGroup = el('div',null,'staff-copy-contacts');
+  copyGroup.setAttribute('role','group');
+  copyGroup.setAttribute('aria-label',words('Copy employee contacts','نسخ بيانات التواصل للموظفين'));
+  const feedback = el('span',null,'staff-copy-feedback');
+  feedback.setAttribute('role','status');
+  let matches = [];
+  const buttons = [['phone','whatsapp',words('Copy WhatsApp numbers','نسخ أرقام واتساب')],
+    ['email','email',words('Copy email addresses','نسخ عناوين البريد الإلكتروني')]].map(([field,channel,label])=>{
+    const button = el('button',null,'button secondary compact staff-copy-button');
+    button.type='button';
+    button.dataset.staffCopy=field;
+    button.title=label;
+    button.setAttribute('aria-label',label);
+    button.innerHTML=contactChannelIcon(channel);
+    button.onclick=async()=>{
+      const values=[...new Set(matches.map(person=>person[field]?.trim()).filter(Boolean))];
+      if(!values.length)return;
+      try{
+        await navigator.clipboard.writeText(values.join('\n'));
+        const count=new Intl.NumberFormat(document.documentElement.lang).format(values.length);
+        feedback.textContent=field==='phone'?words(count+' numbers copied','تم نسخ '+count+' من الأرقام'):
+          words(count+' addresses copied','تم نسخ '+count+' من عناوين البريد');
+      }catch{feedback.textContent=words('Could not copy. Try again.','تعذّر النسخ. حاول مرة أخرى.');}
+    };
+    copyGroup.append(button);
+    return [field,button];
+  });
   mountFilters(root, { key: companyPrefix + ':staff', groups: state.locations, statuses,
-    items: state.staff.filter(p => rows.has(p.id)).map(p => ({ id: p.id, branch: p.branchId, status: p.status, search: [p.name,p.nameAr,p.nameEn,p.email,p.phone].join(' ') })), target: item => rows.get(item.id) });
+    items: state.staff.filter(p => rows.has(p.id)).map(p => ({ id: p.id, branch: p.branchId, status: p.status,
+      email:p.email, phone:p.phone, search: [p.name,p.nameAr,p.nameEn,p.email,p.phone].join(' ') })),
+    target: item => rows.get(item.id),
+    onFiltered:(_,visible)=>{
+      matches=visible;
+      feedback.textContent='';
+      for(const [field,button] of buttons)button.disabled=!matches.some(person=>person[field]?.trim());
+    } });
+  q('.ux-list-toolbar',root).append(copyGroup,feedback);
   const savedGroups = readPreference(companyPrefix + ':groups', []);
   for (const group of all('[data-staff-branch]', root)) {
     if (savedGroups.includes(group.dataset.staffBranch)) group.open = true;

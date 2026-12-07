@@ -360,3 +360,30 @@ html[data-stitch-workspace] :is(#workspaceTasks,.workspace-task-composer) .prima
 }
 html[data-stitch-workspace] :is(.workspace-task-row,.flow-job):hover { background:var(--ui-hover); }
 html[data-stitch-workspace] :is(button,input,select,textarea,a):focus-visible { outline-color:var(--stitch-focus); }
+.wallet-section-title {display:flex;align-items:center;flex-wrap:wrap;gap:12px 18px;min-inline-size:0}
+html[data-stitch-manager][data-design] #main .wallet-section-tabs {display:flex;gap:4px;margin:0;padding:4px}
+.wallet-section-tabs button {display:inline-flex;align-items:center;justify-content:center;gap:7px;min-inline-size:102px;white-space:nowrap}
+.wallet-section-tabs .ux-icon {width:17px;height:17px}
+[data-wallet-accounts][hidden],[data-wallet-account-actions][hidden],.document-wallet[hidden],.document-wallet-toolbar[hidden] {display:none!important}
+html[data-stitch-manager][data-design] #main > [data-wallet-accounts] {background:transparent;border:0;box-shadow:none;padding:0}
+.wallet-account-search {display:block;inline-size:min(100%,370px);margin-block-end:14px}
+.wallet-account-search input {inline-size:100%}
+[data-wallet-accounts] > p:empty,.wallet-account-editor [role=alert]:empty {display:none}
+.wallet-account-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:14px}
+.wallet-account-card {display:grid;gap:13px;border:1px solid var(--line);border-radius:16px;padding:16px;background:var(--ui-surface,var(--card));min-inline-size:0}
+.wallet-account-card header,.wallet-account-card header > div {display:flex;align-items:center;gap:9px;min-inline-size:0}
+.wallet-account-card header {justify-content:space-between}
+.wallet-account-card h2 {font-size:1rem;overflow-wrap:anywhere;margin:0}
+.wallet-account-mark {display:grid;place-items:center;border-radius:9px;background:var(--ui-control,var(--line));inline-size:34px;block-size:34px;flex:none}
+.wallet-account-mark svg,.wallet-account-card button svg {width:16px;height:16px}
+.wallet-account-card dl {margin:0}
+.wallet-account-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding-block:10px;border-block-start:1px solid var(--line)}
+.wallet-account-row dt {color:var(--muted);font-size:.78rem}
+.wallet-account-row dd {margin:3px 0 0;overflow-wrap:anywhere;font-size:.9rem}
+.wallet-account-tools {display:flex;gap:5px}
+.wallet-account-icon {display:inline-grid;place-items:center;inline-size:34px;block-size:34px;padding:0}
+.wallet-account-editor.side-drawer:is(dialog) {inline-size:min(100%,420px);background:var(--ui-surface,var(--card))}
+.wallet-account-editor header {display:flex;align-items:center;justify-content:space-between}
+.wallet-account-editor header h2 {margin:0}
+.wallet-permission-heading {font-size:.86rem;margin:10px 0 1px}
+.wallet-permission-heading + .hint {margin:0}

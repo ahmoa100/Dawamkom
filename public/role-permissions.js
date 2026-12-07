@@ -13,9 +13,11 @@ export const rolePermissionGroups=[
   ['recruitmentView','الاطلاع على التوظيف (جميع الفروع)','View recruitment (all branches)'],
   ['recruitmentEdit','تعديل المتقدمين والترشيحات','Manage candidates and campaigns'],
   ['recruitmentDecide','تسجيل قرارات التوظيف والاستبعاد','Record hiring and exclusion decisions']]],
- ['محفظة المستندات','Document wallet',[
+ ['المحفظة','Wallet',[
   ['documents','عرض مستندات المنشأة','View company documents'],
-  ['documentsManage','رفع وتجديد وحذف مستندات المنشأة','Upload, renew and delete company documents']]],
+  ['documentsManage','رفع وتجديد وحذف مستندات المنشأة','Upload, renew and delete company documents'],
+  ['walletAccountsView','عرض الحسابات ونسخ بياناتها','View accounts and copy credentials'],
+  ['walletAccountsManage','إضافة الحسابات وتعديلها','Add and edit accounts']]],
  ['مسير الرواتب والتقارير','Payroll and reports',[
   ['payrollView','الاطلاع على الرواتب','View payroll'],['payrollEdit','إعداد المسير وتعديل الإضافات والخصومات','Prepare and edit payroll'],['payrollApprove','اعتماد المسير','Approve payroll'],['payrollExport','تصدير مسير الرواتب','Export payroll'],['payrollPayment','تحديث بيانات الدفع','Update payment details'],['reports','تصدير تقارير الحضور','Export attendance reports']]],
  ['الإعدادات','Settings',[
@@ -30,7 +32,7 @@ export function permissionsFor(workspace,role){
  return Object.fromEntries(rolePermissionKeys.map(key=>[key,typeof saved[key]==='boolean'?saved[key]:
   key==='documentsManage'?saved.documents===true:
   key==='attendanceLocations'?(saved.schedules??defaults)===true:
-  ['staffSalary','payrollView'].includes(key)?salaryRoles.has(String(role??'').trim().toLowerCase()):defaults&&!['approvalChains','documents','recruitmentView','recruitmentEdit','recruitmentDecide'].includes(key)]));
+  ['staffSalary','payrollView'].includes(key)?salaryRoles.has(String(role??'').trim().toLowerCase()):defaults&&!['approvalChains','documents','recruitmentView','recruitmentEdit','recruitmentDecide','walletAccountsView','walletAccountsManage'].includes(key)]));
 }
 export const hasRolePermission=(workspace,person,key)=>Boolean(person&&permissionsFor(workspace,person.role)[key]);
 export function hasDocumentWalletAccess(workspace,person){
@@ -53,6 +55,12 @@ export function approvalStepMembers(workspace,request,step=request.approvalSteps
 export const canDistributePermissions=(workspace,person)=>Boolean(person&&workspace.rolePermissions?.[person.role]?.managePermissions===true);
 export const hasAdministration=(workspace,person)=>Boolean(person&&(person.role==='Manager'||canDistributePermissions(workspace,person)||workspace.rolePermissions?.[person.role]?.administrator===true||rolePermissionKeys.some(key=>key!=='anyBrowser'&&hasRolePermission(workspace,person,key))));
 export function updateRolePermissions(workspace,body){
+ if(body.values && typeof body.values==='object' && !Array.isArray(body.values)){
+  const previous=permissionsFor(workspace,body.role);
+  const values={...body.values};
+  for(const key of ['walletAccountsView','walletAccountsManage'])if(!Object.hasOwn(values,key))values[key]=previous[key];
+  body={...body,values};
+ }
  if(body.values && !Object.hasOwn(body.values,'attendanceLocations') && typeof body.values.schedules==='boolean'){
   const previous=permissionsFor(workspace,body.role);
   if(previous.schedules!==previous.attendanceLocations && previous.schedules!==body.values.schedules)

@@ -1,4 +1,5 @@
 import {beginSaveControl, saveInBackground} from './background-save.js';
+import {contactChannelIcon as stageChannelIcon} from './ux.js';
 import {xlsxRows, delimitedRows} from './employee-import.js';
 import { dateText } from './date-format.js';
 import { downloadReport } from './report-files.js';
@@ -134,11 +135,6 @@ const criterionBadge = icon => {
 };
 const scoreLabels = {english:'اللغة الإنجليزية',teaching:'التدريس التجريبي',communication:'التواصل داخل الفصل'};
 const stageChannels = {whatsapp:'واتساب',email:'إيميل'};
-const stageChannelIcons = {
-  whatsapp:'<path fill="currentColor" d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.64.07-.3-.15-1.26-.46-2.4-1.48-.88-.79-1.48-1.76-1.65-2.05-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.03-.52-.08-.15-.67-1.62-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.49s1.07 2.88 1.22 3.08c.15.2 2.1 3.21 5.09 4.5.71.31 1.26.49 1.69.63.71.23 1.36.2 1.87.12.57-.08 1.76-.72 2.01-1.42.25-.69.25-1.29.17-1.41-.07-.12-.27-.2-.57-.35ZM12 0a11.9 11.9 0 0 0-10.32 17.84L0 24l6.29-1.65A11.91 11.91 0 1 0 12 0Zm0 21.79c-1.77 0-3.51-.48-5.03-1.38l-.36-.21-3.73.98 1-3.64-.23-.37A9.93 9.93 0 1 1 12 21.79Z"/>',
-  email:'<path d="M3 5h18v14H3Zm0 1 9 7 9-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>'
-};
-const stageChannelIcon = channel => '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">'+stageChannelIcons[channel]+'</svg>';
 const stageMessageTokens = {name:'{{الاسم}}',date:'{{التاريخ}}',time:'{{الوقت}}'};
 const englishLevelScale = 'levels-20';
 const formerEnglishLevels = {1:'A1',2:'A2',3:'B1',4:'B2',5:'C1',6:'C2'};

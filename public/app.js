@@ -20,6 +20,7 @@ import { approvedAttendanceLeaves, attendanceCardState, attendanceReader, compar
 import { notificationDisplay, newNotificationIds } from './notification-display.js';
 import { isAdministrator, roleBranches, roleIsAdministrator, eligibleDirectManager, needsDirectManager } from './branch-roles.js';
 import { recruitmentMarkup, mountRecruitment, resetRecruitmentNavigation } from './recruitment.js';
+import {mountAccountWallet} from './wallet-accounts.js';
 import { payrollMarkup, mountPayroll } from './payroll.js';
 import { employeeRequestTypes, effectiveRequestPreferences, requestContractTypes, displayLeaveType } from './request-settings.js';
 import { isMobileDevice } from './device-interface.js';
@@ -44,7 +45,7 @@ const pages = {
   home: ['Overview', '⌂'], requests: ['Requests', '≡'], staff: ['Staff', '♙'],
   attendance: ['Attendance', '◷'], leaves: ['Leave balances', '▤'], reports: ['Reports', '▥'],
   payroll: ['Payroll', '▣'], recruitment: ['Recruitment', icon('recruitment')],
-  tasks: ['Boards', '☑'], 'tasks/my': ['Workspace tasks', '☑'], 'tasks/workflow': ['Projects', '☑'], documents: ['Documents', '▧'], followup: ['Follow-up centre','◎'], settings: ['Settings', '⚙'],
+  tasks: ['Boards', '☑'], 'tasks/my': ['Workspace tasks', '☑'], 'tasks/workflow': ['Projects', '☑'], documents: ['Wallet', '▧'], followup: ['Follow-up centre','◎'], settings: ['Settings', '⚙'],
   mobile: ['Staff view', '◉'],
 };
 const localDesign = document.documentElement.dataset.design === 'local';
@@ -4113,7 +4114,20 @@ function walletPermissions() {
 }
 function documents() {
   const {documents:canView, documentsManage:canManage} = walletPermissions();
-  if (!canView && !canManage) return '<h1>'+t('Documents')+'</h1><section class="card"><p>'+(language==='ar'?'ليست لديك صلاحية محفظة المستندات. يمكن لمسؤول الحساب منحها من صلاحيات الدور.':'You do not have document wallet permission. The account owner can grant it through role permissions.')+'</p></section>';
+  const canDocuments=canView||canManage;
+  const canAccounts=state.canViewWalletAccounts||state.canManageWalletAccounts;
+  const title=stitchManager?stitchHeading(L('المحفظة','Wallet'), ''):'<h1>'+L('المحفظة','Wallet')+'</h1>';
+  const tabs=canAccounts?'<div class="schedule-tabs wallet-section-tabs" role="group" aria-label="'+L('أقسام المحفظة','Wallet sections')+'">'+
+    (canDocuments?'<button type="button" data-wallet-tab="documents" aria-pressed="true">'+icon('documents')+L('المستندات','Documents')+'</button>':'')+
+    '<button type="button" data-wallet-tab="accounts" aria-pressed="'+!canDocuments+'">'+icon('key')+L('الحسابات','Accounts')+'</button></div>':'';
+  const start='<header class="document-wallet-heading'+(stitchManager?' stitch-page-header':'')+'"><div class="wallet-section-title">'+title+tabs+'</div>';
+  const end=(canAccounts?'<div data-wallet-account-actions hidden><button type="button" class="button primary">'+
+    L('إضافة حساب +','+ Add account')+'</button></div>':'')+'</header>';
+  const accounts=canAccounts?'<section data-wallet-accounts hidden><label class="wallet-account-search"><input type="search" placeholder="'+
+    L('ابحث باسم الموقع أو اسم المستخدم','Search by website or username')+'" aria-label="'+
+    L('ابحث باسم الموقع أو اسم المستخدم','Search by website or username')+'"></label><p role="status" class="hint"></p>'+
+    '<div class="wallet-account-grid" data-wallet-list></div></section>':'';
+  if(!canDocuments)return start+end+(accounts||'<section class="card"><p>'+L('ليست لديك صلاحية المحفظة.','You do not have wallet access.')+'</p></section>');
   const walletUrl = companyPrefix && new URL(companyPrefix + '/access?view=documents', location.origin).href;
   const arabic = language === 'ar';
   const expiryStatus = document => documentExpiryStatus(document.expiresOn,state.today,documentReminderDays(state.notificationSettings),document.reminderOn);
@@ -4145,12 +4159,11 @@ function documents() {
     '><summary>' + esc(branches.get(id)) + ' <small>' + new Intl.NumberFormat(language).format(files.length) + '</small></summary>' +
     table(['Document name','Document expiry date','Reminder status','Actions'].map(t),files.map(documentRow),
       t('No documents uploaded yet.'),'document-wallet-table') + '</details>').join('');
-  const heading = stitchManager ? stitchHeading(t('Documents'), '') : '<h1>'+t('Documents')+'</h1>';
-  return '<header class="document-wallet-heading'+(stitchManager?' stitch-page-header':'')+'">'+heading+'<div class="actions document-wallet-toolbar">' + (canManage ? '<button type="button" class="button primary" id="open-document-upload">' + t('Upload document') +
+  return start+'<div class="actions document-wallet-toolbar">' + (canManage ? '<button type="button" class="button primary" id="open-document-upload">' + t('Upload document') +
     '</button>' : '') + (walletUrl ? '<button type="button" class="button secondary" id="copy-document-wallet" data-wallet-url="' + esc(walletUrl) + '">' +
       (arabic ? 'نسخ الرابط' : 'Copy link') + '</button><span id="copy-document-wallet-status" role="status"></span>' : '') +
-    '</div></header><section class="card document-wallet" data-can-view="' + canView + '" data-can-manage="' + canManage + '"><div class="document-wallet-controls"></div>' +
-    (branchSections || '<p class="hint">' + t('No documents uploaded yet.') + '</p>') + '</section>' +
+    '</div>'+end+'<section class="card document-wallet" data-can-view="' + canView + '" data-can-manage="' + canManage + '"><div class="document-wallet-controls"></div>' +
+    (branchSections || '<p class="hint">' + t('No documents uploaded yet.') + '</p>') + '</section>' + accounts +
     (canManage ? '<dialog class="catalog-dialog" id="document-upload-dialog" aria-labelledby="document-upload-title">' +
     '<header><h2 id="document-upload-title">' + t('Upload document') + '</h2><button type="button" id="close-document-upload" class="button secondary compact" aria-label="' +
     t('Close') + '">×</button></header><form id="document-upload-form">' + documentBranchField('', true) + '<label>' + t('Document file') +
@@ -4977,6 +4990,7 @@ function render() {
       history.replaceState(history.state,'',walletPage);
       $('#open-document-upload')?.click();
     }
+    mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAccounts:!$('.document-wallet')});
     const copyWallet = $('#copy-document-wallet');
     if (copyWallet) copyWallet.onclick = async () => {
       const status = $('#copy-document-wallet-status');
@@ -5706,7 +5720,15 @@ $('#main').addEventListener('click', (event) => {
     const role=permissionButton.dataset.rolePermissions,values=permissionsFor(state,role),owner=state.isCompanyOwner,canEdit=owner||state.canManageRolePermissions,expectedVersion=state.rolePermissions?.[role]?.version??0;
     const dialog=document.createElement('dialog');dialog.className='catalog-dialog role-permissions-dialog';
     const L=(ar,en)=>language==='ar'?ar:en;
-    dialog.innerHTML='<header><h2>'+L('صلاحيات الدور: ','Role permissions: ')+esc(t(role))+'</h2><button type="button" class="button secondary compact" data-close aria-label="'+t('Close')+'">×</button></header><p class="hint">'+L('صلاحيات تنفيذ الإجراءات ضمن الفروع المعينة. لا تغيّر نطاق عرض البيانات الحالي أو مسؤول سلسلة الموافقات. توزيع الصلاحيات متاح لمسؤول الحساب ومن يفوضه. صلاحيتا عرض المستندات وإدارتها تشملان جميع فروع المنشأة.','Action permissions apply within assigned branches. Existing data visibility and approval-chain assignments remain unchanged. The owner can delegate permission management. The document viewing and management permissions cover all company branches.')+'</p><form><details class="role-permission-group" name="role-permission-sections"><summary>'+L('إدارة الدور','Role administration')+'</summary><label class="role-permission-row"><span>'+L('إداري','Administrator')+'</span><input type="checkbox" role="switch" name="administrator"'+(roleIsAdministrator(state,role)?' checked':'')+(!canEdit?' disabled':'')+'></label><p class="hint">'+L('يظهر أصحاب هذا الدور في قائمة الإداريين وإسناد المهام، ضمن فروعهم. صلاحيات الإجراءات تحدد أدناه.','Members appear in administrator and assignment lists within their assigned branches. Action permissions are selected below.')+'</p><label class="role-permission-row"><span>'+L('توزيع الصلاحيات','Distribute permissions')+'</span><input type="checkbox" role="switch" name="managePermissions"'+(state.rolePermissions?.[role]?.managePermissions?' checked':'')+(!owner?' disabled':'')+'></label><p class="hint">'+L('مسؤول الحساب وحده يمنح هذه الصلاحية ويسحبها. يتيح تفعيلها إدارة بقية صلاحيات جميع الأدوار في المنشأة.','Only the account owner can grant or revoke this permission. It allows management of all other role permissions across the company.')+'</p>'+ (owner&&!(state.jobTitles??[]).includes(role)?'<button type="button" class="button secondary compact" data-create-role-title>'+L('إضافة مسمى وظيفي بهذا الاسم','Add a job title with this name')+'</button>':'') + '</details>'+rolePermissionGroups.map(([ar,en,items])=>'<details class="role-permission-group" name="role-permission-sections"><summary>'+esc(L(ar,en))+'</summary><div class="role-permission-items">'+items.map(([key,ar,en])=>'<label class="role-permission-row"><span>'+esc(L(ar,en))+'</span><input type="checkbox" role="switch" name="'+key+'"'+(values[key]?' checked':'')+(!canEdit?' disabled':'')+'></label>').join('')+'</div></details>').join('')+(canEdit?'<button class="button primary" type="submit">'+t('Save')+'</button>':'<p class="hint">'+L('التعديل متاح لمسؤول الحساب أو المفوض بتوزيع الصلاحيات.','The owner or a permission administrator can edit permissions.')+'</p>')+'</form>';
+    const rows=items=>'<div class="role-permission-items">'+items.map(([key,ar,en])=>
+      '<label class="role-permission-row"><span>'+esc(L(ar,en))+'</span><input type="checkbox" role="switch" name="'+key+'"'+
+      (values[key]?' checked':'')+(!canEdit?' disabled':'')+'></label>').join('')+'</div>';
+    const groupRows=items=>items[0][0]==='documents'
+      ? '<h3 class="wallet-permission-heading">'+L('المستندات','Documents')+'</h3>'+rows(items.slice(0,2))+
+        '<h3 class="wallet-permission-heading">'+L('الحسابات','Accounts')+'</h3><p class="hint">'+
+        L('تشمل حسابات المنشأة في المحفظة.','Applies to company accounts in the wallet.')+'</p>'+rows(items.slice(2))
+      :rows(items);
+    dialog.innerHTML='<header><h2>'+L('صلاحيات الدور: ','Role permissions: ')+esc(t(role))+'</h2><button type="button" class="button secondary compact" data-close aria-label="'+t('Close')+'">×</button></header><p class="hint">'+L('صلاحيات تنفيذ الإجراءات ضمن الفروع المعينة. لا تغيّر نطاق عرض البيانات الحالي أو مسؤول سلسلة الموافقات. توزيع الصلاحيات متاح لمسؤول الحساب ومن يفوضه. صلاحيتا عرض المستندات وإدارتها تشملان جميع فروع المنشأة.','Action permissions apply within assigned branches. Existing data visibility and approval-chain assignments remain unchanged. The owner can delegate permission management. The document viewing and management permissions cover all company branches.')+'</p><form><details class="role-permission-group" name="role-permission-sections"><summary>'+L('إدارة الدور','Role administration')+'</summary><label class="role-permission-row"><span>'+L('إداري','Administrator')+'</span><input type="checkbox" role="switch" name="administrator"'+(roleIsAdministrator(state,role)?' checked':'')+(!canEdit?' disabled':'')+'></label><p class="hint">'+L('يظهر أصحاب هذا الدور في قائمة الإداريين وإسناد المهام، ضمن فروعهم. صلاحيات الإجراءات تحدد أدناه.','Members appear in administrator and assignment lists within their assigned branches. Action permissions are selected below.')+'</p><label class="role-permission-row"><span>'+L('توزيع الصلاحيات','Distribute permissions')+'</span><input type="checkbox" role="switch" name="managePermissions"'+(state.rolePermissions?.[role]?.managePermissions?' checked':'')+(!owner?' disabled':'')+'></label><p class="hint">'+L('مسؤول الحساب وحده يمنح هذه الصلاحية ويسحبها. يتيح تفعيلها إدارة بقية صلاحيات جميع الأدوار في المنشأة.','Only the account owner can grant or revoke this permission. It allows management of all other role permissions across the company.')+'</p>'+ (owner&&!(state.jobTitles??[]).includes(role)?'<button type="button" class="button secondary compact" data-create-role-title>'+L('إضافة مسمى وظيفي بهذا الاسم','Add a job title with this name')+'</button>':'') + '</details>'+rolePermissionGroups.map(([ar,en,items])=>'<details class="role-permission-group" name="role-permission-sections"><summary>'+esc(L(ar,en))+'</summary>'+groupRows(items)+'</details>').join('')+(canEdit?'<button class="button primary" type="submit">'+t('Save')+'</button>':'<p class="hint">'+L('التعديل متاح لمسؤول الحساب أو المفوض بتوزيع الصلاحيات.','The owner or a permission administrator can edit permissions.')+'</p>')+'</form>';
     document.body.append(dialog);const closeDrawer=bindSideDrawer(dialog);const titleAction=dialog.querySelector('[data-create-role-title]');if(titleAction)titleAction.onclick=()=>run(titleAction,async()=>{await save('job-titles',{name:role});titleAction.remove();});dialog.querySelector('[data-close]').onclick=closeDrawer;dialog.onclose=()=>dialog.remove();
     dialog.querySelectorAll('.role-permission-group').forEach(group=>group.addEventListener('toggle',()=>{if(group.open)dialog.querySelectorAll('.role-permission-group').forEach(other=>{if(other!==group)other.open=false;});}));
     dialog.querySelector('form').onsubmit=e=>{e.preventDefault();e.stopPropagation();if(!canEdit)return;const form=e.currentTarget;run(e.submitter,async()=>{await save('role-permissions',{role,expectedVersion,administrator:form.elements.administrator.checked,...(owner?{managePermissions:form.elements.managePermissions.checked}:{}),values:Object.fromEntries(Object.keys(values).map(key=>[key,form.elements[key].checked]))});await closeDrawer();});};dialog.showModal();return;

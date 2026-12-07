@@ -155,6 +155,7 @@ export default {
   "Choose a valid expiry date.": "اختر تاريخ انتهاء صحيحًا.",
   "Attendance alerts": "تنبيهات الحضور",
   "Configure attendance reminder notifications.": "تفضيل إرسال تذكيرات الحضور والانصراف.",
+  "Wallet": "المحفظة",
   "Document wallet alerts": "إشعارات محفظة المستندات",
   "Configure document expiry notifications.": "تفضيل إرسال تنبيهات قرب انتهاء المستندات.",
   "Notification preference saved.": "تم حفظ تفضيل الإشعارات.",

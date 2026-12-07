@@ -4397,3 +4397,8 @@ html[data-theme="dark"] .candidate-stage-stars > span { color:#f5c16a; }
 .candidate-path .candidate-timeline-step { border:0; border-radius:0; border-block-start:1px solid var(--line); }
 .candidate-path .candidate-stage-accordion > summary { border-radius:6px; padding:7px 4px; gap:6px; }
 .candidate-path .candidate-timeline-marker { inline-size:21px; block-size:21px; font-size:.72rem; }
+
+.staff-copy-contacts {display:inline-flex;align-items:center;gap:5px}
+.staff-copy-button {display:inline-grid;place-items:center;min-inline-size:36px;min-block-size:36px;padding:0}
+.staff-copy-button svg {inline-size:16px;block-size:16px}
+.staff-copy-feedback:not(:empty) {color:var(--muted);font-size:.8rem}

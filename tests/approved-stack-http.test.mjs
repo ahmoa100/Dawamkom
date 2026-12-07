@@ -3528,3 +3528,37 @@ test('tracked ticket allows an ordinary assignee to receive and deliver, then a 
  await expect(change('m','delete',12),403);
  assert.equal(state().status,'cancelled');
 }));
+test('wallet accounts encrypt secrets and keep reading, copying, and management scoped',async()=>fixture(async({call,read})=>{
+ const route='/api/wallet-accounts';
+ const id=attemptId(313);
+ const values={id,operation:'create',name:'Example portal',url:'https://wallet.example',username:'fixture@example.com',password:'Fictional password #123'};
+ const secretRoute=route+'?password=1&id='+id;
+ assert.equal((await call(route,'m')).status,403);
+ assert.equal((await call(route,'m',values)).status,403);
+ assert.equal((await call(route,'owner',{...values,url:'javascript:alert(1)'})).status,400);
+ assert.equal((await call(route,'owner',{...values,url:'https://hidden:pass@wallet.example'})).status,400);
+ assert.equal((await call(route,'owner',values)).status,200);
+ assert.equal((await call(route,'owner',values)).status,200);
+ const stored=read().walletAccounts;
+ assert.equal(stored.length,1);
+ assert.notEqual(stored[0].sealed,undefined);
+ assert.ok(['url','username','password'].every(field=>!JSON.stringify(stored).includes(values[field])));
+ assert.equal((await call('/api/state','owner')).data.walletAccounts,undefined);
+ assert.equal((await call('/api/employee/session','s')).data.walletAccounts,undefined);
+ const view=(await call(route,'hr')).data;
+ assert.equal(view.canManage,false);
+ assert.deepEqual(view.accounts,[{id,name:values.name,url:values.url,username:values.username,version:1}]);
+ assert.deepEqual((await call(secretRoute,'hr')).data,{password:values.password});
+ assert.equal((await call(route,'hr',{operation:'edit',id,name:'Unauthorized',version:1})).status,403);
+ const edit=(await call(route,'s')).data;
+ assert.deepEqual(edit.accounts,[{id,name:values.name,version:1}]);
+ assert.equal((await call(secretRoute,'s')).status,403);
+ const changed=await call(route,'s',{operation:'edit',id,version:1,name:'Edited portal'});
+ assert.deepEqual(changed.data.accounts,[{id,name:'Edited portal',version:2}]);
+ assert.equal((await call(route,'s',{operation:'edit',id,version:1,name:'Stale'})).status,409);
+ assert.equal((await call(secretRoute,'owner')).data.password,values.password);
+ assert.equal((await call(route,'hr')).data.accounts[0].name,'Edited portal');
+},workspace=>{
+ workspace.rolePermissions.HR.values.walletAccountsView=true;
+ workspace.rolePermissions.Employee={values:{walletAccountsManage:true}};
+},{DAWAMAK_WALLET_KEY:'34'.repeat(32)}));
