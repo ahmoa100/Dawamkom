@@ -892,34 +892,45 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       if (!reviews.has(review.stage)) reviews.set(review.stage,[]);
       reviews.get(review.stage).push(review);
     }
-    const positions=current.stages.map((step,i)=>{
-      const stageReviews=reviews.get(step.id);
-      const currentStep=i===index;
-      const reviewable=upcoming.includes(step);
-      const status=currentStep?'الحالية':i<index?'تم الانتقال':reviewable?(step.criteria?.length?'متاحة للتقييم':'متاحة للملاحظة'):'قادمة';
-      const ordered=stageReviews?.slice().reverse()??[];
+    const orderedReviews=step=>{
+      const ordered=reviews.get(step.id)?.slice().reverse()??[];
       const scored=ordered.map(review=>({review,score:reviewScore(review)})).filter(({score})=>score!==null);
       const leading=scored.find(({review})=>reviewAssessorId(review)===step.evaluatorId)??scored[0];
       const shown=leading?[leading.review,...ordered.filter(review=>review!==leading.review)]:ordered;
-      const evaluation=(shown.length?shown:[null]).map(review=>expandedStageReview(step,review)).join('');
+      return {leading,evaluation:(shown.length?shown:[null]).map(review=>expandedStageReview(step,review)).join('')};
+    };
+    const activeReview=stage?orderedReviews(stage):null;
+    const activeStage=activeReview?'<details class="candidate-current-stage" data-review-stage="'+esc(stage.id)+'">'+
+      '<summary aria-current="step"><span class="candidate-current-stage-label"><small>المرحلة الحالية</small>'+
+      '<strong>'+esc(stageName(stage))+'</strong></span>'+
+      (activeReview.leading?'<bdi dir="ltr">'+compactScore(activeReview.leading.score)+'</bdi>':
+        stage.criteria?.length?'<span class="candidate-stage-phase">بانتظار التقييم</span>':'')+
+      '</summary>'+activeReview.evaluation+'</details>':'';
+    const positions=current.stages.map((step,i)=>{
+      if(i===index)return '';
+      const {leading,evaluation}=orderedReviews(step);
+      const reviewable=upcoming.includes(step);
+      const completed=index>=0&&i<index;
+      const phase=completed?'تم الانتقال':reviewable?(step.criteria?.length?'متاحة للتقييم':'متاحة للملاحظة'):'قادمة';
       const summary=leading?'<bdi class="candidate-stage-summary-score" dir="ltr">'+compactScore(leading.score)+'</bdi>':
-        '<span class="candidate-stage-phase">'+status+'</span>';
-      const completed=i<index&&leading;
-      return '<li class="candidate-timeline-step" data-state="'+(currentStep?'current':completed?'complete':'later')+'">'+
+        '<span class="candidate-stage-phase">'+phase+'</span>';
+      return '<li class="candidate-timeline-step" data-state="'+(completed?'complete':'later')+'">'+
         '<details class="candidate-stage-accordion" name="candidate-stage-accordion" data-review-stage="'+esc(step.id)+'">'+
-        '<summary'+(currentStep?' aria-current="step"':'')+'><span class="candidate-timeline-marker" aria-hidden="true">'+
-        (completed||currentStep&&leading?'✓':numbers.format(i+1))+'</span><strong class="candidate-timeline-main">'+esc(stageName(step))+
-        '</strong>'+summary+'</summary>'+evaluation+
+        '<summary><span class="candidate-timeline-marker" aria-hidden="true">'+(completed?'✓':numbers.format(i+1))+
+        '</span><strong class="candidate-timeline-main">'+esc(stageName(step))+'</strong>'+summary+'</summary>'+evaluation+
         (reviewable?'<div class="candidate-stage-review-action">'+reviewButton(step)+'</div>':'')+'</details></li>';
     }).join('');
+    const path=positions?'<details class="candidate-path"><summary><strong>عرض مسار الترشيح</strong>'+
+      (index>=0?'<span>المرحلة '+numbers.format(index+1)+' من '+numbers.format(current.stages.length)+'</span>':'')+
+      '</summary><ol>'+positions+'</ol></details>':'';
     return '<aside id="recruitment-candidate-popover" popover="auto" class="recruitment-inspector candidate-profile candidate-compact-review" aria-label="بطاقة المرشح">'+
       '<header><strong>بطاقة المرشح</strong><button type="button" class="button secondary compact" data-recruit="close-card" aria-label="إغلاق">×</button></header>'+
       '<div class="recruitment-inspector-body"><div class="candidate-profile-identity"><span aria-hidden="true">'+esc([...item.name.trim()][0]||'')+
-      '</span><div><h2>'+esc(item.name)+'</h2><p>'+esc([current.job,stageName(stage)].filter(Boolean).join(' · '))+'</p></div></div>'+
+      '</span><div><h2>'+esc(item.name)+'</h2><p>'+esc(current.job)+'</p></div></div>'+
       '<dl class="candidate-profile-data"><div><dt>الجوال</dt><dd><bdi dir="ltr">'+esc(item.phone||'—')+'</bdi></dd></div>'+
       '<div><dt>المدينة</dt><dd>'+esc(item.city||'—')+'</dd></div>'+
       '<div><dt>المصدر</dt><dd>'+esc(contactSources(item))+'</dd></div></dl>'+
-      '<div class="candidate-profile-stages"><ol>'+positions+'</ol></div>'+compactStageScores(record,stage)+'</div>'+
+      activeStage+path+'</div>'+
       '<footer class="recruitment-inspector-actions">'+
       (canContact?button('إعداد الإرسال','board-contact',true):
       evaluateCurrent?button(stage?.criteria?.length?'تسجيل تقييم':'إضافة ملاحظة','board-review',true):
