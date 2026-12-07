@@ -37,7 +37,8 @@ function request(values){
 async function sendRequest(values){
   const body=values&&JSON.stringify(values);
   const keepalive=['save','flow-task','create'].includes(values?.operation) && new Blob([body]).size<=60*1024;
-  const response=await fetch(endpoint,values?{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive}:{cache:'no-store'});
+  const response=await fetch(endpoint,values?{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive}
+    :{cache:'no-store',signal:AbortSignal.timeout(12000)});
   const result=await response.json();
   if(!response.ok)throw Object.assign(Error(result.error||'تعذّر الاتصال. حاول مجددًا.'),{httpStatus:response.status});
   return result;
@@ -1781,13 +1782,24 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)flushOnExit
 window.addEventListener('online',()=>{
  for(const [id,draft] of pending)if(draft.retryable){draft.conflict=draft.retryable=false;void flush(id);}
 });
-try{
- receive(await request());
- restorePaper();
- for(const item of boards){
+const loadState=get('boardLoadState'),loadMessage=get('boardLoadMessage'),retryLoad=get('retryBoardLoad');
+let loadingBoards=false;
+async function loadBoards(){
+ if(loadingBoards)return;
+ loadingBoards=true;
+ const newBoard=get('newBoard');
+ loadState.hidden=false;retryLoad.hidden=true;
+ loadMessage.textContent=label('جارٍ تحميل اللوحات…','Loading boards…');
+ newBoard.disabled=true;
+ document.querySelectorAll('.toolbar button,.toolbar select,.toolbar input').forEach(control=>control.disabled=true);
+ thinking?.refresh();
+ try{
+  receive(await request());
+  restorePaper();
+  for(const item of boards){
    try{
      const draft=readDraft(item.id);
-     if(!draft||!['owner','edit'].includes(item.access))continue;
+     if(!draft||pending.has(item.id)||!['owner','edit'].includes(item.access))continue;
      draft.journal??=crypto.randomUUID();draft.saveId??=crypto.randomUUID();draft.attempted??=[];
      draft.recoverable=true;
      if(acknowledged(item,draft)){
@@ -1798,10 +1810,18 @@ try{
      pending.set(item.id,{...draft,sequence:1});
      void flush(item.id);
    }catch {/* Ignore an unreadable draft. */}
- }
- render();
-}catch(error){
- get('title').textContent=error.message;
- get('newBoard').disabled=true;
- document.querySelectorAll('.toolbar button,.toolbar select,.toolbar input').forEach(control=>control.disabled=true);
+  }
+  render();
+  newBoard.disabled=false;
+  loadState.hidden=true;
+ }catch(error){
+  loadMessage.textContent=error.httpStatus===401
+    ?label('انتهت جلسة الدخول. سجّل دخولك ثم أعد المحاولة.','Your session expired. Sign in and try again.')
+    :label('تعذّر تحميل اللوحات.','Could not load boards.');
+  retryLoad.hidden=false;
+ }finally{loadingBoards=false;}
 }
+retryLoad.textContent=label('إعادة المحاولة','Retry');
+retryLoad.onclick=loadBoards;
+window.addEventListener('online',()=>{if(!loadState.hidden)void loadBoards();});
+await loadBoards();

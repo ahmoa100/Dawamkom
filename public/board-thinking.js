@@ -30,6 +30,19 @@ const toolIcons = {
   text:'M4 6V4h16v2m-8-2v16m-3 0h6',note:'M7 3h12a2 2 0 0 1 2 2v10l-6 6H5a2 2 0 0 1-2-2V7l4-4zM15 21v-6h6M8 9h8m-8 4h4',
   eraser:'m3 13 10-10 8 8-9 9H9zm4-4 9 9m-4 2h9',
 };
+const shortcuts = {
+  hand:'H', select:'V', rectangle:'R', diamond:'D', circle:'O', arrow:'A', line:'L',
+  stroke:'P', text:'T', note:'N', eraser:'E', image:'9', frame:'F',
+  'shape-from-draw':'Shift+X', laser:'K', fill:'B',
+};
+function markShortcut(control, tool) {
+  const shortcut=shortcuts[tool];
+  if(!shortcut)return;
+  const key=document.createElement('kbd');
+  key.setAttribute('aria-hidden','true');key.textContent=shortcut;control.append(key);
+  control.setAttribute('aria-keyshortcuts',shortcut);
+  control.title+=' ('+shortcut+')';
+}
 function paintToolIcon(button,tool) {
   const svg=svgNode('svg',{viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.65',
     'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'});
@@ -148,11 +161,16 @@ export function mountThinking({ canvas, surface, classic, label, canEdit, boardI
     for (const [name,control] of controls) control.setAttribute('aria-pressed',String(name===next));
     if(focusCanvas)canvas.focus({preventScroll:true});
   }
+  function describeMode() {
+    const name=active?label('العودة إلى أدوات اللوحة','Return to board tools'):label('أدوات التفكير','Thinking tools');
+    switcher.setAttribute('aria-label',name);
+    switcher.title=name;
+  }
   function switchMode() {
     cancel();showMore(false);
     spacePan=false;active=!active;
     canvas.toggleAttribute('data-thinking',active);classic.hidden=active;toolbar.hidden=!active;
-    switcher.textContent=active?label('لوحات','Boards'):label('تفكير','Thinking');
+    describeMode();
     switcher.setAttribute('aria-expanded',String(active));
     if (active) {
       initialHand=hand();modeChanged(true);tools.append(format);choose('select');
@@ -162,7 +180,7 @@ export function mountThinking({ canvas, surface, classic, label, canEdit, boardI
     }
     switcher.focus({preventScroll:true});
   }
-  switcher.textContent=label('تفكير','Thinking');
+  describeMode();
   switcher.onclick=switchMode;
   const lock=makeButton('🔒',label('ثبّت الأداة','Keep tool active'),()=>{
     keepTool=!keepTool;lock.setAttribute('aria-pressed',String(keepTool));
@@ -170,7 +188,7 @@ export function mountThinking({ canvas, surface, classic, label, canEdit, boardI
   lock.setAttribute('aria-pressed','false');paintToolIcon(lock,'lock');tools.append(lock);
   for (const [name,glyph,ar,en] of directTools) {
     const control=makeButton(glyph,label(ar,en),()=>choose(name));
-    paintToolIcon(control,name);controls.set(name,control);tools.append(control);
+    paintToolIcon(control,name);markShortcut(control,name);controls.set(name,control);tools.append(control);
   }
   const more=makeButton('⋯',label('المزيد من أدوات التفكير','More thinking tools'),()=>showMore(!openPanel));
   more.setAttribute('aria-controls',extraPanel.id);more.setAttribute('aria-expanded','false');tools.append(more);
@@ -242,7 +260,7 @@ export function mountThinking({ canvas, surface, classic, label, canEdit, boardI
       choose(name);
     });
     control.dataset.thinkingExtra=name;
-    extraPanel.append(control);
+    markShortcut(control,name);extraPanel.append(control);
   }
   function refresh() {
     switcher.disabled=!boardItems();
@@ -314,17 +332,21 @@ export function mountThinking({ canvas, surface, classic, label, canEdit, boardI
   for(const type of ['pointercancel','lostpointercapture'])canvas.addEventListener(type,event=>{if(gesture?.pointer===event.pointerId)cancel();});
   document.addEventListener('pointerdown',event=>{if(openPanel&&!toolbar.contains(event.target))showMore(false);});
   document.addEventListener('keydown',event=>{
-    if(!active||editor()||event.ctrlKey||event.metaKey||event.altKey||document.querySelector('dialog[open]'))return;
+    if(!active||event.defaultPrevented||event.isComposing||editor()||event.ctrlKey||event.metaKey||event.altKey||document.querySelector('dialog[open]'))return;
     if(event.code==='Space'&&event.target===canvas){
       event.preventDefault();
       if(!spacePan&&!gesture){spacePan=true;setHand(true);}
       return;
     }
-    if(event.key==='9'&&canEdit()){event.preventDefault();upload.click();return;}
-    if(event.key.toLowerCase()==='x'&&event.shiftKey&&canEdit()){event.preventDefault();choose('shape-from-draw');return;}
-    const keys={v:'select',h:'hand',r:'rectangle',d:'diamond',o:'circle',a:'arrow',l:'line',p:'stroke',t:'text',n:'note',e:'eraser',f:'frame',k:'laser',b:'fill'};
-    const next=event.key==='Escape'?'select':keys[event.key.toLowerCase()];
-    if(next&&(canEdit()||['laser','hand','select'].includes(next))){event.preventDefault();choose(next);}
+    if(event.repeat)return;
+    const physicalKey=event.code.match(/^(?:Key|Digit|Numpad)([A-Z0-9])$/)?.[1]??event.key.toUpperCase();
+    const shortcut=(event.shiftKey?'Shift+':'')+physicalKey;
+    if(event.key==='Escape'){choose('select');return;}
+    const next=Object.keys(shortcuts).find(tool=>shortcuts[tool]===shortcut);
+    if(!next||(!canEdit()&&!['laser','hand','select'].includes(next)))return;
+    event.preventDefault();
+    if(next==='image'){upload.click();return;}
+    choose(next);
   });
   function endSpacePan(){
     if(!spacePan)return;

@@ -12,10 +12,12 @@ const response=()=>({ actor, boards:[board], people:[], templates:[] });
 try {
   const page=await browser.newPage({viewport:{width:1280,height:840},acceptDownloads:true});
   const errors=[];
+  let unavailable=true;
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('https://board.test/**',async route=>{
     const {pathname}=new URL(route.request().url());
     if(pathname==='/api/team-boards'){
+      if(unavailable)return route.fulfill({status:503,json:{error:'Temporarily unavailable'}});
       if(route.request().method()==='POST'){
         const edit=route.request().postDataJSON();
         assert.equal(edit.operation,'save');
@@ -34,10 +36,42 @@ try {
   const thinking=page.locator('#thinkingMode');
   const classic=page.locator('.toolbar');
   const canvas=page.locator('#canvas');
-  await thinking.waitFor();
+  await page.getByText('تعذّر تحميل اللوحات.',{exact:true}).waitFor();
+  assert.equal(await page.locator('#newNote').isDisabled(),true);
+  unavailable=false;
+  await page.getByRole('button',{name:'إعادة المحاولة',exact:true}).click();
+  await page.locator('.item.note').waitFor();
+  await page.locator('#newNote').click();
+  assert.equal(await page.locator('#newNote').getAttribute('aria-expanded'),'true');
+  await page.keyboard.press('Escape');
   assert.equal(await page.locator('#workspaceTabs,#back').count(),0);
+  assert.equal(await thinking.innerText(),'');
+  assert.equal(await thinking.locator('circle').count(),3);
+  assert.equal(await thinking.evaluate(el=>getComputedStyle(el).backgroundColor),await classic.evaluate(el=>getComputedStyle(el).backgroundColor));
+  for(const width of [925,780,390]){
+    await page.setViewportSize({width,height:840});
+    for(const selector of ['#thinkingMode','#newTemplates','#newNote','#newBoard','#zoomIn']){
+      assert.equal(await page.locator(selector).evaluate(el=>{
+        const box=el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+      }),true,selector+' is clickable at '+width+'px');
+    }
+  }
+  await page.setViewportSize({width:1280,height:840});
   await thinking.click();
-  assert.equal(await thinking.innerText(),'لوحات');
+  assert.equal(await thinking.getAttribute('aria-label'),'العودة إلى أدوات اللوحة');
+  for(const [name,letter] of [['تحديد','V'],['مستطيل','R'],['معيّن','D'],['دائرة','O'],['سهم','A'],['خط','L'],['رسم حر','P'],['نص','T'],['ملاحظة','N'],['ممحاة','E']]){
+    const control=page.getByRole('button',{name,exact:true});
+    assert.equal(await control.getAttribute('aria-keyshortcuts'),letter);
+    assert.equal(await control.locator('kbd').innerText(),letter);
+    await page.keyboard.press(letter);
+    assert.equal(await control.getAttribute('aria-pressed'),'true');
+  }
+  await canvas.evaluate(el=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'ق',code:'KeyR',bubbles:true,cancelable:true})));
+  assert.equal(await canvas.getAttribute('data-thinking-tool'),'rectangle');
+  await page.keyboard.press('Shift+X');
+  assert.equal(await canvas.getAttribute('data-thinking-tool'),'shape-from-draw');
+  await page.keyboard.press('V');
   assert.equal(await classic.isVisible(),false);
   assert.equal(await canvas.getAttribute('data-thinking'),'');
   const draw=async (tool,points)=>{
@@ -63,6 +97,9 @@ try {
   await page.mouse.click(bounds.x+400,bounds.y+345);
   const field=page.getByRole('textbox',{name:'اكتب نصًا',exact:true});
   assert.ok(await field.evaluate(el=>el===document.activeElement));
+  await field.press('r');
+  assert.equal(await field.inputValue(),'r');
+  assert.equal(await canvas.getAttribute('data-thinking-tool'),'select');
   await field.fill('أفكار الفريق');
   await page.getByRole('button',{name:'تنسيق النص',exact:true}).click();
   await page.locator('#font').selectOption('Arial');
@@ -81,6 +118,8 @@ try {
   const more=page.getByRole('button',{name:'المزيد من أدوات التفكير'});
   await more.click();
   assert.equal(await page.locator('#thinkingMore button').count(),10);
+  for(const [tool,key] of [['image','9'],['frame','F'],['shape-from-draw','Shift+X'],['laser','K'],['fill','B']])
+    assert.equal(await page.locator('[data-thinking-extra="'+tool+'"] kbd').innerText(),key);
   await page.locator('[data-thinking-extra="mermaid"]').click();
   await page.getByRole('textbox',{name:'Mermaid',exact:true}).fill('flowchart LR\n  A[Start] --> B[Finish]');
   await page.locator('#editor #submit').click();
@@ -140,14 +179,14 @@ try {
   assert.ok(board.items.some(item=>item.type==='text'&&item.fontSize===32&&item.font==='Arial'&&item.centerText));
   if(evidence)await page.screenshot({path:evidence+'/boards-thinking.jpg',quality:90});
   await thinking.click();
-  assert.equal(await thinking.innerText(),'تفكير');
+  assert.equal(await thinking.getAttribute('aria-label'),'أدوات التفكير');
   assert.equal(await classic.isVisible(),true);
   assert.equal(await canvas.getAttribute('data-thinking'),null);
   await page.reload();
   await field.waitFor();
   assert.equal(await field.inputValue(),'أفكار الفريق');
   assert.equal(await field.evaluate(el=>getComputedStyle(el).fontSize),'32px');
-  assert.equal(await thinking.innerText(),'تفكير');
+  assert.equal(await thinking.getAttribute('aria-label'),'أدوات التفكير');
   assert.deepEqual(errors,[]);
   console.log('Thinking tools, off-grid drawing, text format, diagrams, image and embed, lasso, erase, HTML export and saved reload passed.');
 } finally { await browser.close(); }

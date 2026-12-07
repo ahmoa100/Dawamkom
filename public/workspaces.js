@@ -590,5 +590,14 @@ if (space === 'tasks') {
     document.getElementById('workspaceTabs').remove();
     back.remove();
   } else mountWorkspaceTabs();
-  await import('./team-boards.js');
+  try { await import('./team-boards.js'); }
+  catch {
+    const loadState=document.getElementById('boardLoadState');
+    const message=document.getElementById('boardLoadMessage');
+    const retry=document.getElementById('retryBoardLoad');
+    message.textContent=label('تعذّر تشغيل أدوات اللوحة.','Could not start the board tools.');
+    retry.textContent=label('إعادة تحميل الصفحة','Reload page');
+    retry.onclick=()=>location.reload();
+    loadState.hidden=retry.hidden=false;
+  }
 }
