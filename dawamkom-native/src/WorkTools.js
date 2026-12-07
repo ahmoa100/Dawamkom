@@ -15,6 +15,7 @@ import ShareButton from './ShareButton';
 
 import {downloadDocument, fileExtensions} from './downloaded-file';
 import FollowUpTicket from './FollowUpTicket';
+import WalletAccounts from './WalletAccounts';
 
 const errorLabel = 'Could not complete the action.';
 
@@ -25,6 +26,10 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
   const {label, language} = useLanguage();
   const {type: t, row, text} = useLayout();
   const documents = kind === 'documents';
+  const canOpenDocuments=session?.canViewDocuments||session?.canManageDocuments;
+  const canOpenAccounts=session?.canViewWalletAccounts||session?.canManageWalletAccounts;
+  const [walletTab,setWalletTab]=React.useState('documents');
+  const showingAccounts=documents&&canOpenAccounts&&(!canOpenDocuments||walletTab==='accounts');
   const statusLabels = {
     new: label('بانتظار الإجراء', 'Awaiting action'),
     'in-progress': label('قيد التنفيذ', 'In progress', '进行中'),
@@ -35,7 +40,7 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
     {value: 'soon', label: label('قريبة الانتهاء', 'Expiring soon', '即将到期')},
     {value: 'undated', label: label('بدون تاريخ', 'No expiry date', '无到期日期')},
   ];
-  const title = documents ? label('محفظة المستندات', 'Documents') : label('مركز المتابعة', 'Follow-up centre');
+  const title = documents ? label('المحفظة', 'Wallet', '钱包') : label('مركز المتابعة', 'Follow-up centre');
   const [filter, setFilter] = React.useState('all');
   const [items, setItems] = React.useState(null);
   const [walletGrants, setWalletGrants] = React.useState(null);
@@ -84,8 +89,10 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
     }
   };
   React.useEffect(() => {
+    if(showingAccounts)return;
+    setError(false);
     load().catch(() => { if (active.current) setError(true); });
-  }, [load]);
+  }, [load,showingAccounts]);
 
   const previewDocument = item => run(async () => {
     const {file, mime} = await downloadDocument(workspace, item);
@@ -161,7 +168,6 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
     <Icon name={name} size={21} color={c.mint}/>
   </Pressable>;
   const showWallet = () => <View style={styles.list}>
-    <Text accessibilityRole="header" style={t(23, 700)}>{title}</Text>
     <Text style={t(14, 400, c.muted)}>{(items?.length ?? 0) + ' ' + label('مستندًا', 'documents') + ' · ' +
       (items?.filter(item => matchDocument(item, 'soon')).length ?? 0) + ' ' + label('قريبة الانتهاء', 'expiring soon') + ' · ' +
       (items?.filter(item => matchDocument(item, 'undated')).length ?? 0) + ' ' + label('بدون تاريخ', 'undated')}</Text>
@@ -230,11 +236,19 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
     {ticket ? <FollowUpTicket key={ticket.id} workspace={workspace} ticket={ticket} staffId={staffId}
       branches={branches} statusLabels={statusLabels} onChange={updateList}/> : <>
     <ScrollView style={{flex: 1}} contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled">
-      {missingTicket && !draft && <Text accessibilityLiveRegion="polite" style={t(14, 500, c.muted)}>{label('لم تعد هذه التذكرة متاحة.', 'This ticket is no longer available.')}</Text>}
+      {documents&&canOpenAccounts&&<View style={[styles.walletTabs,row]}>
+          {canOpenDocuments&&<Button label={label('المستندات','Documents')} style={{flex:1}}
+            tone={!showingAccounts?'teal':'secondary'} onPress={()=>setWalletTab('documents')}/>}
+          <Button label={label('الحسابات','Accounts')} style={{flex:1}} tone={showingAccounts?'teal':'secondary'}
+            onPress={()=>setWalletTab('accounts')}/>
+        </View>}
+        {!showingAccounts&&<>
+        {missingTicket && !draft && <Text accessibilityLiveRegion="polite" style={t(14, 500, c.muted)}>{label('لم تعد هذه التذكرة متاحة.', 'This ticket is no longer available.')}</Text>}
       {error ? <Text accessibilityLiveRegion="polite" style={t(14, 650)}>{label('تعذّر إكمال الإجراء. حاول مرة أخرى.', 'Could not complete the action. Try again.', '操作未完成，请重试。')}</Text> : null}
       {error && !items && <Button label={label('إعادة المحاولة', 'Retry')} onPress={() => run(load)}/>}
       {!items && !error ? <Text style={t(14, 400)}>{label("جارٍ التحميل…", "Loading…", "加载中…")}</Text> : null}
-      {documents ? items && showWallet() : draft ? <View style={styles.list}>
+      </>}
+        {showingAccounts?<WalletAccounts workspace={workspace}/>:documents ? items && showWallet() : draft ? <View style={styles.list}>
         <Field label={label('الموضوع', 'Subject')}><TextInput style={[styles.input, text]} keyboardAppearance={mode} value={draft.name} maxLength={180} onChangeText={name => setDraft({...draft, name})}/></Field>
         <Field label={label('الفرع', 'Branch')}><Select label={label('الفرع', 'Branch')} value={draft.branchId} options={options(eligibleBranches)}
           onChange={branchId => setDraft({...draft, branchId, assigneeId: ''})}/></Field>
@@ -279,6 +293,7 @@ const useStyles = createThemedStyles(c => ({
   input: {padding: 10, marginTop: 8, borderWidth: 1, borderColor: c.line, borderRadius: 8, color: c.text},
   actions: {alignItems: 'center', gap: 6},
   walletPanel: {borderWidth: 1, borderColor: c.line, borderRadius: 14, padding: 12, gap: 8},
+  walletTabs: {gap:4,borderWidth:1,borderColor:c.line,borderRadius:12,padding:4,backgroundColor:c.inset},
   folder: {borderTopWidth: 1, borderColor: c.line, gap: 4},
   document: {borderWidth: 1, borderColor: c.line, borderRadius: 12, padding: 8, alignItems: 'center', gap: 8},
   selectedDocument: {borderColor: c.mint, borderWidth: 2, padding: 7},

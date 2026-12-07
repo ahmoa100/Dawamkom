@@ -29,7 +29,7 @@ export default function More({session, workspace, onLogout, onChange, onNavigate
   const [sheet, setSheet] = React.useState(null);
   const cards = [
     ['tasks', label('المهام', 'Tasks', '任务'), 'cardRequest', true],
-    ['documents', label('محفظة المستندات', 'Documents', '文档'), 'cardLeave', session.canViewDocuments || session.canManageDocuments],
+    ['documents', label('المحفظة', 'Wallet', '钱包'), 'cardLeave', session.canViewDocuments || session.canManageDocuments || session.canViewWalletAccounts || session.canManageWalletAccounts],
     ['follow-up', label('مركز المتابعة', 'Follow-up centre', '跟进中心'), 'cardFollowUp', session.canManageFollowUp],
     ['settings', label('الإعدادات', 'Settings', '设置'), 'profile', true],
   ].filter(card => card[3]);
@@ -46,7 +46,7 @@ export default function More({session, workspace, onLogout, onChange, onNavigate
     </View>
     {sheet === 'tasks' && <AssignedTasks key={JSON.stringify([workspace.prefix, session.staffId])}
       prefix={workspace.prefix} staffId={session.staffId} onClose={() => setSheet(null)}/>}
-    {(sheet === 'documents' && (session.canViewDocuments || session.canManageDocuments) || sheet === 'follow-up' && session.canManageFollowUp) &&
+    {(sheet === 'documents' && (session.canViewDocuments || session.canManageDocuments || session.canViewWalletAccounts || session.canManageWalletAccounts) || sheet === 'follow-up' && session.canManageFollowUp) &&
       <WorkTools key={sheet} kind={sheet} workspace={workspace} staffId={session.staffId} session={session} onChange={onChange} onClose={() => setSheet(null)}/>}
   </View>;
 }
