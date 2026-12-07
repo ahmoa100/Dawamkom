@@ -62,6 +62,7 @@ export function templateLayout(template, grid, rtl) {
 
 
 const defaultSize = {
+  stroke:[120,80],line:[120,80],arrow:[120,80],text:[190,56],image:[200,160],embed:[280,180],
   note: [170, 119], table: [255, 136], comment: [187, 102],
   section: [272, 170], stamp: [51, 51], sticker: [68, 68], shape: [102, 102],
 };

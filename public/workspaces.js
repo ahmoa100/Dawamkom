@@ -586,6 +586,9 @@ if (space === 'tasks') {
   document.getElementById('workspaceTabs').remove();
   mountTasks();
 } else {
-  mountWorkspaceTabs();
+  if (space === 'boards') {
+    document.getElementById('workspaceTabs').remove();
+    back.remove();
+  } else mountWorkspaceTabs();
   await import('./team-boards.js');
 }

@@ -29,6 +29,9 @@ export async function checkWorkspaceMenu(page) {
     if(space==='tasks'){
       await tab.getByRole('heading',{name:'مهامي',exact:true}).waitFor();
       assert.equal(await tab.locator('#workspaceTabs').count(),0);
+    }else if (space === 'boards') {
+      await tab.locator('#thinkingMode').waitFor();
+      assert.equal(await tab.locator('#workspaceTabs, #back').count(),0);
     }else await tab.locator('#workspaceTabs [aria-current=page]').waitFor();
     assert.equal(await tab.evaluate(()=>window.opener===null),true);
     await tab.close();

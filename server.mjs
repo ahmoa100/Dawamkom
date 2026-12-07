@@ -47,6 +47,7 @@ import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nati
 import { staffRoles, terminationReasons, endOfServiceAward, settlementItems, employmentSettlement } from './public/staff-options.js';
 
 import {shapes,connectorKinds} from './public/board-shapes.js';
+import {boardSketchTypes,validBoardPresentation} from './public/board-sketch.js';
 import { boardStickers, boardTemplates, captureTemplate, libraryLayout, boardGrid, validBoardColor } from './public/board-library.js';
 
 const releaseDigest = createHash('sha256');
@@ -105,6 +106,8 @@ const files = new Map([
   ['/workspaces.js', ['workspaces.js', 'text/javascript']],
   ['/board-connectors.js', ['board-connectors.js', 'text/javascript']],
   ['/team-boards.js', ['team-boards.js', 'text/javascript']],
+  ['/board-sketch.js', ['board-sketch.js', 'text/javascript']],
+  ['/board-thinking.js', ['board-thinking.js', 'text/javascript']],
   ['/recruitment.js', ['recruitment.js', 'text/javascript']],
   ['/recruitment-phone.js', ['recruitment-phone.js', 'text/javascript']],
   ['/recruitment-contacts.js', ['recruitment-contacts.js', 'text/javascript']],
@@ -3885,11 +3888,11 @@ export async function handleRequest(req, res, punchBatch) {
           const validText=(value,max)=>typeof value==='string'&&value.length<=max;
           if(!Array.isArray(items)||items.length>200||new Set(items.map(item=>item?.id)).size!==items.length||
             !items.every(item=>item&&Number.isSafeInteger(item.id)&&item.id>0&&
-              ['note','section','table','comment','stamp','sticker','shape'].includes(item.type)&&
+              ['note','section','table','comment','stamp','sticker','shape',...boardSketchTypes].includes(item.type)&&
               (item.type==='shape'?typeof item.shape==='string'&&Object.hasOwn(shapes,item.shape):item.shape===undefined)&&
               (item.type==='sticker'?typeof item.sticker==='string'&&Object.hasOwn(boardStickers,item.sticker):item.sticker===undefined)&&(item.type==='stamp'?['good','heart','bad','star','question'].includes(item.stamp):item.stamp===undefined)&&['x','y'].every(key=>Number.isFinite(item[key])&&item[key]>=0&&item[key]<=10000)&&
               validText(item.text??'',4000)&&[item.ink,item.paper].every(color=>color===undefined||validBoardColor(color))&&
-              (item.font===undefined||['Segoe UI','Tahoma','Arial'].includes(item.font))&&
+              validBoardPresentation(item)&&
               ['width','height'].every(key=>item[key]===undefined||(Number.isFinite(item[key])&&item[key]>=0&&item[key]<=(key==='height'&&['note','table','section','comment'].includes(item.type)?200000:3000)))&&
               (item.cells===undefined||(item.type==='table'&&Array.isArray(item.cells)&&item.cells.length<=20&&
                 item.cells.every(row=>Array.isArray(row)&&row.length<=10&&row.every(cell=>validText(cell,500)))))))
@@ -3917,6 +3920,10 @@ export async function handleRequest(req, res, punchBatch) {
               (link.kind!==undefined&&!connectorKinds.includes(link.kind))||!sides.has(link.from)||!sides.has(link.to)||!itemIds.has(link.target)||link.target===id))
               return send(400,{error:'ارتباط السهم بعناصر اللوحة غير صالح.'});
             const saved={id,type,x,y,text,ink,paper,font,width,height,cells,sectionId};
+            for(const key of ['fontSize','centerText','filled','points','image','url']){
+              const value=item[key]??prior?.[key];
+              if(value!==undefined)saved[key]=value;
+            }
             for(const key of ['groupId','layer','locked','flipX','flipY']){
               const value=item[key]??(body.editingVersion===1?undefined:prior?.[key]);
               if(value===undefined)continue;

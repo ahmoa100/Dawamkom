@@ -4,6 +4,8 @@ import {shapeGroups,shapes,connectorKinds,shapeIcon} from './board-shapes.js';
 import {copyBoardItems,readBoardItems} from './board-clipboard.js';
 import {boardHistory,boardOverview,expandGroups,stackOrder,reorder} from './board-editing.js';
 import {createTaskFlow} from './task-flow.js';
+import {boardFonts,boardFontSizes,boardTextTypes} from './board-sketch.js';
+import {appendBoardMedia,mountThinking} from './board-thinking.js';
 const get=id=>document.getElementById(id);
 const prefix=location.pathname.replace(/\/team-boards\/?$/,'');
 const params=new URLSearchParams(location.search);
@@ -15,6 +17,7 @@ if(params.get('audience')==='employee')boardQuery.set('audience','employee');
 if(['workflow','boards'].includes(params.get('space')))boardQuery.set('space',params.get('space'));
 const endpoint=prefix+'/api/team-boards'+(boardQuery.size?'?'+boardQuery:'');
 let boards=[],people=[],actor,current=null,next=1,selected,hand=false,save,renderAfterSave;
+let thinking, drawingInk;
 const desktopMedia=matchMedia('(min-width:721px) and (hover:hover) and (pointer:fine)');
 const desktopTools=()=>desktopMedia.matches&&!window.ReactNativeWebView;
 const markDesktop=()=>document.documentElement.classList.toggle('desktop-board-tools',desktopTools());
@@ -259,7 +262,7 @@ function pick(item,element){
  selected=item;document.querySelectorAll('.item.selected').forEach(el=>el.classList.remove('selected'));
  if(item.groupId)for(const id of expandGroups(board().items,[item.id]))selection.add(id);
  element.classList.add('selected');showSelection();
- get('font').value=item.font||'Segoe UI';get('ink').value=item.ink||'#173a32';
+ updateTextControls();
  showSectionPaint();
 }
 const clamp=(value,min,max)=>Math.min(Math.max(value,min),Math.max(min,max));
@@ -294,7 +297,7 @@ function sectionAt(item,element,items,excluded){
  }
  return best;
 }
-const ceilGrid=value=>Math.ceil(value/grid)*grid;
+const ceilGrid=value=>thinking?.active?Math.ceil(value):Math.ceil(value/grid)*grid;
 function growParents(item,items){
  while(item.sectionId!==undefined){
   const parent=items.find(candidate=>candidate.id===item.sectionId);
@@ -307,6 +310,7 @@ function growParents(item,items){
  }
 }
 function attachToSection(item,element,items,excluded){
+ if(thinking?.active)return;
  const section=sectionAt(item,element,items,excluded);
  if(!section){delete item.sectionId;return;}
  item.sectionId=section.id;
@@ -330,12 +334,18 @@ function fitWriting(item,element,items){
  if(!field)return;
  const style=getComputedStyle(element);
  const inset=element.offsetHeight-element.clientHeight+parseFloat(style.paddingTop)+parseFloat(style.paddingBottom);
+ const centerNote=Boolean(item.centerText&&item.type!=='section'&&field.tagName==='TEXTAREA');
+ const oldHeight=field.style.height,oldMinHeight=field.style.minHeight;
+ field.style.paddingBlockStart='';
+ if(centerNote){field.style.height='0px';field.style.minHeight='0px';}
  const needed=field.tagName==='TABLE'?field.offsetHeight:field.scrollHeight;
+ if(centerNote){field.style.height=oldHeight;field.style.minHeight=oldMinHeight;}
  if(needed+inset>element.offsetHeight+1){
   item.height=ceilGrid(needed+inset);place(element,item);
   if(field.tagName==='TEXTAREA')field.scrollTop=0;
   growParents(item,items);
  }
+ if(centerNote)field.style.paddingBlockStart=Math.max(1,(field.clientHeight-needed)/2+1)+'px';
 }
 function attachBoardGesture(el,item,ownerBoard){
  let start, dropTarget;
@@ -350,8 +360,8 @@ function attachBoardGesture(el,item,ownerBoard){
   const children=ownerBoard.items.filter(note=>note.sectionId===item.id).map(note=>elementFor(note.id)).filter(Boolean);
   const right=initial.left+initial.width,bottom=initial.top+initial.height;
   const css=getComputedStyle(el);
-  const minWidth=Math.max(item.type==='section'?150:['stamp','sticker','shape'].includes(item.type)?grid*2:115,parseFloat(css.minWidth)||0);
-  const minHeight=Math.max(item.type==='section'?100:['stamp','sticker','shape'].includes(item.type)?grid*2:60,parseFloat(css.minHeight)||0);
+  const minWidth=Math.max(item.type==='section'?150:['arrow','line','stroke','image','text'].includes(item.type)?12:['stamp','sticker','shape'].includes(item.type)?grid*2:115,parseFloat(css.minWidth)||0);
+  const minHeight=Math.max(item.type==='section'?100:['arrow','line','stroke','image','text'].includes(item.type)?12:['stamp','sticker','shape'].includes(item.type)?grid*2:60,parseFloat(css.minHeight)||0);
   const boundLeft=parent?parent.offsetLeft+8:0,boundTop=parent?parent.offsetTop+sectionContentTop(parent):0;
   const boundRight=parent?parent.offsetLeft+parent.offsetWidth-8:surface.clientWidth;
   const boundBottom=parent?parent.offsetTop+parent.offsetHeight-8:surface.clientHeight;
@@ -456,7 +466,8 @@ function attachBoardGesture(el,item,ownerBoard){
   handle.dataset.edge=edge;
   handle.setAttribute('aria-label',label('تغيير الحجم · '+ar,'Resize · '+en));
   handle.onkeydown=event=>{
-   const delta={ArrowLeft:[-grid,0],ArrowRight:[grid,0],ArrowUp:[0,-grid],ArrowDown:[0,grid]}[event.key];
+   const step=thinking?.active?(event.shiftKey?10:1):grid;
+   const delta={ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]}[event.key];
    if(!delta)return;
    event.preventDefault();resize(...delta,dimensions(),edge);fitWriting(item,el,ownerBoard.items);changed(ownerBoard);
   };
@@ -478,7 +489,8 @@ function makeItem(item){
  el.tabIndex=0;
  el.toggleAttribute('data-locked',!!item.locked);
  if(item.flipX||item.flipY){el.dataset.flip='';el.style.setProperty('--mirror-x',item.flipX?-1:1);el.style.setProperty('--mirror-y',item.flipY?-1:1);}
- place(el,item);el.style.color=item.ink||'';el.style.fontFamily=item.font||'';
+ place(el,item);applyBoardText(el,item);
+ el.toggleAttribute('data-filled',!!item.filled);
  if(item.type==='note'){
   el.style.setProperty('--note-paper',item.paper||'#ffedaa');
   el.append(notePaper());
@@ -486,7 +498,9 @@ function makeItem(item){
  el.addEventListener('focusin',()=>pick(item,el));
  el.addEventListener('focusout',()=>history.endEdit(ownerBoard.id));
  el.addEventListener('click',event=>{if(!event.shiftKey&&!event.target.closest('.link-port'))pick(item,el);});
- if(item.type==='shape'){
+ if(appendBoardMedia(el,item,label)){
+  if(item.type!=='embed')el.setAttribute('aria-label',label('عنصر مرسوم','Drawing object'));
+ }else if(item.type==='shape'){
   const glyph=shapeIcon(item.shape);glyph.setAttribute('preserveAspectRatio','none');el.append(glyph);el.setAttribute('aria-label',label(...shapes[item.shape]));
  }else if(item.type==='stamp'){
   el.append(stampIcon(item.stamp));el.tabIndex=0;el.setAttribute('aria-label',stampNames[item.stamp]);
@@ -516,7 +530,7 @@ function makeItem(item){
   const field=document.createElement('textarea');
   field.value=item.text||'';
   field.readOnly=!canEdit()||!!item.locked;
-  field.placeholder=section?label('عنوان القسم','Section title'):item.type==='comment'?'اكتب تعليقًا':'اكتب ملاحظة';
+  field.placeholder=section?label('عنوان القسم','Section title'):item.type==='comment'?label('اكتب تعليقًا','Write a comment'):item.type==='text'?label('اكتب نصًا','Write text'):label('اكتب ملاحظة','Write a note');
   field.setAttribute('aria-label',field.placeholder);field.maxLength=section?120:4000;
   let measure;
   if(section){
@@ -743,7 +757,7 @@ function presentBoardNavigation(showFlow){
    if(tab.dataset.workspaceSpace===(showFlow?'workflow':'boards'))tab.setAttribute('aria-current','page');
    else tab.removeAttribute('aria-current');
  }
- get('back').hidden=!(window.top===window&&prefix);
+ if(get('back'))get('back').hidden=!(window.top===window&&prefix);
  if(root.classList.contains('drawing-board')===drawing)return;
  root.classList.toggle('drawing-board',drawing);
  const sidebar=get('boardSidebar'),header=document.querySelector('.boardhead'),toggle=get('toggleBoards');
@@ -786,10 +800,45 @@ get('hand').onclick=()=>{
  hand=!hand;get('hand').setAttribute('aria-pressed',String(hand));get('surface').classList.toggle('moving',hand);
  if(hand)closeToolPanels();
 };
-for(const [control,prop,css] of [['font','font','fontFamily'],['ink','ink','color']])get(control).oninput=e=>{
- if(!canEdit()||!selected||selected.locked)return;selected[prop]=e.target.value;
- const el=elementFor(selected.id);el.style[css]=e.target.value;fitWriting(selected,el,board().items);changed(board());
-};
+function editableTextItems(){
+ const ids=new Set(selectedIds());
+ return canEdit()?(board()?.items??[]).filter(item=>ids.has(item.id)&&!item.locked&&boardTextTypes.includes(item.type)):[];
+}
+function applyBoardText(element,item){
+ element.style.color=item.ink||'';
+ element.style.fontFamily=item.font||'';
+ element.style.fontSize=item.fontSize?item.fontSize+'px':'';
+ element.toggleAttribute('data-center-text',Boolean(item.centerText));
+}
+function updateTextControls(){
+ const items=editableTextItems();
+ const target=items[0];
+ get('font').value=target?.font||'Segoe UI';
+ get('fontSize').value=String(target?.fontSize||15);
+ get('centerBoardText').setAttribute('aria-pressed',String(items.length>0&&items.every(item=>item.centerText)));
+ for(const id of ['font','fontSize','centerBoardText'])get(id).disabled=!items.length;
+ get('ink').value=target?.ink||drawingInk||'#173a32';
+ get('ink').disabled=!canEdit();
+}
+function formatBoardText(prop,value){
+ const active=board();
+ const targets=editableTextItems();
+ if(!active||!targets.length)return;
+ for(const item of targets){
+  item[prop]=value;
+  const element=elementFor(item.id);
+  applyBoardText(element,item);fitWriting(item,element,active.items);
+ }
+ changed(active);updateTextControls();
+}
+for(const font of boardFonts)get('font').append(new Option(font,font));
+for(const size of boardFontSizes)get('fontSize').append(new Option(String(size),String(size)));
+for(const [id,ar,en] of [['boardInkLabel','لون الخط','Ink color'],['boardFontLabel','الخط','Font'],
+ ['boardFontSizeLabel','حجم الخط','Font size'],['centerBoardText','توسيط النص','Center text']])get(id).textContent=label(ar,en);
+get('font').onchange=event=>formatBoardText('font',event.target.value);
+get('fontSize').onchange=event=>formatBoardText('fontSize',Number(event.target.value));
+get('ink').oninput=event=>{drawingInk=event.target.value;formatBoardText('ink',drawingInk);};
+get('centerBoardText').onclick=()=>formatBoardText('centerText',get('centerBoardText').getAttribute('aria-pressed')!=='true');
 const sectionLabel=label('إضافة قسم','Add section');
 get('newSection').setAttribute('aria-label',sectionLabel);
 get('newSection').nextElementSibling.textContent=sectionLabel;
@@ -798,6 +847,7 @@ const surface=get('surface');
 const canvas=get('canvas');
 const snap=value=>Math.round(value/grid)*grid;
 function boundedSnap(value,min,max){
+ if(thinking?.active)return clamp(Math.round(value),min,max);
  const first=Math.ceil(min/grid)*grid,last=Math.floor(max/grid)*grid;
  return first<=last?clamp(snap(value),first,last):clamp(value,min,max);
 }
@@ -976,6 +1026,7 @@ function updateActions(){
  get('undoBoard').disabled=!canEdit()||!history.available(current);
  get('redoBoard').disabled=!canEdit()||!history.canRedo(current);
  if(!get('sectionPaint').hidden&&!editablePaintSection())closeToolPanels();
+ updateTextControls();thinking?.refresh();
 }
 function selectObjects(ids,showPalette=true){
  selected=null;selection.clear();
@@ -1611,7 +1662,7 @@ document.addEventListener('keydown',event=>{
   closeToolPanels(true);
  }
 });
-if(prefix)get('back').href=params.get('audience')==='employee'?prefix+'/employee#view/more':prefix+'/';
+if(prefix&&get('back'))get('back').href=params.get('audience')==='employee'?prefix+'/employee#view/more':prefix+'/';
 if(window.top!==window){
  document.documentElement.classList.add('embedded-board');
  document.addEventListener('pointerdown',()=>{
@@ -1678,8 +1729,48 @@ function finishBoardEdits(){
  return Promise.race([Promise.all(ids.map(drain)),new Promise(resolve=>{timeout=setTimeout(resolve,3000);})])
   .finally(()=>clearTimeout(timeout));
 }
+function insertThinkingObjects(objects,edit=false){
+ const active=board();
+ if(!canEdit()||!active||active.items.length+objects.length>200){
+  status(label('وصلت اللوحة إلى حدّ 200 عنصر.','The board has reached its 200-item limit.'));
+  return false;
+ }
+ const left=Math.max(0,...objects.map(i=>i.x+i.width-10000));
+ const top=Math.max(0,...objects.map(i=>i.y+i.height-10000));
+ const items=objects.map(values=>({...values,id:next++,x:Math.max(0,Math.round(values.x-left)),y:Math.max(0,Math.round(values.y-top))}));
+ if(new Blob([JSON.stringify([...active.items,...items])]).size>470*1024){
+  status(label('حجم اللوحة ممتلئ. احذف صورة أو استخدم صورة أصغر.','This board is full. Remove an image or use a smaller one.'));
+  return false;
+ }
+ active.items.push(...items);
+ render();
+ if(edit&&items.length===1){
+  const field=elementFor(items[0].id)?.querySelector('textarea');
+  freshEditor=field;field?.focus({preventScroll:true});
+ }else selectObjects(items.map(item=>item.id));
+ changed(active);
+ return true;
+}
+if(!workflowSpace){
+ const mode=get('thinkingMode');mode.hidden=false;
+ thinking=mountThinking({canvas,surface,classic:document.querySelector('.toolbar'),label,canEdit,
+  boardItems:()=>board()?.items??null,selectedIds,camera,hand:()=>hand,
+  setHand:value=>{if(hand!==value)get('hand').click();},
+  modeChanged:()=>{stopPlacement();closeToolPanels();},
+  insert:insertThinkingObjects,select:ids=>selectObjects(ids),
+  erase:id=>{if(board()?.items.some(item=>item.id===id&&!item.locked)){selectObjects([id],false);deleteSelection();}},
+  fill:id=>{
+   const active=board(),item=active?.items.find(candidate=>candidate.id===id&&candidate.type==='shape'&&!candidate.locked);
+   if(!item)return;
+   item.filled=!item.filled;elementFor(id)?.toggleAttribute('data-filled',item.filled);
+   changed(active);
+  },
+  dialog:open,status,format:get('pen').parentElement,
+  center:()=>({ink:drawingInk||getComputedStyle(canvas).color.match(/\d+/g)?.slice(0,3).map(value=>Number(value).toString(16).padStart(2,'0')).join('').replace(/^/,'#')||'#173a32'}),
+ });
+}
 window.dawamkomFinishBoardEdits=finishBoardEdits;
-get('back').addEventListener('click',event=>{
+get('back')?.addEventListener('click',event=>{
  if(event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
  const saving=finishBoardEdits();
  if(saving){event.preventDefault();void saving.then(()=>location.assign(get('back').href));}
