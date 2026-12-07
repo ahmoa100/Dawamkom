@@ -1,5 +1,11 @@
 import {matchesRecruitmentPhone} from './recruitment-phone.js';
 
+export const nominationExclusionReasons = {
+  inappropriateConduct: 'تعامل غير مناسب',
+  tamheerHire: 'التوظيف في تمهير',
+  formerEmployee: 'موظف سابق',
+};
+
 export const recruitmentLookup = value => String(value ?? '').normalize('NFKC').toLowerCase().replace(/[أإآ]/g,'ا').trim();
 
 export function matchesRecruitmentContact(contact, query) {

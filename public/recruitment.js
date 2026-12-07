@@ -5,7 +5,7 @@ import { downloadReport } from './report-files.js';
 import { nationalityCodes } from './staff-options.js';
 import { maxSuggestionHeaders, suggestionHeader } from './recruitment-import-headers.js';
 import { formatRecruitmentPhone, recruitmentPhoneKey as phoneKey, recruitmentPhoneList, recruitmentPhoneListLimit } from './recruitment-phone.js';
-import {matchesRecruitmentContact as matchesQuery, recruitmentLookup as lookup} from './recruitment-contacts.js';
+import {matchesRecruitmentContact as matchesQuery, nominationExclusionReasons, recruitmentLookup as lookup} from './recruitment-contacts.js';
 import { isMobileDevice } from './device-interface.js';
 
 const candidateLabels = {
@@ -154,7 +154,8 @@ const englishMarker = item => item.englishAssessment ? '' :
   ' <span class="recruitment-language-pending" aria-hidden="true" title="'+englishPending+'">!</span>';
 const englishDescription = item => item.englishAssessment ? '' : ' aria-description="'+englishPending+'"';
 const priorities = { high: 'عالية', medium: 'متوسطة', low: 'منخفضة' };
-const outcomes = { active: 'قيد الترشيح', later: 'مناسب لفرصة لاحقة', excluded: 'مستبعد من الترشيح', hired: 'تم التوظيف' };
+const decisionOptions = { active: 'قيد الترشيح', excluded: 'مستبعد من الترشيح', hired: 'تم التوظيف' };
+const outcomes = {...decisionOptions,later:'مناسب لفرصة لاحقة'};
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
 const boardCandidateName = name => {
   const words = (name ?? '').trim().split(/\s+/u);
@@ -213,7 +214,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
       ...(body.operation==='import'?{signal:AbortSignal.timeout(30000)}:{}),
       ...(['move-candidates','reset-evaluations'].includes(body.operation)?{signal:AbortSignal.timeout(15000)}:{}),
-      ...(body.operation==='bulk-contacts'?{signal:AbortSignal.timeout(30000)}:{}),
+      ...(['bulk-contacts','finalize-nomination'].includes(body.operation)?{signal:AbortSignal.timeout(30000)}:{}),
       ...(body.stageStars!==undefined||body.stageCriterionStars!==undefined||body.evaluationStageId!==undefined?{signal:AbortSignal.timeout(15000)}:{}),
     } : {cache:'no-store',signal:AbortSignal.timeout(8000)});
     const result = await response.json();
@@ -494,7 +495,16 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         '<li>تم تسجيل المتقدم · '+esc(dateText(item.createdOn))+'</li></ol>',
       scores:stageReviews+(ratings.length?ratings.map(([key,result])=>'<p>'+esc(scoreText(key,result.value,result.scale)+' · '+result.by+' · '+dateText(result.date))+'</p>').join(''):
         stageReviews?'':'<p class="hint">لا توجد تقييمات مسجلة.</p>'),
-      campaigns:memberships.length?memberships.map(({campaign:entry,member})=>'<p>'+esc(entry.title+' · '+outcomes[member.outcome])+'</p>').join(''):
+      campaigns:memberships.length?memberships.map(({campaign:entry,member})=>{
+        const previous = (member.removalHistory??[]).filter(event=>event.outcome==='excluded'||event.outcome==='hired');
+        const entries = [...previous,{...member,at:member.removedAt}];
+        return entries.map(({outcome,at,exclusionReason,decisionReason})=>{
+          const reason=outcome==='excluded'&&(Object.hasOwn(nominationExclusionReasons,exclusionReason)
+            ?nominationExclusionReasons[exclusionReason]:decisionReason);
+          return '<p>'+esc([entry.title,outcomes[outcome],at&&dateText(at.slice(0,10))].filter(Boolean).join(' · '))+
+            (reason?'<br><small>سبب الاستبعاد · '+esc(reason)+'</small>':'')+'</p>';
+        }).join('');
+      }).join(''):
         '<p class="hint">لا توجد ترشيحات سابقة.</p>',
     };
     return '<aside class="recruitment-inspector recruitment-contact-profile" aria-label="بطاقة المتقدم"><header><strong>بطاقة المتقدم</strong>'+
@@ -949,7 +959,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       evaluateCurrent?button(stage?.criteria?.length?'تسجيل تقييم':'إضافة ملاحظة','board-review',true):
         upcoming.length===1?reviewButton(upcoming[0],true)+button('تفاصيل المرشح','board-candidate-details'):
           button('تفاصيل المرشح','board-candidate-details',true))+
-      (evaluateCurrent?button('تفاصيل الترشيح','board-details'):'')+'</footer></aside>';
+      ((evaluateCurrent||data.access.edit&&data.access.decide&&!item.excluded)?button('تفاصيل الترشيح','board-details'):'')+'</footer></aside>';
   };
   function composeStageMessage(item,current,stage) {
     const next=current.stages[current.stages.findIndex(step=>step.id===stage.id)+1];
@@ -1697,10 +1707,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const management=editable?'<div class="nomination-surface"><div class="nomination-fields">'+
       '<label>المرحلة<select name="stage">'+options(stages,record.stage)+'</select></label>'+
       '<label>الأولوية<select name="priority">'+options(priorities,record.priority)+'</select></label>'+
-      (data.access.decide?'<label>النتيجة<select name="outcome">'+options(outcomes,record.outcome)+'</select></label>':'')+'</div>'+
-      (data.access.decide?'<div data-nomination-exclusion hidden><label>سبب الاستبعاد<textarea name="decisionReason" maxlength="1000" rows="2">'+
-        esc(record.decisionReason??'')+'</textarea></label><label class="nomination-checkbox"><input type="checkbox" name="excludeFuture"> استبعاد من الترشيحات المستقبلية</label></div>':'')+
-      '</div>':'<dl class="nomination-data nomination-surface">'+info('المرحلة',stageName(activeStage))+
+      (data.access.decide?'<label>النتيجة<select name="outcome">'+options(record.outcome==='active'?decisionOptions:{'':'اختر النتيجة',...decisionOptions},
+        record.outcome==='active'?'active':'')+'</select></label>'+
+        '<label hidden>سبب الاستبعاد<select name="exclusionReason" disabled>'+
+        options({'':'اختر سبب الاستبعاد',...nominationExclusionReasons},'')+'</select></label>':'')+'</div></div>':'<dl class="nomination-data nomination-surface">'+info('المرحلة',stageName(activeStage))+
       info('الأولوية',priorities[record.priority]??'—')+info('النتيجة',outcomes[record.outcome]??'—')+'</dl>';
     const evaluator=stageEvaluatorName(activeStage?.evaluatorId);
     const phases='<ol class="nomination-stages">'+current.stages.map((stage,index)=>
@@ -1731,10 +1741,13 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         '<section class="nomination-pane" id="nomination-pane-'+key+'" data-nomination-pane="'+key+'" aria-label="'+label+'"'+(key===initialTab?'':' hidden')+'>'+html+'</section>').join('')+'</div>'+
       (editable?'<footer class="nomination-details-footer"><p role="alert"></p>'+submit('حفظ التغييرات')+'</footer>':'')+'</form>';
     const dialog=drawer('تفاصيل الترشيح',ui,editable?async(values)=>{
+      if(values.get('outcome')==='excluded'){
+        await finalize('excluded',values.get('exclusionReason'));
+        return;
+      }
       const legacyEnabled=values.has('note');
       await update({operation:'review',campaignId:current.id,candidateId:item.id,
-        stage:values.get('stage'),priority:values.get('priority'),outcome:values.get('outcome')??record.outcome,
-        excludeFuture:values.has('excludeFuture'),decisionReason:values.get('decisionReason')??undefined,
+        stage:values.get('stage'),priority:values.get('priority'),outcome:values.get('outcome')==='active'?'active':record.outcome,
         note:values.get('note')??'',rating:values.get('rating')??'',
         ...(legacyEnabled&&rules.length?{stageScores:Object.fromEntries(rules.map(({id})=>[id,Number(values.get('stage-points-'+id))]))}:{}),
       });
@@ -1748,20 +1761,60 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     };
     for(const tab of tabsInDialog)tab.onclick=()=>selectTab(tab.dataset.nominationTab);
     const legacyPanel=dialog.querySelector('[data-nomination-legacy]');
-    if(legacyPanel)legacyPanel.ontoggle=()=>{legacyPanel.querySelector('fieldset').disabled=!legacyPanel.open;};
-    const exclusion=dialog.querySelector('[data-nomination-exclusion]');
-    if(exclusion){
-      const outcome=dialog.querySelector('[name=outcome]');
-      const reason=exclusion.querySelector('textarea');
-      const sync=()=>{
-        const excluded=outcome.value==='excluded';
-        exclusion.hidden=!excluded;
-        reason.required=excluded;
-        for(const input of exclusion.querySelectorAll('input,textarea'))input.disabled=!excluded;
-      };
-      outcome.addEventListener('change',sync);
-      sync();
+    const outcome=dialog.querySelector('[name=outcome]');
+    const reason=dialog.querySelector('[name=exclusionReason]');
+    const saveButton=dialog.querySelector('[type=submit]');
+    const message=dialog.querySelector('[role=alert]');
+    const syncLegacy=()=>{legacyPanel.querySelector('fieldset').disabled=!legacyPanel.open||outcome?.value==='excluded';};
+    if(legacyPanel)legacyPanel.ontoggle=syncLegacy;
+
+    async function finalize(result,exclusionReason) {
+      outcome.disabled=true;
+      reason.disabled=true;
+      message.textContent='جارٍ حفظ نتيجة الترشيح…';
+      try {
+        try {
+          await update({operation:'finalize-nomination',campaignId:current.id,candidateId:item.id,outcome:result,exclusionReason});
+        } catch(error) {
+          const latest=await api(undefined,item.id).catch(()=>null);
+          const saved=latest?.campaigns.find(entry=>entry.id===current.id);
+          if(!saved?.removedMembers?.some(entry=>entry.candidateId===item.id&&entry.outcome===result&&
+            entry.exclusionReason===exclusionReason)||saved.members.some(entry=>entry.candidateId===item.id))throw error;
+          data=latest;
+        }
+        if(!host.isConnected)return;
+        clearMoveSelection();clearContactSelection();
+        mode='pool';campaignId=boardId='';campaignLoad=null;
+        query=city='';contactPage=0;contactReadKey='';
+        contactSource=result==='hired'?(person(item.id)?.source??'all'):'all';
+        contactId=item.id;cardTab='campaigns';
+      } finally {
+        outcome.disabled=false;
+        reason.disabled=outcome.value!=='excluded';
+      }
     }
+    if(outcome)outcome.onchange=async()=>{
+      const result=outcome.value;
+      const excluded=result==='excluded';
+      reason.closest('label').hidden=!excluded;
+      reason.required=excluded;
+      reason.disabled=!excluded;
+      message.textContent='';
+      saveButton.textContent=excluded?'تأكيد الاستبعاد':'حفظ التغييرات';
+      if(legacyPanel)syncLegacy();
+      if(excluded){reason.focus();return;}
+      if(result!=='hired')return;
+      const finish=beginSaveControl(saveButton);
+      if(!finish)return;
+      try {
+        await finalize(result);
+        await bindSideDrawer(dialog)();
+        if(host.isConnected)draw();
+      } catch(error) {
+        outcome.value=record.outcome==='active'?'active':'';
+        message.textContent=error.message;
+      } finally {finish();}
+    };
     dialog.addEventListener('invalid',event=>{
       const pane=event.target.closest('[data-nomination-pane]');
       if(pane?.hidden)selectTab(pane.dataset.nominationPane);
@@ -2418,7 +2471,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       const item=person(contactId);
       if(item&&data.access.edit)editEnglishAssessment(item);
     }
-    else if(action==='contact-campaigns'){clearContactSelection();mode='campaigns';campaignId=contactId='';draw();}
+    else if(action==='contact-campaigns'){cardTab='campaigns';draw();}
     else if(action==='fit-stages'){
       const board=host.querySelector('.recruitment-board');
       setStageScale(board,1);

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { formatRecruitmentPhone, recruitmentPhoneKey as candidatePhone, recruitmentPhoneList, recruitmentPhoneListLimit } from './public/recruitment-phone.js';
-import {filterRecruitmentContacts, matchesRecruitmentContact, recruitmentLookup} from './public/recruitment-contacts.js';
+import {filterRecruitmentContacts, matchesRecruitmentContact, nominationExclusionReasons, recruitmentLookup} from './public/recruitment-contacts.js';
 
 export const recruitmentSources = {jadarat:'جدارات',tamheer:'تمهير',other:'أخرى'};
 export const candidateFields = ['name','phone','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
@@ -25,10 +25,18 @@ export const recruitmentCriteria = data => {
   return [...defaultCriteria,...(data.criteriaLibrary??[])].map(item=>archived.has(item.id)?{...item,archived:true}:item);
 };
 const priorities = ['high', 'medium', 'low'];
-const outcomes = ['active', 'later', 'excluded', 'hired'];
+const finalOutcomes = ['excluded', 'hired'];
+const outcomes = ['active', 'later', ...finalOutcomes];
 const stages = ['hr', 'language', 'manager', 'decision'];
 
 export const recruitmentState = workspace => workspace.recruitment ?? { version: 0, candidates: [], campaigns: [] };
+
+function archiveCampaignMembers(campaign, members, actorId) {
+  const ids = new Set(members.map(member => member.candidateId));
+  const removedAt = new Date().toISOString();
+  (campaign.removedMembers ??= []).push(...members.map(member => ({...member,removedAt,removedBy:actorId})));
+  campaign.members = campaign.members.filter(member => !ids.has(member.candidateId));
+}
 
 function addCampaignContacts(campaign, rows) {
   const members = new Set(campaign.members.map(member=>member.candidateId));
@@ -38,8 +46,12 @@ function addCampaignContacts(campaign, rows) {
     if (members.has(id)) continue;
     const old = removed.get(id);
     if (old) {
-      const {removedAt,removedBy,...member} = old;
-      campaign.members.push({...member,stage,removalHistory:[...(member.removalHistory??[]).slice(-19),{at:removedAt,by:removedBy}]});
+      const {removedAt,removedBy,decisionReason,exclusionReason,...member} = old;
+      const previousDecision = finalOutcomes.includes(member.outcome);
+      campaign.members.push({...member,stage,outcome:previousDecision?'active':member.outcome,
+        ...(!previousDecision&&decisionReason?{decisionReason}:{}),
+        removalHistory:[...(member.removalHistory??[]).slice(-19),{at:removedAt,by:removedBy,outcome:member.outcome,
+          ...(decisionReason?{decisionReason}:{}),...(exclusionReason?{exclusionReason}:{})}]});
       restored.add(id);
     } else campaign.members.push({candidateId:id,stage,priority:'medium',outcome:'active',reviews:[]});
     members.add(id);
@@ -202,6 +214,27 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       ...(source!==previousSource ? {previousSource,source} : {}),
     }].slice(-100);
     if (note) contact.lastContactOn=today;
+  };
+  const finalizeNomination = (outcome,exclusionReason) => {
+    require(access.decide, 'تحتاج صلاحية تسجيل القرار.');
+    require(member && !candidate.excluded && !candidate.removedFromContactsOn && finalOutcomes.includes(outcome),
+      'المرشح أو نتيجة الترشيح غير متاحة. حدّث القائمة وحاول مرة أخرى.');
+    member.outcome = outcome;
+    if (exclusionReason) member.exclusionReason = exclusionReason;
+    archiveCampaignMembers(campaign,[member],actorId);
+    if (outcome === 'hired') {
+      const label = 'القائمة السوداء';
+      let destination = Object.keys(sources).find(id => recruitmentLookup(sources[id]) === recruitmentLookup(label));
+      if (!destination) {
+        destination = randomUUID();
+        (data.sources ??= {})[destination] = label;
+      }
+      const previousSource = candidate.source;
+      const changed = !candidate.doNotContact || previousSource !== destination;
+      candidate.source = destination;
+      candidate.doNotContact = true;
+      if (changed) recordContactChange(candidate,'',previousSource);
+    }
   };
   const readScorecard = (rows, previous = []) => {
     const existing = new Map(previous.map(item=>[item.id,item]));
@@ -409,9 +442,12 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       require(ids.size>0&&ids.size===body.candidateIds.length&&selected.length===ids.size,
         'تغيّرت قائمة المرشحين. حدّث القائمة وحاول مرة أخرى.');
       require(access.decide||selected.every(item=>item.outcome==='active'), 'تحتاج صلاحية القرار لإزالة مرشحين لديهم قرار مسجّل.');
-      const removedAt=new Date().toISOString();
-      (campaign.removedMembers??=[]).push(...selected.map(item=>({...item,removedAt,removedBy:actorId})));
-      campaign.members=campaign.members.filter(item=>!ids.has(item.candidateId));
+      archiveCampaignMembers(campaign,selected,actorId);
+    } else if (body.operation === 'finalize-nomination') {
+      const {outcome,exclusionReason} = body;
+      require(outcome === 'excluded' ? typeof exclusionReason === 'string' && Object.hasOwn(nominationExclusionReasons,exclusionReason) :
+        exclusionReason === undefined, 'اختر سبب استبعاد صالحًا.');
+      finalizeNomination(outcome,exclusionReason);
     } else if (body.operation === 'reset-evaluations') {
       require(access.decide,'تحتاج صلاحية القرار لإعادة تعيين التقييمات.');
       const ids=new Set(Array.isArray(body.candidateIds)?body.candidateIds:[]);
@@ -526,10 +562,12 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
         });
         if (scores.english) candidate.englishAssessment = {value:scores.english,by:actor,date:today,at,...(numericEnglish?{scale}:{})};
       }
+      const finalDecision = member.outcome !== body.outcome && finalOutcomes.includes(body.outcome);
       member.stage = body.stage;
       member.priority = body.priority;
       member.outcome = body.outcome;
       if(decisionReason)member.decisionReason=decisionReason;
+      if (finalDecision) finalizeNomination(body.outcome);
       if (body.excludeFuture) candidate.excluded = true;
     } else {
       throw new Error('إجراء غير معروف.');
