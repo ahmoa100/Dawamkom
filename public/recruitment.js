@@ -1,4 +1,4 @@
-import { applicationFormCards, applicationFormEditor, applicationEditorValues, initializeApplicationEditor, applicationResponses } from './recruitment-application-builder.js';
+import { applicationComparison, applicationFormCards, applicationFormEditor, applicationEditorValues, initializeApplicationEditor, applicationResponses } from './recruitment-application-builder.js';
 import {beginSaveControl, saveInBackground} from './background-save.js';
 import {contactChannelIcon as stageChannelIcon} from './ux.js';
 import {xlsxRows, delimitedRows} from './employee-import.js';
@@ -596,6 +596,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         if(request.signal.aborted)return;
         contactResults=result.contacts;
         contactTotal=result.total;
+        data.suspectedDuplicates=result.suspectedDuplicates??0;
+        syncDuplicateAlert();
         confirmedContactPage=contactPage=result.page;
         contactReadKey=contactPageKey();
       } catch {
@@ -608,13 +610,84 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       }
     },delay);
   }
+  function syncDuplicateAlert() {
+    const alert=host.querySelector('[data-recruit=application-reviews]');
+    if (!alert) return;
+    alert.hidden=!data.suspectedDuplicates;
+    alert.textContent='تكرارات محتملة · '+numbers.format(data.suspectedDuplicates??0);
+  }
+  function openApplicationReviews() {
+    const dialog=drawer('مراجعة التكرارات','<div class="job-review-drawer"><div data-review-content aria-busy="true"></div>'+
+      '<p class="job-review-status" role="status"></p></div>');
+    dialog.classList.add('job-review-dialog');
+    const panel=dialog.querySelector('[data-review-content]');
+    const status=dialog.querySelector('[role=status]');
+    let page=0, pending=false;
+    const load=async action=>{
+      if (pending) return;
+      pending=true;
+      panel.setAttribute('aria-busy','true');
+      status.textContent='جارٍ التحميل…';
+      try {await action();status.textContent='';}
+      catch(error) {status.textContent=error.message;}
+      finally {pending=false;panel.setAttribute('aria-busy','false');}
+    };
+    const listReviews=async()=>{
+      const result=await readView('application-reviews',{page});
+      if (!dialog.isConnected) return;
+      page=result.page;
+      data.suspectedDuplicates=result.total;
+      syncDuplicateAlert();
+      panel.innerHTML=result.items.length?'<p class="hint">اختر طلب تقديم لمقارنة بياناته بجهة الاتصال الحالية.</p>'+
+        '<div class="job-review-list">'+result.items.map(item=>'<button class="button secondary" type="button" data-review-id="'+esc(item.id)+'">'+
+          '<strong>'+esc(item.name)+'</strong><span>'+esc(item.job)+' · '+esc(dateText(item.date))+'</span></button>').join('')+'</div>'+
+        '<div class="job-form-actions"><button class="button secondary compact" type="button" data-page-delta="-1"'+(!page?' disabled':'')+'>السابق</button>'+
+        '<button class="button secondary compact" type="button" data-page-delta="1"'+((page+1)*12>=result.total?' disabled':'')+'>التالي</button></div>':
+        '<p>ما فيه تكرارات بانتظار المراجعة.</p>';
+      for (const control of panel.querySelectorAll('[data-review-id]')) control.onclick=()=>load(()=>openReview(control.dataset.reviewId));
+      for (const control of panel.querySelectorAll('[data-page-delta]')) control.onclick=()=>load(async()=>{page+=Number(control.dataset.pageDelta);await listReviews();});
+      panel.querySelector('button')?.focus();
+    };
+    const openReview=async id=>{
+      const review=await readView('application-reviews',{id});
+      if (!dialog.isConnected) return;
+      const comparison=applicationComparison(review);
+      panel.innerHTML='<button class="button secondary compact" type="button" data-review-back>العودة للتكرارات</button>'+
+        (review.matches.length>1?'<label>جهة الاتصال للمقارنة<select data-review-contact>'+comparison.options+'</select></label>':'')+
+        '<div data-review-cards></div><div class="job-form-actions"><button type="button" class="button primary" data-review-decision="merge"'+
+        (!review.matches.length?' disabled':'')+'>دمج مع جهة الاتصال</button>'+
+        '<button class="button secondary" type="button" data-review-decision="separate">إبقاء منفصل</button></div>';
+      const picker=panel.querySelector('[data-review-contact]');
+      const selected=()=>picker?.value??review.matches[0]?.id??'';
+      const refreshComparison=()=>{panel.querySelector('[data-review-cards]').innerHTML=comparison.cards(selected());};
+      refreshComparison();
+      if (picker) picker.onchange=refreshComparison;
+      panel.querySelector('[data-review-back]').onclick=()=>load(listReviews);
+      panel.querySelector('[data-review-back]').focus();
+      for (const control of panel.querySelectorAll('[data-review-decision]')) control.onclick=()=>load(async()=>{
+        const finish=beginSaveControl(control);
+        if (!finish) return;
+        if (picker) picker.disabled=true;
+        try {
+          status.textContent='جارٍ حفظ القرار…';
+          await update({operation:'resolve-application-review',reviewId:id,candidateId:selected(),
+            decision:control.dataset.reviewDecision,version:review.version});
+          if (host.isConnected) draw();
+          if (dialog.isConnected) await listReviews();
+        } finally {if (picker) picker.disabled=false;finish();}
+      });
+    };
+    void load(listReviews);
+  }
   const pool = () => {
     const cities=namedChoices(data.contactCities);
     const classifications=Object.fromEntries(Object.entries(sourceOptions()).map(([id,label])=>
       [id,label.replace(/^(تمهير سابق|موظف سابق) معنا$/,'$1')]));
     return '<div class="recruitment-split recruitment-pool-layout"><section class="recruitment-workspace" aria-labelledby="recruitment-contacts-title">'+
       '<header class="recruitment-contacts-heading stitch-page-header"><div class="stitch-heading"><h1 id="recruitment-contacts-title">جهات الاتصال</h1></div>'+
-      (data.access.edit?'<div class="recruitment-pool-actions">'+button('إضافة شخص','candidate',true)+button('إضافة من ملف','import')+'</div>':'')+
+      (data.access.edit?'<div class="recruitment-pool-actions"><button type="button" class="button secondary job-duplicate-alert" data-recruit="application-reviews"'+
+        (!data.suspectedDuplicates?' hidden':'')+'>تكرارات محتملة · '+numbers.format(data.suspectedDuplicates??0)+'</button>'+
+        button('إضافة شخص','candidate',true)+button('إضافة من ملف','import')+'</div>':'')+
       '</header><div class="recruitment-contact-controls"><div class="recruitment-contact-filters">'+field('query','بحث بالاسم أو الجوال',false,'search')+
       '<label>تخصيص<select data-contact-source-filter>'+options(classifications,contactSource)+'</select></label>'+
       '<label>المدينة<select data-city-filter>'+options({'':'كل المدن',...cities},city)+'</select></label>'+
@@ -2729,10 +2802,12 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
           form(applicationFormEditor(data.campaigns,selected,existing)),
           async(_,editor)=>update(applicationEditorValues(editor,selected)));
         dialog.id='recruitment-application-editor';
-        initializeApplicationEditor(dialog.querySelector('form'),data.campaigns,selected,existing);
+        initializeApplicationEditor(dialog.querySelector('form'),data.campaigns,selected,existing,
+          async campaign=>(await readView('application-form',{campaign})).form);
       }catch(error){host.querySelector('[data-recruit-error]').textContent=error.message;}
       finally{control.disabled=false;}
     }
+    else if(action==='application-reviews'&&data.access.edit) openApplicationReviews();
     else if(action==='edit-criteria'){drawer('معايير الاختيار',form('<label>المعايير الافتراضية<textarea name="criteria" maxlength="500">'+esc(data.criteria)+'</textarea></label>'),null, values=>({operation:'criteria',criteria:values.get('criteria').trim()}));}
     else if (action==='mode') {
       mode=id;query='';clearContactSelection();

@@ -1,0 +1,59 @@
+const esc = value => String(value ?? '').replace(/[&<>"']/g,ch=>'&#'+ch.charCodeAt(0)+';');
+const field = (label,name,type,attributes) =>
+  '<label>'+label+'<input type="'+type+'" name="'+name+'" '+attributes+'></label>';
+
+const verificationFields = '<aside class="job-identity" data-identity hidden>'+
+  '<p data-identity-hint>قد تكون بياناتك مسجّلة عندنا. تقدر تسترجعها بتأكيد بريدك الإلكتروني.</p>'+
+  '<button class="button secondary" type="button" data-identity-open>استرجاع بياناتي</button>'+
+  '<p data-identity-status role="status"></p>'+
+  '<div data-identity-controls hidden>'+
+  field('البريد الإلكتروني للتحقق','verifyEmail','email','maxlength="254" dir="ltr" disabled')+
+  '<button class="button secondary" type="button" data-send-code>إرسال رمز التحقق</button>'+
+  '<div data-code-fields hidden>'+field('رمز التحقق','verifyCode','text','maxlength="6" inputmode="numeric" autocomplete="one-time-code" dir="ltr" disabled')+
+  '<button class="button primary" type="button" data-verify-code>تأكيد الرمز</button></div>'+
+  '<button class="button secondary" type="button" data-restore-contact hidden>تعبئة البيانات المحفوظة</button>'+
+  '<button class="button secondary" type="button" data-manual-application>متابعة يدويًا</button>'+
+  '</div></aside>';
+
+function questionMarkup({id,label,type,required,options,condition}) {
+  const name = 'answer-'+esc(id);
+  const heading = esc(label)+(required?'':' <small>اختياري</small>');
+  const needed = required ? ' required' : '';
+  const attributes = ' data-job-question="'+esc(id)+'"'+(condition
+    ? ' data-condition="'+esc(JSON.stringify(condition))+'" hidden' : '');
+  if (type==='multiple') return '<fieldset'+attributes+' data-multiple'+(required?' data-required':'')+'><legend>'+heading+'</legend>'+
+    options.map(option=>'<label class="job-application-choice"><input type="checkbox" name="'+name+'" value="'+esc(option)+'">'+esc(option)+'</label>').join('')+'</fieldset>';
+  const control = ['choice','yesNo'].includes(type)
+    ? '<select name="'+name+'"'+needed+'><option value="">اختر إجابة</option>'+
+      (type==='yesNo'?['نعم','لا']:options).map(option=>'<option value="'+esc(option)+'">'+esc(option)+'</option>').join('')+'</select>'
+    : type==='long' ? '<textarea name="'+name+'" rows="4" maxlength="1000"'+needed+'></textarea>'
+    : '<input name="'+name+'" maxlength="200"'+needed+'>';
+  return '<label'+attributes+'>'+heading+control+'</label>';
+}
+
+export function renderApplicationPage({company,job,form,endpoint='',verification=false,preview=false}) {
+  const title = form?.title || 'رابط التقديم غير متاح';
+  return '<!doctype html><html lang="ar" dir="rtl" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
+    '<meta name="robots" content="noindex,nofollow"><title>'+esc(title)+'</title>'+
+    '<link rel="stylesheet" href="/style.css"><script type="module" src="/public-job-application.js"></script></head>'+
+    '<body class="public-job-application"><main><header><p>'+esc(company)+'</p><h1>'+esc(title)+'</h1>'+
+    (form ? '<p>'+esc(job)+'</p></header>'+
+      (preview?'<p class="job-form-intro">معاينة فقط. لن يُحفظ أي طلب.</p>':'')+
+      (form.introduction?'<p class="job-form-intro">'+esc(form.introduction)+'</p>':'')+
+      '<form method="post" action="'+esc(endpoint)+'" data-job-application data-endpoint="'+esc(endpoint)+'" data-version="'+esc(form.version)+'"'+(preview?' data-preview':'')+'>'+
+      '<section><h2>بيانات التواصل</h2>'+
+      field('الاسم الكامل','name','text','required maxlength="120" autocomplete="name"')+
+      field('رقم الجوال','phone','tel','required maxlength="40" autocomplete="tel" dir="ltr"')+
+      field('البريد الإلكتروني','email','email','required maxlength="254" autocomplete="email" dir="ltr"')+
+      (verification&&!preview?verificationFields:'')+
+      '<div class="job-city"><span id="job-city-label">المدينة <small>اختياري</small></span>'+
+      '<input type="hidden" name="city"><button class="button secondary" type="button" data-city-picker aria-haspopup="dialog" aria-labelledby="job-city-label job-city-value"><span id="job-city-value">اختر المدينة</span><span aria-hidden="true">⌄</span></button></div></section>'+
+      (form.questions.length?'<section><h2>أسئلة التقديم</h2>'+form.questions.map(questionMarkup).join('')+'</section>':'')+
+      '<label hidden aria-hidden="true">اترك هذا الحقل فارغًا<input type="text" name="website" autocomplete="off" tabindex="-1"></label>'+
+      '<p data-application-alert role="alert"></p><button class="button primary" type="submit">إرسال طلب التقديم</button></form>'+
+      '<dialog class="job-city-dialog" aria-labelledby="job-city-title"><div><h2 id="job-city-title">اختر المدينة</h2><button type="button" class="button secondary compact" data-city-close aria-label="إغلاق">×</button></div>'+
+      '<label>ابحث عن مدينة<input type="search" data-city-search autocomplete="off"></label><p role="status" data-city-status></p><div data-city-options></div></dialog>'+
+      '<section data-application-receipt hidden tabindex="-1"><h2>'+ (preview?'اكتملت تجربة التقديم':'تم استلام طلبك')+
+      '</h2><p>'+(preview?'هذه معاينة للنموذج.':'شكرًا لتقديمك. سيتواصل معك فريق التوظيف عند متابعة الطلب.')+'</p></section>'
+      : '</header><p>تواصل مع جهة التوظيف للحصول على رابط تقديم متاح.</p>')+'</main></body></html>';
+}

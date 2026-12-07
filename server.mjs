@@ -19,7 +19,7 @@ import {officialHolidays,holidaySettings,officialHolidaysOn,holidayCalendarSnaps
 import {runtime, assertRuntimeWrite} from './runtime-mode.mjs';
 import {effectiveNotificationPreferences,effectiveNotificationSettings,documentReminderDays,documentExpiryStatus} from './public/notification-preferences.js';
 import {applyPunchCorrection, correctionPeriods, periodPunches} from './public/punch-correction.js';
-import { applicationFormPage, findApplicationForm, saveApplicationForm, submitApplication } from './recruitment-application-forms.mjs';
+import { applicationContactFields, applicationContactForEmail, applicationFormPage, ApplicationEmailVerification, applicationReviewPage, findApplicationForm, resolveApplicationReview, saveApplicationForm, submitApplication, validApplicationEmail } from './recruitment-application-forms.mjs';
 import {requestRecovery,consumeRecovery,RecoveryThrottle,recoveryMessage} from './password-recovery.mjs';
 import {accountEmail,payrollApprovedEmail,followUpAssignmentEmail,followUpMentionEmail,newEmploymentEmail,endedEmploymentEmail,activationEmailSent,recordActivationEmail} from './public/account-email.js';
 import { ibanBank, normalizeIban, validSaudiIban } from './public/saudi-iban.js';
@@ -55,6 +55,8 @@ import { boardStickers, boardTemplates, captureTemplate, libraryLayout, boardGri
 const releaseDigest = createHash('sha256');
 releaseDigest.update('recruitment-column-suggestions.mjs')
   .update(readFileSync(new URL('./recruitment-column-suggestions.mjs',import.meta.url)));
+releaseDigest.update('recruitment-application-forms.mjs')
+  .update(readFileSync(new URL('./recruitment-application-forms.mjs',import.meta.url)));
 for (const file of ['attendance-attempts.mjs', 'attendance-summary-mail.mjs', 'document-suggestions.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'mysql-storage.mjs', 'company-credentials.mjs', ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
   releaseDigest.update(file).update(readFileSync(new URL(file, import.meta.url)));
 }
@@ -114,6 +116,7 @@ const files = new Map([
   ['/recruitment.js', ['recruitment.js', 'text/javascript']],
   ['/public-job-application.js', ['public-job-application.js', 'text/javascript']],
   ['/recruitment-application-builder.js', ['recruitment-application-builder.js', 'text/javascript']],
+  ['/recruitment-application-page.js', ['recruitment-application-page.js', 'text/javascript']],
   ['/recruitment-phone.js', ['recruitment-phone.js', 'text/javascript']],
   ['/recruitment-contacts.js', ['recruitment-contacts.js', 'text/javascript']],
   ['/recruitment-import-headers.js', ['recruitment-import-headers.js', 'text/javascript']],
@@ -2376,6 +2379,10 @@ async function deliverRecoveryMail(job, changed=false) {
 }
 const recoveryThrottle=new RecoveryThrottle();
 const applicationThrottle=new RecoveryThrottle();
+const applicationMailThrottle=new RecoveryThrottle();
+const applicationVerification=new ApplicationEmailVerification();
+const applicationVerificationAvailable=Boolean(runtime.delivery && (process.env.DAWAMAK_SES_FROM || process.env.DAWAMAK_MAIL_WEBHOOK));
+const applicationVerifyRoute = /^\/api\/job-application\/([a-f0-9-]{36})\/verification$/i;
 
 function employmentMailRecipients(workspace, endingStaffId) {
   const settings=workspace.employmentMailSettings;
@@ -2724,7 +2731,49 @@ export async function handleRequest(req, res, punchBatch) {
       if (req.method === 'GET' && applicationRoute) {
         const active = findApplicationForm(partner.workspace.recruitment, applicationRoute[1]);
         return send(active ? 200 : 404, applicationFormPage(partner.name,active?.campaign,active?.form,
-          companyPrefix+'/api/job-application/'+applicationRoute[1]),'text/html');
+          companyPrefix+'/api/job-application/'+applicationRoute[1],applicationVerificationAvailable),'text/html');
+      }
+      const verifyRoute=path.match(applicationVerifyRoute);
+      if (req.method==='POST' && verifyRoute) {
+        const recruitment=partner.workspace.recruitment;
+        if (!findApplicationForm(recruitment,verifyRoute[1])) return send(404,{error:'رابط التقديم غير متاح.'});
+        if (!applicationVerificationAvailable) return send(503,{error:'التحقق غير متاح الآن. يمكنك متابعة التقديم يدويًا.'});
+        if (!req.headers['content-type']?.startsWith('application/json')) return send(415,{error:'الطلب غير صالح.'});
+        let size=0;
+        const chunks=[];
+        for await (const chunk of req) {
+          size+=chunk.length;
+          if (size>4096) return send(413,{error:'الطلب غير صالح.'});
+          chunks.push(chunk);
+        }
+        let input;
+        try {input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}
+        catch {return send(400,{error:'الطلب غير صالح.'});}
+        const scope=partner.id+'|'+verifyRoute[1];
+        if (input?.action==='send') {
+          const email=typeof input.email==='string'?input.email.trim().toLowerCase():'';
+          if (!validApplicationEmail(email)) return send(400,{error:'أدخل بريدًا إلكترونيًا صحيحًا.'});
+          const source=hash(String(req.headers['x-forwarded-for']??req.socket.remoteAddress??'').split(',').at(-1).trim());
+          if (!applicationMailThrottle.allow(source)) return send(429,{error:'محاولات كثيرة. حاول لاحقًا.'});
+          let issued;
+          try { issued=applicationVerification.issue(scope,email); }
+          catch(error) {return send(429,{error:error.message});}
+          const result=await deliverMonthlyEmployeeMail({to:email,subject:'رمز التحقق لنموذج التقديم | دوامكم',
+            text:'رمز التحقق هو '+issued.code+'\nصالح لمدة ٥ دقائق. إذا لم تطلب الرمز، تجاهل هذه الرسالة.'});
+          if (!result.sent) return send(503,{error:'تعذّر إرسال الرمز. حاول بعد دقيقة أو تابع التقديم يدويًا.'});
+          return send(200,{challenge:issued.id});
+        }
+        if (input?.action==='confirm') {
+          try {
+            const verified=applicationVerification.verify(scope,input.challenge,input.code);
+            const current=partners.find(item=>item.id===partner.id);
+            if (!current || current.suspended || !findApplicationForm(current.workspace.recruitment,verifyRoute[1]))
+              return send(404,{error:'رابط التقديم غير متاح.'});
+            const saved=applicationContactForEmail(current.workspace.recruitment,verified.email);
+            return send(200,{...verified,contact:applicationContactFields(saved)});
+          } catch (error) {return send(400,{error:error.message});}
+        }
+        return send(400,{error:'الطلب غير صالح.'});
       }
       if (req.method === 'GET' && path === '/api/company-session') {
         return send(hasCompanyAccess ? 200 : 401, { signedIn: hasCompanyAccess });
@@ -3254,7 +3303,8 @@ export async function handleRequest(req, res, punchBatch) {
       }
       const summary=paginated ? {version:data.version,criteria:data.criteria,contactCount,
         contactCities:[...contactCities].sort((a,b)=>a.localeCompare(b,'ar')),loadedCampaign:active?.id} : data;
-      return {...summary, criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates,campaigns,
+      return {...summary, applicationReviews:undefined, suspectedDuplicates:recruitmentAccess.edit?(data.applicationReviews?.length??0):0,
+        criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates,campaigns,
         access:recruitmentAccess, importSuggestionsAvailable:Boolean(recruitmentSuggestionKey),
         contactOwners:recruitmentContactOwners(source), stageEvaluators:recruitmentStageEvaluators(source), stageAssignees,
         branches:(source.locations??[]).map(({id,name})=>({id,name}))};
@@ -3272,13 +3322,22 @@ export async function handleRequest(req, res, punchBatch) {
     if (req.method === 'GET' && path === '/api/recruitment') {
       if (!demo && (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view)) return send(403,{error:'لا تملك صلاحية الاطلاع على التوظيف.'});
       const view=url.searchParams.get('view');
+      if (view==='application-reviews') {
+        if (!recruitmentAccess.edit) return send(403,{error:'لا تملك صلاحية مراجعة التكرارات.'});
+        const result=applicationReviewPage(recruitmentState(workspace),url.searchParams);
+        return result?send(200,result):send(404,{error:'حالة المراجعة غير متاحة.'});
+      }
       if (view==='application-form') {
         if (!recruitmentAccess.edit) return send(403,{error:'لا تملك صلاحية تعديل نماذج التقديم.'});
         const campaign = recruitmentState(workspace).campaigns.find(item=>item.id===url.searchParams.get('campaign'));
         if (!campaign) return send(404,{error:'الترشيح غير موجود.'});
         return send(200,{form:campaign.applicationForm??null});
       }
-      if (view==='contacts') return send(200,recruitmentContactPage(recruitmentState(workspace),date(),url.searchParams));
+      if (view==='contacts') {
+        const data=recruitmentState(workspace);
+        const result=recruitmentContactPage(data,date(),url.searchParams);
+        return send(200,{...result,suspectedDuplicates:recruitmentAccess.edit?(data.applicationReviews?.length??0):0});
+      }
       if (view==='suggestions') {
         const data=recruitmentState(workspace);
         const active=data.campaigns.find(campaign=>campaign.id===url.searchParams.get('campaign'));
@@ -3776,7 +3835,10 @@ export async function handleRequest(req, res, punchBatch) {
       if (!applicationThrottle.allow(partner.id+'|'+source)) return send(429,{error:'محاولات كثيرة. حاول لاحقًا.'});
       const recruitment=structuredClone(current);
       let changed;
-      try { changed=submitApplication(recruitment,token,body,date()); }
+      try {
+        const verified=applicationVerification.emails(partner.id+'|'+token,body.verification??[]);
+        changed=submitApplication(recruitment,token,body,date(),verified);
+      }
       catch(error){return send(400,{error:error.message});}
       if(changed)await saveWorkspace({...workspace,recruitment});
       return send(200,{ok:true});
@@ -4076,6 +4138,8 @@ export async function handleRequest(req, res, punchBatch) {
           if(body.version!==next.recruitment.version)return send(409,{error:'تغيّرت بيانات التوظيف. حدّث الصفحة وحاول مرة أخرى.'});
           saveApplicationForm(next.recruitment.campaigns.find(item=>item.id===body.campaignId),body.form);
           next.recruitment.version++;
+        } else if (body.operation==='resolve-application-review') {
+          resolveApplicationReview(next.recruitment,body);
         } else result=updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,
         demo ? 'public-demo' : signedIntoCompany ? `company:${partner.id}` : `employee:${employee.id}`,
         ...(moveOnly?[]:[recruitmentContactOwners(workspace),recruitmentStageEvaluators(workspace),recruitmentStageAssignees(workspace)])); }
@@ -4981,6 +5045,10 @@ const server = createServer((req, res) => {
   const companyPath = path.match(/^\/company\/[a-f0-9-]{36}(\/.*)?$/i);
   if (req.method === 'POST' && companyPath?.[1] === '/api/employee/punch') {
     return receivePunch(req, res).catch(error => failWorkspaceRequest(res, error));
+  }
+  if (req.method==='POST' && applicationVerifyRoute.test(companyPath?.[1]??'')) {
+    refreshWorkspaceAfterRead();
+    return handleRequest(req,res).catch(error=>failWorkspaceRequest(res,error));
   }
   if (req.method === 'GET' && companyPath && workspaceReadPaths.has(companyPath[1] || '/')) {
     refreshWorkspaceAfterRead();

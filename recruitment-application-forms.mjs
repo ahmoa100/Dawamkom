@@ -1,8 +1,12 @@
 
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { formatRecruitmentPhone, recruitmentPhoneKey } from './public/recruitment-phone.js';
+import { recruitmentLookup } from './public/recruitment-contacts.js';
+import { saudiCities } from './public/recruitment-saudi-cities.js';
+import { renderApplicationPage } from './public/recruitment-application-page.js';
 
-const questionTypes = ['short', 'long', 'choice'];
+const questionTypes = ['short', 'long', 'yesNo', 'choice', 'multiple'];
+const cityNames = new Set(saudiCities);
 const uuid = /^[a-f0-9-]{36}$/i;
 const requireValue = (valid, message) => { if (!valid) throw new Error(message); };
 const text = (value, max, required = false) => {
@@ -11,22 +15,36 @@ const text = (value, max, required = false) => {
   return clean;
 };
 const emailText = value => String(value ?? '').trim().toLowerCase();
+export const validApplicationEmail = value => typeof value === 'string' &&
+  value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+const contactPhone = contact => recruitmentPhoneKey(contact.phone || contact.number);
+const choices = question => question.type === 'yesNo' ? ['نعم','لا'] : question.options;
+const conditionalTypes = new Set(['yesNo','choice']);
 
 export function saveApplicationForm(campaign, values) {
   requireValue(campaign && values && typeof values.active === 'boolean', 'اختر الترشيح وحالة استقبال الطلبات.');
   const existing = campaign.applicationForm;
   requireValue(Array.isArray(values.questions) && values.questions.length <= 15, 'يمكن إضافة ١٥ سؤالًا لكل نموذج.');
-  const ids = new Set();
+  const earlier = new Map();
   const questions = values.questions.map(item => {
     requireValue(item && questionTypes.includes(item.type) && typeof item.required === 'boolean', 'نوع السؤال غير صالح.');
-    const id = item.id && existing?.questions.some(question => question.id === item.id) ? item.id : randomUUID();
-    requireValue(!ids.has(id), 'يوجد سؤال مكرر في النموذج.');
-    ids.add(id);
-    const options = item.type === 'choice' ? item.options : [];
-    requireValue(Array.isArray(options) && (item.type !== 'choice' || options.length >= 2 && options.length <= 10), 'أضف خيارين إلى عشرة لكل سؤال اختياري.');
+    const key = item.id || randomUUID();
+    requireValue(typeof key === 'string' && !earlier.has(key), 'يوجد سؤال مكرر في النموذج.');
+    const id = existing?.questions.some(question => question.id === key) ? key : randomUUID();
+    const hasChoices = ['choice','multiple'].includes(item.type);
+    const options = hasChoices ? item.options : [];
+    requireValue(Array.isArray(options) && (!hasChoices || options.length >= 2 && options.length <= 10), 'أضف خيارين إلى عشرة لكل سؤال اختياري.');
     const labels = options.map(value => text(value, 120, true));
     requireValue(new Set(labels).size === labels.length, 'خيارات الإجابة يجب أن تكون مختلفة.');
-    return {id, label:text(item.label,180,true), type:item.type, required:item.required, options:labels};
+    const question = {id, label:text(item.label,180,true), type:item.type, required:item.required, options:labels};
+    if (item.condition) {
+      const parent = earlier.get(item.condition.questionId);
+      requireValue(parent && conditionalTypes.has(parent.type) && choices(parent).includes(item.condition.value),
+        'اختر إجابة متاحة من سؤال سابق لعرض سؤال المتابعة.');
+      question.condition = {questionId:parent.id,value:item.condition.value};
+    }
+    earlier.set(key,question);
+    return question;
   });
   campaign.applicationForm = {
     id:existing?.id ?? randomUUID(), version:(existing?.version ?? 0)+1,
@@ -41,67 +59,235 @@ export function findApplicationForm(recruitment, id) {
   if (campaign) return { campaign, form:campaign.applicationForm };
 }
 
-export function submitApplication(recruitment, id, body, today) {
+function submittedAnswers(form, input) {
+  const values = new Map();
+  return form.questions.flatMap(question => {
+    const condition = question.condition;
+    if (condition && values.get(condition.questionId) !== condition.value) return [];
+    const raw = input[question.id];
+    let value;
+    if (question.type === 'multiple') {
+      value = raw ?? [];
+      requireValue(Array.isArray(value) && value.length <= question.options.length &&
+        new Set(value).size === value.length && value.every(item => question.options.includes(item)) &&
+        (!question.required || value.length), 'اختر الإجابات المطلوبة من الخيارات المعروضة.');
+    } else {
+      value = text(raw ?? '',question.type === 'long' ? 1000 : 200,question.required);
+      requireValue(!conditionalTypes.has(question.type) || !value || choices(question).includes(value),
+        'اختر إجابة من الخيارات المعروضة.');
+    }
+    values.set(question.id,value);
+    return [{label:question.label,value}];
+  });
+}
+
+export function applicationContactForEmail(recruitment,email) {
+  const matches = recruitment.candidates.filter(contact => emailText(contact.email) === email);
+  return matches.length === 1 && !matches[0].removedFromContactsOn ? matches[0] : null;
+}
+
+export function applicationContactFields(contact) {
+  return contact?{name:contact.name,phone:contact.phone||contact.number,email:contact.email,
+    city:cityNames.has(contact.city)?contact.city:''}:null;
+}
+
+const nameKey = value => recruitmentLookup(value).replace(/[\u064b-\u065f\u0670ـ]/gu,'')
+  .replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ');
+const near = (a,b) => {
+  if (!a || !b || Math.abs(a.length-b.length)>1) return false;
+  let i=0,j=0,edits=0;
+  while (i<a.length && j<b.length) {
+    if (a[i]===b[j]) {i++;j++;continue;}
+    if (++edits>1) return false;
+    if (a.length>=b.length) i++;
+    if (b.length>=a.length) j++;
+  }
+  return edits+a.length-i+b.length-j<=1;
+};
+
+function contactMatches(recruitment, applicant) {
+  const name = nameKey(applicant.name), phone = contactPhone(applicant);
+  const nameWords = name.split(' ');
+  const [emailName,emailDomain] = applicant.email.split('@');
+  return recruitment.candidates.flatMap(contact => {
+    const reasons = [];
+    const previousPhone = contactPhone(contact), previousEmail = emailText(contact.email);
+    if (previousPhone === phone) reasons.push('رقم الجوال مطابق');
+    if (previousEmail === applicant.email) reasons.push('البريد الإلكتروني مطابق');
+    if (!reasons.length && !contact.removedFromContactsOn) {
+      const savedName = nameKey(contact.name), [savedEmailName,savedDomain] = previousEmail.split('@');
+      if (nameWords.length>=3 && savedName===name) reasons.push('الاسم الكامل مطابق');
+      else if (nameWords.length>=2 && (savedName===name || near(savedName,name)) &&
+        (near(previousPhone,phone) || (emailDomain===savedDomain && near(emailName,savedEmailName))))
+        reasons.push('تشابه في الاسم وبيانات التواصل');
+    }
+    return reasons.length ? [{id:contact.id,reasons}] : [];
+  });
+}
+
+function newContact(recruitment, application) {
+  const {name,phone,email,city,date} = application;
+  const contact = {id:randomUUID(),name,phone,number:contactPhone(application),email,city,
+    source:'other',createdOn:date,intakeStatus:'form',applications:[application]};
+  recruitment.candidates.push(contact);
+  return contact;
+}
+
+const sameApplication = (a,b) => a.campaignId===b.campaignId && a.name===b.name &&
+  contactPhone(a)===contactPhone(b) && emailText(a.email)===b.email && (a.city??'')===b.city &&
+  JSON.stringify(a.answers)===JSON.stringify(b.answers);
+
+function attachApplication(recruitment,contact,application,updateFields) {
+  const previous = contact.applications?.find(item=>item.campaignId===application.campaignId);
+  const changed = !previous || !sameApplication(previous,application);
+  let contactChanged = false;
+  if (updateFields) {
+    const other = recruitment.candidates.filter(item=>item.id!==contact.id);
+    const fields = {name:application.name,...(application.city?{city:application.city}:{})};
+    if (!other.some(item=>contactPhone(item)===contactPhone(application))) {
+      fields.phone = application.phone;
+      fields.number = contactPhone(application);
+    }
+    if (!other.some(item=>emailText(item.email)===application.email)) fields.email = application.email;
+    contactChanged = Object.entries(fields).some(([key,value])=>contact[key]!==value);
+    Object.assign(contact,fields);
+  }
+  if (changed) {
+    const history = contact.applications ??= [];
+    if (!previous) history.push(application);
+    else {
+      const {previousSubmissions:prior=[],...snapshot}=previous;
+      history[history.indexOf(previous)] = {...application,id:previous.id,previousSubmissions:[...prior.slice(-4),snapshot]};
+    }
+  }
+  return {changed:changed||contactChanged,added:!previous};
+}
+
+export function submitApplication(recruitment, id, body, today, verifiedEmails = []) {
   const {campaign, form} = findApplicationForm(recruitment,id) ?? {};
   requireValue(form && body.version === form.version, 'تغيّر نموذج التقديم. أعد فتح الرابط للمحاولة.');
   const name = text(body.name,120,true), rawPhone = text(body.phone,40,true), email = emailText(text(body.email,254,true));
   const phone = recruitmentPhoneKey(rawPhone);
   requireValue(/^[+\d٠-٩۰-۹().\s-]+$/u.test(rawPhone) && /^\d{8,15}$/.test(phone) &&
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'أدخل رقم جوال وبريدًا إلكترونيًا صالحين.');
+    validApplicationEmail(email), 'أدخل رقم جوال وبريدًا إلكترونيًا صالحين.');
   const city = text(body.city ?? '',120);
+  requireValue(!city || cityNames.has(city), 'اختر مدينة من القائمة أو اترك الحقل فارغًا.');
   requireValue(body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers), 'تحقق من إجابات النموذج.');
-  const answers = form.questions.map(question => {
-    const value = text(body.answers[question.id] ?? '',question.type === 'long' ? 1000 : 200,question.required);
-    requireValue(question.type !== 'choice' || !value || question.options.includes(value), 'اختر إجابة من الخيارات المعروضة.');
-    return {label:question.label,value};
-  });
-  // Keep the submitted snapshot and existing contact history independent.
-  const matches = recruitment.candidates.filter(contact =>
-    recruitmentPhoneKey(contact.phone || contact.number) === phone || emailText(contact.email) === email);
-  requireValue(matches.length <= 1, 'تحقق من توافق رقم الجوال والبريد الإلكتروني ثم أعد المحاولة.');
-  let contact = matches[0];
-  if (contact?.applications?.some(application => application.campaignId === campaign.id)) return false;
-  if (!contact) {
-    contact={id:randomUUID(), name, phone:formatRecruitmentPhone(rawPhone), number:phone,
-      email, city, source:'other', createdOn:today, intakeStatus:'form'};
-    recruitment.candidates.push(contact);
+  const application = {id:randomUUID(),campaignId:campaign.id,job:campaign.job||campaign.title,
+    title:form.title,date:today,name,phone:formatRecruitmentPhone(rawPhone),email,city,answers:submittedAnswers(form,body.answers)};
+  const matches = contactMatches(recruitment,application);
+  const confirmed = verifiedEmails.map(address=>applicationContactForEmail(recruitment,address)).filter(Boolean);
+  const contact = confirmed[0];
+  if (contact && !matches.some(match=>match.id!==contact.id &&
+      match.reasons.some(reason=>reason==='رقم الجوال مطابق'||reason==='البريد الإلكتروني مطابق')) &&
+      confirmed.every(item=>item.id===contact.id) && verifiedEmails.includes(email)) {
+    const pending = recruitment.applicationReviews ?? [];
+    const resolved = pending.filter(item=>sameApplication(item.application,application));
+    if (resolved.length) recruitment.applicationReviews=pending.filter(item=>!resolved.includes(item));
+    const result = attachApplication(recruitment,contact,application,true);
+    if (!result.changed && !resolved.length) return false;
+    if (result.added && !resolved.length) form.submissionCount++;
+  } else if (matches.length || contact) {
+    const matchedIds = new Set(matches.map(match=>match.id));
+    if (recruitment.candidates.some(item=>matchedIds.has(item.id) &&
+      item.applications?.some(previous=>sameApplication(previous,application)))) return false;
+    const pending = recruitment.applicationReviews ??= [];
+    if (pending.some(item=>sameApplication(item.application,application))) return false;
+    for (const known of confirmed) if (!matches.some(item=>item.id===known.id))
+      matches.unshift({id:known.id,reasons:['البريد السابق متحقق منه']});
+    pending.push({id:application.id,application,matches:matches.sort((a,b)=>
+      Number(b.reasons.some(reason=>reason.endsWith('مطابق')&&reason!=='الاسم الكامل مطابق'))-
+      Number(a.reasons.some(reason=>reason.endsWith('مطابق')&&reason!=='الاسم الكامل مطابق'))).slice(0,25)});
+    form.submissionCount++;
+  } else {
+    newContact(recruitment,application);
+    form.submissionCount++;
   }
-  (contact.applications ??= []).push({id:randomUUID(), campaignId:campaign.id, job:campaign.job || campaign.title,
-    title:form.title, date:today, name, phone:formatRecruitmentPhone(rawPhone), email, city, answers});
-  form.submissionCount++;
   recruitment.version++;
   return true;
 }
 
-const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => '&#'+ch.charCodeAt(0)+';');
-const field = (label, name, type, attributes) =>
-  '<label>'+label+'<input type="'+type+'" name="'+name+'" '+attributes+'></label>';
+export const applicationFormPage = (company,campaign,form,endpoint,verification) =>
+  renderApplicationPage({company,job:campaign?.job||campaign?.title,form,endpoint,verification});
 
-export function applicationFormPage(company, campaign, form, endpoint) {
-  const questions = form?.questions.map(({id,label,type,required,options}) => {
-    const name = 'answer-'+id;
-    const needed = required ? ' required' : '';
-    const control = type === 'choice'
-      ? '<select name="'+name+'"'+needed+'><option value="">اختر إجابة</option>'+options.map(option=>'<option>'+esc(option)+'</option>').join('')+'</select>'
-      : type === 'long' ? '<textarea name="'+name+'" rows="4" maxlength="1000"'+needed+'></textarea>'
-        : '<input name="'+name+'" maxlength="200"'+needed+'>';
-    return '<label>'+esc(label)+(required ? '' : ' <small>اختياري</small>')+control+'</label>';
-  }).join('');
-  return '<!doctype html><html lang="ar" dir="rtl" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
-    '<meta name="robots" content="noindex,nofollow"><title>'+esc(form?.title ?? 'رابط التقديم غير متاح')+'</title>'+
-    '<link rel="stylesheet" href="/style.css"><script type="module" src="/public-job-application.js"></script></head>'+
-    '<body class="public-job-application"><main><header><p>'+esc(company)+'</p><h1>'+esc(form?.title ?? 'رابط التقديم غير متاح')+'</h1>'+
-    (form ? '<p>'+esc(campaign.job || campaign.title)+'</p></header>'+
-      (form.introduction ? '<p class="job-form-intro">'+esc(form.introduction)+'</p>' : '')+
-      '<form method="post" action="'+esc(endpoint)+'" data-job-application data-endpoint="'+esc(endpoint)+'" data-version="'+form.version+'">'+
-      '<section><h2>بيانات التواصل</h2>'+
-      field('الاسم الكامل','name','text','required maxlength="120" autocomplete="name"')+
-      field('رقم الجوال','phone','tel','required maxlength="40" autocomplete="tel" dir="ltr"')+
-      field('البريد الإلكتروني','email','email','required maxlength="254" autocomplete="email" dir="ltr"')+
-      field('المدينة <small>اختياري</small>','city','text','maxlength="120" autocomplete="address-level2"')+'</section>'+
-      (questions ? '<section><h2>أسئلة التقديم</h2>'+questions+'</section>' : '')+
-      '<label hidden aria-hidden="true">اترك هذا الحقل فارغًا<input type="text" name="website" autocomplete="off" tabindex="-1"></label>'+
-      '<p role="alert"></p><button class="button primary" type="submit">إرسال طلب التقديم</button></form>'+
-      '<section data-application-receipt hidden tabindex="-1"><h2>تم استلام طلبك</h2><p>شكرًا لتقديمك. سيتواصل معك فريق التوظيف عند متابعة الطلب.</p></section>'
-      : '</header><p>تواصل مع جهة التوظيف للحصول على رابط تقديم متاح.</p>')+'</main></body></html>';
+export function applicationReviewPage(data,params) {
+  const reviews = data.applicationReviews ?? [];
+  const id = params.get('id');
+  if (id) {
+    const review = reviews.find(item=>item.id===id);
+    if (!review) return null;
+    const candidateIds = new Map(data.candidates.map(item=>[item.id,item]));
+    const phoneOwners = data.candidates.filter(item=>contactPhone(item)===contactPhone(review.application)).map(item=>item.id);
+    const emailOwners = data.candidates.filter(item=>emailText(item.email)===review.application.email).map(item=>item.id);
+    const matches = review.matches.flatMap(match => {
+      const contact = candidateIds.get(match.id);
+      if (!contact) return [];
+      const {name,phone,number,email,city,removedFromContactsOn} = contact;
+      return [{...match,name,phone:phone||number,email,city,archived:Boolean(removedFromContactsOn),
+        phoneInAnotherContact:phoneOwners.some(id=>id!==contact.id),
+        emailInAnotherContact:emailOwners.some(id=>id!==contact.id)}];
+    });
+    return {id,version:data.version,application:review.application,matches};
+  }
+  const limit = 12;
+  const page = Math.min(Math.max(0,parseInt(params.get('page'),10)||0),Math.max(0,Math.ceil(reviews.length/limit)-1));
+  const end = reviews.length-page*limit;
+  const items = reviews.slice(Math.max(0,end-limit),end).reverse().map(({id,application}) =>
+    ({id,name:application.name,job:application.job,date:application.date}));
+  return {items,total:reviews.length,page};
+}
+
+export function resolveApplicationReview(data,{reviewId,candidateId,decision,version}) {
+  requireValue(version===data.version,'تغيّرت جهات الاتصال. أعد فتح المراجعة وحاول مرة أخرى.');
+  const review = data.applicationReviews?.find(item=>item.id===reviewId);
+  requireValue(review && ['merge','separate'].includes(decision),'حالة المراجعة غير متاحة.');
+  if (decision==='merge') {
+    const contact = data.candidates.find(item=>item.id===candidateId && review.matches.some(match=>match.id===item.id));
+    requireValue(contact,'جهة الاتصال غير متاحة.');
+    attachApplication(data,contact,review.application,true);
+  } else newContact(data,review.application);
+  data.applicationReviews=data.applicationReviews.filter(item=>item!==review);
+  data.version++;
+}
+
+export class ApplicationEmailVerification {
+  challenges = new Map();
+  proofs = new Map();
+  lastSent = new Map();
+  prune(now) {
+    for (const entries of [this.challenges,this.proofs,this.lastSent]) {
+      for (const [id,entry] of entries) if (entry.expires<=now) entries.delete(id);
+    }
+  }
+  issue(scope,email,now=Date.now()) {
+    this.prune(now);
+    requireValue(this.challenges.size<10000 && this.lastSent.size<10000,'محاولات كثيرة. حاول مجددًا بعد قليل.');
+    requireValue(!this.lastSent.has(email),'يمكن طلب رمز جديد بعد مرور دقيقة.');
+    const id = randomUUID(), code = String(randomInt(0,1000000)).padStart(6,'0');
+    this.lastSent.set(email,{expires:now+60000});
+    this.challenges.set(id,{scope,email,code,expires:now+300000,attempts:0});
+    return {id,code};
+  }
+  verify(scope,id,code,now=Date.now()) {
+    this.prune(now);
+    const entry = this.challenges.get(id);
+    requireValue(entry?.scope===scope,'انتهت صلاحية الرمز. اطلب رمزًا جديدًا.');
+    if (++entry.attempts>=5) this.challenges.delete(id);
+    requireValue(typeof code==='string' && /^\d{6}$/.test(code) &&
+      timingSafeEqual(Buffer.from(code),Buffer.from(entry.code)),'رمز التحقق غير صحيح.');
+    this.challenges.delete(id);
+    requireValue(this.proofs.size<10000,'تعذّر إكمال التحقق الآن. حاول مجددًا بعد قليل.');
+    const proof = randomUUID();
+    this.proofs.set(proof,{scope,email:entry.email,expires:now+1800000});
+    return {proof,email:entry.email};
+  }
+  emails(scope,tokens,now=Date.now()) {
+    this.prune(now);
+    requireValue(Array.isArray(tokens) && tokens.length<=2,'بيانات التحقق غير صالحة.');
+    return tokens.map(token=>{
+      const entry=this.proofs.get(token);
+      requireValue(entry?.scope===scope,'انتهت صلاحية التحقق. أعد التحقق أو أرسل الطلب للمراجعة.');
+      return entry.email;
+    });
+  }
 }
