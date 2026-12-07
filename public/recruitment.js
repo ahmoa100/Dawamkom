@@ -477,6 +477,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const panels={info:'البيانات',activity:'سجل التواصل',scores:'التقييمات',campaigns:'الترشيحات'};
     const ratings=Object.entries(latestScores(item.id));
     const memberships=history(item.id);
+    const stageReviews=cardTab==='scores'?contactStageReviews(memberships):'';
     const detailFields=Object.keys(candidateLabels).filter(key=>!['name','phone','email','city'].includes(key)&&item[key]);
     const contents={
       info:'<dl class="recruitment-contact-essentials"><div><dt>الجوال</dt><dd><bdi dir="ltr">'+esc(item.phone||'—')+'</bdi></dd></div>'+
@@ -491,8 +492,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         (event.source?'<p>نُقلت الجهة من '+esc(sources()[event.previousSource]??'أخرى')+' إلى '+esc(sources()[event.source]??'أخرى')+'.</p>':'')+
         (event.note?'<p>'+esc(event.note)+'</p>':'')+'</li>').join('')+
         '<li>تم تسجيل المتقدم · '+esc(dateText(item.createdOn))+'</li></ol>',
-      scores:ratings.length?ratings.map(([key,result])=>'<p>'+esc(scoreText(key,result.value,result.scale)+' · '+result.by+' · '+dateText(result.date))+'</p>').join(''):
-        '<p class="hint">لا توجد تقييمات مسجلة.</p>',
+      scores:stageReviews+(ratings.length?ratings.map(([key,result])=>'<p>'+esc(scoreText(key,result.value,result.scale)+' · '+result.by+' · '+dateText(result.date))+'</p>').join(''):
+        stageReviews?'':'<p class="hint">لا توجد تقييمات مسجلة.</p>'),
       campaigns:memberships.length?memberships.map(({campaign:entry,member})=>'<p>'+esc(entry.title+' · '+outcomes[member.outcome])+'</p>').join(''):
         '<p class="hint">لا توجد ترشيحات سابقة.</p>',
     };
@@ -875,6 +876,18 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       (review?.note?'<p class="candidate-stage-note">'+esc(review.note)+'</p>':'')+
       (review?.assessorName&&review.by?'<p class="hint">سجّل التقييم · '+esc(review.by)+'</p>':'')+'</div>';
   };
+  function contactStageReviews(memberships) {
+    return memberships.slice().reverse().filter(({member})=>member.reviews.length).map(({campaign,member})=>
+      '<section class="contact-stage-reviews"><h3>'+esc(campaign.title)+'</h3>'+
+      member.reviews.slice().reverse().map(review=>{
+        const stage=campaign.stages.find(step=>step.id===review.stage);
+        const label=review.label||stageName(stage??{id:review.stage});
+        const score=reviewScore(review);
+        return '<details class="contact-stage-review"><summary><strong>'+esc(label)+'</strong>'+
+          (score===null?'':'<bdi class="candidate-stage-summary-score" dir="ltr">'+compactScore(score)+'</bdi>')+
+          '</summary>'+expandedStageReview({kind:stage?.kind,channel:stage?.channel},review)+'</details>';
+      }).join('')+'</section>').join('');
+  }
   const boardPanel = current => {
     const record=current.members.find(member=>member.candidateId===boardId);
     const item=record&&person(record.candidateId);
@@ -900,7 +913,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       return {leading,evaluation:(shown.length?shown:[null]).map(review=>expandedStageReview(step,review)).join('')};
     };
     const activeReview=stage?orderedReviews(stage):null;
-    const activeStage=activeReview?'<details class="candidate-current-stage" data-review-stage="'+esc(stage.id)+'">'+
+    const activeStage=activeReview?'<details open class="candidate-current-stage" data-review-stage="'+esc(stage.id)+'">'+
       '<summary aria-current="step"><span class="candidate-current-stage-label"><small>المرحلة الحالية</small>'+
       '<strong>'+esc(stageName(stage))+'</strong></span>'+
       (activeReview.leading?'<bdi dir="ltr">'+compactScore(activeReview.leading.score)+'</bdi>':
