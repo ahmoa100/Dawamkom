@@ -3411,6 +3411,28 @@ button[data-save-pending]::after {
 .report-toolbar-compact .ux-report-context { align-self: end; display: flex; align-items: center; min-block-size: 40px; }
 .report-toolbar-compact .report-people-toolbar > .report-toolbar-field:not(.report-toolbar-period) { min-inline-size: min(130px, 100%); }
 .report-toolbar-compact .report-toolbar-field > :is(select,details) { inline-size: 100%; }
+.report-toolbar-compact .report-people-toolbar:has(.report-staff-search) { flex:1 1 auto; min-inline-size:0; }
+.report-staff-search { position:relative; inline-size:255px; max-inline-size:100%; }
+.report-staff-label { display:flex; align-items:baseline; justify-content:space-between; gap:8px; min-inline-size:0; color:var(--muted); font-size:.8rem; }
+.report-staff-label label { margin:0; }
+.report-staff-label [data-report-staff-selection] { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:650; color:var(--text); }
+.report-staff-search > input { min-block-size:40px; }
+.report-staff-results { inset-inline:0; min-inline-size:0; max-inline-size:none; background:var(--ui-surface,var(--dark-surface)); }
+.report-staff-results[hidden] { display:none; }
+.report-staff-results [data-report-staff-options] { display:grid; gap:6px; }
+.report-staff-results .role-member { margin:0; padding:5px 2px; }
+.report-staff-results .hint { margin:0; }
+.report-day-controls { display:grid; grid-template-columns:40px minmax(110px,135px) 40px; gap:4px; }
+.report-day-controls button { min-inline-size:0; }
+.report-day-controls > .date-control { min-inline-size:0; }
+.report-toolbar-field:has(.report-day-controls) { grid-template-columns:auto minmax(0,1fr); align-items:end; }
+.report-toolbar-field:has(.report-day-controls) > span { grid-column:1 / -1; }
+.report-toolbar-field:has(.report-day-controls) > button { white-space:nowrap; }
+@media (max-width:540px) {
+  .report-toolbar-compact .report-people-toolbar { inline-size:100%; }
+  .report-staff-search { inline-size:100%; }
+  .report-toolbar-field:has(.report-day-controls) { grid-template-columns:minmax(0,1fr); }
+}
 
 /* Approved layouts for payroll, contacts and the document wallet. */
 .payroll-summary-header,

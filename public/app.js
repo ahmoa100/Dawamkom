@@ -3624,18 +3624,24 @@ function reportExportToolbar(periodButtonId, start, end) {
     '<button type="button" data-report-format="xlsx"><strong>Excel</strong><bdi>.xlsx</bdi></button>' +
     '<button type="button" data-report-format="pdf"><strong>PDF</strong><bdi>.pdf</bdi></button></div></details></div>';
 }
-function mountReportPeople(result, onChange) {
+function mountReportPeople(result, onChange, searchable = false) {
   const filters = document.createElement('div');
   filters.className = 'actions report-people-toolbar';
-  filters.innerHTML = '<label class="report-toolbar-field"><span>' + t('Branch') + '</span>' + branchFilter('report-branch', '', 1) + '</label>' +
-    '<div class="report-toolbar-field"><span>' + L('الموظفون','Employees') + '</span><details class="report-employee-picker"><summary>' + t('Everyone') +
-    '</summary><div class="report-employee-options"></div></details></div>'
+  const branches = branchFilter('report-branch', '', 1);
+  const branchField = branches ? '<label class="report-toolbar-field"><span>' + t('Branch') + '</span>' + branches + '</label>' : '';
+  const employees = L('الموظفون','Employees');
+  filters.innerHTML = searchable ?
+    '<div class="report-toolbar-field report-staff-search"><div class="report-staff-label"><label for="report-staff-query">' + employees + '</label>' +
+    '<span data-report-staff-selection aria-live="polite"></span></div><input type="search" id="report-staff-query" autocomplete="off" aria-controls="report-staff-results" placeholder="' + t('Search by employee name') + '">' +
+    '<div class="report-employee-options report-staff-results" id="report-staff-results" hidden><button type="button" class="button secondary compact" data-report-all-staff>' + t('All employees') + '</button><div data-report-staff-options></div></div></div>' + branchField :
+    branchField + '<div class="report-toolbar-field"><span>' + employees + '</span><details class="report-employee-picker"><summary>' + t('Everyone') +
+    '</summary><div class="report-employee-options"></div></details></div>';
   result.before(filters);
   const branch = filters.querySelector('select');
-  if (!branch) filters.querySelector('label')?.remove();
+  const people = state.staff.filter(person => person.status !== 'Removed');
+  if (searchable) return mountReportStaffSearch(filters, people, branch, onChange);
   const options = filters.querySelector('.report-employee-options');
   const summary = filters.querySelector('summary');
-  const people = state.staff.filter(person => person.status !== 'Removed');
   const selectedIds = () => new Set([...options.querySelectorAll('[name="report-staff"]:checked')].map(input => input.value));
   function update() {
     const count = selectedIds().size;
@@ -3664,15 +3670,63 @@ function mountReportPeople(result, onChange) {
   populate();
   return selectedIds;
 }
-function attendanceFollowUp() {
-  const start = state.today.slice(0, 7) + '-01';
+function mountReportStaffSearch(filters, people, branch, onChange) {
+  const picker = filters.querySelector('.report-staff-search');
+  const input = picker.querySelector('input');
+  const results = picker.querySelector('.report-staff-results');
+  const options = results.querySelector('[data-report-staff-options]');
+  const all = results.querySelector('[data-report-all-staff]');
+  const selection = picker.querySelector('[data-report-staff-selection]');
+  const selected = new Set();
+  const index = people.map(person => ({id:person.id, branchId:person.branchId, name:staffName(person),
+    search:normalizeSearch([person.name,person.nameAr,person.nameEn].filter(Boolean).join(' '))}));
+  const inBranch = person => !branch?.value || person.branchId === branch.value;
+  const renderOptions = () => {
+    const query = normalizeSearch(input.value);
+    const matches = index.filter(person => inBranch(person) && person.search.includes(query));
+    all.setAttribute('aria-pressed', String(selected.size === 0));
+    options.innerHTML = matches.map(person => '<label class="role-member"><input type="checkbox" value="' + esc(person.id) + '"' +
+      (selected.has(person.id) ? ' checked' : '') + '>' + esc(person.name) + '</label>').join('') ||
+      '<p class="hint">' + t('No employees match your search.') + '</p>';
+  };
+  const open = () => { renderOptions(); results.hidden = false; };
+  input.onfocus = input.onclick = input.oninput = open;
+  picker.onfocusout = event => {
+    if (event.relatedTarget && !picker.contains(event.relatedTarget)) results.hidden = true;
+  };
+  picker.onkeydown = event => {
+    if (event.key === 'Escape' && !results.hidden) { event.preventDefault(); input.focus(); results.hidden = true; }
+    if (event.key === 'ArrowDown' && event.target === input) {
+      event.preventDefault();
+      if (results.hidden) open();
+      (options.querySelector('input') ?? all).focus();
+    }
+  };
+  const refresh = () => {
+    selection.textContent = selected.size === 1 ? index.find(person => selected.has(person.id)).name : selected.size ?
+      t('{count} employees selected').replace('{count}',new Intl.NumberFormat(language).format(selected.size)) : '';
+    all.setAttribute('aria-pressed', String(selected.size === 0));
+    onChange();
+  };
+  options.onchange = event => {
+    const employee = event.target;
+    if (employee.checked) selected.add(employee.value);
+    else selected.delete(employee.value);
+    refresh();
+  };
+  all.onclick = () => { selected.clear(); input.value = ''; renderOptions(); refresh(); };
+  if (branch) branch.onchange = () => { renderOptions(); onChange(); };
+  return () => new Set(index.filter(person => inBranch(person) && (!selected.size || selected.has(person.id))).map(person => person.id));
+}
+function attendanceFollowUp(daily = false) {
+  const start = daily ? state.today : state.today.slice(0, 7) + '-01';
   const monthEnd = new Date(start + 'T00:00:00Z');
   monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1, 0);
-  const end = monthEnd.toISOString().slice(0, 10);
+  const end = daily ? start : monthEnd.toISOString().slice(0, 10);
   return '<div id="attendance-follow-up"></div>' +
     '<dialog id="follow-up-period-dialog" class="catalog-dialog" aria-labelledby="follow-up-period-title">' +
     '<header><h2 id="follow-up-period-title">' + t('Change reporting period') + '</h2></header>' +
-    '<form><div class="fields"><label>' + t('Start date') + '<input type="date" name="start" required value="' + start +
+    '<form' + (daily ? ' data-ux-no-draft' : '') + '><div class="fields"><label>' + t('Start date') + '<input type="date" name="start" required value="' + start +
     '"></label><label>' + t('End date') + '<input type="date" name="end" required value="' + end + '"></label></div>' +
     '<div class="actions">' + button(t('Apply')) + '<button type="button" class="button secondary" data-cancel-period>' +
     t('Cancel') + '</button></div></form></dialog>';
@@ -3720,14 +3774,45 @@ function mountReportMonthNavigation(panel, periodId, start, end, refresh) {
     button.onclick = () => apply(shift(step), '[data-month-step="' + step + '"]');
   }
 }
+function mountReportDayNavigation(panel, period, start, end, refresh) {
+  const controls = document.createElement('div');
+  controls.className = 'report-day-controls';
+  controls.innerHTML = '<button type="button" class="button secondary compact" dir="ltr" data-day-step="-1" aria-label="' + t('Previous day') + '">' + L('›','‹') + '</button>' +
+    '<input type="date" id="report-day" aria-label="' + t('Date') + '" required data-calendar-only="true" value="' + esc(start.value) + '">' +
+    '<button type="button" class="button secondary compact" dir="ltr" data-day-step="1" aria-label="' + t('Next day') + '">' + L('‹','›') + '</button>';
+  period.closest('.report-toolbar-field').classList.add('report-toolbar-period');
+  period.closest('.report-toolbar-field').querySelector('span').textContent = t('Date');
+  period.before(controls);
+  period.textContent = start.value === end.value ? t('Custom date range') : [start.value,end.value].map(dateText).join(' – ');
+  const apply = (day, focus) => {
+    if (!day) return;
+    start.value = end.value = day;
+    end.setCustomValidity('');
+    start.form.dispatchEvent(new Event('report-period-applied'));
+    refresh();
+    queueMicrotask(() => panel.querySelector(focus)?.focus({preventScroll:true}));
+  };
+  const day = controls.querySelector('input');
+  day.onchange = () => apply(day.value, '#report-day-display');
+  for (const button of controls.querySelectorAll('[data-day-step]')) {
+    const step = Number(button.dataset.dayStep);
+    button.onclick = () => {
+      const timestamp = Date.parse(step < 0 ? start.value : end.value) + step * 86400000;
+      const date = new Date(timestamp).toISOString().slice(0,10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(date) && date >= '0001-01-01') apply(date, '[data-day-step="' + step + '"]');
+    };
+  }
+}
 function mountAttendanceFollowUp(panel, reportType) {
   const dialog = $('#follow-up-period-dialog');
   const form = dialog.querySelector('form');
   const { start, end } = form.elements;
-  const selectedIds = mountReportPeople(panel, showReport);
+  const daily = reportType === 'attendance-records';
+  const selectedIds = mountReportPeople(panel, showReport, daily);
   function showReport() {
     const staffIds = selectedIds();
     const filterControls = panel.querySelector('.report-people-toolbar');
+    const focusedFilter = filterControls?.contains(document.activeElement) ? document.activeElement : null;
     if (filterControls) {
       filterControls.querySelector('.report-toolbar-period')?.remove();
       panel.before(filterControls);
@@ -3737,8 +3822,10 @@ function mountAttendanceFollowUp(panel, reportType) {
         reportType === 'attendance-records' ? attendanceRecordsReport(staffIds, start.value, end.value) :
           attendanceReportSummary(staffIds, Date.parse(start.value), Date.parse(end.value), true));
     $('#open-follow-up-period').onclick = () => dialog.showModal();
-    mountReportMonthNavigation(panel, 'open-follow-up-period', start, end, showReport);
+    if (daily) mountReportDayNavigation(panel, $('#open-follow-up-period'), start, end, showReport);
+    else mountReportMonthNavigation(panel, 'open-follow-up-period', start, end, showReport);
     mountReportExport(panel, reportType, start.value, end.value);
+    focusedFilter?.focus({preventScroll:true});
   }
   bindReportPeriodCancel(dialog, [start, end], '[data-cancel-period]');
   form.addEventListener('submit', event => {
@@ -3821,7 +3908,7 @@ function mountReportExport(panel, type, start, end) {
   const count = new Intl.NumberFormat(language).format(panel.querySelectorAll('tbody tr').length);
   context.textContent = count + ' ' + (records ? L('سجل','records') : L('موظف','employees'));
   const filters = toolbar.querySelector('.report-people-toolbar');
-  const period = toolbar.querySelector('.report-toolbar-field:has(.report-month-controls)');
+  const period = toolbar.querySelector('.report-toolbar-period');
   const exportMenu = toolbar.querySelector('.report-export');
   exportMenu.before(context);
   columnChooser({companyPrefix},panel);
@@ -3863,6 +3950,8 @@ function mountReportExport(panel, type, start, end) {
 document.addEventListener('click', event => {
   const menu = $('.report-export[open]');
   if (menu && !menu.contains(event.target)) menu.open = false;
+  const search = $('.report-staff-search');
+  if (search && !search.contains(event.target)) search.querySelector('.report-staff-results').hidden = true;
 });
 function issuedReports() {
   const issuedAt = dateFormatter(language, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh', calendar: 'gregory' });
@@ -4963,7 +5052,7 @@ function render() {
       t(section[0]) + '</h1>' + section[3]()
     : reportSection ? '<a class="settings-back" href="#' + 'reports' + '">' +
       t('Back to Reports') + '</a><h1>' + t(reportSection[0]) + '</h1>' +
-      (page === 'reports/catalog' ? reportLinks(reportTypes) : followUp ? attendanceFollowUp() : page === 'reports/attendance' ?
+      (page === 'reports/catalog' ? reportLinks(reportTypes) : followUp ? attendanceFollowUp(page === 'reports/attendance-records') : page === 'reports/attendance' ?
         '<div id="attendance-report-result"></div>' + attendanceReportDialog() : page === 'reports/absence' ?
         '<div id="absence-report-result"></div>' + absenceReportDialog() : page === 'reports/issued' ? issuedReports() : '') : views[page]();
   if (stitchManager) mountStitchNavigationSearch();
