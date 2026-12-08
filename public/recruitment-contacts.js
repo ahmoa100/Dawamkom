@@ -6,6 +6,9 @@ export const nominationExclusionReasons = {
   formerEmployee: 'موظف سابق',
 };
 
+export const isFinalDecisionStage = (stages,stage) => Boolean(stage && stages.at(-1)===stage &&
+  stage.kind!=='communication' && (stage.id==='decision' || /^(?:مراجعة القرار|القرار النهائي)$/u.test(stage.label?.trim())));
+
 export const recruitmentLookup = value => String(value ?? '').normalize('NFKC').toLowerCase().replace(/[أإآ]/g,'ا').trim();
 
 export function matchesRecruitmentContact(contact, query) {

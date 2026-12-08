@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { formatRecruitmentPhone, recruitmentPhoneKey as candidatePhone, recruitmentPhoneList, recruitmentPhoneListLimit } from './public/recruitment-phone.js';
-import {filterRecruitmentContacts, matchesRecruitmentContact, nominationExclusionReasons, recruitmentLookup} from './public/recruitment-contacts.js';
+import {filterRecruitmentContacts, isFinalDecisionStage, matchesRecruitmentContact, nominationExclusionReasons, recruitmentLookup} from './public/recruitment-contacts.js';
 
 export const recruitmentSources = {jadarat:'جدارات',tamheer:'تمهير',other:'أخرى'};
 export const candidateFields = ['name','phone','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
@@ -223,8 +223,8 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     if (exclusionReason) member.exclusionReason = exclusionReason;
     archiveCampaignMembers(campaign,[member],actorId);
     if (outcome === 'hired') {
-      const label = 'القائمة السوداء';
-      let destination = Object.keys(sources).find(id => recruitmentLookup(sources[id]) === recruitmentLookup(label));
+      const label = 'تمهير سابق';
+      let destination = Object.keys(sources).find(id => /^تمهير سابق(?:ا| معنا)?$/u.test(recruitmentLookup(sources[id]).replace(/\p{M}/gu,'').trim().replace(/\s+/gu,' ')));
       if (!destination) {
         destination = randomUUID();
         (data.sources ??= {})[destination] = label;
@@ -446,6 +446,8 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       archiveCampaignMembers(campaign,selected,actorId);
     } else if (body.operation === 'finalize-nomination') {
       const {outcome,exclusionReason} = body;
+      const stage = campaign.stages.find(step=>step.id===member?.stage);
+      require(member?.outcome==='active' && isFinalDecisionStage(campaign.stages,stage), 'سجّل النتيجة في مرحلة مراجعة القرار الأخيرة.');
       require(outcome === 'excluded' ? typeof exclusionReason === 'string' && Object.hasOwn(nominationExclusionReasons,exclusionReason) :
         exclusionReason === undefined, 'اختر سبب استبعاد صالحًا.');
       finalizeNomination(outcome,exclusionReason);

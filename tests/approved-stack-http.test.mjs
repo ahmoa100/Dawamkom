@@ -1921,7 +1921,7 @@ test('HTTP recruitment moves selected candidates atomically and returns only the
  }]};
 }));
 
-test('HTTP recruitment decisions archive evaluations and send hires to the existing blacklist', async()=>fixture(async({call,read})=>{
+test('HTTP recruitment decisions archive evaluations and send hires to the existing former Tamheer tab', async()=>fixture(async({call,read})=>{
  const api='/api/recruitment';
  const decision=(candidateId,outcome,version=read().recruitment.version)=>({
    operation:'finalize-nomination',campaignId:'campaign',candidateId,outcome,version,
@@ -1929,6 +1929,7 @@ test('HTTP recruitment decisions archive evaluations and send hires to the exist
  });
  const before=read().recruitment;
  assert.equal((await call(api,'hr',decision('excluded','excluded'))).status,400);
+ assert.equal((await call(api,'owner',decision('early','hired'))).status,400);
  assert.equal((await call(api,'owner',decision('excluded','later'))).status,400);
  assert.equal((await call(api,'owner',{...decision('excluded','excluded'),exclusionReason:null})).status,400);
  assert.equal((await call(api,'owner',{...decision('excluded','excluded'),exclusionReason:'constructor'})).status,400);
@@ -1950,11 +1951,13 @@ test('HTTP recruitment decisions archive evaluations and send hires to the exist
  const hired=await call(api,'owner',decision('hire','hired'));
  assert.equal(hired.status,200);
  assert.equal(hired.data.candidates.find(contact=>contact.id==='hire').doNotContact,true);
+ assert.equal(hired.data.candidates.find(contact=>contact.id==='hire').source,'former-tamheer');
+ assert.equal(hired.data.sources['former-tamheer'],'تمهير سابق معنا');
  assert.equal(hired.data.sources['blocked-contacts'],'القائمة السوداء');
- assert.deepEqual(Object.values(hired.data.sources).filter(label=>label==='القائمة السوداء'),['القائمة السوداء']);
- const list=await call(api+'?view=contacts&source=blocked-contacts','owner');
+ assert.deepEqual(Object.values(hired.data.sources).filter(label=>label.startsWith('تمهير سابق')),['تمهير سابق معنا']);
+ const list=await call(api+'?view=contacts&source=former-tamheer','owner');
  assert.deepEqual(list.data.contacts.map(contact=>contact.id),['hire']);
- assert.deepEqual(hired.data.campaigns[0].members,[]);
+ assert.deepEqual(hired.data.campaigns[0].members.map(member=>member.candidateId),['early']);
  assert.equal(hired.data.campaigns[0].removedMembers[1].outcome,'hired');
  assert.deepEqual(hired.data.campaigns[0].removedMembers[1].reviews,before.campaigns[0].members[1].reviews);
  const add=(candidateId)=>call(api,'owner',{operation:'add-contacts-to-stage',version:read().recruitment.version,
@@ -1962,7 +1965,7 @@ test('HTTP recruitment decisions archive evaluations and send hires to the exist
  assert.equal((await add('hire')).status,400);
  const restored=await add('excluded');
  assert.equal(restored.status,200);
- const nomination=restored.data.campaigns[0].members[0];
+ const nomination=restored.data.campaigns[0].members.find(member=>member.candidateId==='excluded');
  assert.equal(nomination.outcome,'active');
  assert.equal(nomination.removalHistory[0].outcome,'excluded');
  assert.equal(nomination.removalHistory[0].exclusionReason,'tamheerHire');
@@ -1971,10 +1974,11 @@ test('HTTP recruitment decisions archive evaluations and send hires to the exist
 },(workspace,{today})=>{
  workspace.rolePermissions.HR.values.recruitmentView=true;
  workspace.rolePermissions.HR.values.recruitmentEdit=true;
- const ids=['excluded','hire'];
- workspace.recruitment={version:0,sources:{'blocked-contacts':'القائمة السوداء'},candidates:ids.map(id=>({id,name:id,source:'jadarat'})),
-  campaigns:[{id:'campaign',title:'Fixture campaign',deadline:today,stages:[{id:'hr'}],
-   members:ids.map(candidateId=>({candidateId,stage:'hr',priority:'medium',outcome:'active',
+ const ids=['excluded','hire','early'];
+ workspace.recruitment={version:0,sources:{'blocked-contacts':'القائمة السوداء','former-tamheer':'تمهير سابق معنا'},
+  candidates:ids.map(id=>({id,name:id,source:'jadarat'})),
+  campaigns:[{id:'campaign',title:'Fixture campaign',deadline:today,stages:[{id:'hr'},{id:'final',label:'مراجعة القرار'}],
+   members:ids.map(candidateId=>({candidateId,stage:candidateId==='early'?'hr':'final',priority:'medium',outcome:'active',
     reviews:[{stage:'hr',by:'Fixture',date:today,note:'Existing evaluation for '+candidateId}]}))}]};
 }));
 

@@ -3625,16 +3625,17 @@ html[data-theme=dark] .recruitment-contact-bulk .button.primary {
 .recruitment-contact-bulk-dialog-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .recruitment-activity-note { white-space:pre-wrap; overflow-wrap:anywhere; }
 
-#recruitment-stage-review-editor.side-drawer { padding:0; overflow:hidden; inline-size:min(490px,100%); }
-#recruitment-stage-review-editor[open] { display:flex; flex-direction:column; }
-#recruitment-stage-review-editor > header { margin:0; padding:14px 18px; border-block-end:1px solid var(--line); }
-#recruitment-stage-review-editor > header h2 { font-size:1.12rem; }
-#recruitment-stage-review-editor .stage-review-form {
+:is(#recruitment-stage-review-editor,#recruitment-nomination-decision).side-drawer { padding:0; overflow:hidden; inline-size:min(490px,100%); }
+:is(#recruitment-stage-review-editor,#recruitment-nomination-decision)[open] { display:flex; flex-direction:column; }
+:is(#recruitment-stage-review-editor,#recruitment-nomination-decision) > header { margin:0; padding:14px 18px; border-block-end:1px solid var(--line); }
+:is(#recruitment-stage-review-editor,#recruitment-nomination-decision) > header h2 { font-size:1.12rem; }
+:is(#recruitment-stage-review-editor,#recruitment-nomination-decision) .stage-review-form {
   flex:1; min-block-size:0; gap:0; grid-template-rows:auto minmax(0,1fr) auto;
 }
 .stage-review-form > .ux-unsaved { grid-row:1; margin:0; padding:8px 18px 0; }
 .stage-review-body { grid-row:2; overflow:auto; overscroll-behavior:contain; display:grid; align-content:start; gap:13px; padding:15px 18px; }
 .stage-review-body > label { margin:0; }
+.stage-review-body > label[hidden] { display:none; }
 .stage-review-body :is(select,textarea) { margin:0; }
 .stage-review-candidate { display:grid; gap:4px; overflow-wrap:anywhere; }
 .stage-review-candidate small { color:var(--muted); }
@@ -3663,46 +3664,35 @@ html[data-theme=dark] .stage-review-star-scale label.is-filled span { color:#e6b
 .stage-review-footer { grid-row:3; padding:10px 18px; border-block-start:1px solid var(--line); }
 .stage-review-footer > div { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; }
 .stage-review-footer p { margin:0 0 6px; color:var(--ui-danger); }
+.stage-review-footer [data-decision-status] { color:var(--muted); }
 .stage-review-footer p:empty { display:none; }
 .stage-review-footer .button { min-block-size:40px; margin:0; }
 
-:is(#recruitment-nomination-details,#recruitment-candidate-details).side-drawer { padding:0; overflow:hidden; inline-size:min(510px,100%); }
-:is(#recruitment-nomination-details,#recruitment-candidate-details)[open],#recruitment-nomination-details .nomination-details-form { display:flex; flex-direction:column; }
-:is(#recruitment-nomination-details,#recruitment-candidate-details) > header { margin:0; padding:13px 18px; border-block-end:1px solid var(--line); }
-:is(#recruitment-nomination-details,#recruitment-candidate-details) > header h2 { margin:0; font-size:1.12rem; }
-.nomination-details-form { flex:1; min-block-size:0; gap:0; }
-.nomination-details-form > .ux-unsaved { margin:0; padding:5px 18px 0; }
+#recruitment-nomination-details.side-drawer { padding:0; overflow:hidden; inline-size:min(510px,100%); }
+#recruitment-nomination-details[open] { display:flex; flex-direction:column; }
+#recruitment-nomination-details > header { margin:0; padding:13px 18px; border-block-end:1px solid var(--line); }
+#recruitment-nomination-details > header h2 { margin:0; font-size:1.12rem; }
 .nomination-identity { display:flex; align-items:center; gap:11px; padding:16px 18px 12px; }
 .nomination-identity > div { min-inline-size:0; overflow-wrap:anywhere; }
 .nomination-identity h3,.nomination-identity p { margin:0; }
 .nomination-identity h3 { font-size:1.02rem; }
 .nomination-avatar { display:grid; place-items:center; flex:none; inline-size:40px; block-size:40px; border-radius:50%; background:var(--ui-raised); color:var(--ui-positive); font-weight:700; }
-.nomination-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:0 18px; border-block-end:1px solid var(--line); gap:4px; }
+.nomination-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); margin:0 18px; border-block-end:1px solid var(--line); gap:4px; }
 .nomination-tabs button { margin:0 0 -1px; padding:8px 4px; border:0; border-block-end:2px solid transparent; border-radius:5px 5px 0 0; background:transparent; color:var(--muted); font:inherit; font-size:.86rem; min-block-size:36px; }
 .nomination-tabs button[aria-pressed=true] { border-block-end-color:var(--ui-positive); color:var(--ui-positive); font-weight:700; }
 .nomination-tabs button:hover { background:var(--ui-hover); }
 .nomination-details-body { flex:1; min-block-size:0; overflow:auto; overscroll-behavior:contain; padding:14px 18px; }
 #recruitment-nomination-details .nomination-pane { display:grid; align-content:start; gap:10px; margin:0; }
 #recruitment-nomination-details .nomination-pane[hidden],.nomination-surface [hidden] { display:none; }
-.candidate-details-body { display:grid; align-content:start; gap:10px; border-block-start:1px solid var(--line); }
-.candidate-details-body :is(h3,p,dl) { margin:0; }
 .nomination-pane :is(h3,p,dl,ol) { margin:0; }
 .nomination-surface,.nomination-review-entry,.nomination-disclosure { min-inline-size:0; padding:10px 12px; background:var(--ui-surface,var(--card)); border:1px solid var(--line); border-radius:8px; overflow-wrap:anywhere; }
 .nomination-fields,.nomination-data { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; }
 .nomination-fields label,.nomination-disclosure label { min-inline-size:0; margin:0; }
-.nomination-fields label:has(> select:is([name=outcome],[name=exclusionReason])) { grid-column:1 / -1; }
-.nomination-fields :is(input,select),.nomination-details-body textarea { margin:3px 0 0; }
-.nomination-disclosure fieldset { min-inline-size:0; border:0; margin:0; padding:8px 0 0; }
 .nomination-disclosure[open] > :not(summary) { margin-block-start:8px; }
 .nomination-disclosure summary { font-weight:650; }
-.nomination-data dt,.nomination-assignee span { color:var(--muted); font-size:.79rem; }
+.nomination-data dt { color:var(--muted); font-size:.79rem; }
 .nomination-data dd { margin:3px 0 0; overflow-wrap:anywhere; }
-.nomination-assignee { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; padding-inline:1px; }
-.nomination-assignee strong,.nomination-subtitle { font-size:.9rem; }
-.nomination-stages { display:grid; gap:5px; list-style:none; padding:0; }
-.nomination-stages li { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:6px; font-size:.86rem; }
-.nomination-stages li[aria-current=step] { color:var(--ui-positive); background:var(--ui-raised); }
-.nomination-stages li > span { flex:none; min-inline-size:22px; text-align:center; color:var(--muted); }
+.nomination-subtitle { font-size:.9rem; }
 .nomination-profile-actions { display:flex; flex-wrap:wrap; gap:6px; }
 .nomination-profile-actions .button { margin:0; }
 .candidate-placement-row,.candidate-placement-value { display:flex; align-items:center; flex-wrap:wrap; gap:6px 9px; }
@@ -3718,10 +3708,6 @@ html[data-theme=dark] .stage-review-star-scale label.is-filled span { color:#e6b
 .nomination-review-entry > .hint { margin-block-end:6px; }
 .nomination-checkbox { display:flex; align-items:center; gap:6px; margin:6px 0 0; }
 .nomination-checkbox input { margin:0; inline-size:auto; }
-.nomination-details-footer { flex:none; padding:10px 18px; border-block-start:1px solid var(--line); }
-.nomination-details-footer p { margin:0 0 5px; color:var(--ui-danger); }
-.nomination-details-footer p:empty { display:none; }
-.nomination-details-footer .button { margin:0; }
 
 .recruitment-page-title:has(+ .is-campaign-board) { display:none; }
 .recruitment-campaign-header,.recruitment-campaign-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }

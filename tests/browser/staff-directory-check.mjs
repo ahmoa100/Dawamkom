@@ -258,8 +258,11 @@ try {
       }
       await page.evaluate(()=>window.dawamkomTheme.set('dark'));
     }
-    await page.getByRole('button',{name:'تفاصيل الترشيح',exact:true}).click();
-    const nomination=page.getByRole('dialog',{name:'تفاصيل الترشيح'});
+    await page.getByRole('button',{name:'تفاصيل المرشح',exact:true}).click();
+    const nomination=page.getByRole('dialog',{name:'تفاصيل المرشح'});
+    const detailTabs=nomination.locator('[data-nomination-tab]');
+    await detailTabs.first().waitFor();
+    assert.deepEqual(await detailTabs.allTextContents(),['التقييمات','بيانات المرشح']);
     await nomination.getByRole('button',{name:'بيانات المرشح',exact:true}).click();
     await nomination.getByRole('region',{name:'بيانات المرشح'}).waitFor();
     assert.equal(await nomination.locator('[data-nomination-pane]:visible').count(),1);
