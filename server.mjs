@@ -20,6 +20,7 @@ import {runtime, assertRuntimeWrite} from './runtime-mode.mjs';
 import {effectiveNotificationPreferences,effectiveNotificationSettings,documentReminderDays,documentExpiryStatus} from './public/notification-preferences.js';
 import {applyPunchCorrection, correctionPeriods, periodPunches} from './public/punch-correction.js';
 import { applicationContactFields, applicationContactForEmail, applicationFormPage, ApplicationEmailVerification, applicationReviewPage, findApplicationForm, resolveApplicationReview, saveApplicationForm, submitApplication, validApplicationEmail } from './recruitment-application-forms.mjs';
+import { enabledApplicationFields } from './public/recruitment-application-page.js';
 import {requestRecovery,consumeRecovery,RecoveryThrottle,recoveryMessage} from './password-recovery.mjs';
 import {accountEmail,payrollApprovedEmail,followUpAssignmentEmail,followUpMentionEmail,newEmploymentEmail,endedEmploymentEmail,activationEmailSent,recordActivationEmail} from './public/account-email.js';
 import { ibanBank, normalizeIban, validSaudiIban } from './public/saudi-iban.js';
@@ -2736,7 +2737,9 @@ export async function handleRequest(req, res, punchBatch) {
       const verifyRoute=path.match(applicationVerifyRoute);
       if (req.method==='POST' && verifyRoute) {
         const recruitment=partner.workspace.recruitment;
-        if (!findApplicationForm(recruitment,verifyRoute[1])) return send(404,{error:'رابط التقديم غير متاح.'});
+        const application=findApplicationForm(recruitment,verifyRoute[1]);
+        if (!application || !enabledApplicationFields(application.form).includes('email'))
+          return send(404,{error:'التحقق بالإيميل غير متاح لهذا النموذج.'});
         if (!applicationVerificationAvailable) return send(503,{error:'التحقق غير متاح الآن. يمكنك متابعة التقديم يدويًا.'});
         if (!req.headers['content-type']?.startsWith('application/json')) return send(415,{error:'الطلب غير صالح.'});
         let size=0;
@@ -2767,10 +2770,11 @@ export async function handleRequest(req, res, punchBatch) {
           try {
             const verified=applicationVerification.verify(scope,input.challenge,input.code);
             const current=partners.find(item=>item.id===partner.id);
-            if (!current || current.suspended || !findApplicationForm(current.workspace.recruitment,verifyRoute[1]))
-              return send(404,{error:'رابط التقديم غير متاح.'});
+            const published=current&&!current.suspended&&findApplicationForm(current.workspace.recruitment,verifyRoute[1]);
+            if (!published || !enabledApplicationFields(published.form).includes('email'))
+              return send(404,{error:'التحقق بالإيميل غير متاح لهذا النموذج.'});
             const saved=applicationContactForEmail(current.workspace.recruitment,verified.email);
-            return send(200,{...verified,contact:applicationContactFields(saved)});
+            return send(200,{...verified,contact:applicationContactFields(saved,published.form)});
           } catch (error) {return send(400,{error:error.message});}
         }
         return send(400,{error:'الطلب غير صالح.'});
@@ -3829,14 +3833,16 @@ export async function handleRequest(req, res, punchBatch) {
     if (applicationSubmitRoute) {
       const token=applicationSubmitRoute[1];
       const current=partner && workspace.recruitment;
-      if (!findApplicationForm(current,token)) return send(404,{error:'رابط التقديم غير متاح.'});
+      const application=findApplicationForm(current,token);
+      if (!application) return send(404,{error:'رابط التقديم غير متاح.'});
       if (body.website) return send(400,{error:'تحقق من بيانات النموذج.'});
       const source=hash(String(req.headers['x-forwarded-for']??req.socket.remoteAddress??'').split(',').at(-1).trim());
       if (!applicationThrottle.allow(partner.id+'|'+source)) return send(429,{error:'محاولات كثيرة. حاول لاحقًا.'});
       const recruitment=structuredClone(current);
       let changed;
       try {
-        const verified=applicationVerification.emails(partner.id+'|'+token,body.verification??[]);
+        const verified=enabledApplicationFields(application.form).includes('email')
+          ? applicationVerification.emails(partner.id+'|'+token,body.verification??[]) : [];
         changed=submitApplication(recruitment,token,body,date(),verified);
       }
       catch(error){return send(400,{error:error.message});}
@@ -4135,8 +4141,12 @@ export async function handleRequest(req, res, punchBatch) {
       let result;
       try {
         if(body.operation==='save-application-form'){
-          if(body.version!==next.recruitment.version)return send(409,{error:'تغيّرت بيانات التوظيف. حدّث الصفحة وحاول مرة أخرى.'});
-          saveApplicationForm(next.recruitment.campaigns.find(item=>item.id===body.campaignId),body.form);
+          const campaign=next.recruitment.campaigns.find(item=>item.id===body.campaignId);
+          const stale=Object.hasOwn(body,'formVersion')
+            ? body.formVersion!==(campaign?.applicationForm?.version??null)
+            : body.version!==next.recruitment.version;
+          if(stale)return send(409,{error:'تغيّر نموذج التقديم. أعد فتحه وحاول مرة أخرى.'});
+          saveApplicationForm(campaign,body.form);
           next.recruitment.version++;
         } else if (body.operation==='resolve-application-review') {
           resolveApplicationReview(next.recruitment,body);

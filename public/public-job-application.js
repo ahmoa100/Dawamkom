@@ -5,6 +5,7 @@ const form = document.querySelector('[data-job-application]');
 if (form) bindApplication(form);
 
 function bindApplication(form) {
+  const submissionKey = crypto.randomUUID();
   const city = bindCityPicker(form);
   const identity = bindIdentity(form,city);
   const questions = [...form.querySelectorAll('[data-job-question]')];
@@ -40,7 +41,7 @@ function bindApplication(form) {
     const {name,phone,email,city,website} = Object.fromEntries(new FormData(form));
     try {
       if (!form.hasAttribute('data-preview')) await applicationRequest(form.dataset.endpoint,
-        {name,phone,email,city,website,answers,verification:identity.proofs(),version:Number(form.dataset.version)});
+        {name,phone,email,city,website,answers,submissionKey,verification:identity.proofs(),version:Number(form.dataset.version)});
       form.hidden = true;
       const receipt = document.querySelector('[data-application-receipt]');
       receipt.hidden = false;
@@ -68,6 +69,7 @@ async function applicationRequest(endpoint,body) {
 
 function bindCityPicker(form) {
   const field = form.elements.city;
+  if (!field) return ()=>{};
   const dialog = document.querySelector('.job-city-dialog');
   const open = form.querySelector('[data-city-picker]');
   const search = dialog.querySelector('[data-city-search]');
@@ -135,7 +137,7 @@ function bindIdentity(form,setCity) {
   const notify = () => {
     const draftEmail=form.elements.email;
     panel.hidden=!(draftEmail.value && draftEmail.validity.valid ||
-      recruitmentPhoneKey(form.elements.phone.value).length>=8 || verified.size);
+      recruitmentPhoneKey(form.elements.phone?.value).length>=8 || verified.size);
     if (panel.hidden) return;
     hint.hidden=Boolean(verified.size);
     open.hidden=verified.has(lower(draftEmail.value));
@@ -157,7 +159,7 @@ function bindIdentity(form,setCity) {
     notify();
   };
   form.elements.email.addEventListener('input',notify);
-  form.elements.phone.addEventListener('input',notify);
+  form.elements.phone?.addEventListener('input',notify);
   open.onclick=()=>{
     controls.hidden=false;
     email.disabled=false;
@@ -170,8 +172,8 @@ function bindIdentity(form,setCity) {
   };
   restore.onclick=()=>{
     if (!contact) return;
-    form.elements.name.value=contact.name;
-    form.elements.phone.value=contact.phone;
+    if(form.elements.name)form.elements.name.value=contact.name;
+    if(form.elements.phone)form.elements.phone.value=contact.phone;
     if (!form.elements.email.value || lower(form.elements.email.value)===matchedEmail) form.elements.email.value=contact.email;
     if (contact.city) setCity(contact.city);
     restore.hidden=true;

@@ -2,6 +2,20 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g,ch=>'&#'+ch.charCode
 const field = (label,name,type,attributes) =>
   '<label>'+label+'<input type="'+type+'" name="'+name+'" '+attributes+'></label>';
 
+export const applicationFields = Object.freeze({name:'الاسم الكامل',phone:'رقم الجوال',email:'البريد الإلكتروني',city:'المدينة'});
+export const enabledApplicationFields = form => Object.keys(applicationFields).filter(key=>form?.contactFields?.includes(key)??true);
+
+const cityPicker = '<div class="job-city"><span id="job-city-label">المدينة <small>اختياري</small></span>'+
+  '<input type="hidden" name="city"><button class="button secondary" type="button" data-city-picker aria-haspopup="dialog" aria-labelledby="job-city-label job-city-value"><span id="job-city-value">اختر المدينة</span><span aria-hidden="true">⌄</span></button></div>';
+const cityDialog = '<dialog class="job-city-dialog" aria-labelledby="job-city-title"><div><h2 id="job-city-title">اختر المدينة</h2><button type="button" class="button secondary compact" data-city-close aria-label="إغلاق">×</button></div>'+
+  '<label>ابحث عن مدينة<input type="search" data-city-search autocomplete="off"></label><p role="status" data-city-status></p><div data-city-options></div></dialog>';
+const contactInputs = {
+  name:field(applicationFields.name,'name','text','required maxlength="120" autocomplete="name"'),
+  phone:field(applicationFields.phone,'phone','tel','required maxlength="40" autocomplete="tel" dir="ltr"'),
+  email:field(applicationFields.email,'email','email','required maxlength="254" autocomplete="email" dir="ltr"'),
+  city:cityPicker,
+};
+
 const verificationFields = '<aside class="job-identity" data-identity hidden>'+
   '<p data-identity-hint>قد تكون بياناتك مسجّلة عندنا. تقدر تسترجعها بتأكيد بريدك الإلكتروني.</p>'+
   '<button class="button secondary" type="button" data-identity-open>استرجاع بياناتي</button>'+
@@ -33,6 +47,8 @@ function questionMarkup({id,label,type,required,options,condition}) {
 
 export function renderApplicationPage({company,job,form,endpoint='',verification=false,preview=false}) {
   const title = form?.title || 'رابط التقديم غير متاح';
+  const contactFields = enabledApplicationFields(form);
+  const verify = verification && !preview && contactFields.includes('email');
   return '<!doctype html><html lang="ar" dir="rtl" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
     '<meta name="robots" content="noindex,nofollow"><title>'+esc(title)+'</title>'+
     '<link rel="stylesheet" href="/style.css"><script type="module" src="/public-job-application.js"></script></head>'+
@@ -41,18 +57,12 @@ export function renderApplicationPage({company,job,form,endpoint='',verification
       (preview?'<p class="job-form-intro">معاينة فقط. لن يُحفظ أي طلب.</p>':'')+
       (form.introduction?'<p class="job-form-intro">'+esc(form.introduction)+'</p>':'')+
       '<form method="post" action="'+esc(endpoint)+'" data-job-application data-endpoint="'+esc(endpoint)+'" data-version="'+esc(form.version)+'"'+(preview?' data-preview':'')+'>'+
-      '<section><h2>بيانات التواصل</h2>'+
-      field('الاسم الكامل','name','text','required maxlength="120" autocomplete="name"')+
-      field('رقم الجوال','phone','tel','required maxlength="40" autocomplete="tel" dir="ltr"')+
-      field('البريد الإلكتروني','email','email','required maxlength="254" autocomplete="email" dir="ltr"')+
-      (verification&&!preview?verificationFields:'')+
-      '<div class="job-city"><span id="job-city-label">المدينة <small>اختياري</small></span>'+
-      '<input type="hidden" name="city"><button class="button secondary" type="button" data-city-picker aria-haspopup="dialog" aria-labelledby="job-city-label job-city-value"><span id="job-city-value">اختر المدينة</span><span aria-hidden="true">⌄</span></button></div></section>'+
+      (contactFields.length?'<section><h2>بيانات التواصل</h2>'+contactFields.map(key=>
+        contactInputs[key]+(key==='email'&&verify?verificationFields:'')).join('')+'</section>':'')+
       (form.questions.length?'<section><h2>أسئلة التقديم</h2>'+form.questions.map(questionMarkup).join('')+'</section>':'')+
       '<label hidden aria-hidden="true">اترك هذا الحقل فارغًا<input type="text" name="website" autocomplete="off" tabindex="-1"></label>'+
       '<p data-application-alert role="alert"></p><button class="button primary" type="submit">إرسال طلب التقديم</button></form>'+
-      '<dialog class="job-city-dialog" aria-labelledby="job-city-title"><div><h2 id="job-city-title">اختر المدينة</h2><button type="button" class="button secondary compact" data-city-close aria-label="إغلاق">×</button></div>'+
-      '<label>ابحث عن مدينة<input type="search" data-city-search autocomplete="off"></label><p role="status" data-city-status></p><div data-city-options></div></dialog>'+
+      (contactFields.includes('city')?cityDialog:'')+
       '<section data-application-receipt hidden tabindex="-1"><h2>'+ (preview?'اكتملت تجربة التقديم':'تم استلام طلبك')+
       '</h2><p>'+(preview?'هذه معاينة للنموذج.':'شكرًا لتقديمك. سيتواصل معك فريق التوظيف عند متابعة الطلب.')+'</p></section>'
       : '</header><p>تواصل مع جهة التوظيف للحصول على رابط تقديم متاح.</p>')+'</main></body></html>';

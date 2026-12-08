@@ -1,4 +1,4 @@
-import { applicationComparison, applicationFormCards, applicationFormEditor, applicationEditorValues, initializeApplicationEditor, applicationResponses } from './recruitment-application-builder.js';
+import { applicationComparison, applicationFormCards, applicationResponses, openApplicationEditor } from './recruitment-application-builder.js';
 import {beginSaveControl, saveInBackground} from './background-save.js';
 import {contactChannelIcon as stageChannelIcon} from './ux.js';
 import {xlsxRows, delimitedRows} from './employee-import.js';
@@ -2798,12 +2798,15 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       control.disabled=true;
       try{
         const existing=selected?(await readView('application-form',{campaign:selected})).form:null;
-        const dialog=drawer(existing?'تعديل نموذج التقديم':'إنشاء نموذج تقديم',
-          form(applicationFormEditor(data.campaigns,selected,existing)),
-          async(_,editor)=>update(applicationEditorValues(editor,selected)));
-        dialog.id='recruitment-application-editor';
-        initializeApplicationEditor(dialog.querySelector('form'),data.campaigns,selected,existing,
-          async campaign=>(await readView('application-form',{campaign})).form);
+        openApplicationEditor({campaigns:data.campaigns,selected,existing,trigger:control,save:update,
+          loadForm:async campaign=>(await readView('application-form',{campaign})).form,afterSave:values=>{
+            draw();
+            const card=[...host.querySelectorAll('[data-recruit=edit-application-form]')]
+              .find(item=>item.dataset.id===values.campaignId);
+            const status=card?.closest('.job-form-card')?.querySelector('[data-job-form-status]');
+            if(status){status.hidden=false;status.textContent='تم حفظ النموذج.';}
+            (card??host.querySelector('[data-recruit=edit-application-form]'))?.focus();
+          }});
       }catch(error){host.querySelector('[data-recruit-error]').textContent=error.message;}
       finally{control.disabled=false;}
     }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applicationContactForEmail, ApplicationEmailVerification, applicationReviewPage,
+import { applicationContactFields, applicationContactForEmail, ApplicationEmailVerification, applicationReviewPage,
   resolveApplicationReview, saveApplicationForm, submitApplication } from '../recruitment-application-forms.mjs';
 
 const today='2026-12-08';
@@ -104,4 +104,50 @@ test('copied questions get new identifiers, hidden follow-ups are ignored, and c
   assert.deepEqual(recruitment.candidates[0].applications[0].answers,[
     {label:'هل لديك خبرة؟',value:'لا'},{label:'الأيام',value:['الأحد','الاثنين']},
   ]);
+});
+
+test('older forms retain all four fields and saving a form preserves explicitly removed fields',()=>{
+  const {campaign}=fixture();
+  const orig=campaign.applicationForm;
+  assert.deepEqual(orig.contactFields,['name','phone','email','city']);
+  delete orig.contactFields;
+  saveApplicationForm(campaign,{...orig,contactFields:['city','phone']});
+  assert.deepEqual(campaign.applicationForm.contactFields,['phone','city']);
+  const {contactFields,...legacySave}=campaign.applicationForm;
+  saveApplicationForm(campaign,legacySave);
+  assert.deepEqual(campaign.applicationForm.contactFields,contactFields);
+  assert.throws(()=>saveApplicationForm(campaign,{...legacySave,contactFields:[]}),/أضف حقلًا أو سؤالًا/);
+  assert.throws(()=>saveApplicationForm(campaign,{...legacySave,contactFields:['unknown']}),/الحقول الأساسية/);
+});
+
+test('a sparse form ignores omitted fields and preserves them when a matching contact is merged',()=>{
+  const {campaign,recruitment,submit}=fixture([saved,{...saved,id:'blank',name:'سجل تجريبي',phone:'',email:''}]);
+  saveApplicationForm(campaign,{...campaign.applicationForm,contactFields:['phone']});
+  const result=submit({name:null,email:'uncollected@example.test',city:'invalid'},[saved.email]);
+  assert.equal(result,true);
+  const review=applicationReviewPage(recruitment,new URLSearchParams({id:recruitment.applicationReviews[0].id}));
+  assert.deepEqual(review.matches.map(item=>item.id),['old']);
+  assert.equal(review.application.name,'');
+  assert.equal(review.application.email,'');
+  assert.equal(review.application.city,'');
+  resolveApplicationReview(recruitment,{reviewId:review.id,candidateId:'old',decision:'merge',version:review.version});
+  assert.equal(recruitment.candidates[0].name,saved.name);
+  assert.equal(recruitment.candidates[0].email,saved.email);
+  assert.equal(recruitment.candidates[0].city,saved.city);
+});
+
+test('applications without identity fields support safe retries and never match contacts by empty values',()=>{
+  const {campaign,recruitment,submit}=fixture([{...saved,id:'blank',phone:'',email:''}]);
+  saveApplicationForm(campaign,{...campaign.applicationForm,contactFields:[],
+    questions:[{label:'ما المسمى المناسب؟',required:true,type:'short'}]});
+  const answers={[campaign.applicationForm.questions[0].id]:'موظف استقبال'};
+  const submissionKey='00000000-0000-4000-8000-000000000010';
+  assert.equal(submit({answers,submissionKey}),true);
+  assert.equal(submit({answers,submissionKey}),false);
+  assert.equal(recruitment.candidates.length,2);
+  assert.equal(recruitment.candidates[1].name,'متقدم بدون اسم');
+  assert.equal(recruitment.candidates[1].phone,'');
+  assert.equal(recruitment.candidates[1].email,'');
+  assert.equal(recruitment.applicationReviews,undefined);
+  assert.deepEqual(applicationContactFields(saved,{contactFields:['email']}),{email:saved.email});
 });

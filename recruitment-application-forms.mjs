@@ -3,7 +3,7 @@ import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { formatRecruitmentPhone, recruitmentPhoneKey } from './public/recruitment-phone.js';
 import { recruitmentLookup } from './public/recruitment-contacts.js';
 import { saudiCities } from './public/recruitment-saudi-cities.js';
-import { renderApplicationPage } from './public/recruitment-application-page.js';
+import { applicationFields, enabledApplicationFields, renderApplicationPage } from './public/recruitment-application-page.js';
 
 const questionTypes = ['short', 'long', 'yesNo', 'choice', 'multiple'];
 const cityNames = new Set(saudiCities);
@@ -20,11 +20,17 @@ export const validApplicationEmail = value => typeof value === 'string' &&
 const contactPhone = contact => recruitmentPhoneKey(contact.phone || contact.number);
 const choices = question => question.type === 'yesNo' ? ['نعم','لا'] : question.options;
 const conditionalTypes = new Set(['yesNo','choice']);
+const unnamedApplicant = 'متقدم بدون اسم';
 
 export function saveApplicationForm(campaign, values) {
   requireValue(campaign && values && typeof values.active === 'boolean', 'اختر الترشيح وحالة استقبال الطلبات.');
   const existing = campaign.applicationForm;
   requireValue(Array.isArray(values.questions) && values.questions.length <= 15, 'يمكن إضافة ١٥ سؤالًا لكل نموذج.');
+  const requested = values.contactFields === undefined ? enabledApplicationFields(existing) : values.contactFields;
+  requireValue(Array.isArray(requested) && requested.length<=Object.keys(applicationFields).length &&
+    new Set(requested).size===requested.length && requested.every(key=>typeof key==='string'&&Object.hasOwn(applicationFields,key)), 'اختر الحقول الأساسية من القائمة.');
+  const contactFields = enabledApplicationFields({contactFields:requested});
+  requireValue(contactFields.length||values.questions.length, 'أضف حقلًا أو سؤالًا واحدًا على الأقل.');
   const earlier = new Map();
   const questions = values.questions.map(item => {
     requireValue(item && questionTypes.includes(item.type) && typeof item.required === 'boolean', 'نوع السؤال غير صالح.');
@@ -49,7 +55,7 @@ export function saveApplicationForm(campaign, values) {
   campaign.applicationForm = {
     id:existing?.id ?? randomUUID(), version:(existing?.version ?? 0)+1,
     active:values.active, title:text(values.title,120,true), introduction:text(values.introduction,600),
-    questions, submissionCount:existing?.submissionCount ?? 0,
+    contactFields, questions, submissionCount:existing?.submissionCount ?? 0,
   };
 }
 
@@ -86,9 +92,11 @@ export function applicationContactForEmail(recruitment,email) {
   return matches.length === 1 && !matches[0].removedFromContactsOn ? matches[0] : null;
 }
 
-export function applicationContactFields(contact) {
-  return contact?{name:contact.name,phone:contact.phone||contact.number,email:contact.email,
-    city:cityNames.has(contact.city)?contact.city:''}:null;
+export function applicationContactFields(contact,form) {
+  if(!contact)return null;
+  const fields = {name:contact.name===unnamedApplicant?'':contact.name,phone:contact.phone||contact.number,
+    email:contact.email,city:cityNames.has(contact.city)?contact.city:''};
+  return Object.fromEntries(enabledApplicationFields(form).map(key=>[key,fields[key]??'']));
 }
 
 const nameKey = value => recruitmentLookup(value).replace(/[\u064b-\u065f\u0670ـ]/gu,'')
@@ -107,13 +115,14 @@ const near = (a,b) => {
 
 function contactMatches(recruitment, applicant) {
   const name = nameKey(applicant.name), phone = contactPhone(applicant);
+  if (!name&&!phone&&!applicant.email) return [];
   const nameWords = name.split(' ');
   const [emailName,emailDomain] = applicant.email.split('@');
   return recruitment.candidates.flatMap(contact => {
     const reasons = [];
     const previousPhone = contactPhone(contact), previousEmail = emailText(contact.email);
-    if (previousPhone === phone) reasons.push('رقم الجوال مطابق');
-    if (previousEmail === applicant.email) reasons.push('البريد الإلكتروني مطابق');
+    if (phone && previousPhone === phone) reasons.push('رقم الجوال مطابق');
+    if (applicant.email && previousEmail === applicant.email) reasons.push('البريد الإلكتروني مطابق');
     if (!reasons.length && !contact.removedFromContactsOn) {
       const savedName = nameKey(contact.name), [savedEmailName,savedDomain] = previousEmail.split('@');
       if (nameWords.length>=3 && savedName===name) reasons.push('الاسم الكامل مطابق');
@@ -127,7 +136,7 @@ function contactMatches(recruitment, applicant) {
 
 function newContact(recruitment, application) {
   const {name,phone,email,city,date} = application;
-  const contact = {id:randomUUID(),name,phone,number:contactPhone(application),email,city,
+  const contact = {id:randomUUID(),name:name||unnamedApplicant,phone,number:contactPhone(application),email,city,
     source:'other',createdOn:date,intakeStatus:'form',applications:[application]};
   recruitment.candidates.push(contact);
   return contact;
@@ -143,12 +152,14 @@ function attachApplication(recruitment,contact,application,updateFields) {
   let contactChanged = false;
   if (updateFields) {
     const other = recruitment.candidates.filter(item=>item.id!==contact.id);
-    const fields = {name:application.name,...(application.city?{city:application.city}:{})};
-    if (!other.some(item=>contactPhone(item)===contactPhone(application))) {
+    const fields = {};
+    if (application.name) fields.name = application.name;
+    if (application.city) fields.city = application.city;
+    if (application.phone && !other.some(item=>contactPhone(item)===contactPhone(application))) {
       fields.phone = application.phone;
       fields.number = contactPhone(application);
     }
-    if (!other.some(item=>emailText(item.email)===application.email)) fields.email = application.email;
+    if (application.email && !other.some(item=>emailText(item.email)===application.email)) fields.email = application.email;
     contactChanged = Object.entries(fields).some(([key,value])=>contact[key]!==value);
     Object.assign(contact,fields);
   }
@@ -166,17 +177,29 @@ function attachApplication(recruitment,contact,application,updateFields) {
 export function submitApplication(recruitment, id, body, today, verifiedEmails = []) {
   const {campaign, form} = findApplicationForm(recruitment,id) ?? {};
   requireValue(form && body.version === form.version, 'تغيّر نموذج التقديم. أعد فتح الرابط للمحاولة.');
-  const name = text(body.name,120,true), rawPhone = text(body.phone,40,true), email = emailText(text(body.email,254,true));
-  const phone = recruitmentPhoneKey(rawPhone);
-  requireValue(/^[+\d٠-٩۰-۹().\s-]+$/u.test(rawPhone) && /^\d{8,15}$/.test(phone) &&
-    validApplicationEmail(email), 'أدخل رقم جوال وبريدًا إلكترونيًا صالحين.');
-  const city = text(body.city ?? '',120);
+  const fields = new Set(enabledApplicationFields(form));
+  const name = fields.has('name')?text(body.name,120,true):'';
+  const rawPhone = fields.has('phone')?text(body.phone,40,true):'';
+  const email = fields.has('email')?emailText(text(body.email,254,true)):'';
+  requireValue(!rawPhone||(/^[+\d٠-٩۰-۹().\s-]+$/u.test(rawPhone) && /^\d{8,15}$/.test(recruitmentPhoneKey(rawPhone))),
+    'أدخل رقم جوال صالحًا.');
+  requireValue(!email||validApplicationEmail(email), 'أدخل بريدًا إلكترونيًا صالحًا.');
+  const city = fields.has('city')?text(body.city ?? '',120):'';
   requireValue(!city || cityNames.has(city), 'اختر مدينة من القائمة أو اترك الحقل فارغًا.');
   requireValue(body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers), 'تحقق من إجابات النموذج.');
+  const submissionKey = body.submissionKey;
+  requireValue(submissionKey===undefined||typeof submissionKey==='string'&&uuid.test(submissionKey), 'أعد فتح نموذج التقديم وحاول مرة أخرى.');
+  if(submissionKey) {
+    const previouslySaved = item=>item.campaignId===campaign.id &&
+      (item.submissionKey===submissionKey||item.previousSubmissions?.some(previous=>previous.submissionKey===submissionKey));
+    if(recruitment.applicationReviews?.some(item=>previouslySaved(item.application))||
+       recruitment.candidates.some(item=>item.applications?.some(previouslySaved))) return false;
+  }
   const application = {id:randomUUID(),campaignId:campaign.id,job:campaign.job||campaign.title,
+    ...(submissionKey?{submissionKey}:{}),
     title:form.title,date:today,name,phone:formatRecruitmentPhone(rawPhone),email,city,answers:submittedAnswers(form,body.answers)};
   const matches = contactMatches(recruitment,application);
-  const confirmed = verifiedEmails.map(address=>applicationContactForEmail(recruitment,address)).filter(Boolean);
+  const confirmed = fields.has('email')?verifiedEmails.map(address=>applicationContactForEmail(recruitment,address)).filter(Boolean):[];
   const contact = confirmed[0];
   if (contact && !matches.some(match=>match.id!==contact.id &&
       match.reasons.some(reason=>reason==='رقم الجوال مطابق'||reason==='البريد الإلكتروني مطابق')) &&
@@ -217,8 +240,9 @@ export function applicationReviewPage(data,params) {
     const review = reviews.find(item=>item.id===id);
     if (!review) return null;
     const candidateIds = new Map(data.candidates.map(item=>[item.id,item]));
-    const phoneOwners = data.candidates.filter(item=>contactPhone(item)===contactPhone(review.application)).map(item=>item.id);
-    const emailOwners = data.candidates.filter(item=>emailText(item.email)===review.application.email).map(item=>item.id);
+    const phone = contactPhone(review.application);
+    const phoneOwners = phone?data.candidates.filter(item=>contactPhone(item)===phone).map(item=>item.id):[];
+    const emailOwners = review.application.email?data.candidates.filter(item=>emailText(item.email)===review.application.email).map(item=>item.id):[];
     const matches = review.matches.flatMap(match => {
       const contact = candidateIds.get(match.id);
       if (!contact) return [];
@@ -233,7 +257,7 @@ export function applicationReviewPage(data,params) {
   const page = Math.min(Math.max(0,parseInt(params.get('page'),10)||0),Math.max(0,Math.ceil(reviews.length/limit)-1));
   const end = reviews.length-page*limit;
   const items = reviews.slice(Math.max(0,end-limit),end).reverse().map(({id,application}) =>
-    ({id,name:application.name,job:application.job,date:application.date}));
+    ({id,name:application.name||application.email||application.phone||unnamedApplicant,job:application.job,date:application.date}));
   return {items,total:reviews.length,page};
 }
 
