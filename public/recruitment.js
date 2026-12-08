@@ -197,6 +197,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
   const endpoint = companyPrefix+'/api/recruitment';
   let data;
   let city='', contactId='', cardTab='info', contactPage=0, contactSource='all';
+  let applicationFormFeedback='';
   const readError='تعذّر تحميل البيانات. تحقق من الاتصال وحاول مجددًا.';
   const scopedEndpoint = (candidate = contactId) => endpoint+'?'+new URLSearchParams({view:'workspace',campaign:campaignId,contact:candidate});
   const readView = async (view,params={},signal) => {
@@ -1275,7 +1276,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         '<p class="hint">لا توجد معايير اختيار.</p>')+'</section>';
     host.classList.toggle('is-campaign-board',Boolean(current));
     host.innerHTML = (current?'':back)+
-      (mode==='landing'?home:mode==='criteria'?criteria:mode==='pool'?pool():mode==='forms'?applicationFormCards(data.campaigns,data.access.edit,companyPrefix):current?campaignView(current,filtersOpen,back):campaignStatus+list())+'<p role="alert" data-recruit-error></p>';
+      (mode==='landing'?home:mode==='criteria'?criteria:mode==='pool'?pool():mode==='forms'?applicationFormCards(data.campaigns,data.access.edit,companyPrefix,applicationFormFeedback):current?campaignView(current,filtersOpen,back):campaignStatus+list())+'<p role="alert" data-recruit-error></p>';
     savedStageReview='';
     const input = host.querySelector('[name=query]');
     if (input) {
@@ -2788,6 +2789,18 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       catch{status.replaceChildren();const selectable=document.createElement('input');selectable.value=url;selectable.readOnly=true;
         selectable.setAttribute('aria-label','رابط التقديم');status.append(selectable);selectable.select();}
     }
+    else if(action==='delete-application-form'&&data.access.edit) {
+      const current=data.campaigns.find(item=>item.id===id)?.applicationForm;
+      if(!current)return;
+      const dialog=drawer('حذف نموذج التقديم','<form class="job-form-delete" data-ux-no-draft><p>حذف «'+esc(current.title)+'»؟</p>'+
+        '<p class="hint">يتوقف رابط التقديم وتبقى الطلبات السابقة في جهات الاتصال.</p><p role="alert"></p>'+
+        '<div class="actions"><button type="button" class="button secondary" data-cancel-delete autofocus>إلغاء</button>'+
+        '<button type="submit" class="button secondary job-form-delete-confirm">حذف النموذج</button></div></form>',async()=>{
+        await update({operation:'delete-application-form',campaignId:id,formId:current.id,formVersion:current.version});
+        applicationFormFeedback='تم حذف النموذج.';
+      });
+      dialog.querySelector('[data-cancel-delete]').onclick=()=>dialog.querySelector('[data-close]').click();
+    }
     else if(action==='edit-application-form') {
       if(!data.access.edit)return;
       const selected=id||campaignId;
@@ -2800,6 +2813,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
         const existing=selected?(await readView('application-form',{campaign:selected})).form:null;
         openApplicationEditor({campaigns:data.campaigns,selected,existing,trigger:control,save:update,
           loadForm:async campaign=>(await readView('application-form',{campaign})).form,afterSave:values=>{
+            applicationFormFeedback='';
             draw();
             const card=[...host.querySelectorAll('[data-recruit=edit-application-form]')]
               .find(item=>item.dataset.id===values.campaignId);
@@ -2814,6 +2828,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     else if(action==='edit-criteria'){drawer('معايير الاختيار',form('<label>المعايير الافتراضية<textarea name="criteria" maxlength="500">'+esc(data.criteria)+'</textarea></label>'),null, values=>({operation:'criteria',criteria:values.get('criteria').trim()}));}
     else if (action==='mode') {
       mode=id;query='';clearContactSelection();
+      applicationFormFeedback='';
       campaignId=contactId='';campaignLoad=null;selected.clear();draw();
     } else if (action==='delete-campaign') {
       const item=data.campaigns.find(entry=>entry.id===id);

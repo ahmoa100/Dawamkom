@@ -54,9 +54,17 @@ export function saveApplicationForm(campaign, values) {
   });
   campaign.applicationForm = {
     id:existing?.id ?? randomUUID(), version:(existing?.version ?? 0)+1,
+    createdAt:existing ? existing.createdAt : new Date().toISOString(),
     active:values.active, title:text(values.title,120,true), introduction:text(values.introduction,600),
     contactFields, questions, submissionCount:existing?.submissionCount ?? 0,
   };
+}
+
+export function deleteApplicationForm(campaign,formId,formVersion) {
+  const form=campaign?.applicationForm;
+  if (!form || form.id!==formId || form.version!==formVersion) return false;
+  delete campaign.applicationForm;
+  return true;
 }
 
 export function findApplicationForm(recruitment, id) {

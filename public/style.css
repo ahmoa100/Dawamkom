@@ -4029,14 +4029,16 @@ html:has(.ticket-wf-layout){scrollbar-gutter:stable}
   .ticket-wf-detail-content { padding:14px; }
 }
 
-.ticket-wf-card-zone {
+:is(.ticket-wf-card-zone,.job-forms-list) {
   --ticket-card-fill:#1c2d34;
   --ticket-card-ink:var(--text);
   --ticket-corner:12px;
+}
+.ticket-wf-card-zone {
   display:grid; gap:12px; min-inline-size:0;
 }
-html[data-theme=light] .ticket-wf-card-zone { --ticket-card-fill:#f4f6ee; }
-html[data-appearance=medium] .ticket-wf-card-zone { --ticket-card-fill:#bdccc3; }
+html[data-theme=light] :is(.ticket-wf-card-zone,.job-forms-list) { --ticket-card-fill:#f4f6ee; }
+html[data-appearance=medium] :is(.ticket-wf-card-zone,.job-forms-list) { --ticket-card-fill:#bdccc3; }
 [data-ticket-stats] .ticket-wf-filters {
   position:static; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,115px),1fr));
   padding:0; gap:7px; background:transparent;
@@ -4404,12 +4406,42 @@ html[data-theme="dark"] .candidate-stage-stars > span { color:#f5c16a; }
 .staff-copy-feedback:not(:empty) {color:var(--muted);font-size:.8rem}
 
 /* Recruitment application forms */
-.job-forms-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); gap:1rem; }
-.job-form-card { min-width:0; }
-.job-form-card-title, .job-form-actions, .job-form-question-footer { display:flex; align-items:center; flex-wrap:wrap; gap:.65rem; }
-.job-form-card-title { justify-content:space-between; }
-.job-form-card h3 { margin:0; }
-.job-form-card p { margin:.65rem 0; }
+.job-forms-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,267px),1fr)); gap:12px; }
+.job-form-card {
+  display:flex; flex-direction:column; gap:10px; min-inline-size:0; min-block-size:175px; padding:14px;
+  background:var(--ticket-card-fill); color:var(--ticket-card-ink); border:1px solid var(--line); border-radius:var(--ticket-corner);
+}
+.job-form-card-title, .job-form-card-footer {
+  display:flex; align-items:center; justify-content:space-between; gap:6px 12px; flex-wrap:wrap;
+}
+.job-form-card-title .badge { font-size:.76rem; }
+.job-form-card-tools, .job-form-card-links, .job-form-actions, .job-form-question-footer {
+  display:flex; align-items:center; flex-wrap:wrap; gap:.5rem;
+}
+.job-form-card-tools .job-form-card-icon { display:grid; place-items:center; inline-size:36px; block-size:36px; padding:0; border-radius:8px; }
+.job-form-card-icon svg { width:17px; height:17px; }
+.job-form-card-icon[data-recruit=delete-application-form]:is(:hover,:focus-visible), .job-form-delete .job-form-delete-confirm { color:var(--ui-danger); }
+.job-form-card-info h3 { margin:0; font-size:.95rem; line-height:1.5; overflow-wrap:anywhere; }
+.job-form-card-info p { margin:2px 0 0; color:var(--muted); font-size:.8rem; overflow-wrap:anywhere; }
+.job-form-created { display:flex; align-items:baseline; flex-wrap:wrap; gap:3px 8px; margin:0; font-size:.8rem; }
+.job-form-created > span { color:var(--muted); }
+.job-form-created time { font-weight:650; }
+.job-form-card-footer { margin-block-start:auto; padding-block-start:7px; border-block-start:1px solid var(--line); font-size:.78rem; color:var(--muted); }
+.job-form-card-links :is(button,a) {
+  display:inline-flex; align-items:center; min-block-size:30px; padding:3px 6px; border:0; border-radius:6px;
+  background:transparent; color:var(--text); font:inherit; font-weight:650; text-decoration:none; cursor:pointer;
+}
+.job-form-card-links :is(button,a):hover { background:var(--ui-hover); }
+.job-form-card-feedback, .job-forms-feedback { font-size:.85rem; }
+.job-form-card-feedback input { width:100%; min-width:0; }
+.job-form-delete { padding:16px; }
+.job-form-delete p { margin:0 0 12px; }
+.job-form-delete [role=alert]:empty { display:none; }
+.job-form-delete [role=alert] { color:var(--ui-danger); }
+@media (pointer:coarse) {
+  .job-form-card-tools .job-form-card-icon { inline-size:44px; block-size:44px; }
+  .job-form-card-links :is(button,a) { min-block-size:44px; }
+}
 #recruitment-application-editor.job-builder {
   --job-builder-page: color-mix(in srgb,var(--ui-surface) 82%,var(--ui-ink));
   --job-builder-card: var(--ui-surface);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applicationContactFields, applicationContactForEmail, ApplicationEmailVerification, applicationReviewPage,
-  resolveApplicationReview, saveApplicationForm, submitApplication } from '../recruitment-application-forms.mjs';
+  deleteApplicationForm, findApplicationForm, resolveApplicationReview, saveApplicationForm, submitApplication } from '../recruitment-application-forms.mjs';
 
 const today='2026-12-08';
 const saved={id:'old',name:'هدى خالد القحطاني',phone:'966555010472',email:'old@example.test',
@@ -17,6 +17,29 @@ function fixture(contacts=[saved]) {
   },today,proofs);
   return {campaign,recruitment,submit};
 }
+
+test('editing preserves creation dates and deleting a form preserves its received applications',()=>{
+  const {campaign,recruitment,submit}=fixture();
+  const original=campaign.applicationForm;
+  assert.ok(Number.isFinite(Date.parse(original.createdAt)));
+  saveApplicationForm(campaign,{...original,title:'نموذج استقبال محدث'});
+  assert.equal(campaign.applicationForm.createdAt,original.createdAt);
+  assert.equal(campaign.applicationForm.id,original.id);
+  assert.equal(submit({},[saved.email]),true);
+  const answers=structuredClone(recruitment.candidates[0].applications);
+  assert.equal(answers.length,1);
+  assert.equal(deleteApplicationForm(campaign,original.id,original.version),false);
+  assert.equal(deleteApplicationForm(campaign,'other',campaign.applicationForm.version),false);
+  assert.equal(deleteApplicationForm(campaign,original.id,campaign.applicationForm.version),true);
+  assert.equal(findApplicationForm(recruitment,original.id),undefined);
+  assert.deepEqual(recruitment.candidates[0].applications,answers);
+  saveApplicationForm(campaign,original);
+  assert.notEqual(campaign.applicationForm.id,original.id);
+  assert.ok(Number.isFinite(Date.parse(campaign.applicationForm.createdAt)));
+  delete campaign.applicationForm.createdAt;
+  saveApplicationForm(campaign,original);
+  assert.equal(campaign.applicationForm.createdAt,undefined);
+});
 
 test('email codes expire, are limited to five attempts, and cannot be reused or moved to another form',()=>{
   const verification=new ApplicationEmailVerification();

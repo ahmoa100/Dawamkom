@@ -1,26 +1,39 @@
 import { escapeHtml as esc } from './employee-experience.js';
 import { applicationFields, enabledApplicationFields, renderApplicationPage } from './recruitment-application-page.js';
 import { beginSaveControl } from './background-save.js';
+import { icon } from './ux.js';
 
 const types = {short:'نص قصير',long:'نص طويل',yesNo:'نعم أو لا',choice:'اختيار إجابة واحدة',multiple:'اختيار عدة إجابات'};
 const date = new Intl.DateTimeFormat('ar-SA-u-ca-gregory',{dateStyle:'medium',timeZone:'UTC'});
 const formatDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value) ? date.format(new Date(value+'T00:00:00Z')) : '';
+const creationDate = new Intl.DateTimeFormat('ar-SA-u-ca-gregory',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Riyadh'});
+const number = new Intl.NumberFormat('ar-SA');
 
-export function applicationFormCards(campaigns, canEdit, companyPrefix) {
+export function applicationFormCards(campaigns, canEdit, companyPrefix, feedback='') {
   const cards = campaigns.filter(item => item.applicationForm).map(item => {
     const form = item.applicationForm;
+    const id = esc(item.id);
     const url = form.active ? new URL(companyPrefix+'/apply/'+form.id,location.origin).href : '';
-    return '<article class="card job-form-card"><div class="job-form-card-title"><h3>'+esc(form.title)+'</h3>'+
-      '<span class="badge '+(form.active?'green':'neutral')+'">'+(form.active?'يستقبل طلبات':'متوقف')+'</span></div>'+
-      '<p>'+esc(item.job || item.title)+' · '+new Intl.NumberFormat('ar-SA').format(form.submissionCount)+' طلب</p>'+
-      '<div class="job-form-actions">'+(url ? '<button type="button" data-recruit="copy-application-link" data-id="'+esc(item.id)+'" class="button primary">نسخ الرابط</button>'+
-        '<a class="button secondary" href="'+esc(url)+'" target="_blank" rel="noopener">فتح النموذج</a>' : '')+
-      (canEdit ? '<button type="button" data-recruit="edit-application-form" data-id="'+esc(item.id)+'" class="button secondary">تعديل النموذج</button>' : '')+
-      '</div><p data-job-form-status role="status" hidden></p></article>';
+    const dateLabel = form.createdAt && Number.isFinite(Date.parse(form.createdAt))
+      ? '<time datetime="'+esc(form.createdAt)+'">'+esc(creationDate.format(new Date(form.createdAt)))+'</time>'
+      : '<span class="hint">غير مسجّل</span>';
+    const action=(name,verb,glyph)=>'<button type="button" class="button secondary job-form-card-icon" data-recruit="'+verb+
+      '" data-id="'+id+'" title="'+name+'" aria-label="'+name+'">'+icon(glyph)+'</button>';
+    return '<article class="job-form-card"><div class="job-form-card-title">'+
+      '<span class="badge '+(form.active?'green':'neutral')+'">'+(form.active?'يستقبل طلبات':'متوقف')+'</span>'+
+      '<div class="job-form-card-tools">'+(url?action('نسخ الرابط','copy-application-link','copy'):'')+
+      (canEdit?action('حذف النموذج','delete-application-form','trash'):'')+'</div></div>'+
+      '<div class="job-form-card-info"><h3>'+esc(form.title)+'</h3><p>'+esc(item.job || item.title)+'</p></div>'+
+      '<p class="job-form-created"><span>تاريخ الإنشاء</span> '+dateLabel+'</p>'+
+      '<footer class="job-form-card-footer"><span>'+number.format(form.submissionCount)+' طلب</span>'+
+      '<div class="job-form-card-links">'+(canEdit?'<button type="button" data-recruit="edit-application-form" data-id="'+id+'">تعديل</button>':'')+
+      (url?'<a href="'+esc(url)+'" target="_blank" rel="noopener">فتح النموذج</a>':'')+
+      '</div></footer><div class="job-form-card-feedback" data-job-form-status role="status" hidden></div></article>';
   });
   return '<section class="job-forms-list"><header class="stitch-page-header"><div class="stitch-heading"><h1>نماذج التقديم</h1></div>'+
     (canEdit ? '<button type="button" data-recruit="edit-application-form" class="button primary">إنشاء نموذج تقديم</button>' : '')+
-    '</header>'+(cards.length ? '<div class="job-forms-grid">'+cards.join('')+'</div>' : '<p class="card hint">لا توجد نماذج تقديم بعد.</p>')+'</section>';
+    '</header>'+(feedback?'<p class="job-forms-feedback" role="status">'+esc(feedback)+'</p>':'')+
+    (cards.length ? '<div class="job-forms-grid">'+cards.join('')+'</div>' : '<p class="card hint">لا توجد نماذج تقديم بعد.</p>')+'</section>';
 }
 
 function basicFieldsMarkup(existing) {
@@ -107,7 +120,7 @@ export function openApplicationEditor({campaigns,selected,existing,loadForm,save
     submit.textContent='جارٍ الحفظ…';
     alert.textContent='';
     try {
-      await save({...values,formVersion:existing?.version??null});
+      await save({...values,formId:existing?.id??null,formVersion:existing?.version??null});
       delete form.dataset.uxDirty;
       dialog.close();
       afterSave(values);

@@ -19,7 +19,7 @@ import {officialHolidays,holidaySettings,officialHolidaysOn,holidayCalendarSnaps
 import {runtime, assertRuntimeWrite} from './runtime-mode.mjs';
 import {effectiveNotificationPreferences,effectiveNotificationSettings,documentReminderDays,documentExpiryStatus} from './public/notification-preferences.js';
 import {applyPunchCorrection, correctionPeriods, periodPunches} from './public/punch-correction.js';
-import { applicationContactFields, applicationContactForEmail, applicationFormPage, ApplicationEmailVerification, applicationReviewPage, findApplicationForm, resolveApplicationReview, saveApplicationForm, submitApplication, validApplicationEmail } from './recruitment-application-forms.mjs';
+import { applicationContactFields, applicationContactForEmail, applicationFormPage, ApplicationEmailVerification, applicationReviewPage, deleteApplicationForm, findApplicationForm, resolveApplicationReview, saveApplicationForm, submitApplication, validApplicationEmail } from './recruitment-application-forms.mjs';
 import { enabledApplicationFields } from './public/recruitment-application-page.js';
 import {requestRecovery,consumeRecovery,RecoveryThrottle,recoveryMessage} from './password-recovery.mjs';
 import {accountEmail,payrollApprovedEmail,followUpAssignmentEmail,followUpMentionEmail,newEmploymentEmail,endedEmploymentEmail,activationEmailSent,recordActivationEmail} from './public/account-email.js';
@@ -3291,8 +3291,8 @@ export async function handleRequest(req, res, punchBatch) {
       }));
       const campaigns=data.campaigns.map(({evaluationResets,members,removedMembers,applicationForm,...campaign})=>{
         if (applicationForm) {
-          const {id,title,active:published,submissionCount}=applicationForm;
-          campaign.applicationForm={id,title,active:published,submissionCount};
+          const {id,title,active:published,submissionCount,createdAt,version}=applicationForm;
+          campaign.applicationForm={id,title,active:published,submissionCount,createdAt,version};
         }
         return paginated && campaign.id!==campaignId
           ? {...campaign,memberCount:members.length,members:contactId ? members.filter(member=>member.candidateId===contactId) : [],
@@ -4136,17 +4136,23 @@ export async function handleRequest(req, res, punchBatch) {
           ? {...campaign,members:campaign.members.map(member=>ids?.has(member.candidateId)?{...member}:member)}
           : campaign),
       }:structuredClone(recruitment)};
-      if(!moveOnly)normalizeRecruitmentPhones(next);
+      if(!moveOnly&&body.operation!=='delete-application-form')normalizeRecruitmentPhones(next);
       const actor = demo ? 'مسؤول المعاينة' : signedIntoCompany ? partner.contactName || partner.name : employee.nameAr || employee.name;
       let result;
       try {
         if(body.operation==='save-application-form'){
           const campaign=next.recruitment.campaigns.find(item=>item.id===body.campaignId);
           const stale=Object.hasOwn(body,'formVersion')
-            ? body.formVersion!==(campaign?.applicationForm?.version??null)
+            ? body.formVersion!==(campaign?.applicationForm?.version??null) ||
+              (Object.hasOwn(body,'formId') && body.formId!==(campaign?.applicationForm?.id??null))
             : body.version!==next.recruitment.version;
           if(stale)return send(409,{error:'تغيّر نموذج التقديم. أعد فتحه وحاول مرة أخرى.'});
           saveApplicationForm(campaign,body.form);
+          next.recruitment.version++;
+        } else if(body.operation==='delete-application-form'){
+          const campaign=next.recruitment.campaigns.find(item=>item.id===body.campaignId);
+          if(!deleteApplicationForm(campaign,body.formId,body.formVersion))
+            return send(409,{error:'تغيّر نموذج التقديم. حدّث الصفحة قبل حذفه.'});
           next.recruitment.version++;
         } else if (body.operation==='resolve-application-review') {
           resolveApplicationReview(next.recruitment,body);
