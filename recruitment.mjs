@@ -207,13 +207,13 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     data.candidates.push(contact);
     existing.set(number, contact);
   };
-  const recordContactChange = (contact, note, previousSource) => {
+  const recordContactChange = (contact, note, previousSource, countsAsContact = true) => {
     const {source} = contact;
     contact.contactHistory = [...(contact.contactHistory??[]), {
       date:today, by:actor, note, status:contact.intakeStatus??'pool', doNotContact:Boolean(contact.doNotContact),
       ...(source!==previousSource ? {previousSource,source} : {}),
     }].slice(-100);
-    if (note) contact.lastContactOn=today;
+    if (note && countsAsContact) contact.lastContactOn=today;
   };
   const finalizeNomination = (outcome,exclusionReason) => {
     require(access.decide, 'تحتاج صلاحية تسجيل القرار.');
@@ -283,12 +283,13 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     } else {
       require(action==='do-not-contact' || (action==='move-to-tab' && typeof body.source==='string' && Object.hasOwn(sources,body.source)),
         'اختر إجراءً أو تبويبًا متاحًا.');
+      const note=action==='move-to-tab' ? field(body.contactNote??'',500) : '';
       for (const contact of contacts) {
         const previousSource=contact.source;
         if (action==='do-not-contact' ? contact.doNotContact : previousSource===body.source) { result.already++; continue; }
         if (action==='do-not-contact') contact.doNotContact=true;
         else contact.source=body.source;
-        recordContactChange(contact,'',previousSource);
+        recordContactChange(contact,note,previousSource,false);
         result.changed++;
       }
     }

@@ -490,7 +490,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
       activity:'<ol class="recruitment-activity">'+[...(item.contactHistory??[])].reverse().map(event=>
         '<li><strong>'+esc(event.doNotContact?'عدم التواصل':intakeStatuses[event.status])+'</strong><br>'+esc(event.by+' · '+dateText(event.date))+
         (event.source?'<p>نُقلت الجهة من '+esc(sources()[event.previousSource]??'أخرى')+' إلى '+esc(sources()[event.source]??'أخرى')+'.</p>':'')+
-        (event.note?'<p>'+esc(event.note)+'</p>':'')+'</li>').join('')+
+        (event.note?'<p class="recruitment-activity-note" dir="auto">'+esc(event.note)+'</p>':'')+'</li>').join('')+
         '<li>تم تسجيل المتقدم · '+esc(dateText(item.createdOn))+'</li></ol>',
       scores:stageReviews+(ratings.length?ratings.map(([key,result])=>'<p>'+esc(scoreText(key,result.value,result.scale)+' · '+result.by+' · '+dateText(result.date))+'</p>').join(''):
         stageReviews?'':'<p class="hint">لا توجد تقييمات مسجلة.</p>'),
@@ -1432,7 +1432,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     const campaigns=action==='add-to-campaign'?data.campaigns.filter(item=>item.deadline>=data.today):[];
     const count=numbers.format(countSelected);
     const fieldMarkup=action==='move-to-tab'
-      ? '<label>التبويب المستهدف<select name="source" required>'+emptyChoice+options(sources(),previous.source)+'</select></label>'
+      ? '<label>التبويب المستهدف<select name="source" required>'+emptyChoice+options(sources(),previous.source)+'</select></label>'+
+        '<label>تعليق (اختياري)<textarea name="contactNote" dir="auto" maxlength="500" rows="3"></textarea></label>'
       : action==='add-to-campaign'&&campaigns.length
         ? '<label>الترشيح<select name="campaignId" required>'+emptyChoice+
           options(Object.fromEntries(campaigns.map(item=>[item.id,item.title])),previous.campaignId)+'</select></label>'+
@@ -1454,6 +1455,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer}) {
     dialog.querySelector('[data-bulk-cancel]').onclick=()=>dialog.querySelector('[data-close]').click();
     const tabField=dialog.querySelector('[name=source]');
     if(tabField){
+      dialog.querySelector('[name=contactNote]').value=previous.contactNote??'';
       const description=dialog.querySelector('[data-contact-bulk-description]');
       const describe=()=>{
         description.textContent=tabField.value

@@ -2324,11 +2324,12 @@ test('HTTP recruitment applies bulk contact actions across filtered pages withou
  const bulk=(version,action,selection,extra={})=>({operation:'bulk-contacts',version,action,selection,...extra});
  const filters={source:'jadarat',city:'تبوك',owner:'',status:'all',query:'مشترك'};
  const all={count:104,filters,excludedIds:['contact-0']};
- const move=bulk(0,'move-to-tab',all,{source:'custom'});
+ const move=bulk(0,'move-to-tab',all,{source:'custom',contactNote:'  متابعة ملف التوظيف  '});
  const initial=read().recruitment;
  assert.equal((await call(route,'m',move)).status,403);
  assert.equal((await call(route,'owner',{...move,selection:{...all,count:105}})).status,400);
  assert.equal((await call(route,'owner',{...move,source:'unknown'})).status,400);
+ assert.equal((await call(route,'owner',{...move,contactNote:'ن'.repeat(501)})).status,400);
  assert.deepEqual(read().recruitment,initial);
  const moved=await call(route,'owner',move);
  assert.equal(moved.status,200);
@@ -2337,6 +2338,9 @@ test('HTTP recruitment applies bulk contact actions across filtered pages withou
  assert.equal(moved.data.candidates[0].source,'jadarat');
  assert.equal(moved.data.candidates.at(-1).source,'jadarat');
  assert.equal(moved.data.candidates[1].contactHistory.at(-1).previousSource,'jadarat');
+ assert.deepEqual(moved.data.candidates[0].contactHistory,undefined);
+ assert.ok(moved.data.candidates.filter(item=>item.source==='custom').every(item=>
+  item.contactHistory.at(-1).note==='متابعة ملف التوظيف' && item.lastContactOn===undefined));
  assert.equal((await call(route,'owner',move)).status,400);
  const block=bulk(1,'do-not-contact',{count:1,ids:['contact-2']});
  const blocked=await call(route,'owner',block);

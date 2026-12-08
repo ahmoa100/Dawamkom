@@ -3601,6 +3601,7 @@ html[data-theme=dark] .recruitment-contact-bulk .button.primary {
 .recruitment-contact-bulk-feedback[role=alert],.recruitment-contact-bulk-form [role=alert] { color:var(--ui-danger); }
 .recruitment-contact-bulk-form p { margin:0; }
 .recruitment-contact-bulk-dialog-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.recruitment-activity-note { white-space:pre-wrap; overflow-wrap:anywhere; }
 
 #recruitment-stage-review-editor.side-drawer { padding:0; overflow:hidden; inline-size:min(490px,100%); }
 #recruitment-stage-review-editor[open] { display:flex; flex-direction:column; }
