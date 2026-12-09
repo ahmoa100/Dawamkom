@@ -433,6 +433,29 @@ input.correction-time {
 .company-login-logo img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .company-access h1 { overflow-wrap: anywhere; }
 main { max-width: 1300px; margin: auto; padding: 32px; }
+.workspace-startup {
+  min-height: 36vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  color: var(--muted);
+}
+.workspace-startup p { margin: 0; }
+.workspace-startup-error { flex-direction: column; }
+.workspace-startup-spinner {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-startup-spinner { animation: workspace-startup-spin .75s linear infinite; }
+}
+@keyframes workspace-startup-spin { to { transform: rotate(360deg); } }
 h1, h2, p { margin-top: 0; }
 h1 { font-size: clamp(28px, 4vw, 43px); letter-spacing: -.045em; margin-bottom: 8px; }
 h2 { font-size: 19px; margin-bottom: 16px; letter-spacing: -.02em; }

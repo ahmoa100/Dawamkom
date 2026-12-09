@@ -3743,7 +3743,10 @@ $('#language').onclick = () => {
   language = language === 'ar' ? 'en' : 'ar';
   try { localStorage.setItem('dawamak-language', language); } catch { /* Storage can be disabled. */ }
   applyLanguage();
-  if (!state) return;
+  if (!state) {
+    renderWorkspaceStartup();
+    return;
+  }
   render();
   const replacement = form && document.getElementById(form.id);
   if (draft && replacement) {
@@ -4816,7 +4819,9 @@ async function openManagerHome() {
   if (!companyPrefix || !['', '#home'].includes(location.hash) ||
       !isMobileDevice()) return false;
   try {
-    const response = await fetch(companyPrefix + '/api/employee/session');
+    const response = await fetch(companyPrefix + '/api/employee/session', {
+      cache: 'no-store', signal: AbortSignal.timeout(5000),
+    });
     if (!response.ok || !(await response.json()).canReviewTeam) return false;
     location.replace(companyPrefix + '/employee');
     return true;
@@ -4825,20 +4830,57 @@ async function openManagerHome() {
   }
 }
 
-if (!await openManagerHome()) {
+function renderWorkspaceStartup() {
+  const main = $('#main');
+  const loading = main.getAttribute('aria-busy') === 'true';
+  const panel = document.createElement('div');
+  panel.className = 'workspace-startup';
+  const message = document.createElement('p');
+  if (loading) {
+    panel.setAttribute('role', 'status');
+    const spinner = document.createElement('span');
+    spinner.className = 'workspace-startup-spinner';
+    spinner.setAttribute('aria-hidden', 'true');
+    panel.append(spinner);
+    message.textContent = L('جارٍ تحميل مساحة العمل…', 'Loading your workspace…');
+    panel.append(message);
+  } else {
+    message.setAttribute('role', 'alert');
+    message.textContent = L('تعذّر تحميل مساحة العمل. تحقق من اتصالك ثم حاول مجددًا.',
+      'Could not load your workspace. Check your connection and try again.');
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'button primary';
+    retry.textContent = L('إعادة المحاولة', 'Retry');
+    retry.onclick = () => { void loadMainWorkspace(); };
+    panel.classList.add('workspace-startup-error');
+    panel.append(message, retry);
+  }
+  main.replaceChildren(panel);
+}
+
+async function loadMainWorkspace() {
+  const main = $('#main');
+  main.setAttribute('aria-busy', 'true');
+  renderWorkspaceStartup();
   try {
-    const response = await fetch(companyPrefix + (superAdmin ? '/api/partners' : '/api/state'));
+    const response = await fetch(companyPrefix + (superAdmin ? '/api/partners' : '/api/state'), {
+      cache: 'no-store', signal: AbortSignal.timeout(15000),
+    });
     if (!response.ok) throw new Error('Could not load the workspace.');
     state = await response.json();
     render();
-  } catch (error) {
-    $('#main').replaceChildren();
-    const note = document.createElement('p'); note.textContent = t(error.message);
-    const retry = document.createElement('button'); retry.className='button primary'; retry.textContent=t('Retry'); retry.onclick=()=>location.reload();
-    $('#main').append(note,retry);
-    $('#main').setAttribute('aria-busy', 'false');
+  } catch {
+    state = null;
+    main.setAttribute('aria-busy', 'false');
+    renderWorkspaceStartup();
+  } finally {
+    main.setAttribute('aria-busy', 'false');
   }
 }
+
+renderWorkspaceStartup();
+if (!await openManagerHome()) await loadMainWorkspace();
 
 document.addEventListener('click', event => {
   const menu = $('#account-menu');

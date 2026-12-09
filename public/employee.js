@@ -1747,7 +1747,11 @@ async function api(action, body, timeout) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     ...(timeout ? {signal: AbortSignal.timeout(timeout)} : {}),
   } : { cache: 'no-store', signal: AbortSignal.timeout(15000) });
-  if (action === 'session' && response.status !== 401 && !response.ok) throw new Error('Session temporarily unavailable');
+  if (action === 'session' && !response.ok) {
+    if (response.status !== 401) throw new Error('Session temporarily unavailable');
+    const data = await response.json().catch(() => null);
+    return { ok: false, pending: data?.pending === true, httpStatus: 401 };
+  }
   return { ok: response.ok, ...await response.json(), httpStatus: response.status };
 }
 let visibleSessionRefresh = 0;
@@ -1757,7 +1761,17 @@ async function refreshVisibleSession(afterPunch = false) {
   const refreshId = ++visibleSessionRefresh;
   try {
     const latest = await api('session');
-    if (!latest.ok || refreshId !== visibleSessionRefresh || current !== session || dashboard.hidden) return;
+    if (refreshId !== visibleSessionRefresh || current !== session || dashboard.hidden) return;
+    if (latest.httpStatus === 401) {
+      session = null;
+      dashboard.hidden = true;
+      seenAttendanceReminders.clear();
+      documentNotices.update([], null);
+      try { localStorage.removeItem('dawamkom-remembered-workspace'); } catch {}
+      location.replace('/?signed-out=1');
+      return;
+    }
+    if (!latest.ok) return;
     const changed = JSON.stringify([current.homeRequests, current.ownRequests]) !== JSON.stringify([latest.homeRequests, latest.ownRequests]);
     const tasksChanged=JSON.stringify(current.assignedTasks)!==JSON.stringify(latest.assignedTasks);
     const documentsChanged=JSON.stringify(current.documentAlerts)!==JSON.stringify(latest.documentAlerts);
