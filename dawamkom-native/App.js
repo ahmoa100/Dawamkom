@@ -32,7 +32,8 @@ import {LanguageProvider, useLanguage} from './src/language';
 import BellSheet from './src/Bell';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {confirmFace, faceIdRequired} from './src/faceid';
-import {onOpenNotification, pushToken, registerPush} from './src/push';
+import {onOpenNotification, registerPush} from './src/push';
+import {createPushRegistration} from './src/push-registration.mjs';
 import {employeeNotices} from './src/notices';
 import {punchMessages, queuedPunchRejection, submitPunch} from './src/punch-feedback';
 
@@ -193,13 +194,20 @@ function EmployeeApp() {
   const scrollY = useRef(new Animated.Value(0)).current;
   const inFlight = useRef(false);
   const currentAccount = useRef(null);
-  useEffect(() => () => { if (currentAccount.current) currentAccount.current.invalid = true; }, []);
+  useEffect(() => () => {
+    const account = currentAccount.current;
+    if (account) {
+      account.invalid = true;
+      account.pushRegistration?.cancel();
+    }
+  }, []);
 
   useEffect(() => { const timer = setInterval(() => setTick(Date.now()), 1000); return () => clearInterval(timer); }, []);
 
   const closeAccount = useCallback(account => {
     if (!account || currentAccount.current !== account) return Promise.resolve();
     account.invalid = true;
+    account.pushRegistration?.cancel();
     setSession(null); setWorkspace(null); setPunches(null); setTab('home'); setForm(null); setHomeTool(null);
     setDetail(null); setBell(false); setAttendanceShare(null);
     return snapshots.clear(account);
@@ -274,7 +282,14 @@ function EmployeeApp() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Once signed in: ask for notification permission and register this phone with the server.
-  useEffect(() => { if (workspace) registerPush((action, data) => employeeRequest(workspace, action, data), language); }, [workspace, language]);
+  useEffect(() => {
+    const account = currentAccount.current;
+    if (!workspace || !session?.staffId || session.offlineSnapshot || !account ||
+        account.invalid || account.signingOut || account.prefix !== workspace.prefix || account.staffId !== session.staffId) return;
+    account.pushRegistration ??= createPushRegistration();
+    void account.pushRegistration.register(signal =>
+      registerPush((action, data) => employeeRequest(workspace, action, data, {signal}), language, signal));
+  }, [workspace, session?.staffId, session?.offlineSnapshot, language]);
   // Tapping a notification opens the page it is about.
   useEffect(() => onOpenNotification(setNotificationRoute), []);
   useEffect(() => {
@@ -446,7 +461,7 @@ function EmployeeApp() {
     void flushPunches().catch(() => {});
   }, [punchQueue,punchView,queueAccount,tick,session?.clockOffset,session?.punchWindows,flushPunches]);
 
-  if (!session || !workspace) return <Login restoring={restoring} onSignedIn={async space => {
+  if (!session || !workspace || currentAccount.current?.signingOut) return <Login restoring={restoring} onSignedIn={async space => {
     const saved = await savedLogin();
     const account = homeAccount(origin, space, saved?.workspace?.prefix === space.prefix ? saved.email : null);
     currentAccount.current = account;
@@ -482,8 +497,10 @@ function EmployeeApp() {
           return await Promise.race([Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High}),timeout]);
         } finally {clearTimeout(timer);}
       };
+      const account = currentAccount.current;
+      const isCurrent = () => account && !account.invalid && !account.signingOut && currentAccount.current === account;
+      if (!isCurrent()) return;
       if (punchQueue) {
-        const account = currentAccount.current;
         const history = await punchQueue.snapshot();
         const plan = offlinePunchPlan(session.offlinePunchPolicy, history, capturedAt, session.staffId);
         if (!plan) {
@@ -503,7 +520,7 @@ function EmployeeApp() {
           if (locationError) { feedback(locationError, 'error'); return; }
         }
         const {kind, shiftStart, shiftEnd, flexible} = plan.timing;
-        if (account !== currentAccount.current || account?.invalid || activeQueue.current !== punchQueue) return;
+        if (!isCurrent() || activeQueue.current !== punchQueue) return;
         try {
           await punchQueue.enqueue({id:Crypto.randomUUID(), capturedAt, kind, shiftStart, shiftEnd, flexible,
             latitude:coords.latitude, longitude:coords.longitude, accuracy:coords.accuracy});
@@ -512,7 +529,7 @@ function EmployeeApp() {
           return;
         }
         await refreshPunchView().catch(() => {});
-        if (account !== currentAccount.current || account?.invalid || activeQueue.current !== punchQueue) return;
+        if (!isCurrent() || activeQueue.current !== punchQueue) return;
         feedback(translate(...punchMessages[kind === 'in' ? 'clockInQueued' : 'clockOutQueued']) + ' · ' + clock(capturedAt, session.timeFormat, language), 'pending');
         void flushPunches().catch(()=>{});
         return;
@@ -522,10 +539,14 @@ function EmployeeApp() {
       const result = await submitPunch({
         timing, nextPunch: session.nextPunch, hasLocations: session.hasLocations, anywhere: session.punchFromAnywhere, online: true,
         locate,
-        send: async values => { const r = await employeeRequest(workspace, 'punch', values); return {...r, httpStatus: r.status}; },
-        feedback,
+        send: async values => {
+          if (!isCurrent()) throw new Error('Account changed');
+          const response = await employeeRequest(workspace, 'punch', values);
+          return {...response, httpStatus: response.status};
+        },
+        feedback: (message, tone) => { if (isCurrent()) feedback(message, tone); },
       });
-      if (result?.saved) await reload().catch(() => {});
+      if (result?.saved && isCurrent()) await reload().catch(() => {});
     } catch {
       feedback(punchMessages.uncertain, 'error');
     } finally {
@@ -546,13 +567,17 @@ function EmployeeApp() {
   };
 
   const logout = async () => {
+    const account = currentAccount.current;
+    if (!account || account.invalid || account.signingOut) return;
+    account.signingOut = true;
     setRestoring(true);
+    const nativePushToken = await account.pushRegistration?.stop();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
       await Promise.all([
-        closeAccount(currentAccount.current), forgetLogin(),
-        employeeRequest(workspace, 'logout', {nativePushToken: pushToken() ?? undefined}, {signal: controller.signal}).catch(() => {}),
+        closeAccount(account), forgetLogin(),
+        employeeRequest(workspace, 'logout', {nativePushToken}, {signal: controller.signal}).catch(() => {}),
       ]);
     } finally { clearTimeout(timer); setRestoring(false); }
   };
