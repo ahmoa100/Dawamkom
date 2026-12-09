@@ -3828,6 +3828,15 @@ export async function handleRequest(req, res, punchBatch) {
         inProgress: attendance.shifts.some(shift=>shift.status==='working'), periods,
         correctionLimitReached: reachedCorrectionMonthlyLimit(workspace,person,day) });
     }
+    if (req.method === 'GET' && path === '/api/employee/punch-delivery') {
+      if (!partner || !employee) return send(401, {error:'Employee sign-in required.'});
+      if (url.searchParams.get('staffId') !== employee.id) return send(403, {error:'This punch belongs to a different employee.'});
+      const id = url.searchParams.get('punchId');
+      if (!validAttemptId(id)) return send(400, {error:'Invalid punch identifier.'});
+      const attempt = await getAttempt(employee.id, id);
+      const decision = attempt?.server;
+      return send(200, !decision?.retryable && decision?.body?.receipt ? decision.body : {receipt:null});
+    }
     if (req.method !== 'POST' || !path.startsWith('/api/')) return send(404, { error: 'Page not found.' });
     if (!punchBatch?.inputError && !req.headers['content-type']?.startsWith('application/json')) return send(415, { error: 'Expected JSON.' });
     let body = punchBatch?.body;
@@ -4600,7 +4609,9 @@ export async function handleRequest(req, res, punchBatch) {
         const match = verifyPunchLocation(workspace, employee.id, latitude, longitude, accuracy, punchDay);
         return send(200, { inside: Boolean(match.site) });
       }
-      const action = { '/api/employee/punch': '/api/punch', '/api/employee/requests': '/api/requests' }[path];
+      const durablePunch = path === '/api/employee/punch-delivery';
+      const action = { '/api/employee/punch': '/api/punch', '/api/employee/punch-delivery': '/api/punch',
+        '/api/employee/requests': '/api/requests' }[path];
       if (!action) return send(404, { error: 'Page not found.' });
       const delegated=action==='/api/requests'&&Object.hasOwn(body,'onBehalfOf');
       if (!employee && !(signedIntoCompany&&delegated)) return send(401, { error: 'يلزم استخدام المتصفح المعتمد.' });
@@ -4609,11 +4620,26 @@ export async function handleRequest(req, res, punchBatch) {
       const punch = action === '/api/punch';
       if (punch && !matchesAttemptActor(body,employee.id,partner?.id))
         return send(403,{error:'This punch belongs to a different employee.'});
+      const validQueuedId = typeof body.punchId === 'string' &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.punchId);
+      if (durablePunch) {
+        if (punchBatch?.inputError) return send(punchBatch.inputError.code, {error:punchBatch.inputError.error});
+        if (!partner || body.queuedStaffId !== employee.id || body.companyId !== partner.id)
+          return send(403, {error:'This punch belongs to a different employee.'});
+        if (!validQueuedId || !['in','out'].includes(body.kind))
+          return send(400, {error:'Invalid punch identifier or type.'});
+      }
+      const deliveryPayload = durablePunch ? JSON.stringify([
+        body.kind, body.capturedAt, body.shiftStart, body.shiftEnd, body.flexible,
+        body.latitude, body.longitude, body.accuracy,
+      ]) : null;
       const candidateId = body.punchId ?? body.attemptId;
       const attemptId = punch && validAttemptId(candidateId) ? candidateId : punch ? randomUUID() : null;
       const previous = punch && validAttemptId(candidateId) ? await getAttempt(employee.id,attemptId) : null;
       const at = punchBatch?.receivedAt ?? Date.now();
       const device = deviceLabel(req);
+      const receivedAt = new Date(at).toISOString();
+      const rejectedReceipt = error => ({receipt:{id:attemptId,status:'rejected',receivedAt,error}});
       const finishPunch = async (code, response, outcome, reason = '', replayable = true, attendanceRecord) => {
         if (previous?.server && !previous.server.retryable) {
           const annotated = noteRefusedReplay(previous,body,device,at,code,reason);
@@ -4621,6 +4647,7 @@ export async function handleRequest(req, res, punchBatch) {
           return send(code,response);
         }
         const row = recordServerAttempt(previous,employee,body,attemptId,device,at,code,response,outcome,reason);
+        if (durablePunch) row.server.deliveryPayload = deliveryPayload;
         if (!replayable) row.server.retryable = true;
         if (response.outsideTimeWindow || attendanceRecord?.awaitingShiftReview) row.awaitingShiftReview = true;
         if (attendanceRecord?.site) row.site = attendanceRecord.site;
@@ -4635,15 +4662,17 @@ export async function handleRequest(req, res, punchBatch) {
       }
       let queuedPunch = null;
       const buffered = punch && Object.hasOwn(body,'punchId');
-      if (buffered && !queuedPunchEnabled(employee)) {
+      if (buffered && !durablePunch && !queuedPunchEnabled(employee)) {
         const error = 'Buffered punches are not enabled for this account.';
         return await finishPunch(403,{error},'rejected',error,false);
       }
-      if (buffered && (typeof body.punchId !== 'string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.punchId))) {
+      if (buffered && !validQueuedId) {
         const error = 'Invalid punch identifier.';
         return await finishPunch(400,{error},'rejected',error,false);
       }
       if (previous?.server && !previous.server.retryable) {
+        if (durablePunch && previous.server.deliveryPayload != null && previous.server.deliveryPayload !== deliveryPayload)
+          return send(409, {error:'Punch identifier was already used for different punch data.'});
         if (previous.kind !== body.kind) {
           const error = 'Punch identifier was already used for a different punch.';
           return await finishPunch(409,{error},'rejected',error);
@@ -4657,23 +4686,26 @@ export async function handleRequest(req, res, punchBatch) {
         return send(code,reply);
       }
       if(buffered){
-        const id=body.punchId, capturedAt=body.capturedAt, receivedAt=new Date(at).toISOString();
+        const id=body.punchId, capturedAt=body.capturedAt;
         const existing=next.punches.find(p=>p.staffId===employee.id&&p.punchId===id);
         if(existing)return await finishPunch(200,{saved:true,punchTime:existing.time,receipt:{id,status:'accepted',receivedAt:existing.receivedAt}},'accepted','',true,existing);
         const rejected=next.rejectedPunchAttempts?.find(p=>p.staffId===employee.id&&p.punchId===id);
         if(rejected)return await finishPunch(200,{receipt:{id,status:'rejected',receivedAt:rejected.receivedAt,error:rejected.reason}},'rejected',rejected.reason,true,rejected);
         // A captured event may sync after midnight. The mutation checks the shift and
         // location at capture time; the age and ordering limits still apply to retries.
-        if(!Number.isSafeInteger(capturedAt)||capturedAt<0||capturedAt>Date.now()+5000||Date.now()-capturedAt>86400000||
+        if(!Number.isSafeInteger(capturedAt)||capturedAt<0||capturedAt>at+5000||at-capturedAt>86400000||
            next.punches.some(p=>p.staffId===employee.id&&Date.parse(p.time)>capturedAt))
-          return await finishPunch(200,{receipt:{id,status:'rejected',receivedAt,error:'Use an attendance correction for this punch.'}},'rejected','Use an attendance correction for this punch.');
+          return await finishPunch(200,rejectedReceipt('Use an attendance correction for this punch.'),'rejected','Use an attendance correction for this punch.');
         queuedPunch={id,capturedAt,receivedAt};
       }
       try { mutate(next, action, { ...body, device, deviceDetails:punchDeviceDetails(req) }, applicant.id,
         applicant.id===employee?.id||(!employee&&applicant.email?.toLowerCase()===partner?.email?.toLowerCase())?undefined:employee??{id:'account-owner'},false,queuedPunch); }
       catch (error) {
-        if (!(error instanceof PunchRejected)) return punch ? await finishPunch(400,{error:error.message},'rejected',error.message) :
+        if (!(error instanceof PunchRejected)) {
+          if (durablePunch) throw error;
+          return punch ? await finishPunch(400,{error:error.message},'rejected',error.message) :
           send(400, { error: error.message });
+        }
         (next.rejectedPunchAttempts ??= []).push(error.attempt);
         if(queuedPunch)return await finishPunch(200,{receipt:{id:queuedPunch.id,status:'rejected',receivedAt:queuedPunch.receivedAt,error:error.message}},'rejected',error.message,true,error.attempt);
         if (error.attempt.awaitingShiftReview) return await finishPunch(200,{saved:true, punchTime:error.attempt.time, outsideTimeWindow:true},'rejected',error.message,true,error.attempt);
@@ -5106,7 +5138,7 @@ const server = createServer((req, res) => {
     return handleRequest(req, res);
   }
   const companyPath = path.match(/^\/company\/[a-f0-9-]{36}(\/.*)?$/i);
-  if (req.method === 'POST' && companyPath?.[1] === '/api/employee/punch') {
+  if (req.method === 'POST' && ['/api/employee/punch','/api/employee/punch-delivery'].includes(companyPath?.[1])) {
     return receivePunch(req, res).catch(error => failWorkspaceRequest(res, error));
   }
   if (req.method==='POST' && applicationVerifyRoute.test(companyPath?.[1]??'')) {

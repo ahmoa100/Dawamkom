@@ -162,6 +162,65 @@ test('punch audit commits a fully received punch after disconnect and a retry ob
  assert.equal(read().punchAttempts.length,1);assert.equal(read().punches.length,1);
 },auditFixture));
 
+test('durable punch delivery reconciles a lost response, replays the original decision, and keeps one attendance record',async()=>fixture(async({base,tokens,read,call})=>{
+ const route='/api/employee/punch-delivery';
+ const body={kind:'in',punchId:attemptId(61),capturedAt:Date.now()-5000,queuedStaffId:'s',
+   companyId:base.split('/').at(-1)};
+ const lookup=route+'?punchId='+body.punchId+'&staffId=s';
+ assert.deepEqual((await call(lookup,'s')).data,{receipt:null});
+ await call(observedRoute,'s',{...body,attemptId:body.punchId,stage:'queued'});
+ assert.deepEqual((await call(lookup,'s')).data,{receipt:null});
+ assert.equal((await call(lookup,'other')).status,403);
+ assert.equal((await call(lookup,'owner')).status,401);
+ assert.equal((await call(route,'other',body)).status,403);
+ assert.equal((await call(route,'s',{...body,companyId:'different-company'})).status,403);
+ await new Promise((resolve,reject)=>{
+   const req=httpRequest(base+route,{method:'POST',headers:{'Content-Type':'application/json',
+     Cookie:'dawamkom_employee='+tokens.s+'; dawamkom_employee_session='+tokens.s}},()=>reject(Error('Expected client disconnect')));
+   req.on('error',err=>{if(err.code==='ECONNRESET')resolve();else reject(err);});
+   req.end(JSON.stringify(body),()=>setTimeout(()=>req.destroy(),20));
+ });
+ let reconciled;
+ const deadline=Date.now()+3000;
+ do {
+   reconciled=(await call(lookup,'s')).data;
+   if (reconciled.receipt) break;
+   await new Promise(resolve=>setTimeout(resolve,20));
+ } while(Date.now()<deadline);
+ assert.equal(reconciled.receipt?.status,'accepted');
+ assert.equal(Date.parse(reconciled.punchTime),body.capturedAt);
+ const retries=await Promise.all([call(route,'s',body),call(route,'s',body)]);
+ for(const retry of retries){assert.equal(retry.status,200);assert.deepEqual(retry.data,reconciled);}
+ assert.equal((await call(route,'s',{...body,capturedAt:body.capturedAt+1})).status,409);
+ assert.equal(read().punches.length,1);
+ assert.equal(read().punches[0].punchId,body.punchId);
+ assert.equal(read().punchAttempts.filter(row=>row.attemptId===body.punchId).length,1);
+},auditFixture,{DAWAMAK_QUEUED_PUNCH_TEST_EMAIL:'pilot@example.com'}));
+
+test('durable punch delivery stores exact clock-out and rejection receipts after their windows close',async()=>fixture(async({call,read,today,base})=>{
+ const route='/api/employee/punch-delivery';
+ const identity={queuedStaffId:'s',companyId:base.split('/').at(-1)};
+ const body={...identity,kind:'out',punchId:attemptId(62),capturedAt:Date.parse(today+'T17:00:00+03:00')};
+ const accepted=await call(route,'s',body);
+ assert.equal(accepted.data.receipt?.status,'accepted',JSON.stringify(accepted));
+ assert.equal(Date.parse(accepted.data.punchTime),body.capturedAt);
+ const rejectedBody={...body,punchId:attemptId(63),capturedAt:Date.parse(today+'T18:30:00+03:00')};
+ const rejected=await call(route,'s',rejectedBody);
+ assert.equal(rejected.data.receipt?.status,'rejected',JSON.stringify(rejected));
+ assert.match(rejected.data.receipt.error,/time window/i);
+ const lookup=route+'?punchId='+rejectedBody.punchId+'&staffId=s';
+ assert.deepEqual((await call(lookup,'s')).data,rejected.data);
+ assert.deepEqual((await call(route,'s',rejectedBody)).data,rejected.data);
+ assert.equal(read().punches.filter(p=>p.punchId===body.punchId).length,1);
+ assert.equal(read().punches.some(p=>p.punchId===rejectedBody.punchId),false);
+},(workspace,{today})=>{
+ auditFixture(workspace);
+ workspace.staff[0].periodIds=['day'];
+ workspace.staff[0].account.employeeSessionExpires=Date.parse(today+'T23:59:59+03:00');
+ workspace.workPeriods=[{id:'day',name:'Day',kind:'fixed',start:'09:00',end:'17:00'}];
+ workspace.punches=[{staffId:'s',kind:'in',date:today,time:today+'T09:00:00+03:00'}];
+},atTestTime(Date.parse(new Date(Date.now()+10800000).toISOString().slice(0,10)+'T19:00:00+03:00'))));
+
 test('HTTP contract creation and termination email only the selected active administrators',async()=>{
  const received=[];
  const webhook=createServer(async(req,res)=>{
