@@ -91,10 +91,12 @@ try {
     await page.waitForURL('**/#staff');
     const second=await openBranch('b');
     const secondRow=second.locator('tbody tr').filter({has:page.locator('a[href="#staff/second/overview"]')});
-    await secondRow.locator('[popovertarget="staff-actions-second"]').click();
+    const secondActions=secondRow.locator('[popovertarget="staff-actions-second"]');
+    await secondActions.click();
     await page.locator('#staff-actions-second:popover-open').waitFor();
     assert.ok(page.url().endsWith('#staff'));
-    await page.keyboard.press('Escape');
+    await secondActions.click();
+    await page.locator('#staff-actions-second:popover-open').waitFor({state:'hidden'});
     await secondRow.getByRole('link',{name:'Fixture Two'}).press('Enter');
     await page.waitForURL('**/#staff/second/overview');
     await page.reload();
@@ -162,7 +164,7 @@ try {
       console.log('Recruitment browser check: '+contactCount+' contacts, '+raw.byteLength+' bytes on the first page, '+readyMs+'ms to rows.');
     }
     await page.locator('[data-recruit=mode][data-id=campaigns]').click();
-    await page.locator('[data-recruit=open][data-id=candidate-review-fixture]').click();
+    await page.locator('[data-recruit=open]').click();
     const campaignToolbar=page.locator('.recruitment-campaign-toolbar');
     await campaignToolbar.getByRole('button',{name:'تعديل المراحل',exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'تحديد مرشحين',exact:true}).count(),0);
@@ -446,7 +448,18 @@ try {
       assert.equal(record.name,item.name);
       assert.equal(saved.filter(row=>row.phone===item.phone).length,1);
     }
-    await page.reload();
+    assert.deepEqual(errors,[]);
+    await context.close();
+  }
+
+  for (const width of [1240,390]) {
+    const context=await browser.newContext({viewport:{width,height:800}});
+    await context.addCookies([{name:'dawamkom_company',value:token,url:base}]);
+    const page=await context.newPage();
+    page.setDefaultTimeout(6000);
+    const errors=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    await page.goto(base+'#recruitment');
     await page.locator('[data-recruit=mode][data-id=forms]').click();
     const createForm=page.getByRole('button',{name:'إنشاء نموذج تقديم',exact:true});
     const builder=page.getByRole('dialog',{name:'إنشاء نموذج تقديم'});
