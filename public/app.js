@@ -2945,6 +2945,8 @@ function workPeriods() {
       '<bdi class="period-duration" dir="ltr">' + elapsed.map(value => format.format(value)).join(':') + '</bdi>' +
       '<small class="period-table-hours">'+(flexible?t('Flexible period')+(hours?' · ':''):'')+hours+'</small>',
       '<span class="period-window-value period-window-arrival">'+arrival+'</span>',
+      flexible ? '<span class="period-lateness not-applicable">'+L('غير مطبق','Not applicable')+'</span>' :
+        '<span class="period-lateness">'+countFormat.format(period.arrival?.grace ?? 0)+' '+L('دقيقة','min')+'</span>',
       '<span class="period-window-value period-window-departure'+(flexible?' flexible':'')+'">'+departure+'</span>',
       ...(state.locations??[]).map(branch=>'<input class="period-branch-toggle" type="checkbox" data-period-branch="'+esc(id)+'" data-branch="'+esc(branch.id)+'" aria-label="'+esc(name+' — '+branch.name)+'"'+(periodAvailableFor(period,{branchId:branch.id})?' checked':'')+'>'),
       '<button type="button" class="button secondary compact" data-period-staff="' + esc(id) + '" aria-label="' +
@@ -2959,7 +2961,7 @@ function workPeriods() {
   return '<section class="card"><div class="period-toolbar"><button type="button" id="add-period" class="button primary" aria-expanded="' +
     addingPeriod + '"><span aria-hidden="true">+ </span>' + t('Define a new period') + '</button></div>' +
     (addingPeriod ? periodDialog() : '') +
-    table([t('Period'), t('Duration'), L('نافذة الحضور','Check-in window'), L('نافذة الانصراف','Check-out window'),
+    table([t('Period'), t('Duration'), L('نافذة الحضور','Check-in window'), L('التأخير المسموح به','Allowed lateness'), L('نافذة الانصراف','Check-out window'),
       ...(state.locations??[]).map(branch=>branch.name),
       t('Assigned employees'), t('Action')], rows, t('No periods yet.'), 'work-periods-table') + '</section>';
 }

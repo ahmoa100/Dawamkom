@@ -653,9 +653,12 @@ p { line-height: 1.5; }
 .period-window summary { cursor: pointer; font-weight: 700; }
 .period-times, .period-fields { display: grid; gap: 10px; }
 .period-times { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.work-periods-table { min-width: 760px; }
-.work-periods-table :is(th,td):is(:nth-child(2),:nth-child(3),:nth-child(4)) { text-align: center; }
+.work-periods-table { min-width: 860px; }
+.work-periods-table :is(th,td):nth-child(n+2):nth-child(-n+5) { text-align: center; }
 .work-periods-table td { padding-block: 10px; }
+.work-periods-table th:nth-child(4), .period-lateness { white-space: nowrap; }
+.period-lateness { font-variant-numeric: tabular-nums; }
+.period-lateness.not-applicable { color: var(--muted); }
 .period-table-hours { display: block; margin-top: 3px; color: var(--muted); white-space: nowrap; }
 .period-window-value {
   display: inline-block;
