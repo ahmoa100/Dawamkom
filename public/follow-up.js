@@ -398,3 +398,6 @@ export function assignFollowUpBatch(workspace,{items,assigneeId},viewer=null,tod
 
 export const followUpReminderDeferred = item => item.kind!=='ticket' && item.status!=='completed' && Boolean((item.assignment?.reminderOn || item.documentReminderOn) && item.reminderPending);
 export const pendingFollowUpCount=(workspace,today,viewer=null)=>followUpItems(workspace,today,viewer).filter(item=>!['completed','cancelled'].includes(item.status)&&!followUpReminderDeferred(item)).length;
+export const isArchivedFollowUpTicket = item => ['completed','cancelled'].includes(item?.ticketWorkflow?.stage);
+export const activeFollowUpTicketCount = items =>
+ items.filter(item=>item.kind==='ticket' && !isArchivedFollowUpTicket(item)).length;

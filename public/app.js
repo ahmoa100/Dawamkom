@@ -12,7 +12,7 @@ import {openEmployeeImport} from './employee-import.js';
 import {rolePermissionGroups,permissionsFor,payrollNoticeEligible,eligibleRequestApprover,approvalRoleStep,eligibleApprovalRoles,hasAdministration} from './role-permissions.js';
 import {ticketWorkflowActions} from './ticket-workflow.js';
 import {runTicketWorkflowAction,ticketStageLabel,ticketPhaseLabel,ticketTime,ticketWorkflowButtons,ticketWorkflowSummary,ticketEventLabel,ticketNoticeLabel,ticketInputIso} from './ticket-workflow-view.js';
-import {followUpItems,followUpReminderDeferred,pendingFollowUpCount,eligibleFollowUpAssignees,canManageTicketClosure} from './follow-up.js';
+import {followUpItems,followUpReminderDeferred,activeFollowUpTicketCount,isArchivedFollowUpTicket as ticketIsArchived,eligibleFollowUpAssignees,canManageTicketClosure} from './follow-up.js';
 import {documentDisplayName,uploadDocuments} from './document-reader.js';
 import {officialHolidays,holidaySettings,holidayOccurrences,officialHolidaysOn,holidayDefaultDays} from './official-holidays.js';
 import { mountManagerUX, mountRequestFilters, mountAttendanceFilters, columnChooser, resetPageFilters, fieldError, actionError, icon } from './ux.js';
@@ -4425,9 +4425,13 @@ let ticketInspectorOpen=false;
 let ticketDetailShare=null;
 const pendingTicketActions=new Set();
 const ticketFilters=['all','new','in-progress','review','overdue','waiting','archive'];
-const ticketIsArchived=item=>['completed','cancelled'].includes(item?.ticketWorkflow?.stage);
 function manualTickets(){
  return followUpItems(state,state.today).filter(item=>item.kind==='ticket');
+}
+function followUpBadge(count){
+ if(!count)return '';
+ const formatted=new Intl.NumberFormat(language).format(count);
+ return '<span class="nav-follow-up-badge" role="img" aria-label="'+esc(L('التذاكر المفتوحة: ','Open tickets: ')+formatted)+'"><bdi>'+esc(count>99?'99+':formatted)+'</bdi></span>';
 }
 function followup(){
  const L=followUpLabel;
@@ -4508,6 +4512,7 @@ function mountTicketDivider(divider){
 function manualTicketParts(){
  const L=followUpLabel,query=ticketSearch.trim().toLowerCase();
  const all=manualTickets();
+ const activeCount=activeFollowUpTicketCount(all);
  const items=all.filter(item=>!query||[item.name,item.number,followUpPerson(item.assignment.assigneeId)].some(value=>String(value).toLowerCase().includes(query)));
  const actor=state.isCompanyOwner?'account-administrator':accountIdentity?.id;
  const canManage=canManageFollowUpUI();
@@ -4541,7 +4546,7 @@ function manualTicketParts(){
    (due&&!ticketIsArchived(item)?'<span class="ticket-wf-card-due"><small>'+dueLabel+'</small><bdi>'+esc(ticketTime(due,L))+'</bdi></span>':'')+
    '<span class="ticket-wf-card-owner"><span aria-hidden="true">'+esc(person.match(/\p{L}/u)?.[0]??'–')+'</span><small dir="auto">'+esc(person)+'</small><bdi class="ticket-wf-number">'+esc(item.number)+'</bdi></span></button><div class="ticket-wf-card-menu" data-ticket-menu="'+esc(item.id)+'">'+quickMenu+'</div></article>';
  }).join('')+'</div>':'<p class="ticket-wf-grid-empty">'+L('ما فيه تذاكر في هذا العرض.','No tickets in this view.')+'</p>';
- if(!selected)return {queue,filters,attention,detail:''};
+ if(!selected)return {queue,filters,attention,activeCount,detail:''};
  const r=selected.assignment,w=selected.ticketWorkflow;
  const actions=actionsFor(selected);
  const pending=pendingTicketActions.has(selected.id);
@@ -4570,7 +4575,7 @@ function manualTicketParts(){
  (more.length?'<details class="ticket-wf-more" data-ticket-disclosure="more"><summary class="button secondary">'+L('إجراءات أخرى','More actions')+' <span aria-hidden="true">⌄</span></summary><div role="group">'+ticketWorkflowButtons(more,L,pending)+'</div></details>':'')+'</div>'+
  '<details class="ticket-wf-disclosure" data-ticket-disclosure="dates"><summary>'+L('كل المواعيد والتفاصيل','All deadlines and details')+'</summary>'+ticketWorkflowSummary({...w,criteria:''},L)+'</details>'+
  (history.length?'<details class="ticket-wf-disclosure" data-ticket-disclosure="history"><summary>'+L('سجل التغييرات','Activity history')+' <span>'+esc(titleFor(history[0]))+' · <bdi>'+esc(ticketTime(history[0].at,L))+'</bdi></span></summary><ol class="ticket-wf-history">'+history.map(event=>'<li><strong>'+esc(titleFor(event))+'</strong> <small><bdi>'+esc(ticketTime(event.at,L))+'</bdi></small>'+(event.note?'<p dir="auto">'+esc(event.note)+'</p>':'')+'</li>').join('')+'</ol></details>':'')+'</div>';
- return {queue,filters,attention,detail:details};
+ return {queue,filters,attention,activeCount,detail:details};
 }
 let refreshingTicketWorkflow=false;
 async function refreshVisibleTicketWorkflow(){
@@ -4598,6 +4603,12 @@ function paintManualTickets(){
  const focusKey=focus?.dataset.ticketFilter ? ['ticket-filter',focus.dataset.ticketFilter] :
   focus?.dataset.ticketSelect ? ['ticket-select',focus.dataset.ticketSelect] : null;
  const markup=manualTicketParts();
+ const navLink=$('#nav a[href="#followup"]');
+ if(navLink && navLink.followUpCount!==markup.activeCount){
+  navLink.querySelector('.nav-follow-up-badge')?.remove();
+  navLink.insertAdjacentHTML('beforeend',followUpBadge(markup.activeCount));
+  navLink.followUpCount=markup.activeCount;
+ }
  stats.innerHTML=markup.filters;queue.innerHTML=markup.queue;detail.innerHTML=markup.detail;
  document.querySelector('[data-ticket-attention-list]').innerHTML=markup.attention;
  detail.parentElement.hidden=!ticketInspectorOpen||!activeTicket;
@@ -5074,8 +5085,7 @@ function render() {
   const expiredLabel = new Intl.NumberFormat(language).format(expired);
   const documentAlert = expired ? '<span class="nav-document-alert" role="img" aria-label="' +
     esc(t('Expired documents') + ': ' + expiredLabel) + '">' + expiredLabel + '</span>' : '';
-  const pendingFollowUps=pendingFollowUpCount(state,state.today);
-  const followUpBadge=pendingFollowUps?'<span class="nav-follow-up-badge" role="img" aria-label="'+esc((language==='ar'?'مهام متابعة غير مكتملة: ':'Pending follow-ups: ')+new Intl.NumberFormat(language).format(pendingFollowUps))+'"><bdi>'+esc(pendingFollowUps>99?'99+':new Intl.NumberFormat(language).format(pendingFollowUps))+'</bdi></span>':'';
+  const ticketBadge=followUpBadge(activeFollowUpTicketCount(manualTickets()));
   const navigation = stitchManager ? stitchNavigation : sidebarGroups.map((keys,index) => [...workspaceNavigation[index],keys]);
   $('#main').dataset.managerPage = page;
   $('#nav').innerHTML = navigation.map(([en, ar, group]) => {
@@ -5083,7 +5093,7 @@ function render() {
     if (key === 'tasks') return workspaceNav();
     const [name, mark] = pages[key];
     return '<a href="#' + key + '"' + (navPage === key ? ' aria-current="page"' : '') + '><span aria-hidden="true">' +
-    (localDesign ? icon(key==='mobile'?'user':key) : mark) + '</span>' + t(name) + (key === 'documents' ? documentAlert : key==='followup'?followUpBadge:'') + '</a>';
+    (localDesign ? icon(key==='mobile'?'user':key) : mark) + '</span>' + t(name) + (key === 'documents' ? documentAlert : key==='followup'?ticketBadge:'') + '</a>';
     }).join('');
     return localDesign ? '<div class="local-nav-group">'+(en ? '<span class="local-nav-label">'+L(ar,en)+'</span>' : '')+links+'</div>' : links;
   }).join(localDesign?'':'<span class="sidebar-group-divider" aria-hidden="true"></span>');
