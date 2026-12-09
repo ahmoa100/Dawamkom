@@ -588,6 +588,8 @@ p { line-height: 1.5; }
 #staff-dialog header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-block-end: 16px; }
 #staff-dialog h2 { margin: 0; }
 .staff-profile-name { background: none; color: inherit; font: inherit; font-weight: 700; border: 0; padding: 5px 0; cursor: pointer; text-align: start; }
+.staff-draft-badge { align-items:center; gap:.35em; }
+.staff-draft-badge > span { font-weight:800; }
 .staff-profile-name:is(:hover, :focus-visible) { color: inherit; text-decoration: none; }
 .staff-branch-group { border-block-end: 1px solid var(--line); }
 .staff-branch-group > summary { cursor: pointer; padding: 18px 8px; }
@@ -3584,6 +3586,7 @@ button[data-save-pending]::after {
   line-height: 1;
   vertical-align: middle;
 }
+.recruitment-rejection-marker { background:#c93847; color:#fff; }
 .recruitment-pagination { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-block: 8px; }
 .recruitment-contact-results { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; margin-block:4px 7px; }
 .recruitment-contact-results .recruitment-result-count { margin:0; }
@@ -4273,7 +4276,7 @@ html[data-theme="dark"] .candidate-stage-stars > span { color:#f5c16a; }
 .recruitment-move-feedback[role=alert] { color:var(--ui-danger); }
 .recruitment-move-card { position:relative; min-inline-size:0; }
 .recruitment-move-card > input { position:absolute; z-index:1; inset-block-start:50%; inset-inline-start:9px; transform:translateY(-50%); }
-.recruitment-board .recruitment-move-card .recruitment-person { padding-inline-start:34px; }
+.recruitment-board .recruitment-move-card:has(>input) .recruitment-person { padding-inline-start:34px; }
 .recruitment-move-card > input:checked + .recruitment-person { border-color:var(--ui-positive); background:var(--ui-raised); }
 .recruitment-board .recruitment-move-card:has(.recruitment-card-contact:not([hidden])) .recruitment-person { padding-inline-end:38px; }
 .recruitment-card-contact {
@@ -4286,7 +4289,7 @@ html[data-theme="dark"] .candidate-stage-stars > span { color:#f5c16a; }
 .recruitment-card-contact:is(:hover,:focus-visible) { background:var(--ui-hover); }
 .recruitment-card-contact[hidden] { display:none; }
 @media (hover:hover) and (pointer:fine) {
-  .recruitment-move-card:not(:hover,:focus-within) > .recruitment-card-contact { opacity:0; pointer-events:none; }
+  .recruitment-move-card:not(:hover,:focus-within) > .recruitment-card-contact:not(.recruitment-rejection-contact) { opacity:0; pointer-events:none; }
 }
 .recruitment-move-card:has(> [data-board-group-grip]:not([hidden])) .recruitment-person { padding-inline-end:29px; }
 .recruitment-move-card:has(> [data-board-group-grip]:not([hidden])):has(> .recruitment-card-contact:not([hidden])) {

@@ -1,7 +1,7 @@
 import { terminationReasons, settlementItems } from "./staff-options.js";
 import { reportEmailLayout, reportEmailTable } from "./attendance-report-email.js";
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export function accountEmail({title,name,text,url,button='إعادة تعيين كلمة المرور',note='',language='ar'}) {
+export function accountEmail({title,name,text,url,button='إعادة تعيين كلمة المرور',note='',language='ar',downloads=[]}) {
   if(url && new URL(url).protocol!=='https:' && !url.startsWith('http://127.0.0.1:')) throw Error('Invalid account mail link');
   const english=language==='en', lang=english?'en':'ar', dir=english?'ltr':'rtl';
   return '<!doctype html><html lang="'+lang+'" dir="'+dir+'"><body style="margin:0;background:#edf1ee;color:#233f38;font-family:Tahoma,Arial,sans-serif;direction:'+dir+'">'+
@@ -9,8 +9,26 @@ export function accountEmail({title,name,text,url,button='إعادة تعيين 
     '<tr><td style="background:#173f43;padding:28px 32px;border-top:5px solid #80c8ac"><table role="presentation" dir="'+dir+'" width="100%" cellpadding="0" cellspacing="0"><tr><td align="right" valign="middle"><h1 style="margin:0;color:#f2faf5;font-size:25px;line-height:1.7">'+escape(title)+'</h1></td><td align="left" valign="middle" width="64" style="padding-right:18px"><img src="https://www.dawamkom.net/app-icon-192.png" alt="'+(english?'Dawamkom logo':'شعار دوامكم')+'" width="64" height="64" style="display:block;border:0;border-radius:14px"></td></tr></table></td></tr>'+
     '<tr><td style="padding:30px 32px;font-size:16px;line-height:2"><p>'+(english?'Hello ':'أهلًا ')+escape(name)+(english?',':'،')+'</p><p>'+escape(text).replace(/\n/g,'<br>')+'</p>'+
     (url?'<p style="text-align:center;padding:12px 0"><a href="'+escape(url)+'" style="display:inline-block;padding:12px 28px;background:#28725f;color:#fff;text-decoration:none;font-weight:bold;border-radius:10px">'+escape(button)+'</a></p>':'')+
-    '<p style="color:#637c6f;font-size:13px">'+escape(note)+'</p><p>'+(english?'Support: ':'للمساعدة: ')+'<a href="mailto:info@dawamkom.net" style="color:#28725f">info@dawamkom.net</a></p><strong>'+(english?'The Dawamkom team':'فريق دوامكم')+'</strong></td></tr></table></td></tr></table></body></html>';
+    '<p style="color:#637c6f;font-size:13px">'+escape(note)+'</p>'+
+    (downloads.length?'<p style="margin:20px 0"><strong>'+(english?'Download Dawamkom':'تحميل تطبيق دوامكم')+'</strong><br>'+
+      downloads.map(({label,url})=>'<a href="'+escape(url)+'" style="color:#28725f">'+escape(label)+'</a>').join('<br>')+'</p>':'')+'<p>'+(english?'Support: ':'للمساعدة: ')+'<a href="mailto:info@dawamkom.net" style="color:#28725f">info@dawamkom.net</a></p><strong>'+(english?'The Dawamkom team':'فريق دوامكم')+'</strong></td></tr></table></td></tr></table></body></html>';
 }
+const employeeDownloads = [
+  {label:'آيفون · App Store',url:'https://apps.apple.com/app/id6835782637'},
+  {label:'أندرويد · اختبار Google Play المغلق (للمختبرين المسجلين)',url:'https://play.google.com/apps/testing/net.dawamkom.app'},
+];
+
+export function invitationEmail({name,introduction,url,employee=false}) {
+  const note='الرابط صالح لمدة 48 ساعة.';
+  const downloads=employee?employeeDownloads:[];
+  return {
+    subject:'مرحبًا بك في دوامكم | تفعيل حسابك',
+    html:accountEmail({title:'أهلًا بك في دوامكم',name,text:introduction,url,button:'تفعيل حسابك',note,downloads}),
+    text:['مرحبًا '+name+'،',introduction,'افتح الرابط التالي لتعيين كلمة المرور وتأكيدها وتفعيل حسابك.',url,note,
+      ...downloads.map(link=>link.label+' '+link.url)].join('\n\n'),
+  };
+}
+
 const contractName=person=>person.contractType==='Tamheer'?'تمهير':person.contractType==='Annual'?'سنوي':person.contractType;
 const mailDate=value=>value?.split('-').reverse().join('/');
 

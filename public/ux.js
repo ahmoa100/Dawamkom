@@ -176,7 +176,8 @@ function mountStaff(options) {
   const { state, companyPrefix, staffName, t } = options;
   const root = q('.staff-directory'); if (!root) return;
   const rows = new Map(all('.staff-profile-name', root).map(link => [link.getAttribute('href').split('/')[1], link.closest('tr')]));
-  const statuses = [...new Set(state.staff.filter(p => p.status !== 'Removed').map(p => p.status))].map(status => [status, t(status)]);
+  const directory=[...(state.staffDrafts??[]),...state.staff.filter(person=>person.status!=='Removed')];
+  const statuses=[...new Set(directory.map(person=>person.status))].map(status=>[status,t(status)]);
   const copyGroup = el('div',null,'staff-copy-contacts');
   copyGroup.setAttribute('role','group');
   copyGroup.setAttribute('aria-label',words('Copy employee contacts','نسخ بيانات التواصل للموظفين'));
@@ -205,11 +206,11 @@ function mountStaff(options) {
     return [field,button];
   });
   mountFilters(root, { key: companyPrefix + ':staff', groups: state.locations, statuses,
-    items: state.staff.filter(p => rows.has(p.id)).map(p => ({ id: p.id, branch: p.branchId, status: p.status,
+    items: directory.filter(p => rows.has(p.id)).map(p => ({ id: p.id, branch: p.branchId, status: p.status,
       email:p.email, phone:p.phone, search: [p.name,p.nameAr,p.nameEn,p.email,p.phone].join(' ') })),
     target: item => rows.get(item.id),
     onFiltered:(_,visible)=>{
-      matches=visible;
+      matches=visible.filter(person=>person.status!=='Incomplete profile');
       feedback.textContent='';
       for(const [field,button] of buttons)button.disabled=!matches.some(person=>person[field]?.trim());
     } });

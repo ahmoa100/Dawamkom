@@ -1,3 +1,4 @@
+import {recruitmentRejectionAlerts} from '../recruitment.mjs';
 import {canReviewBrowserRequest} from '../public/browser-approval.js';
 import {rolePermissionKeys} from '../public/role-permissions.js';
 import {attendanceCardState,attendanceReader,attendanceState} from '../public/ux-model.js';
@@ -1921,66 +1922,149 @@ test('HTTP recruitment moves selected candidates atomically and returns only the
  }]};
 }));
 
-test('HTTP recruitment decisions archive evaluations and send hires to the existing former Tamheer tab', async()=>fixture(async({call,read})=>{
- const api='/api/recruitment';
- const decision=(candidateId,outcome,version=read().recruitment.version)=>({
-   operation:'finalize-nomination',campaignId:'campaign',candidateId,outcome,version,
-   ...(outcome==='excluded'?{exclusionReason:'tamheerHire'}:{})
+test('HTTP recruitment decisions classify exclusions, preserve reviews, and complete employee drafts before sending activation', async()=>{
+ const received=[];
+ const webhook=createServer(async(req,res)=>{
+   let data='';
+   for await(const chunk of req)data+=chunk;
+   received.push(JSON.parse(data));
+   res.writeHead(200).end();
  });
- const before=read().recruitment;
- assert.equal((await call(api,'hr',decision('excluded','excluded'))).status,400);
- assert.equal((await call(api,'owner',decision('early','hired'))).status,400);
- assert.equal((await call(api,'owner',decision('excluded','later'))).status,400);
- assert.equal((await call(api,'owner',{...decision('excluded','excluded'),exclusionReason:null})).status,400);
- assert.equal((await call(api,'owner',{...decision('excluded','excluded'),exclusionReason:'constructor'})).status,400);
- assert.equal((await call(api,'owner',{...decision('hire','hired'),exclusionReason:'formerEmployee'})).status,400);
- assert.deepEqual(read().recruitment,before);
-
- const exclude=await call(api+'?view=workspace&campaign=campaign&contact=excluded','owner',decision('excluded','excluded'));
- assert.equal(exclude.status,200);
- assert.deepEqual(exclude.data.candidates.find(contact=>contact.id==='excluded').source,'jadarat');
- assert.equal(exclude.data.candidates.find(contact=>contact.id==='excluded').doNotContact,undefined);
- const history=await call(api+'?view=workspace&contact=excluded','owner');
- assert.deepEqual(history.data.campaigns[0].members,[]);
- assert.equal(history.data.campaigns[0].removedMembers[0].outcome,'excluded');
- assert.equal(history.data.campaigns[0].removedMembers[0].exclusionReason,'tamheerHire');
- assert.deepEqual(history.data.campaigns[0].removedMembers[0].reviews,before.campaigns[0].members[0].reviews);
- assert.equal((await call(api,'owner',decision('excluded','excluded',0))).status,400);
- assert.equal(read().recruitment.campaigns[0].removedMembers.length,1);
-
- const hired=await call(api,'owner',decision('hire','hired'));
- assert.equal(hired.status,200);
- assert.equal(hired.data.candidates.find(contact=>contact.id==='hire').doNotContact,true);
- assert.equal(hired.data.candidates.find(contact=>contact.id==='hire').source,'former-tamheer');
- assert.equal(hired.data.sources['former-tamheer'],'تمهير سابق معنا');
- assert.equal(hired.data.sources['blocked-contacts'],'القائمة السوداء');
- assert.deepEqual(Object.values(hired.data.sources).filter(label=>label.startsWith('تمهير سابق')),['تمهير سابق معنا']);
- const list=await call(api+'?view=contacts&source=former-tamheer','owner');
- assert.deepEqual(list.data.contacts.map(contact=>contact.id),['hire']);
- assert.deepEqual(hired.data.campaigns[0].members.map(member=>member.candidateId),['early']);
- assert.equal(hired.data.campaigns[0].removedMembers[1].outcome,'hired');
- assert.deepEqual(hired.data.campaigns[0].removedMembers[1].reviews,before.campaigns[0].members[1].reviews);
- const add=(candidateId)=>call(api,'owner',{operation:'add-contacts-to-stage',version:read().recruitment.version,
-   campaignId:'campaign',stage:'hr',contactIds:[candidateId]});
- assert.equal((await add('hire')).status,400);
- const restored=await add('excluded');
- assert.equal(restored.status,200);
- const nomination=restored.data.campaigns[0].members.find(member=>member.candidateId==='excluded');
- assert.equal(nomination.outcome,'active');
- assert.equal(nomination.removalHistory[0].outcome,'excluded');
- assert.equal(nomination.removalHistory[0].exclusionReason,'tamheerHire');
- assert.equal(nomination.exclusionReason,undefined);
- assert.deepEqual(nomination.reviews,before.campaigns[0].members[0].reviews);
-},(workspace,{today})=>{
- workspace.rolePermissions.HR.values.recruitmentView=true;
- workspace.rolePermissions.HR.values.recruitmentEdit=true;
- const ids=['excluded','hire','early'];
- workspace.recruitment={version:0,sources:{'blocked-contacts':'القائمة السوداء','former-tamheer':'تمهير سابق معنا'},
-  candidates:ids.map(id=>({id,name:id,source:'jadarat'})),
-  campaigns:[{id:'campaign',title:'Fixture campaign',deadline:today,stages:[{id:'hr'},{id:'final',label:'مراجعة القرار'}],
-   members:ids.map(candidateId=>({candidateId,stage:candidateId==='early'?'hr':'final',priority:'medium',outcome:'active',
-    reviews:[{stage:'hr',by:'Fixture',date:today,note:'Existing evaluation for '+candidateId}]}))}]};
-}));
+ await new Promise(resolve=>webhook.listen(0,'127.0.0.1',resolve));
+ try{
+   await fixture(async({call,read})=>{
+     const api='/api/recruitment',staffApi='/api/staff/update';
+     const decision=(candidateId,outcome,fields={})=>({
+       operation:'finalize-nomination',campaignId:'campaign',candidateId,outcome,version:read().recruitment.version,...fields
+     });
+     const before=read();
+     assert.equal((await call(api,'owner',decision('early','hired',{hireType:'contract'}))).status,400);
+     assert.equal((await call(api,'owner',decision('contract','hired'))).status,400);
+     assert.equal((await call(api,'owner',decision('contract','hired',{hireType:'formerEmployee'}))).status,400);
+     assert.equal((await call(api,'owner',decision('contract','hired',{hireType:'contract',exclusionReason:'formerEmployee'}))).status,400);
+     assert.equal((await call(api,'owner',decision('duplicate','hired',{hireType:'contract'}))).status,400);
+     assert.equal((await call(api,'hr',decision('contract','hired',{hireType:'contract'}))).status,403);
+     assert.equal((await call(api,'owner',decision('blocked','excluded',{exclusionReason:'constructor'}))).status,400);
+     assert.deepEqual(read(),before);
+     for(const [candidateId,exclusionReason,source] of [
+       ['blocked','inappropriateConduct','blocked-tab'],['former','formerTamheer','former-tamheer'],['former-worker','formerEmployee','former-employee']
+     ]){
+       const decisionNote='ملاحظة تخص '+candidateId;
+       const scoped=api+'?view=workspace&campaign=campaign&contact='+candidateId;
+       let response=await call(scoped,'owner',decision(candidateId,'excluded',{exclusionReason,decisionNote}));
+       assert.equal(response.status,200,JSON.stringify(response.data));
+       if(candidateId!=='former-worker'){
+         const campaign=response.data.campaigns[0];
+         const pending=campaign.members.find(item=>item.candidateId===candidateId).pendingRejection;
+         const first=pending.firstEvaluatedAt;
+         assert.equal(first,before.recruitment.campaigns[0].members.find(item=>item.candidateId===candidateId).reviews[0].at);
+         const due=Date.parse(pending.dueAt),day=86400000;
+         assert.equal(due-Date.parse(first),14*day);
+         assert.equal(response.data.candidates.find(item=>item.id===candidateId).source,'jadarat');
+         assert.equal(recruitmentRejectionAlerts(read().recruitment,'hr',{now:due-3*day-1}).length,0);
+         assert.equal(recruitmentRejectionAlerts(read().recruitment,'hr',{now:due-3*day})[0].overdue,false);
+         assert.equal(recruitmentRejectionAlerts(read().recruitment,'hr',{now:due})[0].overdue,true);
+         assert.equal(recruitmentRejectionAlerts(read().recruitment,'other',{now:due}).length,0);
+         assert.equal((await call('/api/requests','owner')).data.recruitmentRejections.length,1);
+         assert.equal((await call('/api/requests','hr')).data.recruitmentRejections.length,1);
+         assert.equal((await call('/api/requests','other')).data.recruitmentRejections.length,0);
+         const confirm={operation:'confirm-rejection-notice',version:read().recruitment.version,campaignId:'campaign',candidateId,message:'رسالة الاستبعاد المعدلة'};
+         assert.equal((await call(scoped,'other',confirm)).status,400);
+         assert.equal((await call(scoped,'hr',{...confirm,message:' '})).status,400);
+         assert.equal((await call(api,'owner',{operation:'remove-candidates',version:confirm.version,campaignId:'campaign',candidateIds:[candidateId]})).status,400);
+         response=await call(scoped,'hr',confirm);
+         assert.equal(response.status,200,JSON.stringify(response.data));
+         assert.equal((await call('/api/requests','hr')).data.recruitmentRejections.length,0);
+         assert.equal(response.data.campaigns[0].removedMembers.find(item=>item.candidateId===candidateId).rejectionNotice.message,confirm.message);
+         assert.equal((await call(scoped,'hr',confirm)).status,400);
+       }
+       const contact=response.data.candidates.find(item=>item.id===candidateId);
+       assert.equal(contact.source,source);
+       assert.equal(Boolean(contact.doNotContact),candidateId==='blocked');
+       assert.equal(contact.contactHistory.at(-1).note,decisionNote);
+       assert.equal(contact.lastContactOn,undefined);
+       const archived=response.data.campaigns[0].removedMembers.find(item=>item.candidateId===candidateId);
+       assert.equal(archived.exclusionReason,exclusionReason);
+       assert.equal(archived.decisionNote,decisionNote);
+       assert.deepEqual(archived.reviews,before.recruitment.campaigns[0].members.find(item=>item.candidateId===candidateId).reviews);
+     }
+     const add=id=>call(api,'owner',{operation:'add-contacts-to-stage',version:read().recruitment.version,
+       campaignId:'campaign',stage:'hr',contactIds:[id]});
+     assert.equal((await add('blocked')).status,400);
+     const restored=await add('former');
+     assert.equal(restored.status,200);
+     const member=restored.data.campaigns[0].members.find(item=>item.candidateId==='former');
+     assert.equal(member.removalHistory.at(-1).decisionNote,'ملاحظة تخص former');
+     assert.equal(member.decisionNote,undefined);
+     const drafts=[];
+     for(const hireType of ['tamheer','contract']){
+       const response=await call(api,'owner',decision(hireType,'hired',{hireType,decisionNote:'أُقرّ التوظيف'}));
+       assert.equal(response.status,200,JSON.stringify(response.data));
+       const archived=response.data.campaigns[0].removedMembers.find(item=>item.candidateId===hireType);
+       assert.equal(archived.hireType,hireType);
+       assert.equal(archived.decisionNote,'أُقرّ التوظيف');
+       assert.equal(archived.reviews[0].note,'Existing evaluation');
+       const state=await call('/api/state','owner');
+       const draft=state.data.staffDrafts.find(item=>item.id===archived.staffDraftId);
+       assert.ok(draft);
+       assert.equal(draft.status,'Incomplete profile');
+       assert.equal(draft.contractType,hireType==='tamheer'?'Tamheer':'Annual');
+       assert.equal(draft.nameAr,'مرشح '+hireType);
+       assert.equal(draft.nameEn,'');
+       assert.equal(draft.account,undefined);
+       assert.equal(draft.branchId,'a');
+       assert.ok(!state.data.staff.some(person=>person.id===draft.id));
+       assert.equal((await call('/api/staff/activation-link','owner',{staffId:draft.id,send:true})).status,404);
+       assert.equal((await call('/api/state','other')).data.staffDrafts.length,0);
+       drafts.push(draft);
+     }
+     assert.equal(received.length,0);
+     assert.deepEqual(read().staff,before.staff);
+     const plan={nameEn:'Fictional Staff',birthDate:'1995-01-02',gender:'Female',nationality:'SA',
+       identityNumber:'1234567890',jobTitle:'General Manager',branchId:'a',joinDate:'2026-12-09',
+       contractTerm:'One year',managerId:'',periodIds:[],probation:90,annualLeave:21,salary:'4000',allowances:'0'};
+     for(const draft of drafts){
+       const body={...plan,staffId:draft.id,completeOnboarding:true,nameAr:draft.nameAr,email:draft.email,phone:draft.phone};
+       assert.equal((await call(staffApi,'owner',{...body,email:''})).status,400);
+       assert.equal((await call(staffApi,'owner',{...body,contractType:draft.contractType==='Annual'?'Tamheer':'Annual'})).status,400);
+       assert.equal((await call(staffApi,'owner',{...body,permissionRole:'Manager'})).status,400);
+       assert.equal((await call(staffApi,'other',body)).status,403);
+       assert.equal((await call(staffApi,'owner',{...body,completeOnboarding:false})).status,400);
+       if(draft.contractType==='Annual')assert.equal((await call(staffApi,'owner',{...body,salary:''})).status,400);
+       if(draft.contractType==='Tamheer'){delete body.salary;delete body.allowances;delete body.probation;delete body.annualLeave;}
+       const completed=await call(staffApi,'owner',body);
+       assert.equal(completed.status,200,JSON.stringify(completed.data));
+       assert.equal(completed.data.invitation.delivery,'sent');
+       assert.equal(completed.data.invitation.staffId,draft.id);
+       const employee=completed.data.staff.find(item=>item.id===draft.id);
+       assert.equal(employee.status,'Pending activation');
+       assert.equal(employee.role,'Employee');
+       assert.equal(employee.contractType,draft.contractType);
+       assert.equal(employee.activationEmailSent,true);
+       assert.equal(completed.data.staffDrafts.some(item=>item.id===draft.id),false);
+       assert.equal((await call(staffApi,'owner',body)).status,409);
+     }
+     assert.equal(received.length,2);
+     for(const message of received){
+       assert.match(message.text,/https:\/\/apps\.apple\.com\/app\/id6835782637/);
+       assert.match(message.html,/https:\/\/play\.google\.com\/apps\/testing\/net\.dawamkom\.app/);
+       assert.match(message.html,/#activate=[a-f0-9]{64}/);
+     }
+   },(workspace,{today})=>{
+     Object.assign(workspace.rolePermissions.HR.values,{recruitmentView:true,recruitmentEdit:true,recruitmentDecide:false,staffCreate:false});
+     const ids=['blocked','former','former-worker','tamheer','contract','early','duplicate'];
+     workspace.recruitment={version:0,sources:{'blocked-tab':'القائمة السوداء','former-tamheer':'تمهير سابق معنا','former-employee':'موظف سابق معنا'},
+       candidates:ids.map((id,i)=>({id,name:'مرشح '+id,source:'jadarat',email:id==='duplicate'?'s@example.com':id+'@example.test',
+         phone:'96650000020'+i})),
+       campaigns:[{id:'campaign',title:'ترشيح تجريبي',job:'General Manager',deadline:today,branch:'a',
+         stages:[{id:'hr',evaluatorId:'hr'},{id:'final',label:'مراجعة القرار'}],members:ids.map(candidateId=>({
+           candidateId,stage:candidateId==='early'?'hr':'final',priority:'medium',outcome:'active',
+           reviews:candidateId==='former-worker'?[]:[{stage:'hr',by:'Fixture',date:today,at:new Date(Date.now()-12*86400000).toISOString(),note:'Existing evaluation'}]
+         }))}]
+     };
+   },{DAWAMAK_MAIL_WEBHOOK:'http://127.0.0.1:'+webhook.address().port,DAWAMAK_PUBLIC_ORIGIN:'https://www.dawamkom.net'});
+ }finally{await new Promise(resolve=>webhook.close(resolve));}
+});
 
 test('HTTP recruitment removes selected campaign members atomically and retains contacts and prior evaluations',async()=>fixture(async({call,read})=>{
  const path='/api/recruitment';

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { formatRecruitmentPhone, recruitmentPhoneKey as candidatePhone, recruitmentPhoneList, recruitmentPhoneListLimit } from './public/recruitment-phone.js';
-import {filterRecruitmentContacts, isFinalDecisionStage, matchesRecruitmentContact, nominationExclusionReasons, recruitmentLookup} from './public/recruitment-contacts.js';
+import {filterRecruitmentContacts, isFinalDecisionStage, matchesRecruitmentContact, nominationExclusionReasons, nominationHireOptions, recruitmentLookup} from './public/recruitment-contacts.js';
 
 export const recruitmentSources = {jadarat:'جدارات',tamheer:'تمهير',other:'أخرى'};
 export const candidateFields = ['name','phone','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
@@ -28,8 +28,46 @@ const priorities = ['high', 'medium', 'low'];
 const finalOutcomes = ['excluded', 'hired'];
 const outcomes = ['active', 'later', ...finalOutcomes];
 const stages = ['hr', 'language', 'manager', 'decision'];
+const exclusionDestinations = {
+  inappropriateConduct:['القائمة السوداء',/^القائمة السوداء$/u],
+  formerTamheer:['تمهير سابق',/^(?:موظف )?تمهير سابق(?:ا| معنا)?$/u],
+  formerEmployee:['موظف سابق',/^موظف سابق(?:ا| معنا)?$/u],
+};
 
 export const recruitmentState = workspace => workspace.recruitment ?? { version: 0, candidates: [], campaigns: [] };
+
+const rejectionDay=24*60*60*1000;
+const rejectionActor=id=>id==='public-demo'||id?.startsWith('company:')?'account-owner':id?.replace(/^employee:/,'');
+function rejectionPath(campaign,member) {
+  const stages=new Map(campaign.stages.map(stage=>[stage.id,stage]));
+  const reviews=[...(member.reviews??[]),...(campaign.evaluationResets??[]).flatMap(reset=>
+    (reset.candidates??[]).filter(item=>item.candidateId===member.candidateId).flatMap(item=>item.reviews??[]))];
+  const evaluations=reviews.filter(review=>stages.get(review.stage)?.kind!=='communication');
+  const dates=evaluations.map(review=>Date.parse(review.at||review.date+'T00:00:00+03:00')).filter(Number.isFinite);
+  const first=dates.length?Math.min(...dates):null;
+  return {evaluated:evaluations.length>0,firstEvaluatedAt:first===null?null:new Date(first).toISOString(),
+    dueAt:first===null?null:new Date(first+14*rejectionDay).toISOString(),
+    reviewerIds:[...new Set([...campaign.stages.map(stage=>stage.evaluatorId),
+      ...reviews.flatMap(review=>[review.assessorId,rejectionActor(review.actorId)])].filter(Boolean))]};
+}
+
+export function recruitmentRejectionAlerts(data,viewer,{details=true,now=Date.now()}={}) {
+  const expected=[];
+  for(const campaign of data.campaigns)for(const member of campaign.members){
+    const pending=member.pendingRejection;
+    if(!pending||!pending.reviewerIds.includes(viewer))continue;
+    const due=pending.dueAt?Date.parse(pending.dueAt):null;
+    if(due!==null&&now<due-3*rejectionDay)continue;
+    const overdue=due!==null&&now>=due;
+    expected.push({campaignId:campaign.id,candidateId:member.candidateId,overdue,dueAt:pending.dueAt});
+  }
+  if(!expected.length)return [];
+  const candidates=details?new Map(data.candidates.map(candidate=>[candidate.id,candidate.name])):null;
+  return expected.map(({campaignId,candidateId,overdue,dueAt})=>({
+    id:'recruitment-rejection:'+campaignId+':'+candidateId+':'+(overdue?'overdue':'due'),overdue,dueAt,
+    ...(details?{campaignId,candidateId,name:candidates.get(candidateId)}:{}),
+  }));
+}
 
 function archiveCampaignMembers(campaign, members, actorId) {
   const ids = new Set(members.map(member => member.candidateId));
@@ -46,12 +84,13 @@ function addCampaignContacts(campaign, rows) {
     if (members.has(id)) continue;
     const old = removed.get(id);
     if (old) {
-      const {removedAt,removedBy,decisionReason,exclusionReason,...member} = old;
+      const {removedAt,removedBy,decisionReason,exclusionReason,decisionNote,hireType,staffDraftId,rejectionNotice,...member} = old;
       const previousDecision = finalOutcomes.includes(member.outcome);
       campaign.members.push({...member,stage,outcome:previousDecision?'active':member.outcome,
         ...(!previousDecision&&decisionReason?{decisionReason}:{}),
         removalHistory:[...(member.removalHistory??[]).slice(-19),{at:removedAt,by:removedBy,outcome:member.outcome,
-          ...(decisionReason?{decisionReason}:{}),...(exclusionReason?{exclusionReason}:{})}]});
+          ...(decisionReason?{decisionReason}:{}),...(exclusionReason?{exclusionReason}:{}),
+          ...(decisionNote?{decisionNote}:{}),...(hireType?{hireType}:{}),...(staffDraftId?{staffDraftId}:{}),...(rejectionNotice?{rejectionNotice}:{})}]});
       restored.add(id);
     } else campaign.members.push({candidateId:id,stage,priority:'medium',outcome:'active',reviews:[]});
     members.add(id);
@@ -178,7 +217,7 @@ export function recruitmentContactPage(data, today, search) {
   return {contacts,total:matches.length,page,...(unmatchedPhones===undefined?{}:{unmatchedPhones})};
 }
 
-export function updateRecruitment(data, body, actor, today, branches, access, actorId = actor, contactOwners = [], stageEvaluators = [], stageAssignees = stageEvaluators) {
+export function updateRecruitment(data, body, actor, today, branches, access, actorId = actor, contactOwners = [], stageEvaluators = [], stageAssignees = stageEvaluators, staffDraft = null) {
   const require = (condition, message) => { if (!condition) throw new Error(message); };
   const field = (value, limit, required = false) => {
     require(typeof value === 'string' && value.trim().length <= limit && (!required || value.trim()), 'تحقق من الحقول المطلوبة.');
@@ -215,26 +254,32 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     }].slice(-100);
     if (note && countsAsContact) contact.lastContactOn=today;
   };
-  const finalizeNomination = (outcome,exclusionReason) => {
-    require(access.decide, 'تحتاج صلاحية تسجيل القرار.');
+  const finalizeNomination = (outcome,exclusionReason,decisionNote,hireType) => {
     require(member && !candidate.excluded && !candidate.removedFromContactsOn && finalOutcomes.includes(outcome),
       'المرشح أو نتيجة الترشيح غير متاحة. حدّث القائمة وحاول مرة أخرى.');
-    member.outcome = outcome;
-    if (exclusionReason) member.exclusionReason = exclusionReason;
-    archiveCampaignMembers(campaign,[member],actorId);
-    if (outcome === 'hired') {
-      const label = 'تمهير سابق';
-      let destination = Object.keys(sources).find(id => /^تمهير سابق(?:ا| معنا)?$/u.test(recruitmentLookup(sources[id]).replace(/\p{M}/gu,'').trim().replace(/\s+/gu,' ')));
+    const previousSource=candidate.source;
+    const previousDoNotContact=candidate.doNotContact;
+    if (exclusionReason) {
+      const [label,pattern]=exclusionDestinations[exclusionReason];
+      let destination=Object.keys(sources).find(id=>pattern.test(recruitmentLookup(sources[id]).replace(/\p{M}/gu,'').trim().replace(/\s+/gu,' ')));
       if (!destination) {
-        destination = randomUUID();
-        (data.sources ??= {})[destination] = label;
+        destination=randomUUID();
+        (data.sources??={})[destination]=label;
       }
-      const previousSource = candidate.source;
-      const changed = !candidate.doNotContact || previousSource !== destination;
-      candidate.source = destination;
-      candidate.doNotContact = true;
-      if (changed) recordContactChange(candidate,'',previousSource);
+      candidate.source=destination;
+      if(exclusionReason==='inappropriateConduct')candidate.doNotContact=true;
+      member.exclusionReason=exclusionReason;
     }
+    if (staffDraft) {
+      candidate.doNotContact=true;
+      member.hireType=hireType;
+      member.staffDraftId=staffDraft.id;
+    }
+    if(decisionNote)member.decisionNote=decisionNote;
+    if(decisionNote||candidate.source!==previousSource||candidate.doNotContact!==previousDoNotContact)
+      recordContactChange(candidate,decisionNote,previousSource,false);
+    member.outcome=outcome;
+    archiveCampaignMembers(campaign,[member],actorId);
   };
   const readScorecard = (rows, previous = []) => {
     const existing = new Map(previous.map(item=>[item.id,item]));
@@ -350,6 +395,8 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     }
   } else if (body.operation === 'delete-contact') {
     require(access.edit && candidate && !candidate.removedFromContactsOn,'جهة الاتصال غير متاحة أو لا تملك صلاحية حذفها.');
+    require(!data.campaigns.some(item=>item.members.some(entry=>entry.candidateId===candidate.id&&entry.pendingRejection)),
+      'أرسل رسالة الاستبعاد قبل حذف جهة الاتصال.');
     const usedInCampaign = data.campaigns.some(item => [...item.members,...(item.removedMembers??[])].some(entry=>entry.candidateId===candidate.id));
     if (usedInCampaign) candidate.removedFromContactsOn=today;
     else data.candidates=data.candidates.filter(item=>item.id!==candidate.id);
@@ -388,6 +435,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
   } else {
     require(access.edit && campaign, 'الترشيح غير متاح أو لا تملك صلاحية تعديله.');
     if (body.operation === 'delete-campaign') {
+      require(!campaign.members.some(item=>item.pendingRejection),'أرسل رسائل الاستبعاد المعلقة قبل حذف الترشيح.');
       data.campaigns=data.campaigns.filter(item=>item.id!==campaign.id);
     } else if (body.operation === 'scorecard') {
       campaign.scorecard = readScorecard(body.scorecard,campaign.scorecard);
@@ -425,6 +473,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
         };
       });
       require(campaign.members.every(item => ids.has(item.stage)), 'انقل المتقدمين من المرحلة قبل حذفها.');
+      require(campaign.members.every(item=>!item.pendingRejection||edited.at(-1)?.id===item.stage), 'أبق مرحلة مراجعة القرار أخيرة حتى تُرسل رسائل الاستبعاد.');
       campaign.stages = edited;
     } else if (body.operation === 'add' || body.operation === 'add-contacts-to-stage') {
       const direct = body.operation === 'add-contacts-to-stage';
@@ -442,21 +491,39 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       const selected=campaign.members.filter(item=>ids.has(item.candidateId));
       require(ids.size>0&&ids.size===body.candidateIds.length&&selected.length===ids.size,
         'تغيّرت قائمة المرشحين. حدّث القائمة وحاول مرة أخرى.');
+      require(selected.every(item=>!item.pendingRejection),'أرسل رسائل الاستبعاد قبل إزالة المرشحين.');
       require(access.decide||selected.every(item=>item.outcome==='active'), 'تحتاج صلاحية القرار لإزالة مرشحين لديهم قرار مسجّل.');
       archiveCampaignMembers(campaign,selected,actorId);
     } else if (body.operation === 'finalize-nomination') {
-      const {outcome,exclusionReason} = body;
-      const stage = campaign.stages.find(step=>step.id===member?.stage);
-      require(member?.outcome==='active' && isFinalDecisionStage(campaign.stages,stage), 'سجّل النتيجة في مرحلة مراجعة القرار الأخيرة.');
-      require(outcome === 'excluded' ? typeof exclusionReason === 'string' && Object.hasOwn(nominationExclusionReasons,exclusionReason) :
-        exclusionReason === undefined, 'اختر سبب استبعاد صالحًا.');
-      finalizeNomination(outcome,exclusionReason);
+      const {outcome,exclusionReason,hireType} = body;
+      const stage=campaign.stages.find(step=>step.id===member?.stage);
+      require(access.decide,'تحتاج صلاحية تسجيل القرار.');
+      require(member?.outcome==='active' && !member.pendingRejection && !candidate.excluded && !candidate.removedFromContactsOn &&
+        isFinalDecisionStage(campaign.stages,stage),'سجّل النتيجة في مرحلة مراجعة القرار الأخيرة.');
+      require(outcome==='excluded' ? typeof exclusionReason==='string' && Object.hasOwn(nominationExclusionReasons,exclusionReason) && hireType===undefined :
+        outcome==='hired' && exclusionReason===undefined && typeof hireType==='string' && Object.hasOwn(nominationHireOptions,hireType) && staffDraft,
+        'اختر نوع التوظيف أو سبب الاستبعاد.');
+      const decisionNote=field(body.decisionNote??'',1000);
+      const path=outcome==='excluded'?rejectionPath(campaign,member):null;
+      if(path?.evaluated){
+        member.pendingRejection={exclusionReason,decisionNote,firstEvaluatedAt:path.firstEvaluatedAt,dueAt:path.dueAt,
+          reviewerIds:[...new Set([...path.reviewerIds,rejectionActor(actorId)])],requestedAt:new Date().toISOString()};
+      }else finalizeNomination(outcome,exclusionReason,decisionNote,hireType);
+    } else if (body.operation === 'confirm-rejection-notice') {
+      const pending=member?.pendingRejection;
+      require(pending&&(access.decide||pending.reviewerIds.includes(access.evaluatorId)), 'رسالة الاستبعاد غير متاحة لهذا الحساب.');
+      require(/^[1-9]\d{7,14}$/.test(candidatePhone(candidate.phone)), 'أضف رقم واتساب صالحًا للمرشح.');
+      const message=field(body.message,3000,true);
+      member.rejectionNotice={firstEvaluatedAt:pending.firstEvaluatedAt,dueAt:pending.dueAt,
+        sentAt:new Date().toISOString(),sentBy:actorId,message};
+      delete member.pendingRejection;
+      finalizeNomination('excluded',pending.exclusionReason,pending.decisionNote);
     } else if (body.operation === 'reset-evaluations') {
       require(access.decide,'تحتاج صلاحية القرار لإعادة تعيين التقييمات.');
       const ids=new Set(Array.isArray(body.candidateIds)?body.candidateIds:[]);
       const selected=campaign.members.filter(item=>ids.has(item.candidateId));
       require(ids.size>0 && ids.size===body.candidateIds.length && selected.length===ids.size &&
-        selected.every(item=>item.reviews?.length),'تغيّرت تقييمات المرشحين. حدّث القائمة وحاول مرة أخرى.');
+        selected.every(item=>item.reviews?.length&&!item.pendingRejection),'تغيّرت تقييمات المرشحين. حدّث القائمة وحاول مرة أخرى.');
       (campaign.evaluationResets??=[]).push({at:new Date().toISOString(),by:actorId,
         candidates:selected.map(({candidateId,reviews})=>({candidateId,reviews}))});
       for(const item of selected)item.reviews=[];
@@ -470,7 +537,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       const contacts=new Map(data.candidates.map(item=>[item.id,item]));
       const members=new Map(campaign.members.map(item=>[item.candidateId,item]));
       const moving=body.candidateIds.map(id=>members.get(id));
-      require(moving.every(item=>item && (advance ? item.stage===body.stage : item.stage!==next.id) && item.outcome==='active' &&
+      require(moving.every(item=>item && (advance ? item.stage===body.stage : item.stage!==next.id) && item.outcome==='active' && !item.pendingRejection &&
         contacts.has(item.candidateId) && !contacts.get(item.candidateId).excluded),
       'تغيّرت المرحلة أو حالة أحد المرشحين. حدّث القائمة وحاول مرة أخرى.');
       if(body.contactStageId!==undefined){
@@ -484,8 +551,9 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       }
       for(const item of moving) item.stage=next.id;
     } else if (body.operation === 'review') {
-      require(member && !candidate.excluded && campaign.stages.some(stage => stage.id === body.stage) &&
+      require(member && !member.pendingRejection && !candidate.excluded && campaign.stages.some(stage => stage.id === body.stage) &&
         priorities.includes(body.priority) && outcomes.includes(body.outcome), 'تحقق من المرحلة والتقييم.');
+      require(body.outcome===member.outcome||!finalOutcomes.includes(body.outcome), 'استخدم زر النتيجة لتسجيل القرار النهائي.');
       const note = field(body.note, 1000);
       const decisionReason=body.decisionReason===undefined?'':field(body.decisionReason,1000);
       require((body.outcome === member.outcome && !body.excludeFuture) || access.decide, 'تحتاج صلاحية تسجيل القرار.');
@@ -565,12 +633,10 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
         });
         if (scores.english) candidate.englishAssessment = {value:scores.english,by:actor,date:today,at,...(numericEnglish?{scale}:{})};
       }
-      const finalDecision = member.outcome !== body.outcome && finalOutcomes.includes(body.outcome);
       member.stage = body.stage;
       member.priority = body.priority;
       member.outcome = body.outcome;
       if(decisionReason)member.decisionReason=decisionReason;
-      if (finalDecision) finalizeNomination(body.outcome);
       if (body.excludeFuture) candidate.excluded = true;
     } else {
       throw new Error('إجراء غير معروف.');

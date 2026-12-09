@@ -2340,6 +2340,14 @@ function employeeNotices(latest) {
   title:notice.closure?L('طلب إقفال','Closure requested'):L('تمت الإشارة إليك في تذكرة','You were mentioned in a ticket'),
   body:notice.name,date:notice.at,open:()=>showEmployeeFollowUp(api,employeeLanguage,notice.id),
  });
+ for(const notice of latest.recruitmentRejections??[])items.push({
+  id:notice.id,action:true,title:notice.overdue?L('تأخرت رسالة استبعاد مرشح','Candidate rejection message overdue'):L('رسالة استبعاد تحتاج الإرسال','Send candidate rejection message'),
+  body:notice.name??'',date:notice.dueAt,
+  open:notice.campaignId?()=>{
+   const prefix=location.pathname.replace(/\/employee\/?$/,'');
+   location.assign(prefix+'/#recruitment?'+new URLSearchParams({campaign:notice.campaignId,candidate:notice.candidateId}));
+  }:undefined,
+ });
  for(const notice of latest.ticketWorkflowNotices??[])items.push({id:'ticket-workflow:'+notice.itemId+':'+notice.id,action:notice.type!=='reminder',title:ticketNoticeLabel(notice,L),body:notice.name,date:notice.at,ticketWorkflowId:notice.itemId});
  for(const comment of latest.followUpCommentAlerts??[])items.push({
   id:'task-comment:'+comment.itemId+':'+comment.commentId,action:false,
@@ -2517,6 +2525,7 @@ async function refreshVisibleSession(afterPunch = false) {
     const changed = JSON.stringify([current.homeRequests, current.ownRequests]) !== JSON.stringify([latest.homeRequests, latest.ownRequests]);
     const tasksChanged=JSON.stringify([current.assignedTasks,current.followUpCommentAlerts,current.ticketWorkflowNotices,current.teamBoardInvites])!==JSON.stringify([latest.assignedTasks,latest.followUpCommentAlerts,latest.ticketWorkflowNotices,latest.teamBoardInvites]);
     current.followUpCommentAlerts=latest.followUpCommentAlerts;
+    current.recruitmentRejections=latest.recruitmentRejections;
     current.ticketWorkflowNotices=latest.ticketWorkflowNotices;current.canUseFollowUp=latest.canUseFollowUp;
     const documentsChanged=JSON.stringify(current.documentAlerts)!==JSON.stringify(latest.documentAlerts);
     current.documentAlerts=latest.documentAlerts;documentNotices.update(latest.documentAlerts,location.pathname+'|'+current.email);

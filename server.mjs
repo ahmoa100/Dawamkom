@@ -5,7 +5,7 @@ import {documentAlerts} from './public/document-alerts.js';
 import {documentMaxBytes,documentDisplayName} from './public/document-reader.js';
 import {documentSuggestionTextLimit,suggestDocument} from './document-suggestions.mjs';
 import {accountWallet} from './account-wallet.mjs';
-import { recruitmentCriteria, recruitmentEnglishAssessments, recruitmentState, updateRecruitment, recruitmentSources, normalizeRecruitmentPhones, recruitmentContactPage, recruitmentSuggestions } from './recruitment.mjs';
+import { recruitmentCriteria, recruitmentEnglishAssessments, recruitmentRejectionAlerts, recruitmentState, updateRecruitment, recruitmentSources, normalizeRecruitmentPhones, recruitmentContactPage, recruitmentSuggestions } from './recruitment.mjs';
 import { recruitmentPhoneKey } from './public/recruitment-phone.js';
 import { recruitmentSuggestionHeaders, suggestRecruitmentColumns } from './recruitment-column-suggestions.mjs';
 import {hasAdministration,hasRolePermission,hasDocumentWalletAccess,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
@@ -22,7 +22,7 @@ import {applyPunchCorrection, correctionPeriods, periodPunches} from './public/p
 import { applicationContactFields, applicationContactForEmail, applicationFormPage, ApplicationEmailVerification, applicationReviewPage, deleteApplicationForm, findApplicationForm, resolveApplicationReview, saveApplicationForm, submitApplication, validApplicationEmail } from './recruitment-application-forms.mjs';
 import { enabledApplicationFields } from './public/recruitment-application-page.js';
 import {requestRecovery,consumeRecovery,RecoveryThrottle,recoveryMessage} from './password-recovery.mjs';
-import {accountEmail,payrollApprovedEmail,followUpAssignmentEmail,followUpMentionEmail,newEmploymentEmail,endedEmploymentEmail,activationEmailSent,recordActivationEmail} from './public/account-email.js';
+import {accountEmail,invitationEmail,payrollApprovedEmail,followUpAssignmentEmail,followUpMentionEmail,newEmploymentEmail,endedEmploymentEmail,activationEmailSent,recordActivationEmail} from './public/account-email.js';
 import { ibanBank, normalizeIban, validSaudiIban } from './public/saudi-iban.js';
 import {claimMonthlyMessages, finishMonthlyMessage} from './monthly-employee-mail.mjs';
 import { attendanceReminders, recordAttendanceReminder, visibleAttendanceReminders } from './attendance-reminders.mjs';
@@ -755,6 +755,26 @@ function staffPhoneKey(value) {
     .replace(/^(?:\+|00)/, '');
   return /^0?5\d{8}$/.test(digits) ? '966' + digits.replace(/^0/, '') : digits;
 }
+function recruitmentStaffDraft(workspace,campaign,candidate,hireType,manager,createdBy) {
+  demand(['tamheer','contract'].includes(hireType), 'اختر نوع التوظيف.');
+  demand(campaign && candidate && !candidate.removedFromContactsOn && !candidate.doNotContact, 'المرشح غير متاح للتوظيف.');
+  const branchId=campaign.branch==='all'?manager?.branchId??null:campaign.branch;
+  demand((!branchId||workspace.locations.some(site=>site.id===branchId))&&(!manager||managesBranch(manager,branchId)),
+    'التوظيف متاح للفرع الذي تملك صلاحية إضافة موظفين فيه.');
+  const email=string(candidate.email).toLowerCase(), phone=string(candidate.phone), phoneKey=staffPhoneKey(phone);
+  const duplicate=[...workspace.staff,...(workspace.staffDrafts??[])].some(person=>person.status!=='Removed' &&
+    (person.recruitmentCandidateId===candidate.id ||
+      (email&&string(person.email).toLowerCase()===email) || (phoneKey&&staffPhoneKey(person.phone)===phoneKey)));
+  demand(!duplicate, 'يوجد ملف موظف مسجّل لهذا المرشح. راجع دليل الموظفين.');
+  const name=string(candidate.name), arabic=/\p{Script=Arabic}/u.test(name);
+  const gender=Object.entries({Male:'Male',Female:'Female','ذكر':'Male','أنثى':'Female'}).find(([key])=>key===candidate.gender)?.[1];
+  return {id:randomUUID(),name,nameAr:arabic&&name.length<=120?name:'',nameEn:!arabic&&name.length<=120?name:'',
+    email,phone,gender,nationality:nationalityCodes.includes(candidate.nationality)?candidate.nationality:undefined,branchId,
+    jobTitle:(workspace.jobTitles??jobTitles).includes(campaign.job)?campaign.job:'',
+    contractType:hireType==='tamheer'?'Tamheer':'Annual',
+    recruitmentCandidateId:candidate.id,campaignId:campaign.id,createdBy,createdAt:new Date().toISOString()};
+}
+
 const logoMaxBytes = 5 * 1024 * 1024;
 const organizationBodyLimit = Math.ceil(logoMaxBytes / 3) * 4 + 8192;
 function organizationProfile(body, previous = {}) {
@@ -2096,7 +2116,9 @@ function branchWorkspace(workspace, manager) {
       return visible;
     });
   const ids = new Set(staff.map(person => person.id));
-  return { ...workspace, staff, followUpAssigneeChoices:workspace.staff.filter(person=>person.status==='Active'&&hasRolePermission(workspace,person,'tasks')&&roleBranches(person).some(id=>managesBranch(manager,id))).map(person=>({id:person.id,name:person.name,nameAr:person.nameAr,nameEn:person.nameEn,role:person.role,status:person.status,branchId:managesBranch(manager,person.branchId)?person.branchId:null,roleBranchIds:{[person.role]:roleBranches(person).filter(id=>managesBranch(manager,id))}})), directManagerChoices:workspace.staff.filter(person=>person.status==='Active'&&isAdministrator(person,workspace)&&roleBranches(person).some(id=>managesBranch(manager,id))).map(({id,name,nameAr,nameEn,role,roleBranchIds,branchId,status})=>({id,name,nameAr,nameEn,role,status,branchId:managesBranch(manager,branchId)?branchId:null,roleBranchIds:{[role]:roleBranches({role,roleBranchIds,branchId}).filter(id=>managesBranch(manager,id))}})), followUpDocuments:(workspace.documents??[]).filter(d=>documentAlerts(workspace,date(),manager).some(a=>a.id===d.id)||(workspace.followUpAssignments??[]).some(r=>r.snapshot?.kind==='document'&&r.snapshot?.sourceId===d.id&&r.assigneeId===manager.id)).map(({id,name,expiresOn,reminderOn,expiryConfirmedAt})=>({id,name,expiresOn,reminderOn,expiryConfirmedAt})), followUpAssignments:(workspace.followUpAssignments??[]).filter(record=>followUpItems(workspace,date(),manager).some(item=>item.id===record.itemId)).map(record=>record.snapshot?.kind==='document'&&record.assigneeId!==manager.id?{...record,comments:[],events:[],history:[]}:record), notificationDisplayByUser: undefined,
+  return { ...workspace, staff,
+    staffDrafts:(workspace.staffDrafts??[]).filter(person=>managesBranch(manager,person.branchId)),
+    followUpAssigneeChoices:workspace.staff.filter(person=>person.status==='Active'&&hasRolePermission(workspace,person,'tasks')&&roleBranches(person).some(id=>managesBranch(manager,id))).map(person=>({id:person.id,name:person.name,nameAr:person.nameAr,nameEn:person.nameEn,role:person.role,status:person.status,branchId:managesBranch(manager,person.branchId)?person.branchId:null,roleBranchIds:{[person.role]:roleBranches(person).filter(id=>managesBranch(manager,id))}})), directManagerChoices:workspace.staff.filter(person=>person.status==='Active'&&isAdministrator(person,workspace)&&roleBranches(person).some(id=>managesBranch(manager,id))).map(({id,name,nameAr,nameEn,role,roleBranchIds,branchId,status})=>({id,name,nameAr,nameEn,role,status,branchId:managesBranch(manager,branchId)?branchId:null,roleBranchIds:{[role]:roleBranches({role,roleBranchIds,branchId}).filter(id=>managesBranch(manager,id))}})), followUpDocuments:(workspace.documents??[]).filter(d=>documentAlerts(workspace,date(),manager).some(a=>a.id===d.id)||(workspace.followUpAssignments??[]).some(r=>r.snapshot?.kind==='document'&&r.snapshot?.sourceId===d.id&&r.assigneeId===manager.id)).map(({id,name,expiresOn,reminderOn,expiryConfirmedAt})=>({id,name,expiresOn,reminderOn,expiryConfirmedAt})), followUpAssignments:(workspace.followUpAssignments??[]).filter(record=>followUpItems(workspace,date(),manager).some(item=>item.id===record.itemId)).map(record=>record.snapshot?.kind==='document'&&record.assigneeId!==manager.id?{...record,comments:[],events:[],history:[]}:record), notificationDisplayByUser: undefined,
     notificationPreferences: effectiveNotificationPreferences(workspace,manager.branchId), branchNotificationPreferences: undefined,
     notificationSettings: { ...effectiveNotificationSettings(workspace,manager.branchId), display: workspace.notificationDisplayByUser?.[manager.id] ?? workspace.notificationSettings?.display },
     branchNotificationSettings: undefined, encouragementSettings: encouragementSettings(workspace, manager.branchId),
@@ -2287,7 +2309,9 @@ const publicState = workspace => ({
   documentAiProvider,
   issuedReports: (workspace.issuedReports ?? []).map(({ rows, exportReceipt, ...report }) => report),
   requests: workspace.requests.map(item=>requestSummary(item,workspace)),
-  staff: workspace.staff.map(({ account, leaveBalanceAdjustments, leaveSettlement, ...person }) => ({
+  staffDrafts:(workspace.staffDrafts??[]).map(({id,name,nameAr,nameEn,email,phone,gender,nationality,branchId,jobTitle,contractType})=>
+    ({id,name,nameAr,nameEn,email,phone,gender,nationality,branchId,jobTitle,contractType,status:'Incomplete profile'})),
+  staff: workspace.staff.map(({ account, leaveBalanceAdjustments, leaveSettlement, recruitmentCandidateId, ...person }) => ({
     ...person, approvedDevice: canUseMultipleDevices(workspace,person) ? null : account?.browserDevice ?? null,
     leaveBalanceAdjustments: leaveBalanceAdjustments?.map(({at, days}) => ({at, days})),
     leaveSettlement: leaveSettlement && {id:leaveSettlement.id, date:leaveSettlement.date, balance:leaveSettlement.balance},
@@ -2305,20 +2329,9 @@ function invitedEmployee(workspace, token) {
     person.account?.activationHash === tokenHash && person.account.activationExpires > Date.now());
 }
 
-async function deliverInvitation({ email, name, introduction, url }) {
-  if (!runtime.delivery) return {delivery: 'manual', url};
-  const message = {
-    to: email,
-    subject: 'مرحبًا بك في دوامكم | تفعيل حسابك',
-    html:accountEmail({title:'أهلًا بك في دوامكم',name,text:introduction,url,button:'تفعيل حسابك',note:'الرابط صالح لمدة 48 ساعة.'}),
-    text: [
-      'مرحبًا ' + name + '،',
-      introduction,
-      'افتح الرابط التالي لتعيين كلمة المرور وتأكيدها وتفعيل حسابك.',
-      url,
-      'الرابط صالح لمدة 48 ساعة.',
-    ].join('\n\n'),
-  };
+async function deliverInvitation({ email, name, introduction, url, employee=false }) {
+  if (!runtime.delivery) return {delivery:'manual',url};
+  const message={to:email,...invitationEmail({name,introduction,url,employee})};
   const sender = process.env.DAWAMAK_SES_FROM;
   const endpoint = process.env.DAWAMAK_MAIL_WEBHOOK;
   if (sender && process.env.DAWAMAK_PUBLIC_ORIGIN) {
@@ -3256,8 +3269,15 @@ export async function handleRequest(req, res, punchBatch) {
       edit: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentEdit')),
       decide: Boolean(demo || signedIntoCompany || hasRolePermission(workspace, employee, 'recruitmentDecide')),
       evaluatorId: demo || signedIntoCompany ? 'account-owner' : employee?.id ?? ''};
+    recruitmentAccess.hire=Boolean(demo||signedIntoCompany||branchManager&&hasRolePermission(workspace,employee,'staffCreate'));
+    recruitmentAccess.hireBranches=branchManager?workspace.locations.filter(site=>managesBranch(branchManager,site.id)).map(site=>site.id):null;
     recruitmentAccess.contactAcrossStages = Boolean(!demo && !signedIntoCompany && canManageCompany && employee &&
       recruitmentAccess.view && recruitmentAccess.edit && isGeneralManager(employee));
+    const rejectionAlerts=(source,viewer)=>{
+      const owner=viewer==='account-owner';
+      if(!viewer||!owner&&!hasAdministration(source,employee))return [];
+      return recruitmentRejectionAlerts(recruitmentState(source),viewer,{details:owner||recruitmentAccess.view});
+    };
     const recruitmentSuggestionKey = !demo && partner && (canManageCompany || signedIntoCompany) &&
       recruitmentAccess.view && recruitmentAccess.edit && process.env.DAWAMAK_GEMINI_API_KEY?.trim();
     const recruitmentContactOwners = (source,needsView=false) => (source.staff??[])
@@ -3501,7 +3521,8 @@ export async function handleRequest(req, res, punchBatch) {
       const reviewer = signedIntoCompany
         ? source.staff.find(person => person.email?.toLowerCase() === partner?.email?.toLowerCase() && person.email && eligibleApprover(person,source))
         : employee;
-      return send(200, { teamBoardInvites:boardNotices(signedIntoCompany?'account-owner':employee?.id), payrollAlerts:payrollAlerts(source,employee), documentAlerts:documentAlerts(demo?.state??workspace,date(),signedIntoCompany?null:employee),requests: current.requests.map(item=>requestSummary(item,source)), leaveTypes: current.leaveTypes,
+      return send(200, { recruitmentRejections:rejectionAlerts(source,signedIntoCompany||demo?'account-owner':employee?.id),
+        teamBoardInvites:boardNotices(signedIntoCompany?'account-owner':employee?.id), payrollAlerts:payrollAlerts(source,employee), documentAlerts:documentAlerts(demo?.state??workspace,date(),signedIntoCompany?null:employee),requests: current.requests.map(item=>requestSummary(item,source)), leaveTypes: current.leaveTypes,
         residencyAlerts: residencyAlerts(current,date(),signedIntoCompany?null:employee),
         followUpCommentAlerts:followUpCommentAlerts(source,date(),employee,signedIntoCompany).filter(item=>!item.workspaceTask),
         ticketWorkflowNotices:visibleTicketNotices(source,date(),signedIntoCompany?null:employee),
@@ -3684,7 +3705,7 @@ export async function handleRequest(req, res, punchBatch) {
         followUpCommentAlerts:followUpCommentAlerts(workspace,today,employee),
         ticketWorkflowNotices:visibleTicketNotices(workspace,today,employee),
         canUseFollowUp:true,
-        teamBoardInvites:boardNotices(employee.id),
+        teamBoardInvites:boardNotices(employee.id),recruitmentRejections:rejectionAlerts(workspace,employee.id),
         offlinePunchPolicy: req.headers['x-dawamkom-offline-attendance'] === '1' && queuedPunchEnabled(employee) ? {
           staffId:employee.id, today, serverNow:now, expiresAt:midnight + dayMilliseconds,
           windows:punchWindows, arrivalClosesAt, workedMinutes:todayAttendance.workedMinutes,
@@ -4138,8 +4159,14 @@ export async function handleRequest(req, res, punchBatch) {
       }:structuredClone(recruitment)};
       if(!moveOnly&&body.operation!=='delete-application-form')normalizeRecruitmentPhones(next);
       const actor = demo ? 'مسؤول المعاينة' : signedIntoCompany ? partner.contactName || partner.name : employee.nameAr || employee.name;
-      let result;
+      let result,staffDraft;
       try {
+        if(body.operation==='finalize-nomination'&&body.outcome==='hired'&&typeof body.hireType==='string') {
+          if(!recruitmentAccess.decide||!recruitmentAccess.hire)return send(403,{error:'تحتاج صلاحيتَي تسجيل القرار وإضافة الموظفين.'});
+          staffDraft=recruitmentStaffDraft(workspace,recruitment.campaigns.find(item=>item.id===body.campaignId),
+            recruitment.candidates.find(item=>item.id===body.candidateId),body.hireType,branchManager,
+            signedIntoCompany||demo?'account-owner':employee.id);
+        }
         if(body.operation==='save-application-form'){
           const campaign=next.recruitment.campaigns.find(item=>item.id===body.campaignId);
           const stale=Object.hasOwn(body,'formVersion')
@@ -4158,8 +4185,9 @@ export async function handleRequest(req, res, punchBatch) {
           resolveApplicationReview(next.recruitment,body);
         } else result=updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,
         demo ? 'public-demo' : signedIntoCompany ? `company:${partner.id}` : `employee:${employee.id}`,
-        ...(moveOnly?[]:[recruitmentContactOwners(workspace),recruitmentStageEvaluators(workspace),recruitmentStageAssignees(workspace)])); }
+        ...(moveOnly?[]:[recruitmentContactOwners(workspace),recruitmentStageEvaluators(workspace),recruitmentStageAssignees(workspace),staffDraft])); }
       catch (error) { return send(400,{error:error.message}); }
+      if(staffDraft)next.staffDrafts=[...(workspace.staffDrafts??[]),staffDraft];
       await saveWorkspace(next);
       if(moveOnly)return send(200,{version:next.recruitment.version});
       return send(200,result?{...recruitmentPayload(next),bulkResult:result}:recruitmentPayload(next));
@@ -4674,6 +4702,19 @@ export async function handleRequest(req, res, punchBatch) {
     const compactPreference = path === '/api/request-preferences' && body.compact === true;
     // The compact mutation replaces the affected settings maps without editing their original values.
     const next = compactPreference ? {...source} : structuredClone(source);
+    const staffDraft=path==='/api/staff/update'?source.staffDrafts?.find(item=>item.id===body.staffId):null;
+    if(path==='/api/staff/update'&&body.completeOnboarding===true&&!staffDraft)
+      return send(409,{error:'ملف الموظف قيد الاستكمال غير متاح. حدّث الصفحة.'});
+    if(staffDraft){
+      if(body.completeOnboarding!==true)return send(400,{error:'استكمل الملف من شاشة تسجيل الموظف.'});
+      if(branchManager&&(!managesBranch(branchManager,staffDraft.branchId)||!hasRolePermission(workspace,employee,'staffCreate')||
+        !hasRolePermission(workspace,employee,'staffEdit')||
+        staffDraft.contractType==='Annual'&&!hasRolePermission(workspace,employee,'staffSalary')))
+        return send(403,{error:'This action is outside your branch permissions.'});
+      if(Object.hasOwn(body,'permissionRole')||(Object.hasOwn(body,'contractType')&&body.contractType!==staffDraft.contractType))
+        return send(400,{error:'نوع العقد محدد في قرار التوظيف. يمكن تعديل الصلاحيات بعد تسجيل الموظف.'});
+      body={...body,contractType:staffDraft.contractType,branchId:body.branchId??staffDraft.branchId};
+    }
     const changesPermissionRole=['/api/staff','/api/staff/update'].includes(path)&&Object.hasOwn(body,'permissionRole');
     if(changesPermissionRole){
       if(!signedIntoCompany&&!canDistributePermissions(workspace,employee)&&partner)return send(403,{error:'Permission distribution access required.'});
@@ -4683,7 +4724,7 @@ export async function handleRequest(req, res, punchBatch) {
       if(!signedIntoCompany&&partner&&(workspace.rolePermissions?.[body.permissionRole]?.managePermissions||workspace.rolePermissions?.[previous?.role]?.managePermissions)&&previous?.role!==body.permissionRole)return send(403,{error:'Only the account owner may assign a permission-distribution role.'});
     }
     if (branchManager) {
-      try { authorizeBranchAction(workspace, branchManager, path, body); }
+      try { authorizeBranchAction(workspace, branchManager, staffDraft?'/api/staff':path, body); }
       catch (error) { return send(403, { error: error.message }); }
     }
     let exportReceipt;
@@ -4883,9 +4924,14 @@ export async function handleRequest(req, res, punchBatch) {
       const companyApprover = signedIntoCompany && path === '/api/decision'
         ? body.status === 'Cancelled' ? {id:'account-owner'} : next.staff.find(person => eligibleApprover(person,next) &&
           approvalStepMembers(next,next.requests.find(request => request.id === body.id) ?? {}).includes(person.id)) : employee;
-      try { mutate(next, path, body, undefined, signedIntoCompany&&companyApprover?{...companyApprover,accountOwnerAction:true}:companyApprover,
+      try { mutate(next, staffDraft?'/api/staff':path, body, undefined, signedIntoCompany&&companyApprover?{...companyApprover,accountOwnerAction:true}:companyApprover,
         Boolean(branchManager && !hasRolePermission(workspace,branchManager,'staffSalary')),null,partner?.id); }
       catch (error) { return send(400, { error: error.message }); }
+      if(staffDraft){
+        const person=next.staff.at(-1);
+        Object.assign(person,{id:staffDraft.id,role:next.staffRoles.includes('Employee')?'Employee':null,recruitmentCandidateId:staffDraft.recruitmentCandidateId});
+        next.staffDrafts=next.staffDrafts.filter(item=>item.id!==staffDraft.id);
+      }
       if(branchManager&&path==='/api/staff')next.staff.at(-1).role=next.staffRoles.includes('Employee')?'Employee':null;
       if(changesPermissionRole){
         const person=path==='/api/staff'?next.staff.at(-1):next.staff.find(p=>p.id===body.staffId),previous=workspace.staff.find(p=>p.id===person.id);
@@ -4896,7 +4942,7 @@ export async function handleRequest(req, res, punchBatch) {
       }
       if (branchManager && path === '/api/issued-reports') next.issuedReports[0].branchId = branchManager.branchId;
     }
-    if (!demo && (staffLink || path === '/api/staff')) {
+    if (!demo && (staffLink || path === '/api/staff' || staffDraft)) {
       const person = staffLink ? next.staff.find(item => item.id === body.staffId && item.status === 'Pending activation') : next.staff.at(-1);
       if (!person) return send(404, { error: invalidInvitation });
       const token = secret();
@@ -4908,7 +4954,7 @@ export async function handleRequest(req, res, punchBatch) {
       await saveWorkspace(next);
       if(!staffLink)void notifyEmployment(next,person,date()).catch(error=>console.error('Employment mail unavailable:',error.name));
       const invitation = staffLink&&body.send!==true ? { url: url.href } : await deliverInvitation({
-        email: person.email, name: person.nameAr || person.name, url: url.href,
+        email: person.email, name: person.nameAr || person.name, url: url.href, employee:true,
         introduction: 'أضافتك شركة ' + next.company + ' إلى برنامج دوامكم.',
       });
       if(invitation.delivery==='sent'&&recordActivationEmail(person.account,person.email))await saveWorkspace(next);

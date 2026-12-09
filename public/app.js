@@ -1108,6 +1108,12 @@ async function refreshManagementAlerts() {
         label:t(alert.daysRemaining<0?'Residence permit expired':'Residence permit expiring soon'),
         detail:staffName(alert)+' · '+t('Residence expiry date')+': '+dateText(alert.expiresOn),
       })),(snapshot.followUpAlerts??[]).map(item=>({id:'follow-up-'+item.id+'-'+item.version+'-'+item.overdue,page:'followup',comment:item.mentioned||item.closureRequested?{itemId:item.id}:null,label:item.closureRequested?followUpLabel('طلب إقفال','Closure requested'):item.mentioned?followUpLabel('تمت الإشارة إليك في تذكرة','You were mentioned in a ticket'):followUpLabel(item.overdue?'متابعة متأخرة':'متابعة مسندة إليك',item.overdue?'Overdue follow-up':'Follow-up assigned to you'),at:item.at,detail:item.name+(item.dueOn?' · '+dateText(item.dueOn):''),receive:item.receivable?{itemId:item.id,expectedVersion:item.version}:null})));
+    managementAlerts.push(...(snapshot.recruitmentRejections??[]).map(notice=>({
+      id:notice.id,
+      page:notice.campaignId?'recruitment?'+new URLSearchParams({campaign:notice.campaignId,candidate:notice.candidateId}):null,
+      label:notice.overdue?L('تأخرت رسالة استبعاد مرشح','Candidate rejection message overdue'):L('رسالة استبعاد تحتاج الإرسال','Send candidate rejection message'),
+      detail:[notice.name,notificationDateText(notice.dueAt)].filter(Boolean).join(' · '),
+    })));
     managementAlerts.push(...(snapshot.teamBoardInvites??[]).map(board=>({
       id:'team-board:'+board.id+':'+(board.noticeId||board.at),page:'tasks',boardId:board.id,
       label:language==='ar'?'إشارة إليك في لوحة':'Board mention',detail:board.name,at:board.at,
@@ -1220,6 +1226,27 @@ function staffServiceDuration(joinDate, today) {
     .map(([count, unit]) => new Intl.NumberFormat(language, {style:'unit', unit, unitDisplay:'long'}).format(count));
   return new Intl.ListFormat(language, {type:'conjunction'}).format(parts);
 }
+const incompleteStaff=person=>person?.status==='Incomplete profile';
+const staffDraftBadge=()=>'<span class="badge amber staff-draft-badge"><span aria-hidden="true">!</span>'+t('Incomplete profile')+'</span>';
+const staffDraftHint=()=>L('أكمل البيانات المطلوبة لتسجيل الموظف وإرسال دعوة التفعيل.', 'Complete the required information to register the employee and send the activation email.');
+function canCompleteStaffDraft(person){
+  const grants=permissionsFor(state,state.staff.find(item=>item.id===accountIdentity?.id)?.role);
+  return state.isCompanyOwner||!companyPrefix||grants.staffEdit&&grants.staffCreate&&(person.contractType==='Tamheer'||grants.staffSalary);
+}
+async function openStaffDraft(id){
+  const route='#staff/'+encodeURIComponent(id)+'/overview';
+  const response=await fetch(companyPrefix+'/api/state',{cache:'no-store',signal:AbortSignal.timeout(8000)}).catch(()=>null);
+  if(response?.ok){
+    const latest=await response.json().catch(()=>null);
+    if(latest?.staffDrafts?.some(person=>person.id===id)||latest?.staff?.some(person=>person.id===id)){
+      state=latest;
+      location.hash=route;
+      return;
+    }
+  }
+  location.hash=route;
+  location.reload();
+}
 function staffProfile() {
   const [path, source] = location.hash.split('?');
   const match = path.match(/^#staff\/([^/]+)\/(overview|attendance|leaves|personal)$/);
@@ -1229,7 +1256,17 @@ function staffProfile() {
   profileStaffId = match?.[1];
   profileTab = match?.[2] ?? 'overview';
   const person = state.staff.find(item => item.id === profileStaffId && (item.status !== 'Removed' || item.termination));
-  if (!person) return back + '<p>' + t('Employee not found.') + '</p>';
+  if (!person) {
+    const draft=state.staffDrafts?.find(item=>item.id===profileStaffId);
+    if(!draft)return back+'<p>'+t('Employee not found.')+'</p>';
+    const branch=state.locations.find(site=>site.id===draft.branchId);
+    const edit=canCompleteStaffDraft(draft)?'<button type="button" class="button primary" data-edit-staff="'+esc(draft.id)+'">'+L('تعديل البيانات','Edit information')+'</button>':'';
+    return back+'<h1>'+esc(staffName(draft))+'</h1><section class="card staff-profile-content">'+
+      staffDraftBadge()+'<p class="hint">'+staffDraftHint()+'</p><dl class="staff-profile-fields">'+
+      [['Email',draft.email],['Phone',draft.phone],['Contract type',t(draft.contractType)],['Branch',branch?.name]].map(([label,value])=>
+        '<div><dt>'+t(label)+'</dt><dd><bdi>'+esc(value||'—')+'</bdi></dd></div>').join('')+'</dl>'+edit+'</section>'+
+      (editingStaff?.id===draft.id?staffEditor():'');
+  }
   const tabs = [['overview', 'Organization overview'], ['attendance', 'Attendance'], ['leaves', 'Leaves'], ['personal', 'Personal profile']];
   let content;
   if (profileTab === 'attendance') {
@@ -1605,6 +1642,7 @@ function gregorianBirthDate(value, today) {
   return '';
 }
 function staffEditor(branches = new Map(state.locations.map(branch => [branch.id, branch.name]))) {
+  const completing=incompleteStaff(editingStaff);
   const input = (label, name, attrs) => '<label>' + t(label) + '<input name="' + name + '" ' + attrs + '></label>';
   const select = (label, name, options, optional = false) => '<label>' + t(label) + '<select name="' + name + '"' +
     (optional ? '' : ' required') + '><option value="">' + t(optional ? 'Choose later' : 'Choose an option') + '</option>' +
@@ -1619,7 +1657,7 @@ function staffEditor(branches = new Map(state.locations.map(branch => [branch.id
   const managers = (state.directManagerChoices??state.staff).filter(person => eligibleDirectManager(state,person,editingStaff?.branchId,editingStaff?.id))
     .map(person => [person.id, staffName(person)]);
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', dateStyle: 'short' }).format(new Date());
-  const form = '<form id="staff-form"><p class="hint">'+t('Complete the required fields. Branch and direct manager may be assigned later.')+'</p><section aria-labelledby="staff-personal-heading">' +
+  const form = '<form id="staff-form"><p class="hint">'+(completing?staffDraftHint():t('Complete the required fields. Branch and direct manager may be assigned later.'))+'</p><section aria-labelledby="staff-personal-heading">' +
     '<h3 id="staff-personal-heading">' + t('Personal information') + '</h3><div class="fields">' +
     input('Arabic name', 'nameAr', 'required maxlength="120" dir="rtl"') +
     input('English name', 'nameEn', 'required maxlength="120" dir="ltr"') +
@@ -1634,7 +1672,7 @@ function staffEditor(branches = new Map(state.locations.map(branch => [branch.id
     '<section aria-labelledby="staff-employment-heading"><h3 id="staff-employment-heading">' +
     t('Employment information') + '</h3><div class="staff-employment-layout"><div class="fields">' +
     select('Job title', 'jobTitle', choices(state.jobTitles ?? jobTitles)) +
-    (state.isCompanyOwner||(state.canManageRolePermissions&&!state.rolePermissions?.[editingStaff?.role]?.managePermissions)?select(language==='ar'?'دور الصلاحية':'Permission role','permissionRole',choices((state.staffRoles??roleOptions).filter(role=>state.isCompanyOwner||!state.rolePermissions?.[role]?.managePermissions||role===editingStaff?.role))):'') +
+    (!completing&&(state.isCompanyOwner||(state.canManageRolePermissions&&!state.rolePermissions?.[editingStaff?.role]?.managePermissions))?select(language==='ar'?'دور الصلاحية':'Permission role','permissionRole',choices((state.staffRoles??roleOptions).filter(role=>state.isCompanyOwner||!state.rolePermissions?.[role]?.managePermissions||role===editingStaff?.role))):'') +
     (branches.size ? select('Branch', 'branchId', [...branches], true) : '') +
     select('Direct manager', 'managerId', managers, true) +
     input('Joining date (Gregorian)', 'joinDate', 'type="date" lang="en" required value="' + esc(today) + '"') +
@@ -1642,7 +1680,8 @@ function staffEditor(branches = new Map(state.locations.map(branch => [branch.id
     select('Annual leave entitlement (days)', 'annualLeave', annualLeaveDays.map(value => [value, value])) +
     input('Current accrued balance', 'currentLeaveBalance', 'type="number" min="-99999" max="99999" step="0.01"') + '</div>' +
     '<div class="staff-contract-fields">'+select('Contract term', 'contractTerm', termChoices) +
-    select('Contract type', 'contractType', choices(contractTypes)) +
+    (completing?'<label>'+t('Contract type')+'<input value="'+esc(t(editingStaff.contractType))+'" readonly></label>'+
+      '<input name="contractType" type="hidden" value="'+esc(editingStaff.contractType)+'">':select('Contract type', 'contractType', choices(contractTypes))) +
     '<div id="contract-custom" hidden>' + input('Contract length in months', 'contractMonths', 'type="number" min="1" max="600" disabled') + '</div></div>' +
     select('Probation period (days)', 'probation', probationDays.map(value => [value, value])) +
     (editingStaff?.probationDays != null && !probationDays.includes(editingStaff.probationDays)
@@ -1653,7 +1692,7 @@ function staffEditor(branches = new Map(state.locations.map(branch => [branch.id
     (editingStaff?.attendanceExempt ? ' checked' : '') + '></label>' +
     '<div id="staff-period-choices">' + (state.workPeriods?.length ? periodChoices(editingStaff ? defaultPeriodIds(editingStaff) : [], 'defaultPeriodId', undefined, editingStaff?.branchId || (state.locations.length===1 ? state.locations[0].id : undefined)) :
       '<p class="hint">' + t('Define a period in Work schedule settings to assign it here.') + '</p>') + '</div></fieldset></section>' +
-    '<section><div data-staff-financial><details class="staff-salary-disclosure"' + (!editingStaff && state.canViewStaffSalary !== false ? ' open' : '') + '><summary><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg> '+
+    '<section><div data-staff-financial><details class="staff-salary-disclosure"' + ((!editingStaff||completing) && state.canViewStaffSalary !== false ? ' open' : '') + '><summary><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg> '+
     t('Salary information') + ' <bdi class="staff-salary-mask">••••••</bdi></summary><div class="fields">' +
     input('Monthly base salary (SAR)', 'salary', 'type="number" min="0.01" max="999999999.99" step="0.01" required') +
     input('Monthly allowances (SAR)', 'allowances', 'type="number" min="0" max="999999999.99" step="0.01" value="0" required') +
@@ -1666,19 +1705,20 @@ function staffEditor(branches = new Map(state.locations.map(branch => [branch.id
     select('GOSI scheme', 'gosiScheme', [['old',t('Old scheme')],['new',t('New scheme')],['none',t('Not subject')]], true) +
     input('GOSI contribution wage (SAR)', 'gosiBase', 'type="number" min="0" max="45000" step="0.01"') +
     select('Subject to SANED', 'gosiSaned', [['yes',t('Yes')],['no',t('No')]]) +
-    '</div></details></div></section><div class="ux-form-footer">' + button(t('Save employee')) + '<button type="button" id="cancel-staff-draft" class="button secondary">'+t('Cancel')+'</button></div></form>';
+    '</div></details></div></section><div class="ux-form-footer">' + button(completing?L('تسجيل الموظف وإرسال الدعوة','Register employee and send invitation'):t('Save employee')) + '<button type="button" id="cancel-staff-draft" class="button secondary">'+t('Cancel')+'</button></div></form>';
   return '<dialog id="staff-dialog" aria-labelledby="staff-title"><header><h2 id="staff-title">' +
     t(editingStaff ? 'Edit employee' : 'Add new employee') + '</h2><button type="button" class="button secondary" id="close-staff" aria-label="' +
     t('Close') + '">×</button></header>' + form + '</dialog>';
 }
 function staff() {
   const branches = new Map(state.locations.map(branch => [branch.id, branch.name]));
-  const directory = state.staff.filter(person => person.status !== 'Removed')
+  const directory = [...(state.staffDrafts??[]),...state.staff.filter(person => person.status !== 'Removed')]
     .sort((a, b) => Number(b.status === 'Active') - Number(a.status === 'Active'));
   const staffTable = people => table(['Name', 'Email', 'Phone', 'Job title', ...(branches.size ? ['Branch'] : []), 'Status', 'Actions'].map(t), people.map(person =>
       [staffProfileNameLink(person), '<bdi>' + esc(person.email) + '</bdi>', '<bdi>' + esc(person.phone || '—') + '</bdi>',
         esc(t(person.jobTitle === null ? 'Unassigned' : person.jobTitle || person.role || 'Unassigned')),
-        ...(branches.size ? [esc(branches.get(person.branchId) ?? '—')] : []), badge(person.status==='Pending activation'&&person.activationEmailSent?'Activation email sent; awaiting activation':person.status),
+        ...(branches.size ? [esc(branches.get(person.branchId) ?? '—')] : []), (incompleteStaff(person)?staffDraftBadge():badge(person.status==='Pending activation'&&person.activationEmailSent?'Activation email sent; awaiting activation':person.status)),
+        incompleteStaff(person)?(canCompleteStaffDraft(person)?'<button type="button" class="button secondary compact" data-edit-staff="'+esc(person.id)+'">'+L('تعديل البيانات','Edit information')+'</button>':''):
         '<div class="activation-actions"><div class="staff-row-menu"><button type="button" class="button secondary compact" popovertarget="staff-actions-' + esc(person.id) + '" aria-label="' + t('Actions') + '">⋯</button><div popover id="staff-actions-' + esc(person.id) + '"><button type="button" class="button secondary compact staff-edit" data-edit-staff="' + esc(person.id) +
           '" aria-haspopup="dialog" aria-label="' + t('Edit employee') + '" title="' + t('Edit employee') + '">' + L('تعديل','Edit') + '</button>' +
           '<button type="button" class="button secondary compact" data-remove-staff="' + esc(person.id) + '">' +
@@ -5059,7 +5099,7 @@ function render() {
   const ticketDivider = $('#main [data-ticket-divider]');
   if (ticketDivider) mountTicketDivider(ticketDivider);
   if (page === 'settings') mountSettingsSearch();
-  if (page === 'recruitment') void mountRecruitment({companyPrefix, bindSideDrawer});
+  if (page === 'recruitment') void mountRecruitment({companyPrefix, bindSideDrawer, openStaffDraft, refreshNotices:refreshManagementAlerts});
   if (page === 'payroll' && state.canViewPayroll !== false) mountPayroll({ state, language, esc, t, save, say, companyPrefix, render, bindSideDrawer });
   if(state.companyView) $('#main').insertAdjacentHTML('afterbegin','<aside class="card" style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px"><strong>'+t('Viewing as account administrator')+'</strong><form method="post" action="'+companyPrefix+'/logout"><button type="submit" class="button secondary compact">'+t('Return to super admin')+'</button></form></aside>');
   const attendanceReport = $('#attendance-report-dialog');
@@ -5256,15 +5296,17 @@ function render() {
     if (editingStaff) {
       const form = $('#staff-form');
       const person = editingStaff;
-      const values = { ...person, permissionRole:person.role??'', nameAr: person.nameAr || person.name, nameEn: person.nameEn || person.name,
+      const completing=incompleteStaff(person);
+      const values = { ...person, permissionRole:person.role??'', nameAr:completing?person.nameAr:person.nameAr||person.name,
+        nameEn:completing?person.nameEn:person.nameEn||person.name,
         birthDateHijri: person.birthDate ? dateText(hijriBirthDate(Date.parse(person.birthDate))) : '',
-        salary: person.salary?.monthlyBase, allowances: person.salary?.monthlyAllowances, otherAllowances: person.salary?.monthlyOtherAllowances,
+        salary: person.salary?.monthlyBase, allowances: person.salary?.monthlyAllowances??(completing?0:undefined), otherAllowances: person.salary?.monthlyOtherAllowances,
         gosiSaned: person.gosiSaned === false ? 'no' : 'yes',
         probation: person.probationDays, annualLeave: person.annualLeaveDays };
       for (const field of form.elements) {
         if (!field.name || ['defaultPeriodId','attendanceExempt'].includes(field.name)) continue;
         field.value = values[field.name] ?? '';
-        if (!field.value) field.required = false;
+        if (!completing && !field.value) field.required = false;
       }
       for (const name of ['contractTerm', 'contractType']) {
         form.elements[name].dispatchEvent(new Event('change', { bubbles: true }));
@@ -5630,6 +5672,9 @@ $('#management-notification-list').onclick = async event => {
   if (!control.hasAttribute('data-management-alert')) return;
   const opened=managementAlerts.find(alert=>alert.id===control.dataset.managementAlert);
   if(opened?.boardId){closeManagementPopup();return;}
+  if(opened?.page?.startsWith('recruitment?')){
+    event.preventDefault();closeManagementPopup();location.hash=opened.page;return;
+  }
   const comment=opened?.comment;
   if(comment){
     event.preventDefault();
@@ -6100,7 +6145,8 @@ $('#main').addEventListener('click', (event) => {
     }
   }
   if (target.dataset.editStaff) {
-    editingStaff = state.staff.find(person => person.id === target.dataset.editStaff && person.status !== 'Removed');
+    editingStaff = state.staff.find(person => person.id === target.dataset.editStaff && person.status !== 'Removed')??
+      state.staffDrafts?.find(person=>person.id===target.dataset.editStaff&&canCompleteStaffDraft(person));
     if (editingStaff) {
       render();
       if (target.hasAttribute('data-edit-contract')) $('#staff-form')?.elements.contractTerm.focus();
@@ -6282,7 +6328,7 @@ function updateAdministratorRegistration(form) {
   }
   form.querySelector('.hint').textContent = minimal
     ? (language === 'ar' ? 'المطلوب الاسم بالعربي والإنجليزي والجوال والبريد الإلكتروني.' : 'Only the Arabic and English names, phone number and email are required.')
-    : t('Complete the required fields. Branch and direct manager may be assigned later.');
+    : incompleteStaff(editingStaff)?staffDraftHint():t('Complete the required fields. Branch and direct manager may be assigned later.');
 }
 function updateSalaryTotal(form) {
   const base = form.elements.salary.valueAsNumber, allowances = form.elements.allowances.valueAsNumber;
@@ -6705,7 +6751,23 @@ $('#main').addEventListener('submit', async (event) => {
     delete values.defaultPeriodId;
     delete values.birthDateHijri;
     delete values.attendanceExempt;
-    if (editingStaff) {
+    if (incompleteStaff(editingStaff)) {
+      const staffId=editingStaff.id;
+      values.contractMonths=values.contractMonths?Number(values.contractMonths):null;
+      if(values.contractType!=='Tamheer'){
+        values.probation=values.probation===''?null:Number(values.probation);
+        values.annualLeave=values.annualLeave===''?null:Number(values.annualLeave);
+      }
+      try {
+        await save('staff/update',{...values,staffId,completeOnboarding:true,periodIds,attendanceExempt:form.elements.attendanceExempt.checked},{refreshView:false});
+      } catch(error) {
+        if(!error.unconfirmedSave&&!(error instanceof TypeError))throw error;
+        const response=await fetch(companyPrefix+'/api/state',{cache:'no-store',signal:AbortSignal.timeout(8000)}).catch(()=>null);
+        const latest=response?.ok?await response.json().catch(()=>null):null;
+        if(!latest?.staff?.some(person=>person.id===staffId))throw error;
+        state=latest;
+      }
+    } else if (editingStaff) {
       const staffId = editingStaff.id;
       const updates = Object.fromEntries(Object.entries(values).filter(([field, value]) =>
         value !== (form.initialValues.get(field) ?? '') && (value !== '' || field === 'managerId' || form.initialValues.has(field))));
@@ -6730,7 +6792,7 @@ $('#main').addEventListener('submit', async (event) => {
       await save('staff', { ...values, periodIds, attendanceExempt: form.elements.attendanceExempt.checked });
     }
     closeStaffDialog();
-  }, editingStaff ? 'Employee updated.' : 'Employee added.', error => {
+  }, incompleteStaff(editingStaff)?L('تم تسجيل الموظف.','Employee registered.'):editingStaff?'Employee updated.':'Employee added.', error => {
     const duplicateFields = {
       'That email is already on the staff list.': 'email',
       'That phone number is already on the staff list.': 'phone',

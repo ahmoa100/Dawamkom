@@ -398,6 +398,7 @@ export default {
   "Monthly allowances (SAR)": "البدلات الشهرية (ريال)",
   "Other allowances": "بدلات أخرى",
   "Pending activation": "بانتظار التفعيل",
+  "Incomplete profile": "بيانات ناقصة",
   "Admin sign-in with Google": "دخول الإدارة بحساب Google",
   "Admin sign-out": "خروج الإدارة",
   "Invitation email was not sent.": "لم يُرسل بريد الدعوة.",
