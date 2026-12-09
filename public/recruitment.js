@@ -353,7 +353,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     if(english) latest.english=english;
     return latest;
   };
-  const drawer = (title, content, onSubmit, routine) => {
+  const drawer = (title, content, onSubmit, routine, afterSave) => {
     const dialog = document.createElement('dialog');
     dialog.className = 'catalog-dialog recruitment-drawer';
     dialog.setAttribute('aria-label', title);
@@ -376,12 +376,14 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         finally { finish(); }
         return;
       }
-      try { await onSubmit(new FormData(form), form); await close(); draw(); }
+      let saved;
+      try { saved = await onSubmit(new FormData(form), form); await close(); draw(); }
       catch (error) { form.querySelector('[role=alert]').textContent = error.message; }
       finally {
         finish();
         form.dispatchEvent(new Event('recruitment-save-finished'));
       }
+      if (!dialog.open) afterSave?.(saved);
     };
     dialog.showModal();
     return dialog;
@@ -1413,7 +1415,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       host.querySelector('[data-recruit=add]').disabled=!selected.size || [...selected.values()].some(stage=>!stage);
     }
   };
-  const form = html => '<form>'+html+'<p role="alert"></p>'+submit('حفظ')+'</form>';
+  const form = (html, label='حفظ') => '<form>'+html+'<p role="alert"></p>'+submit(label)+'</form>';
   const contactActionLabels={'do-not-contact':'عدم التواصل','move-to-tab':'نقل إلى تبويب','add-to-campaign':'إضافة إلى ترشيح'};
   async function saveContactSelection(action,selection,values,version) {
     const fields=Object.fromEntries(values);
@@ -2533,6 +2535,39 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     await navigator.clipboard.writeText(values.join('\n'));
     return 'تم نسخ '+numbers.format(values.length)+(kind==='phone'?' من الأرقام.':' من عناوين البريد الإلكتروني.');
   }
+  const showApplicationEditor = (selected,existing,trigger) => {
+    openApplicationEditor({campaigns:data.campaigns,selected,existing,trigger,save:update,
+      loadForm:async campaign=>(await readView('application-form',{campaign})).form,afterSave:values=>{
+        applicationFormFeedback='';
+        draw();
+        const card=[...host.querySelectorAll('[data-recruit=edit-application-form]')]
+          .find(item=>item.dataset.id===values.campaignId);
+        const status=card?.closest('.job-form-card')?.querySelector('[data-job-form-status]');
+        if(status){status.hidden=false;status.textContent='تم حفظ النموذج.';}
+        (card??host.querySelector('[data-recruit=edit-application-form]'))?.focus();
+      }});
+  };
+  const openCampaignCreator = (forApplication=false) => {
+    const picker=criterionPicker();
+    const hint=forApplication?'<p class="hint">أنشئ ترشيحًا جديدًا لربط النموذج به، ثم أكمل إعداد النموذج.</p>':'';
+    drawer('ترشيح جديد',form(hint+field('title','اسم الترشيح',true)+field('job','الوظيفة',true)+
+      '<label>المصدر<select name="source" required>'+options(sources(),'jadarat')+'</select></label>'+
+      '<label>الفرع<select name="branch" required>'+options({all:'كل الفروع',...Object.fromEntries(data.branches.map(item=>[item.id,item.name]))},data.branches[0]?.id??'all')+'</select></label>'+
+      field('deadline','تاريخ الإغلاق',true,'date')+'<label>ملاحظات الفرصة<textarea name="criteria" maxlength="500">'+esc(data.criteria)+'</textarea></label>'+picker.html,
+      forApplication?'حفظ ومتابعة':'حفظ'),
+      async (values,element)=>{
+        await update({operation:'campaign',...Object.fromEntries(values),scorecard:picker.read(element)});
+        const created=data.campaigns.at(-1).id;
+        if(!forApplication) {
+          campaignId=created;
+          campaignLoad=null;
+        }
+        return created;
+      },undefined,forApplication?created=>{
+        if(created&&host.isConnected&&mode==='forms')
+          showApplicationEditor(created,null,host.querySelector('[data-recruit=edit-application-form]'));
+      }:undefined);
+  };
   host.onclick = async event => {
     const stageMenu=host.querySelector('.recruitment-stage-menu[open]');
     if(stageMenu&&!stageMenu.contains(event.target))stageMenu.open=false;
@@ -2878,22 +2913,13 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       if(!data.access.edit)return;
       const selected=id||campaignId;
       if(!selected&&!data.campaigns.some(item=>!item.applicationForm)){
-        host.querySelector('[data-recruit-error]').textContent='أنشئ ترشيحًا جديدًا لإضافة نموذج تقديم له.';
+        openCampaignCreator(true);
         return;
       }
       control.disabled=true;
       try{
         const existing=selected?(await readView('application-form',{campaign:selected})).form:null;
-        openApplicationEditor({campaigns:data.campaigns,selected,existing,trigger:control,save:update,
-          loadForm:async campaign=>(await readView('application-form',{campaign})).form,afterSave:values=>{
-            applicationFormFeedback='';
-            draw();
-            const card=[...host.querySelectorAll('[data-recruit=edit-application-form]')]
-              .find(item=>item.dataset.id===values.campaignId);
-            const status=card?.closest('.job-form-card')?.querySelector('[data-job-form-status]');
-            if(status){status.hidden=false;status.textContent='تم حفظ النموذج.';}
-            (card??host.querySelector('[data-recruit=edit-application-form]'))?.focus();
-          }});
+        showApplicationEditor(selected,existing,control);
       }catch(error){host.querySelector('[data-recruit-error]').textContent=error.message;}
       finally{control.disabled=false;}
     }
@@ -3004,16 +3030,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         if(!matches.length) city.options[0].textContent='لا توجد مدينة مطابقة';
       };
     } else if (action==='campaign') {
-      const picker = criterionPicker();
-      drawer('ترشيح جديد',form(field('title','اسم الترشيح',true)+field('job','الوظيفة',true)+
-        '<label>المصدر<select name="source" required>'+options(sources(),'jadarat')+'</select></label>'+
-        '<label>الفرع<select name="branch" required>'+options({all:'كل الفروع',...Object.fromEntries(data.branches.map(item=>[item.id,item.name]))},data.branches[0]?.id??'all')+'</select></label>'+
-        field('deadline','تاريخ الإغلاق',true,'date')+'<label>ملاحظات الفرصة<textarea name="criteria" maxlength="500">'+esc(data.criteria)+'</textarea></label>'+picker.html),
-        async (values,element)=>{
-          await update({operation:'campaign',...Object.fromEntries(values),scorecard:picker.read(element)});
-          campaignId=data.campaigns.at(-1).id;
-          campaignLoad=null;
-        });
+      openCampaignCreator();
     } else if (action==='scorecard') {
       const picker = criterionPicker(campaign());
       drawer('معايير الترشيح',form(picker.html),

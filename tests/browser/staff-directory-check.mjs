@@ -162,7 +162,7 @@ try {
       console.log('Recruitment browser check: '+contactCount+' contacts, '+raw.byteLength+' bytes on the first page, '+readyMs+'ms to rows.');
     }
     await page.locator('[data-recruit=mode][data-id=campaigns]').click();
-    await page.locator('[data-recruit=open]').click();
+    await page.locator('[data-recruit=open][data-id=candidate-review-fixture]').click();
     const campaignToolbar=page.locator('.recruitment-campaign-toolbar');
     await campaignToolbar.getByRole('button',{name:'تعديل المراحل',exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'تحديد مرشحين',exact:true}).count(),0);
@@ -446,6 +446,56 @@ try {
       assert.equal(record.name,item.name);
       assert.equal(saved.filter(row=>row.phone===item.phone).length,1);
     }
+    await page.reload();
+    await page.locator('[data-recruit=mode][data-id=forms]').click();
+    const createForm=page.getByRole('button',{name:'إنشاء نموذج تقديم',exact:true});
+    const builder=page.getByRole('dialog',{name:'إنشاء نموذج تقديم'});
+    const formTitle=builder.getByRole('textbox',{name:'عنوان النموذج'});
+    const saveForm=async title=>{
+      await formTitle.fill(title);
+      await builder.getByRole('button',{name:'حفظ النموذج',exact:true}).click();
+      await builder.waitFor({state:'hidden'});
+      await page.getByRole('heading',{name:title,exact:true}).waitFor();
+    };
+    if(width===1240){
+      await createForm.click();
+      await builder.locator('[name=campaignId]').selectOption('candidate-review-fixture');
+      await saveForm('نموذج للترشيح الموجود');
+    }
+    await createForm.click();
+    const newCampaign=page.getByRole('dialog',{name:'ترشيح جديد',exact:true});
+    const campaignTitle='ترشيح للتقديم '+width;
+    await newCampaign.getByRole('textbox',{name:'اسم الترشيح'}).fill(campaignTitle);
+    await newCampaign.getByRole('textbox',{name:'الوظيفة'}).fill('موظف استقبال');
+    await newCampaign.locator('[name=deadline]').evaluate(node=>{
+      node.value=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
+      node.dispatchEvent(new Event('input',{bubbles:true}));
+      node.dispatchEvent(new Event('change',{bubbles:true}));
+    });
+    if(process.env.DAWAMAK_FORM_EVIDENCE)
+      await page.screenshot({path:join(process.env.DAWAMAK_FORM_EVIDENCE,'campaign-'+width+'.png'),animations:'disabled'});
+    const continueToForm=newCampaign.getByRole('button',{name:'حفظ ومتابعة',exact:true});
+    if(width===1240){
+      await page.route('**/api/recruitment?**',route=>route.request().method()==='POST'
+        ? route.fulfill({status:400,json:{error:'تعذّر الحفظ التجريبي'}}) : route.continue());
+      await continueToForm.click();
+      await newCampaign.getByText('تعذّر الحفظ التجريبي',{exact:true}).waitFor();
+      assert.equal(await newCampaign.getByRole('textbox',{name:'اسم الترشيح'}).inputValue(),campaignTitle);
+      await page.unroute('**/api/recruitment?**');
+    }
+    await continueToForm.click();
+    await newCampaign.waitFor({state:'hidden'});
+    await builder.waitFor();
+    const selected=builder.locator('select[name=campaignId] option:checked');
+    assert.equal(await selected.textContent(),campaignTitle);
+    assert.equal(await formTitle.inputValue(),'التقديم على موظف استقبال');
+    if(process.env.DAWAMAK_FORM_EVIDENCE)
+      await page.screenshot({path:join(process.env.DAWAMAK_FORM_EVIDENCE,'builder-'+width+'.png'),animations:'disabled'});
+    const formName='نموذج استقبال '+width;
+    await saveForm(formName);
+    await page.reload();
+    await page.locator('[data-recruit=mode][data-id=forms]').click();
+    await page.getByRole('heading',{name:formName,exact:true}).waitFor();
     assert.deepEqual(errors,[]);
     await context.close();
   }
