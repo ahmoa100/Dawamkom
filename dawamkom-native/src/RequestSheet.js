@@ -38,6 +38,10 @@ export function RequestDetails({request, onClose, children}) {
   const {rows, summary} = requestApprovalTrace(request, language, translate);
   return <Sheet visible={Boolean(request)} title={request ? requestLabel(request.type, language, request.excuseType) : ''} onClose={onClose}>
     {request && <>
+      {request.employee ? <View style={st.requester}>
+        <Text style={t(13, 400, c.muted)}>{translate("مقدّم الطلب", "Requested by", "申请人")}</Text>
+        <Text style={t(17, 700, c.text)}>{request.employee}</Text>
+      </View> : null}
       {line(translate("الحالة", "Status", "状态"), requestStatus(request.status, language))}
       {line(translate("الاعتماد", "Approval", "审批"), request.autoApproved ? translate("اعتماد تلقائي بواسطة النظام — إداري دون مدير مباشر", "Automatically approved by the system for an administrator without a direct manager", "该管理员没有直属经理，系统已自动批准") : null)}
       {line(translate("المدة", "Duration", "时段"), requestDates(request))}
@@ -115,6 +119,7 @@ function ApprovalTimeline({rows, summary}) {
 
 const useStyles = createThemedStyles((c) => ({
   header: {flexDirection: 'row-reverse', alignItems: 'center', gap: 12, marginBottom: 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: c.line},
+  requester: {gap: 4, marginBottom: 16},
   period: {borderWidth: 1, borderColor: c.line, borderRadius: 12, paddingHorizontal: 10, paddingBottom: 10, paddingTop: 20, gap: 8, marginTop: 11, marginBottom: 0},
   legend: {position: 'absolute', top: -12, right: 10, paddingHorizontal: 6, backgroundColor: c.panel},
   timeline: {marginTop: 8, marginBottom: 16, padding: 14, borderWidth: 1, borderRadius: 16, borderColor: c.line, backgroundColor: c.panel},
