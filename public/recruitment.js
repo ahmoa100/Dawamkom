@@ -110,30 +110,6 @@ function bindPastedRecruitmentContact(dialog,numbers) {
 }
 const stageNames = { hr: 'مقابلة الموارد البشرية', language: 'اختبار اللغة', manager: 'مقابلة المدير العام', decision: 'مراجعة القرار' };
 const intakeStatuses = {contact:'تواصل أولي',form:'النموذج مكتمل',pool:'بنك المرشحين'};
-const criterionGlyphs = {
-  E:'M20 12h-8v12h8m-8-6h6',
-  '👔':'m12 12 4 3 4-3m-4 3-2 7 2 3 2-3-2-7',
-  '💬':'M10 12h12v10h-7l-5 3Zm3 4h6m-6 3h4',
-  '📚':'M10 13c2-1 4-1 6 1 2-2 4-2 6-1v10c-2-1-4-1-6 1-2-2-4-2-6-1Zm6 1v10',
-  '🎓':'m8 16 8-4 8 4-8 4Zm3 2v4c3 2 7 2 10 0v-4m3-2v6',
-  '🤝':'m8 17 3-4 4 1m9 3-3-4h-4l-4 4 2 2 3-2 4 4-4 4-6-4-2-3m10 5-3-3',
-  '🗓':'M10 14h12v11H10Zm0 4h12m-9-6v4m6-4v4m-5 5 1.5 1.5L19 19',
-  '🧩':'M10 13h4v-1a2 2 0 0 1 4 0v1h4v4h-1a2 2 0 0 0 0 4h1v4H10v-4h1a2 2 0 0 0 0-4h-1Z',
-  '💻':'M10 13h12v10H10Zm-2 12h16m-10-9-2 2 2 2m4-4 2 2-2 2',
-  '★':'m16 12 2 4 5 .7-3.5 3.4.8 4.9-4.3-2.3-4.3 2.3.8-4.9L9 16.7l5-.7Z',
-};
-const criterionShield = 'M16 2C12 5.5 7 7 2.5 8v8c0 9 4.8 14 13.5 20 8.7-6 13.5-11 13.5-20V8C25 7 20 5.5 16 2Z';
-let criterionBadgeId = 0;
-const criterionBadge = icon => {
-  const mask = 'criterion-cutout-'+ ++criterionBadgeId;
-  return '<span class="recruitment-criterion-badge" aria-hidden="true"><svg viewBox="0 0 32 38" focusable="false">'+
-    '<mask id="'+mask+'" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="38">'+
-    '<path fill="white" d="'+criterionShield+'"/>'+
-    '<g fill="none" stroke="black" stroke-linejoin="round" stroke-linecap="round">'+
-    '<path stroke-width="1.15" d="M16 5.5C12.8 8 8.7 9.2 5.5 10.1V16c0 7.4 3.8 11.8 10.5 16.7 6.7-4.9 10.5-9.3 10.5-16.7v-5.9C23.3 9.2 19.2 8 16 5.5Z"/>'+
-    '<path stroke-width="1.8" d="'+(criterionGlyphs[icon]??criterionGlyphs['★'])+'"/></g></mask>'+
-    '<path fill="white" mask="url(#'+mask+')" d="'+criterionShield+'"/></svg></span>';
-};
 const scoreLabels = {english:'اللغة الإنجليزية',teaching:'التدريس التجريبي',communication:'التواصل داخل الفصل'};
 const stageChannels = {whatsapp:'واتساب',email:'إيميل'};
 const stageMessageTokens = {name:'{{الاسم}}',date:'{{التاريخ}}',time:'{{الوقت}}'};
@@ -1503,9 +1479,9 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     const selected = new Set((current?.scorecard??[]).map(rule=>rule.id));
     const choices = (data.criteriaLibrary??[]).filter(item=>!item.archived||selected.has(item.id));
     const html = '<fieldset class="recruitment-criteria-picker"><legend>معايير الترشيح</legend>'+
-      '<p class="hint">درجة كل معيار من ١٠.</p><div class="recruitment-criteria-grid">'+choices.map(({id,label,icon,archived})=>
+      '<p class="hint">درجة كل معيار من ١٠.</p><div class="recruitment-criteria-grid">'+choices.map(({id,label,archived})=>
         '<label class="recruitment-criterion-option"><input type="checkbox" data-criterion="'+esc(id)+'"'+
-        (selected.has(id)?' checked':'')+'>'+criterionBadge(icon)+'<span>'+esc(label)+(archived?' · محذوف من المكتبة':'')+'</span></label>').join('')+
+        (selected.has(id)?' checked':'')+'><span>'+esc(label)+(archived?' · محذوف من المكتبة':'')+'</span></label>').join('')+
       '</div></fieldset>';
     return {html,read:dialog=>[...dialog.querySelectorAll('[data-criterion]:checked')].map(input=>({id:input.dataset.criterion}))};
   };
