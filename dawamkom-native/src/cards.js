@@ -35,7 +35,7 @@ export function ApprovalCard({request, onOpen, onDecide, ownName}) {
   const {label: translate, language} = useLanguage();
   const {type: t, row, text} = useLayout();
   const own = Boolean(ownName);
-  const title = requestLabel(request.type, language);
+  const title = requestLabel(request.type, language, request.excuseType);
   const name = own ? ownName : request.employee;
   const time = request.excuseTime || request.proposedIn || request.proposedOut;
   return <View style={st.card}>
@@ -91,7 +91,7 @@ export function HistoryCard({request, onOpen}) {
     <Pressable accessibilityRole="button" onPress={onOpen} style={({pressed}) => [st.compact, pressed && {opacity: 0.85}]}>
       <View style={[st.compactTop, row]}>
         <Text numberOfLines={1} style={[t(14, 700), {flex: 1}]}>{shortName(request.employee)}</Text>
-        <Badge tone="neutral" label={requestLabel(request.type, language)} pill/>
+        <Badge tone="neutral" label={requestLabel(request.type, language, request.excuseType)} pill/>
       </View>
       <Text numberOfLines={1} style={[t(12, 400, c.text, {lineHeight: 17}), {marginTop: 5}]}>{[requestDates(request), requestStatus(request.status, language)].filter(Boolean).join(' · ')}</Text>
     </Pressable>

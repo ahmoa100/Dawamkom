@@ -13,7 +13,12 @@ export const punchMessages = {
   cooldown: ['لم تُسجل البصمة: انتظر قليلًا قبل تسجيل بصمة أخرى.', 'Punch not recorded: wait before recording another punch.', "未记录打卡：请稍后再试。"],
   uncertain: ['تعذّر تأكيد وصول البصمة بسبب مشكلة في الاتصال أو الخادم. راجع سجل الحضور قبل إعادة المحاولة؛ قد تكون وصلت.', 'Could not confirm your punch because of a connection or server problem. Check your attendance record before retrying; it may have arrived.', "无法确认打卡是否送达。请先查看考勤记录，再决定是否重试。"],
   savedIn: ['تم حفظ بصمة الحضور بنجاح.', 'Your clock-in was saved successfully.', "上班打卡已保存。"],
-  savedOutside: ['تم حفظ البصمة خارج الوقت المسموح. يمكنك تقديم طلب تغيير فترة.', 'Punch saved outside the allowed time window. You can request a shift change.', "打卡已保存，但超出允许时间。您可以申请调班。"],
+  outsideShiftReview: ['لم تُسجّل البصمة في الحضور. يمكنك تقديم طلب تغيير فترة لمراجعة المحاولة.', 'The punch was not recorded in Attendance. You can request a shift change to review the attempt.', '此打卡未计入考勤。您可以申请调班以便审核。'],
+  localSaveUnverified: ['تعذّر التحقق من حفظ البصمة على هذا الجهاز. راجع سجل الحضور قبل إعادة المحاولة.', 'Could not verify that your punch was saved on this device. Check Attendance before trying again.', '无法确认本机是否保存了打卡。重试前请查看考勤。'],
+  clockInQueued: ['حُفظت بصمة الحضور على هذا الجهاز بانتظار المزامنة.', 'Clock-in saved on this device. Waiting to sync.', '上班打卡已保存到本机，等待同步。'],
+  clockOutQueued: ['حُفظت بصمة الانصراف على هذا الجهاز بانتظار المزامنة.', 'Clock-out saved on this device. Waiting to sync.', '下班打卡已保存到本机，等待同步。'],
+  clockInConfirmed: ['تم تأكيد بصمة الحضور.', 'Clock-in confirmed.', '上班打卡已确认。'],
+  clockOutConfirmed: ['تم تأكيد بصمة الانصراف.', 'Clock-out confirmed.', '下班打卡已确认。'],
   savedOut: ['تم حفظ بصمة الانصراف بنجاح.', 'Your clock-out was saved successfully.', "下班打卡已保存。"],
   savedOutMissingIn: ['تم حفظ بصمة الانصراف، لكن بصمة الدخول مفقودة.', 'Your clock-out was saved, but your clock-in is missing.', "下班打卡已保存，但缺少上班记录。"],
 };
@@ -60,8 +65,8 @@ export async function submitPunch({timing, nextPunch, hasLocations, anywhere, on
   }
   if (result.saved !== true) { report('uncertain'); return; }
   if (result.outsideTimeWindow) {
-    report('savedOutside', 'notice');
-    return result;
+    report('outsideShiftReview');
+    return;
   }
   report(timing.kind === 'in' ? 'savedIn' : nextPunch !== 'out' ? 'savedOutMissingIn' : 'savedOut','success');
   return result;

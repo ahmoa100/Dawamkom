@@ -8,7 +8,7 @@ import {Badge, Gradient, IconButton, SectionHeading} from './ui';
 import {Icon, requestIcon} from './icons';
 import {attendanceState} from './attendance-model.mjs';
 import {clock, clockRange, dateText, hhmm, requestDates, riyadhHour, weekdayOf} from './format';
-import {requestLabel, requestStatus} from './labels';
+import {attendancePermissionSubtype, requestChoiceTypes, requestLabel, requestStatus} from './labels';
 import {ApprovalCard, Button} from './cards';
 import {queuedPunchRejection} from './punch-feedback';
 import {pendingTeamRequests} from './request-list.mjs';
@@ -26,13 +26,12 @@ export {attendanceState} from './attendance-model.mjs';
 const shortcutMeta = {
   'Missed punch': ['تصحيح البصمة', 'correction'],
   leave: ['إجازة', 'leave'],
-  'Attendance excuse': ['الاستئذان', 'excuse'],
   'document-wallet': ['محفظة المستندات', 'wallet'],
   'follow-up': ['مركز المتابعة', null],
 };
 export function shortcuts(session) {
-  const types = session.attendanceTypes ?? [];
-  return ['Missed punch', 'leave', 'Attendance excuse', 'document-wallet', 'follow-up'].filter(type =>
+  const types = requestChoiceTypes(session.attendanceTypes ?? [],session.permissionRequestTypes);
+  return requestChoiceTypes(['Missed punch', 'leave', 'Attendance excuse', 'document-wallet', 'follow-up']).filter(type =>
     type === 'document-wallet' ? session.canViewDocuments || session.canManageDocuments : type === 'follow-up' ? session.canManageFollowUp :
     type === 'leave' ? (session.leaveTypes ?? []).length : types.includes(type));
 }
@@ -40,7 +39,7 @@ export function shortcuts(session) {
 function shortcutDetails(type, language, label) {
   if (type === 'document-wallet') return [label('محفظة المستندات', 'Documents', '文档'), 'wallet'];
   if (type === 'follow-up') return [label('مركز المتابعة', 'Follow-up centre', '跟进中心'), null];
-  return [requestLabel(type, language), shortcutMeta[type]?.[1] ?? requestIcon(type)];
+  return [requestLabel(type, language), attendancePermissionSubtype(type) ? 'excuse' : shortcutMeta[type]?.[1] ?? requestIcon(type)];
 }
 
 export default function Home({session, shortcutAccount, now, punches, busy, onPunch, onOpenTeamAttendance, onOpenRequests, onShortcut, onOpenRequest, onDecide}) {
@@ -52,9 +51,10 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
   const {type: t, row} = useLayout();
   const firstName = ((rtl ? session.nameAr : session.nameEn) || session.name || '').trim().split(/\s+/u)[0];
   const greeting = (riyadhHour(now) < 12 ? label("صباح الخير،", "Good morning,", "早上好，") : label("مساء الخير،", "Good evening,", "晚上好，")) + (firstName ? ' ' + firstName : '');
-  const {elapsed, logs, working} = attendanceState(session, now, punches);
+  const {elapsed, logs, working, checkoutMissing, absent} = attendanceState(session, now, punches);
   const latest = Object.values(logs?.notices ?? {}).sort((a, b) => b.capturedAt - a.capturedAt)[0];
-  const punchState = latest?.status === 'pending' ? label('بانتظار المزامنة', 'Pending sync') : working ? label('في العمل', 'At work', '工作中') : logs?.departure ?
+  const punchState = latest?.status === 'pending' ? label('بانتظار المزامنة', 'Pending sync') : checkoutMissing ?
+    label('سجل غير مكتمل', 'Incomplete record', '考勤记录不完整') : absent ? label('غياب', 'Absent', '缺勤') : working ? label('في العمل', 'At work', '工作中') : logs?.departure ?
     label('خارج وقت العمل', 'Off duty', '已下班') : logs?.arrival ? label('تم تسجيل الحضور', 'Clock-in recorded') :
     logs ? label('لم تسجل بعد', 'No punch yet', '尚未打卡') : '—';
   const display = value => value?.time ? clock(Date.parse(value.time), session.timeFormat, language) : '—';
@@ -64,10 +64,11 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
   const summary = session.teamSummary;
   const flexibleOrWindows = (session.punchWindows ?? []).length || session.lastFlexiblePunch;
   const kind = session.timingKind ?? session.nextPunch;
-  const punchLabel = flexibleOrWindows ? (kind === 'out' ? label("تسجيل خروج", "Clock out", "下班打卡") : label("تسجيل حضور", "Clock in", "上班打卡")) : (kind === 'out' ? label("تسجيل الانصراف", "Clock out", "下班打卡") : label("تسجيل البصمة", "Record attendance", "考勤打卡"));
+  const closed = checkoutMissing && session.punchAllowed === false;
+  const punchLabel = closed ? label('انتهت نافذة الانصراف','Checkout window closed','下班打卡窗口已关闭') : flexibleOrWindows ? (kind === 'out' ? label("تسجيل خروج", "Clock out", "下班打卡") : label("تسجيل حضور", "Clock in", "上班打卡")) : (kind === 'out' ? label("تسجيل الانصراف", "Clock out", "下班打卡") : label("تسجيل البصمة", "Record attendance", "考勤打卡"));
   const storageKey = 'dawamkom-native-shortcuts:' + shortcutAccount;
   const defaults = shortcuts(session);
-  const choices = [...new Set([...defaults, ...(session.leaveTypes ?? []), ...(session.attendanceTypes ?? [])])];
+  const choices = [...new Set([...defaults, ...(session.leaveTypes ?? []), ...requestChoiceTypes(session.attendanceTypes ?? [],session.permissionRequestTypes)])];
   const [saved, setSaved] = React.useState(null);
   const [draft, setDraft] = React.useState(null);
   const [saving, setSaving] = React.useState(false);
@@ -82,7 +83,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
     });
     return () => { active = false; };
   }, [storageKey]);
-  const quick = (saved?.storageKey === storageKey ? saved.selected ?? defaults : defaults)
+  const quick = [...new Set(requestChoiceTypes(saved?.storageKey === storageKey ? saved.selected ?? defaults : defaults))]
     .filter(type => choices.includes(type));
   const saveShortcuts = async () => {
     setSaving(true);
@@ -114,7 +115,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
         <Text style={t(14, 400, c.muted, {lineHeight: 19})}>{clockRange(period.start, period.end, session.timeFormat, language)}</Text>
       </View>)}
       <View style={[st.totals, row]}>
-        {[[label("الحضور", "Clock-in", "上班"), display(logs?.arrival), logs?.notices?.arrival], [label("الانصراف", "Clock-out", "下班"), display(logs?.departure), logs?.notices?.departure], [label("ساعات العمل", "Hours worked", "工作时长"), hhmm(elapsed)]].map(([name, value, notice]) =>
+        {[[label("الحضور", "Clock-in", "上班"), display(logs?.arrival), logs?.notices?.arrival], [label("الانصراف", "Clock-out", "下班"), display(logs?.departure), logs?.notices?.departure], [label("ساعات العمل", "Hours worked", "工作时长"), checkoutMissing && !elapsed ? '—' : hhmm(elapsed)]].map(([name, value, notice]) =>
           <View key={name} style={st.total}>
             <Text style={t(10, 400, c.soft, {lineHeight: 14})}>{name}</Text>
             <Text style={[t(16, 700, c.text, {lineHeight: 24}), {marginTop: 3}]}>{value}</Text>
@@ -130,7 +131,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
         <Text key={key} accessibilityLiveRegion="polite" style={t(13, 650, mode === 'light' ? badge.red[1] : '#ffd2cf')}>
           {(key === 'arrival' ? label('حضور', 'Clock-in') : label('انصراف', 'Clock-out')) + ' · ' + dateText(notice.capturedAt) + ' · ' + clock(notice.capturedAt, session.timeFormat, language) + ' — ' + label(...queuedPunchRejection(notice.error))}
         </Text>)}
-      <Pressable accessibilityRole="button" disabled={busy} onPress={onPunch} style={({pressed}) => [st.punch, row, (pressed || busy) && {opacity: 0.75}]}>
+      <Pressable accessibilityRole="button" disabled={busy || closed} onPress={onPunch} style={({pressed}) => [st.punch, row, (pressed || busy || closed) && {opacity: 0.75}]}>
         <View style={st.punchHighlight}/>
         <Image source={fingerprint} style={st.fingerprint}/>
         <Text style={t(16, 700, c.white, {lineHeight: 24})}>{punchLabel}</Text>
@@ -216,7 +217,7 @@ export function RequestRow({request, onPress}) {
   return <Pressable accessibilityRole="button" onPress={onPress} style={({pressed}) => [st.row, row, pressed && {opacity: 0.85}]}>
     <View style={st.iconBox}><Icon name={requestIcon(request.type)} size={24} color={c.mint} width={2.4}/></View>
     <View style={{flex: 1, marginRight: 10, marginLeft: 10}}>
-      <Text numberOfLines={1} style={t(14, 700, c.text, {lineHeight: 21})}>{requestLabel(request.type, language) + (request.periodName ? ' · ' + request.periodName : '')}</Text>
+      <Text numberOfLines={1} style={t(14, 700, c.text, {lineHeight: 21})}>{requestLabel(request.type, language, request.excuseType) + (request.periodName ? ' · ' + request.periodName : '')}</Text>
       <Text numberOfLines={1} style={[t(12, 400, c.muted, {lineHeight: 17}), {marginTop: 5}]}>{requestDates(request)}</Text>
     </View>
     <Badge status={request.status} label={requestStatus(request.status, language)}/>

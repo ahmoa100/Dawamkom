@@ -13,11 +13,11 @@ export function employeeNotices(latest, now = Date.now(), language = 'ar') {
       title: task.deliveryPending ? translate("بانتظار اعتماد التسليم", "Awaiting delivery approval", "待验收") : translate("مهمة مسندة إليك", "Task assigned to you", "有任务分配给您"), body: task.name, date: task.dueOn || task.expiresOn, task});
   }
   for (const r of pendingTeamRequests(latest)) items.push({id: r.browser ? 'browser:' + r.id + ':' + r.approvalIndex : 'approval:' + r.id,
-    action: true, title: r.browser ? translate("طلب تغيير متصفح", "Browser change request", "浏览器变更申请") : translate("طلب يحتاج موافقتك", "Request awaiting your approval", "有申请待您审批"), body: r.employee + ' · ' + requestLabel(r.type, language), date: r.submittedOn, request: r});
+    action: true, title: r.browser ? translate("طلب تغيير متصفح", "Browser change request", "浏览器变更申请") : translate("طلب يحتاج موافقتك", "Request awaiting your approval", "有申请待您审批"), body: r.employee + ' · ' + requestLabel(r.type, language, r.excuseType), date: r.submittedOn, request: r});
   for (const alert of latest.documentAlerts ?? []) items.push({id: 'document:' + alert.id + ':' + alert.name + ':' + alert.expiresOn,
     documentAlert: true, action: true, title: translate("مستند يحتاج انتباهك", "Document needs attention", "有文档待处理"), body: alert.name, date: alert.expiresOn});
   for (const r of latest.ownRequests ?? []) items.push({id: 'request:' + r.id + ':' + r.status, action: false,
-    title: requestLabel(r.type, language), body: requestStatus(r.status, language), date: r.decidedAt || r.submittedOn || r.date, ownRequest: r});
+    title: requestLabel(r.type, language, r.excuseType), body: requestStatus(r.status, language), date: r.decidedAt || r.submittedOn || r.date, ownRequest: r});
   for (const r of latest.attendanceReminders ?? []) items.push({id: 'reminder:' + r.id + ':' + r.bodyAr, action: false,
     title: translate("تذكير الدوام", "Attendance reminder", "考勤提醒"), body: language === 'ar' ? r.bodyAr : language === 'en' ? r.bodyEn : undefined, expiresAt: r.expiresAt});
   return items.filter(i => !i.expiresAt || i.expiresAt > now);

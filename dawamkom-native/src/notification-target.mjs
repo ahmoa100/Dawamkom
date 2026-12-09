@@ -7,9 +7,6 @@ export function notificationTarget(response) {
   const match = url.pathname.match(/^(\/company\/[^/]+)\/employee\/?$/);
   if (!match) return null;
   const tab = url.hash === '#requests' ? 'requests' : url.hash === '#attendance' ? 'attendance' : 'home';
-  if (tab === 'requests' && typeof data.reminderId === 'string' && data.reminderId.startsWith('device-review-')) {
-    return {prefix: match[1], tab, scope: 'team'};
-  }
   const decision = typeof data.reminderId === 'string' && data.reminderId.match(/^request-decision-(.+)$/);
   return {prefix: match[1], tab, ...(tab === 'requests' && decision && {requestId: decision[1]})};
 }

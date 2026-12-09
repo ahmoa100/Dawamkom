@@ -1,8 +1,8 @@
 import React from 'react';
 import {useLanguage} from './language';
-import {teamMatchesStatus, teamPeople, teamShiftBlocks, teamStatusBoundaries} from './attendance-model.mjs';
+import {permissionPunch, personalAttendanceCard, personalDepartureExcused, teamMatchesStatus, teamPeople, teamShiftBlocks, teamStatusFilters} from './attendance-model.mjs';
 import {requestLabel} from './labels';
-import {ActivityIndicator, Alert, Animated, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Alert, Animated, Pressable, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {createThemedStyles, useLayout, useTheme} from './theme';
 import {Gradient} from './ui';
@@ -23,8 +23,6 @@ function mix(a, p, b) {
 }
 const glow = {complete: '#25cb83', issue: '#ed5265', missing: '#e3ab48'};
 const attendanceLabels = translate => ({
-  working: translate('في العمل', 'At work', '工作中'),
-  shortfall: translate('نقص ساعات', 'Insufficient hours', '工时不足'),
   complete: translate('حضور مكتمل', 'Attendance complete', '考勤完整'),
   issue: translate('بصمة ناقصة أو غياب', 'Missing punch or absence', '缺卡或缺勤'),
   missing: translate('بصمة ناقصة', 'Missing punch', '缺卡'),
@@ -42,8 +40,15 @@ const teamDuration = (minutes, language) => {
   return language === 'ar' ? indic(h) + ' س ' + indic(rest) + ' د' :
     language === 'zh-CN' ? h + ' 小时 ' + rest + ' 分钟' : h + ' h ' + rest + ' min';
 };
+const formatPunch = (punch,{name,missing,permissionMissed},translate,language,timeFormat) => {
+  const permission = translate('استئذان','Permission','已获准');
+  const withPermission = punch?.arrivalWithPermission || punch?.departureWithPermission;
+  const excusedWithoutPunch = !punch && permissionMissed;
+  return [withPermission || excusedWithoutPunch ? permission : name,
+    punch ? clock(Date.parse(punch.time),timeFormat,language) : excusedWithoutPunch ? '—' : missing];
+};
 
-export default function Attendance({session, api, now = session.serverNow, onCorrection, scrollY, onShareAction, onOwnHeight}) {
+export default function Attendance({session, api, onCorrection, scrollY, onShareAction, onOwnHeight}) {
   const {c} = useTheme();
   const st = useStyles();
   const {label: translate, language} = useLanguage();
@@ -77,7 +82,7 @@ export default function Attendance({session, api, now = session.serverNow, onCor
         })}
       </View>}
     </View>
-    {own ? <Own session={session} api={api} onCorrection={onCorrection}/> : <Team session={session} now={now} api={api} scrollY={scrollY} top={top} onShareAction={onShareAction}/>}
+    {own ? <Own session={session} api={api} onCorrection={onCorrection}/> : <Team session={session} api={api} scrollY={scrollY} top={top} onShareAction={onShareAction}/>}
   </View>;
 }
 
@@ -87,12 +92,13 @@ function Own({session, api, onCorrection}) {
   const light = mode === 'light';
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
+  const {width, fontScale} = useWindowDimensions();
+  const compactWeekdays = language === 'ar' && (width < 350 || fontScale > 1.2);
   const today = session.today;
   const [month, setMonth] = React.useState(today.slice(0, 7));
   const [days, setDays] = React.useState(null);
   const [error, setError] = React.useState('');
   const [selected, setSelected] = React.useState(today);
-  const [width, setWidth] = React.useState(0);
   React.useEffect(() => { setDays(null); }, [month, session.staffId]);
   React.useEffect(() => {
     let live = true;
@@ -107,7 +113,9 @@ function Own({session, api, onCorrection}) {
   const go = delta => { const next = addMonth(month, delta); setMonth(next); setSelected(next === today.slice(0, 7) ? today : next + '-01'); };
   const first = new Date(month + '-01T12:00:00Z').getUTCDay();
   const count = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).getUTCDate();
-  const cell = width ? (width - 30) / 7 : 46;
+  const weekCount = Math.ceil((first + count) / 7);
+  const weekdayLabels = language === 'ar' ? weekdays : weekdays.map((_, i) =>
+    new Intl.DateTimeFormat(language, {weekday: 'short', timeZone: 'UTC'}).format(new Date(Date.UTC(2026, 10, 22 + i))));
   const byDate = new Map((days ?? []).map(d => [d.date, d]));
   const day = byDate.get(selected);
   return <View>
@@ -116,26 +124,38 @@ function Own({session, api, onCorrection}) {
       <Text style={t(16, 700, c.text, {textAlign: 'center'})}>{language === 'ar' ? monthLabel(month) : new Intl.DateTimeFormat(language, {month: 'long', year: 'numeric', timeZone: 'UTC'}).format(new Date(month + '-01T00:00:00Z'))}</Text>
       <MonthButton label={language === 'ar' ? '‹' : '›'} a11y={translate("الشهر التالي", "Next month", "下个月")} onPress={() => go(1)}/>
     </View>
-    <View style={[st.grid, row]} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
-      {(language === 'ar' ? weekdays : weekdays.map((_, i) => new Intl.DateTimeFormat(language, {weekday: 'short', timeZone: 'UTC'}).format(new Date(Date.UTC(2026, 10, 22 + i))))).map(w => <Text key={w} numberOfLines={1} style={[t(12.5, 400, c.muted, {textAlign: 'center', lineHeight: 20}), {width: cell}]}>{w}</Text>)}
-      {Array.from({length: first}, (_, i) => <View key={'b' + i} style={{width: cell, height: 44}}/>)}
-      {Array.from({length: count}, (_, i) => {
-        const date = month + '-' + String(i + 1).padStart(2, '0');
-        const d = byDate.get(date);
-        const status = d?.missingPunchKinds?.length && d.status !== 'complete' ? 'missing' : d?.status;
-        const g = glow[status] ?? '#8ca8b6';
-        const on = date === selected;
-        return <Pressable key={date} accessibilityRole="button" accessibilityState={{selected: on}} accessibilityLabel={dateText(date)}
-          onPress={() => setSelected(date)} style={[st.dayWrap, {width: cell}]}>
-          {on && <View pointerEvents="none" style={st.dayOn}/>}
-          <Gradient from={light ? mix(g, 0.19, c.panel) : mix(g, 0.38, '#172c34')} to={light ? c.panel : '#20313c'} angle={0} radius={11}
-            style={[st.day, {borderColor: light ? mix(g, 0.36, c.line) : mix(g, 0.6, '#31454e')}]}>
-            <Gradient from="rgba(255,255,255,0.094)" to="rgba(255,255,255,0)" angle={165} radius={10} style={StyleSheet.absoluteFill}/>
-            <Text style={{fontFamily: 'Tajawal_500Medium', fontSize: 16, lineHeight: 22, color: light ? c.text : '#f5fcfa', textAlign: 'center'}}>{i + 1}</Text>
-            {status === 'missing' && <View style={st.flag}><Text style={st.flagText}>!</Text></View>}
-          </Gradient>
-        </Pressable>;
-      })}
+    <View style={st.calendar}>
+      <View style={[row, st.calendarRow]}>
+        {weekdayLabels.map(w => (
+          <Text key={w} accessibilityLabel={w} numberOfLines={1} adjustsFontSizeToFit
+            style={[st.calendarColumn, t(12.5, 400, c.muted, {textAlign: 'center', lineHeight: 20})]}>
+            {compactWeekdays ? w.slice(2) : w}
+          </Text>
+        ))}
+      </View>
+      {Array.from({length: weekCount}, (_, week) => (
+        <View key={week} style={[row, st.calendarRow]}>
+          {Array.from({length: 7}, (_, column) => {
+            const number = week * 7 + column - first + 1;
+            if (number < 1 || number > count) return <View key={column} style={st.calendarColumn}/>;
+            const date = month + '-' + String(number).padStart(2, '0');
+            const d = byDate.get(date);
+            const status = d?.missingPunchKinds?.length && d.status !== 'complete' ? 'missing' : d?.status;
+            const g = glow[status] ?? '#8ca8b6';
+            const on = date === selected;
+            return <Pressable key={date} accessibilityRole="button" accessibilityState={{selected: on}} accessibilityLabel={dateText(date)}
+              onPress={() => setSelected(date)} style={[st.calendarColumn, st.dayWrap]}>
+              <Gradient from={light ? mix(g, 0.19, c.panel) : mix(g, 0.38, '#172c34')} to={light ? c.panel : '#20313c'} angle={0} radius={11}
+                style={[st.day, {borderColor: light ? mix(g, 0.36, c.line) : mix(g, 0.6, '#31454e')}]}>
+                <Gradient from="rgba(255,255,255,0.094)" to="rgba(255,255,255,0)" angle={165} radius={10} style={StyleSheet.absoluteFill}/>
+                <Text numberOfLines={1} adjustsFontSizeToFit style={t(16, 500, light ? c.text : '#f5fcfa', {lineHeight: 22, textAlign: 'center'})}>{number}</Text>
+                {status === 'missing' && <View style={st.flag}><Text allowFontScaling={false} style={st.flagText}>!</Text></View>}
+              </Gradient>
+              {on && <View pointerEvents="none" style={st.dayOn}/>}
+            </Pressable>;
+          })}
+        </View>
+      ))}
     </View>
     {!days && !error && <ActivityIndicator color={c.mint} style={{marginTop: 20}}/>}
     {error ? <Text style={[t(14, 400, light ? c.danger : '#ffb4ad'), {marginTop: 16}]}>{translate("تعذّر تحميل التقويم.", "Could not load the calendar.", "无法加载日历。")}</Text> : null}
@@ -153,45 +173,69 @@ function MonthButton({label, a11y, onPress}) {
 }
 
 function DaySummary({day, today, timeFormat, canCorrect, onCorrection}) {
-  const {c, badge, mode} = useTheme();
+  const {c, mode} = useTheme();
   const st = useStyles();
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
   const punches = day.punches ?? [];
   const ins = punches.filter(p => p.kind === 'in'), outs = punches.filter(p => p.kind === 'out');
   const holiday = Array.isArray(day.officialHoliday) ? day.officialHoliday[0] : day.officialHoliday;
-  const missing = day.missingPunchKinds?.length > 0;
-  const label = holiday?.name ?? (typeof holiday === 'string' ? holiday : null) ?? (day.date > today ? translate("مستقبلية", "Future date", "未来日期") : day.leave ? translate("إجازة معتمدة", "Approved leave", "已批准休假") :
-    missing ? translate("بصمة ناقصة", "Missing punch", "缺卡") : day.attendedWithPermission ? translate("حاضر باستئذان", "Present with permission", "获准提前离岗") :
-    day.status === 'issue' && !punches.length ? translate("غائب", "Absent", "缺勤") :
-    attendanceLabels(translate)[day.working ? 'working' : day.shortfallMinutes > 0 ? 'shortfall' : day.status] ?? '');
-  const tone = missing ? badge.amber : day.status === 'complete' ? badge.green : day.status === 'issue' ? badge.red : badge.neutral;
   const periods = day.periods ?? [];
+  const calendarIsFuture=day.date>today;
+  const card=holiday||calendarIsFuture?null:personalAttendanceCard(day);
+  const permission = translate('استئذان', 'Permission', '已获准');
+  const label=holiday?.name??(typeof holiday==='string'?holiday:null)??(calendarIsFuture?
+    translate('مستقبلية','Future date','未来日期'):card?attendanceCardLabel(card,translate,language):attendanceLabels(translate)[day.status]??'');
+  const {tint,pillBg,pillFg}=attendanceCardAppearance(card?.status,c,mode);
   const required = periods.reduce((sum, p) => sum + periodDuration(p), 0);
   const worked = day.workedMinutes ?? 0;
   const timed = ins.length > 0 && outs.length > 0;
   const showDiff = required > 0 && day.date <= today && day.status !== 'pending' && day.status !== 'off' && !(day.attendedWithPermission && !timed);
   const diff = worked - required;
+  const missing=translate('لا يوجد سجل','No record','暂无记录');
+  const arrivalExcused=periods.some(period=>period.arrivalExcused || period.duringWorkExcused) ||
+    day.teamCard?.rows?.some(punch=>punch.arrivalExcused || punch.duringWorkExcused);
   const tiles = [
-    [translate("أول حضور", "First clock-in", "首次上班打卡"), ins.length ? clock(Date.parse(ins[0].time), timeFormat, language) : translate("لا يوجد سجل", "No record", "暂无记录")],
-    [translate("آخر انصراف", "Last clock-out", "最后下班打卡"), outs.length ? clock(Date.parse(outs.at(-1).time), timeFormat, language) : translate("لا يوجد سجل", "No record", "暂无记录")],
+    formatPunch(permissionPunch(day,ins[0]),{name:translate('أول حضور','First clock-in','首次上班打卡'),missing,
+      permissionMissed:arrivalExcused},translate,language,timeFormat),
+    formatPunch(permissionPunch(day,outs.at(-1)),{name:translate('آخر انصراف','Last clock-out','最后下班打卡'),missing,
+      permissionMissed:personalDepartureExcused(day)},translate,language,timeFormat),
     [translate("مدة العمل", "Time worked", "工作时长"), timed ? recordedDuration(worked, language) : '—'],
     [translate("الفرق", "Difference", "差额"), showDiff ? (diff < 0 ? '−' : '') + recordedDuration(Math.abs(diff), language) : '—', showDiff && diff < 0],
   ];
-  return <View style={st.summary}>
+  return <View style={[st.summary,tint]}>
     <View style={[st.summaryHead, row]}>
       <Text accessibilityRole="header" style={t(15, 700)}>{translate("ملخص ", "Summary ", "摘要 ") + dateText(day.date)}</Text>
-      {label ? <View style={[st.badge, {backgroundColor: tone[0]}]}><Text style={t(12, 650, tone[1], {lineHeight: 18, textAlign: 'center'})}>{label}</Text></View> : null}
+      {label ? <View style={[st.badge, {backgroundColor:pillBg}]}><Text style={t(12, 650, pillFg, {lineHeight: 18, textAlign: 'center'})}>{label}</Text></View> : null}
     </View>
-    {periods.map((p, i) => <View key={i} style={[st.shift, row]}>
-      <Text style={t(13, 700, c.text, {lineHeight: 19.5})}>{p.name}</Text>
-      <Text style={[t(13, 400, c.text, {lineHeight: 19.5, textAlign: 'center'}), st.shiftTime]}>{clock(shiftTime(day.date, p.start), timeFormat, language) + ' — ' + clock(shiftTime(day.date, p.end), timeFormat, language)}</Text>
-      <Text style={t(10.8, 400, c.muted, {lineHeight: 16})}>{recordedDuration(periodDuration(p), language)}</Text>
-    </View>)}
+    {periods.map((p, i) => <React.Fragment key={i}>
+      <View style={[st.shift, row]}>
+        <Text style={t(13, 700, c.text, {lineHeight: 19.5})}>{p.name}</Text>
+        <Text style={[t(13, 400, c.text, {lineHeight: 19.5, textAlign: 'center'}), st.shiftTime]}>{clock(shiftTime(day.date, p.start), timeFormat, language) + ' — ' + clock(shiftTime(day.date, p.end), timeFormat, language)}</Text>
+        <Text style={t(10.8, 400, p.missedArrival ? c.danger : c.muted, {lineHeight: 16})}>{p.missedArrival ?
+          statusNames(translate).absent : recordedDuration(periodDuration(p), language)}</Text>
+      </View>
+      {periods.length > 1 && (p.arrivalExcused || p.arrivalWithPermissionTime || p.departureWithPermissionTime || p.departureExcused) &&
+      <View style={[st.tiles, row]}>
+        {(p.arrivalExcused || p.arrivalWithPermissionTime) &&
+        <View style={[st.tile, row]}>
+          <Text style={t(12, 400, c.muted)}>{permission}</Text>
+          <Text style={t(12, 700, c.text)}>{p.arrivalWithPermissionTime ?
+            clock(Date.parse(p.arrivalWithPermissionTime),timeFormat,language) : '—'}</Text>
+        </View>}
+        {(p.arrivalExcused || p.departureWithPermissionTime || p.departureExcused) &&
+        <View style={[st.tile, row]}>
+          <Text style={t(12, 400, c.muted)}>{p.departureWithPermissionTime || p.departureExcused ? permission :
+            translate('انصراف','Clock-out','下班')}</Text>
+          <Text style={t(12, 700, c.text)}>{p.departureExcused && !p.departureWithPermissionTime ? '—' :
+            clock(Date.parse(p.departureWithPermissionTime ?? p.checkoutTime),timeFormat,language)}</Text>
+        </View>}
+      </View>}
+    </React.Fragment>)}
     <View style={[st.tiles, row]}>
-      {tiles.map(([name, value, deficit]) => <View key={name} style={[st.tile, row]}>
+      {tiles.map(([name, value, deficit], index) => <View key={index} style={[st.tile, row]}>
         <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{name}</Text>
-        <Text style={t(12, 700, deficit ? (mode === 'light' ? c.danger : 'rgb(239,120,131)') : c.text, {lineHeight: 18})}>{value}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={t(12, 700, deficit ? (mode === 'light' ? c.danger : 'rgb(239,120,131)') : c.text, {lineHeight: 18,flexShrink:1})}>{value}</Text>
       </View>)}
     </View>
     {canCorrect && <Pressable accessibilityRole="button" onPress={() => onCorrection(day.date)} style={({pressed}) => [st.correction, row, pressed && {opacity: 0.8}]}>
@@ -208,16 +252,14 @@ const pills = {present: ['rgb(36,72,56)', 'rgb(166,230,191)'], absent: ['rgb(84,
 const lightPills = {present: ['#DEF1E6', '#155F44'], absent: ['#F5E3E4', '#833D46'],
   incomplete: ['#F9E9DF', '#87462A'], late: ['#FFF0D2', '#784808']};
 const statusNames = translate => ({
-  working: translate('في العمل', 'At work', '工作中'),
-  checkedOut: translate('سجّل انصرافه', 'Clocked out', '已签退'),
   present: translate('حاضر', 'Present', '出勤'), late: translate('متأخر', 'Late', '迟到'),
-  between: translate('بين الفترات', 'Between shifts', '班次之间'), pending: translate('قيد الانتظار', 'Pending', '待定'),
-  shortfall: translate('نقص ساعات', 'Insufficient hours', '工时不足'),
-  incomplete: translate('غير مكتمل', 'Incomplete', '未完成'), absent: translate('لم يسجل بعد', 'No punch yet', '尚未打卡'),
-  leave: translate('إجازة معتمدة', 'Approved leave', '已批准休假'),
+  incomplete: translate('غير مكتمل', 'Incomplete', '未完成'), absent: translate('غياب', 'Absent', '缺勤'),
+  permission: translate('استئذان معتمد', 'Approved attendance permission', '已批准的考勤许可'),
+  awaitingArrival: translate('لم يسجل بعد', 'No clock-in yet', '尚未打卡'),
+  notStarted: translate('لم يبدأ الدوام', 'Shift not started', '班次尚未开始'),
 });
 
-function Team({session, api, now, scrollY, top, onShareAction}) {
+function Team({session, api, scrollY, top, onShareAction}) {
   const {c, mode} = useTheme();
   const st = useStyles();
   const {label: translate, language} = useLanguage();
@@ -242,12 +284,23 @@ function Team({session, api, now, scrollY, top, onShareAction}) {
     }).catch(() => { if (live) { setData(null); setError(true); } });
     return () => { live = false; };
   }, [date, session.staffId, session.serverNow, session.offlineSnapshot]);
-  const boundaries = React.useMemo(() => teamStatusBoundaries(data), [data]);
-  const asOf = boundaries.find(time => time <= now) ?? 0;
-  const people = React.useMemo(() => teamPeople(data, branch, language, asOf), [data, branch, language, asOf]);
-  const statuses = Object.entries(statusNames(translate));
-  const counts = Object.fromEntries(statuses.map(([key]) => [key, people.filter(person => teamMatchesStatus(person, key)).length]));
-  const shown = React.useMemo(() => people.filter(person => teamMatchesStatus(person, filter)), [people, filter]);
+  const people = React.useMemo(() => teamPeople(data, branch, language), [data, branch, language]);
+  const {primary, optional} = React.useMemo(() => teamStatusFilters(people), [people]);
+  const visibleFilter = [...primary, ...optional].some(({key}) => key === filter) ? filter : 'all';
+  React.useEffect(() => {
+    if (data && filter !== visibleFilter) setFilter(visibleFilter);
+  }, [data, filter, visibleFilter]);
+  const shown = React.useMemo(() => people.filter(person => teamMatchesStatus(person, visibleFilter)), [people, visibleFilter]);
+  const filterLabels = {...statusNames(translate), all: translate('الكل', 'All', '全部'),
+    leave: translate('الإجازات', 'Leave', '休假'), excused: translate('حاضر باستئذان', 'Present with permission', '获准提前离岗')};
+  const chip = ({key, count}, optionalChip = false) => {
+    const on = visibleFilter === key;
+    const label = filterLabels[key];
+    return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
+      style={({pressed}) => [st.chip, optionalChip && st.optionalChip, on && st.tabOn, pressed && {opacity: 0.85}]}>
+      <Text numberOfLines={1} style={t(12, 650, on ? c.onAccent : c.text, {textAlign: 'center', lineHeight: 18})}>{data ? label + ' ' + count : label}</Text>
+    </Pressable>;
+  };
   const branches = data?.branches ?? [];
   // The status chips stay pinned under the top bar while the cards scroll, as on the live page.
   const pinAt = top + teamY + chipsY - 8;
@@ -264,20 +317,16 @@ function Team({session, api, now, scrollY, top, onShareAction}) {
     {branches.length > 1 && <View style={{marginTop: 12}}>
       <Select label={translate("الفرع", "Branch", "分支")} value={branch} placeholder={translate("كل الفروع", "All branches", "所有分支")} options={branches.map(b => ({value: b.id, label: b.name}))} onChange={setBranch}/>
     </View>}
-    <Animated.View onLayout={e => setChipsY(e.nativeEvent.layout.y)} style={[st.chips, row, pin]}>
-      {[['all', translate("الكل", "All", "全部")], ...statuses.filter(([key]) => !['checkedOut','between','pending','shortfall','leave'].includes(key) || counts[key] || filter === key)].map(([key, label]) => {
-        const on = filter === key;
-        const n = key === 'all' ? people.length : counts[key];
-        return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected: on}} onPress={() => setFilter(key)}
-          style={({pressed}) => [st.chip, on && st.tabOn, pressed && {opacity: 0.85}]}>
-          <Text numberOfLines={1} style={t(12, 650, on ? c.onAccent : c.text, {textAlign: 'center', lineHeight: 18})}>{data ? label + ' ' + n : label}</Text>
-        </Pressable>;
-      })}
+    <Animated.View onLayout={e => setChipsY(e.nativeEvent.layout.y)} style={[st.chips, pin]}>
+      <View style={[st.chipRow, row]}>{primary.map(item => chip(item))}</View>
+      {optional.length > 0 && <View style={[st.chipRow, st.optionalChipRow, row]}>
+        {optional.map(item => chip(item, true))}
+      </View>}
     </Animated.View>
     {!data && !error && <ActivityIndicator color={c.mint} style={{marginTop: 20}}/>}
     {error ? <Text style={[t(14, 400, mode === 'light' ? c.danger : '#ffb4ad'), {marginTop: 12}]}>{translate("تعذّر تحميل الحضور لهذا اليوم.", "Could not load attendance for this day.", "无法加载当天的考勤。")}</Text> : null}
     {data && !shown.length && <Text style={[t(13, 400, c.muted), {paddingVertical: 12}]}>{translate("لا توجد سجلات بهذا الاختيار.", "No records match these filters.", "没有符合筛选条件的记录。")}</Text>}
-    {shown.length > 0 && <SelectableTeamCards key={JSON.stringify([session.staffId, date, branch, filter])}
+    {shown.length > 0 && <SelectableTeamCards key={JSON.stringify([session.staffId, date, branch, visibleFilter])}
       people={shown} worked={data.workedMinutesByStaff} workedByShift={data.workedMinutesByShift} timeFormat={session.timeFormat} onShareAction={onShareAction} cardWidth={cardWidth}/>}
   </View>;
 }
@@ -353,29 +402,42 @@ function StepButton({label, onPress, disabled}) {
   </Pressable>;
 }
 
+function attendanceCardAppearance(status,c,mode){
+  const tone=status==='permission'?'present':status;
+  const shade=tones[tone];
+  const [pillBg,pillFg]=(mode==='light'?lightPills:pills)[tone]??[c.inset,c.muted];
+  const tint=shade?{backgroundColor:mix(shade,.13,c.panel),borderColor:mix(shade,.36,c.line)}:null;
+  return {tint,pillBg,pillFg};
+}
+
+function attendanceCardLabel(person,translate,language){
+  if(person.status==='leave')return attendanceLeaveLabel(person,language)||translate('إجازة معتمدة','Approved leave','已批准休假');
+  if(person.completedWithArrivalPermission)return translate('مكتمل','Complete','已完成');
+  if(person.withPermission)return translate('حاضر باستئذان','Present with permission','获准提前离岗');
+  const statuses=person.rows.map(row=>row.shiftStatus).filter(Boolean);
+  if(person.status==='present'&&statuses.length&&statuses.every(status=>status==='complete'))return translate('مكتمل','Complete','已完成');
+  return statusNames(translate)[person.status];
+}
+
+const attendanceLeaveLabel=(person,language)=>person.leaveTypes.map(type=>requestLabel(type,language)).join(language==='ar'?'، ':language==='zh-CN'?'、':', ');
+
 function TeamCard({person, worked, workedByShift, timeFormat}) {
   const {c, mode} = useTheme();
   const st = useStyles();
   const {label: translate, language} = useLanguage();
   const {type: t, row} = useLayout();
-  const tone = tones[person.status];
-  const colors = mode === 'light' ? lightPills : pills;
-  const [pillBg, pillFg] = colors[person.status] ?? [c.inset, c.muted];
-  const rows = person.rows;
-  const blocks = teamShiftBlocks(rows, workedByShift);
-  const multi = blocks.length > 1;
-  const leaveLabel = person.leaveTypes.map(type => requestLabel(type, language)).join(language === 'ar' ? '، ' : language === 'zh-CN' ? '、' : ', ');
-  const statusLabel = person.withPermission
-    ? translate("حاضر باستئذان", "Present with permission", "获准提前离岗")
-    : statusNames(translate)[person.status];
-  const pill = person.status === 'leave' && leaveLabel ? leaveLabel : statusLabel;
+  const {tint,pillBg,pillFg}=attendanceCardAppearance(person.status,c,mode);
+  const blocks=teamShiftBlocks(person.rows,workedByShift);
+  const multi=blocks.length>1;
+  const leaveLabel=attendanceLeaveLabel(person,language);
+  const pill=attendanceCardLabel(person,translate,language);
   const dayTotal = worked ?? blocks.reduce((sum, b) => sum + (b.minutes ?? 0), 0);
   const hours = b => b.head ? clock(b.head.scheduledStart, timeFormat, language) + ' - ' + clock(b.head.scheduledEnd, timeFormat, language) : null;
-  const cell = (dt, dd, wide) => <View key={dt} style={[st.dd, row, wide && st.ddWide]}>
+  const cell = (dt, dd, wide) => <View style={[st.dd, row, wide && st.ddWide, language==='en' && !wide && st.ddStacked]}>
     <Text numberOfLines={1} style={t(12, 400, c.muted, {lineHeight: 18})}>{dt}</Text>
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[t(12, 700, c.text, {lineHeight: 18}), {flexShrink: 1}]}>{dd}</Text>
   </View>;
-  return <View collapsable={false} style={[st.card, mode === 'dark' && tone && {backgroundColor: mix(tone, 0.13, c.panel), borderColor: mix(tone, 0.36, c.line)}]}>
+  return <View collapsable={false} style={[st.card,tint]}>
     <View style={[st.cardTop, row]}>
       <View style={st.initial}><Text style={t(15, 400, c.text, {textAlign: 'center', lineHeight: 22})}>{Array.from(person.name.trim())[0] ?? '•'}</Text></View>
       <View style={{flex: 1}}>
@@ -386,11 +448,12 @@ function TeamCard({person, worked, workedByShift, timeFormat}) {
       <View style={[st.pill, {backgroundColor: pillBg}]}><Text style={t(12, 400, pillFg, {lineHeight: 18, textAlign: 'center'})}>{pill}</Text></View>
     </View>
     {blocks.map((b, i) => <View key={i} style={i ? st.shiftSplit : null}>
-      {multi && <Text style={[t(12, 400, c.muted, {lineHeight: 18}), {marginTop: i ? 12 : 8}]}>{[b.period, hours(b),
-        ['working','incomplete','shortfall'].includes(b.status) ? statusNames(translate)[b.status] : null].filter(Boolean).join(' · ')}</Text>}
+      {multi && <Text numberOfLines={1} style={[t(12, 400, c.muted, {lineHeight: 18}), {marginTop: i ? 12 : 8}]}>{[b.period, hours(b)].filter(Boolean).join(' · ')}</Text>}
       <View style={[st.dl, row]}>
-        {cell(translate("حضور", "Clock-in", "上班"), b.first ? clock(Date.parse(b.first.time), timeFormat, language) : '–')}
-        {cell(translate("انصراف", "Clock-out", "下班"), b.last ? clock(Date.parse(b.last.time), timeFormat, language) : '–')}
+        {cell(...formatPunch(b.first,{name:translate('حضور','Clock-in','上班'),missing:b.missedArrival ? statusNames(translate).absent : '–',
+          permissionMissed:b.arrivalExcused},translate,language,timeFormat))}
+        {cell(...formatPunch(b.last,{name:translate('انصراف','Clock-out','下班'),missing:'–',
+          permissionMissed:b.departureExcused},translate,language,timeFormat))}
         {cell(translate("إجمالي", "Total", "合计"), multi ? (b.minutes != null ? teamDuration(b.minutes, language) : '–') : (b.first && dayTotal ? teamDuration(dayTotal, language) : '–'))}
       </View>
     </View>)}
@@ -405,10 +468,12 @@ const useStyles = createThemedStyles((c, mode) => ({
   tabOn: {backgroundColor: c.mint, borderColor: c.mint},
   calHeader: {flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8},
   monthButton: {width: 44, height: 44, borderRadius: 8, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
-  grid: {flexDirection: 'row-reverse', flexWrap: 'wrap', columnGap: 5, rowGap: 5},
-  dayWrap: {height: 44, borderRadius: 13},
-  dayOn: {position: 'absolute', top: -4, left: -4, right: -4, bottom: -4, borderWidth: 2, borderColor: mode === 'light' ? c.mint : 'rgb(175,242,220)', borderRadius: 15},
-  day: {flex: 1, borderWidth: 1, alignItems: 'center', justifyContent: 'center'},
+  calendar: {rowGap: 5},
+  calendarRow: {columnGap: 5},
+  calendarColumn: {flex: 1, minWidth: 0},
+  dayWrap: {minHeight: 44, borderRadius: 11},
+  dayOn: {...StyleSheet.absoluteFillObject, borderWidth: 2, borderColor: mode === 'light' ? c.mint : 'rgb(175,242,220)', borderRadius: 11},
+  day: {flex: 1, borderWidth: 1, paddingVertical: 6, alignItems: 'center', justifyContent: 'center'},
   flag: {position: 'absolute', top: 3, left: 4, width: 14, height: 14, borderRadius: 7, backgroundColor: '#edbb60', alignItems: 'center', justifyContent: 'center'},
   flagText: {fontFamily: 'Tajawal_800ExtraBold', fontSize: 11, lineHeight: 14, color: '#34280e', textAlign: 'center'},
   summary: {marginTop: 20, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel},
@@ -422,7 +487,10 @@ const useStyles = createThemedStyles((c, mode) => ({
   datebar: {alignItems: 'flex-end', gap: 8},
   dateField: {flex: 1},
   step: {width: 59, height: 44, borderRadius: 8, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
-  chips: {flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 4, marginTop: 12, marginBottom: 2, paddingVertical: 8, marginHorizontal: -12, paddingHorizontal: 12, backgroundColor: c.page, zIndex: 10, elevation: 10},
+  chips: {gap: 4, marginTop: 12, marginBottom: 2, paddingVertical: 8, marginHorizontal: -12, paddingHorizontal: 12, backgroundColor: c.page, zIndex: 10, elevation: 10},
+  chipRow: {gap: 4},
+  optionalChipRow: {flexWrap: 'wrap'},
+  optionalChip: {flexGrow: 0, paddingHorizontal: 10},
   chip: {flexGrow: 1, height: 44, paddingHorizontal: 4, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center'},
   cardSpace: {marginTop: 10},
   // Expand the pressable around the capture view so the border never shifts or appears in the shared card.
@@ -430,9 +498,10 @@ const useStyles = createThemedStyles((c, mode) => ({
   card: {padding: 12, borderRadius: 15, borderWidth: 1, backgroundColor: c.panel, borderColor: c.line},
   cardTop: {flexDirection: 'row-reverse', alignItems: 'center', gap: 10},
   initial: {width: 34, height: 34, borderRadius: 17, backgroundColor: c.subtle, alignItems: 'center', justifyContent: 'center'},
-  pill: {borderRadius: 20, paddingVertical: 4, paddingHorizontal: 7, maxWidth: '52%'},
+  pill: {borderRadius: 20, paddingVertical: 4, paddingHorizontal: 7},
   dl: {flexDirection: 'row-reverse', gap: 7, marginTop: 10},
   dd: {flex: 1, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 4, backgroundColor: mode === 'light' ? '#F1F5F0' : c.page, borderRadius: 10, paddingVertical: 5, paddingHorizontal: 7},
+  ddStacked: {flexDirection:'column',alignItems:'flex-start',justifyContent:'flex-start',gap:2},
   ddWide: {flexGrow: 0, flexShrink: 0, flexBasis: '45%', minWidth: 132},
   shiftSplit: {marginTop: 12, borderTopWidth: 1, borderTopColor: mode === 'light' ? c.line : 'rgba(120,160,170,0.25)'},
 }));

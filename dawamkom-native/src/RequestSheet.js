@@ -36,7 +36,7 @@ export function RequestDetails({request, onClose, children}) {
   const {label: translate, language} = useLanguage();
   const line = (label, value) => value ? <Text key={label} style={[t(16, 400, c.text, {lineHeight: 24}), {marginBottom: 16}]}>{label + ': ' + value}</Text> : null;
   const {rows, summary} = requestApprovalTrace(request, language, translate);
-  return <Sheet visible={Boolean(request)} title={request ? requestLabel(request.type, language) : ''} onClose={onClose}>
+  return <Sheet visible={Boolean(request)} title={request ? requestLabel(request.type, language, request.excuseType) : ''} onClose={onClose}>
     {request && <>
       {line(translate("الحالة", "Status", "状态"), requestStatus(request.status, language))}
       {line(translate("الاعتماد", "Approval", "审批"), request.autoApproved ? translate("اعتماد تلقائي بواسطة النظام — إداري دون مدير مباشر", "Automatically approved by the system for an administrator without a direct manager", "该管理员没有直属经理，系统已自动批准") : null)}

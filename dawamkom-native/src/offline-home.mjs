@@ -1,7 +1,7 @@
 import {riyadhDay} from './format.js';
 
 const dayFields = ['nextPunch', 'timingKind', 'openShiftStart', 'shiftStartsAt', 'shiftEndsAt',
-  'punchedInAt', 'punchedOutToday', 'flexibleDay', 'flexibleActiveSince', 'flexibleActiveUntil',
+  'arrivalClosesAt', 'departureClosesAt', 'checkoutMissing', 'punchedInAt', 'punchedOutToday', 'flexibleDay', 'flexibleActiveSince', 'flexibleActiveUntil',
   'flexibleCompletedMilliseconds', 'attendanceWork'];
 const pick = (source, keys) => Object.fromEntries(keys.filter(key => source?.[key] != null).map(key => [key, source[key]]));
 const emailOf = value => String(value || '').trim().toLowerCase();
@@ -24,6 +24,7 @@ export function captureHome(session) {
   return {
     ...pick(session, [...homeFields, 'today', 'punchFromAnywhere', 'hasLocations', ...dayFields]),
     attendanceTypes: (session.attendanceTypes ?? []).filter(type => typeof type === 'string'),
+    permissionRequestTypes: session.permissionRequestTypes?.filter(type => typeof type === 'string'),
     leaveTypes: (session.leaveTypes ?? []).filter(type => typeof type === 'string'),
     teamSummary: session.canReviewTeam ? pick(session.teamSummary, ['staff', 'present']) : null,
     offlinePendingApprovals: session.canReviewTeam
@@ -41,7 +42,7 @@ export function offlineHome(cached, now = Date.now()) {
   const today = riyadhDay(now + cached.clockOffset);
   const sameDay = today === cached.today;
   const session = sameDay ? {...cached} : {
-    ...pick(cached, [...homeFields, 'attendanceTypes', 'leaveTypes', 'offlinePendingApprovals', 'offlineHomeRequestCount']),
+    ...pick(cached, [...homeFields, 'attendanceTypes', 'permissionRequestTypes', 'leaveTypes', 'offlinePendingApprovals', 'offlineHomeRequestCount']),
     teamSummary: cached.canReviewTeam ? pick(cached.teamSummary, ['staff']) : null,
     today, nextPunch: 'in', offlinePunchPolicy: null,
   };

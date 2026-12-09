@@ -6,7 +6,7 @@ import {createThemedStyles, useLayout, useTheme} from './theme';
 import {Button} from './cards';
 import {Checkbox, DateField, Field, NumberInput, Select, TextArea, TimeField} from './fields';
 import {clock, dateText} from './format';
-import {requestLabel} from './labels';
+import {attendancePermissionSubtype, requestChoiceTypes, requestLabel} from './labels';
 import {useLanguage} from './language';
 
 const minutesOf = hhmm => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
@@ -24,7 +24,6 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
   const st = useStyles();
   const {type: t, row} = useLayout();
   const optionLabels = {
-    'Late arrival': translate("تأخر عن بداية الدوام", "Late arrival", "迟到"), 'Early departure': translate("انصراف مبكر", "Early departure", "早退"), 'During work': translate("خلال الدوام", "During work", "工作期间"),
     Personal: translate("شخصي", "Personal", "个人原因"), Medical: translate("طبي", "Medical", "医疗原因"), Other: translate("أخرى", "Other", "其他"),
     'Forgot to punch': translate("نسيان البصمة", "Forgot to punch", "忘记打卡"), 'Mobile app issue': translate("مشكلة في تطبيق الجوال", "Mobile app issue", "手机应用故障"), 'Internet issue': translate("مشكلة في الإنترنت", "Internet issue", "网络故障"), 'Off-site visit': translate("زيارة موقع خارجي", "Off-site visit", "外出访问"),
   };
@@ -33,17 +32,17 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
     'You have reached the monthly limit for approved punch corrections.': translate("وصلت إلى الحد الشهري لطلبات تصحيح البصمة المعتمدة.", "You have reached the monthly limit for approved punch corrections.", "已达到每月打卡更正批准上限。"),
   };
   const fieldNames = {date: translate("تاريخ الطلب", "Request date", "申请日期"), end: translate("تاريخ الانتهاء", "End date", "结束日期"), correctionReason: translate("سبب تصحيح البصمة", "Correction reason", "更正原因"), note: translate("وصف الطلب", "Request description", "申请说明"), type: translate("نوع الطلب", "Request type", "申请类型"),
-    periodId: translate("الفترة المطلوبة", "Requested shift", "申请班次"), leaveRequestId: translate("الإجازة المطلوب إلغاؤها", "Leave to cancel", "要取消的休假"), excuseType: translate("نوع الاستئذان", "Permission type", "请假类型"), reason: translate("السبب", "Reason", "原因"), loanAmount: translate("مبلغ السلفة", "Advance amount", "预支金额"),
+    periodId: translate("الفترة المطلوبة", "Requested shift", "申请班次"), leaveRequestId: translate("الإجازة المطلوب إلغاؤها", "Leave to cancel", "要取消的休假"), reason: translate("السبب", "Reason", "原因"), loanAmount: translate("مبلغ السلفة", "Advance amount", "预支金额"),
     repaymentInstallments: translate("طريقة السداد", "Repayment method", "还款方式"), excuseTime: translate("وقت الاستئذان", "Permission time", "请假时间"), proposed: translate("وقت الحضور المقترح", "Proposed clock-in time", "建议上班打卡时间")};
   const insets = useSafeAreaInsets();
   const [applicant, setApplicant] = React.useState({mode: '', branches: [], branch: '', staffId: '', options: null, pending: false});
   const applicantVersion = React.useRef(0);
   const delegated = applicant.mode === 'other';
   const options = delegated ? applicant.options ?? {} : session;
-  const allTypes = [...(options.leaveTypes ?? []), ...(options.attendanceTypes ?? [])];
+  const allTypes = [...(options.leaveTypes ?? []), ...requestChoiceTypes(options.attendanceTypes ?? [],options.permissionRequestTypes)];
   const types = kind === 'all' ? allTypes : kind === 'leave' ? (options.leaveTypes ?? []) : [kind].filter(type => allTypes.includes(type));
   const blank = {type: kind === 'all' || kind === 'leave' ? '' : kind, date: date ?? (kind === 'Missed punch' || kind === 'Leave cancellation' ? '' : session.today), end: '', note: '',
-    excuseType: '', reason: '', excuseTime: '', correctionReason: '', periodId: '', secondPeriodId: '', punchSiteId: '', leaveRequestId: '', loanAmount: '', repaymentInstallments: '1', attachment: null};
+    reason: '', excuseTime: '', correctionReason: '', periodId: '', secondPeriodId: '', punchSiteId: '', leaveRequestId: '', loanAmount: '', repaymentInstallments: '1', attachment: null};
   const [v, setV] = React.useState(blank);
   const [dirty, setDirty] = React.useState(false);
   const [status, setStatus] = React.useState({text: '', field: null});
@@ -54,7 +53,11 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
 
   const type = v.type;
   const leave = kind === 'leave' || (options.leaveTypes ?? []).includes(type);
-  const cancellation = type === 'Leave cancellation', excuse = type === 'Attendance excuse', isCorrection = type === 'Missed punch';
+  const permissionSubtype = attendancePermissionSubtype(type);
+  const cancellation = type === 'Leave cancellation', excuse = Boolean(permissionSubtype), isCorrection = type === 'Missed punch';
+  const permissionTimeLabel = permissionSubtype === 'Late arrival'
+    ? translate('وقت الحضور المتوقع', 'Expected arrival time', '预计到岗时间')
+    : translate('وقت الانصراف المطلوب', 'Requested departure time', '申请离岗时间');
   const loan = type === 'Loan request', shiftChange = type === 'Shift change';
   const siteChange = type === 'Punch location change';
   const siteOptions = (options.availablePunchSites ?? []).map(site => ({value: site.id,
@@ -63,7 +66,10 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
   const cancellable = options.cancellableLeaves ?? [];
   const noCancellable = cancellation && !cancellable.length;
   const chosenLeave = cancellable.find(item => item.id === v.leaveRequestId);
-  const needsNote = !shiftChange && (!isCorrection || v.correctionReason === 'Other');
+  const showsNote = !isCorrection || v.correctionReason === 'Other';
+  const requiresNote = showsNote && !leave;
+  const noteLabel = leave ? translate("ملاحظات", "Notes", "备注") :
+    isCorrection ? translate("الوصف", "Description", "说明") : translate("السبب", "Reason", "原因");
   const periods = options.availablePeriods ?? [];
   const first = periods.find(p => p.id === v.periodId);
   const secondVisible = shiftChange && first && duration(first) < 480;
@@ -123,20 +129,20 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
     const checks = [
       ['punchSiteId', siteChange && !siteOptions.some(site => site.value === v.punchSiteId)],
       ['type', !type], ['periodId', shiftChange && !v.periodId], ['loanAmount', loan && !(Number(v.loanAmount) > 0)],
-      ['leaveRequestId', cancellation && !v.leaveRequestId], ['excuseType', excuse && !v.excuseType],
-      ['excuseTime', excuse && false], ['date', !v.date || (isCorrection && v.date > session.today)],
+      ['leaveRequestId', cancellation && !v.leaveRequestId],
+      ['excuseTime', excuse && !v.excuseTime], ['date', !v.date || (isCorrection && v.date > session.today)],
       ['end', (leave || shiftChange) && (!v.end || v.end < v.date)], ['reason', excuse && !v.reason],
-      ['correctionReason', isCorrection && !v.correctionReason], ['note', needsNote && !v.note.trim()],
+      ['correctionReason', isCorrection && !v.correctionReason], ['note', requiresNote && !v.note.trim()],
     ];
     const bad = checks.find(([, wrong]) => wrong);
-    if (bad) { setStatus({text: translate("تحقّق من ", "Check ", "请检查") + (bad[0] === 'punchSiteId' ? siteLabel : fieldNames[bad[0]]) + translate(" وأدخل قيمة صحيحة.", " and enter a valid value.", "并输入有效值。"), field: bad[0]}); return; }
+    if (bad) { setStatus({text: translate("تحقّق من ", "Check ", "请检查") + (bad[0] === 'punchSiteId' ? siteLabel : bad[0] === 'excuseTime' ? permissionTimeLabel : bad[0] === 'note' ? noteLabel : fieldNames[bad[0]]) + translate(" وأدخل قيمة صحيحة.", " and enter a valid value.", "并输入有效值。"), field: bad[0]}); return; }
     const values = {type, date: v.date};
     if (leave || shiftChange) values.end = v.end;
-    if (needsNote) values.note = v.note;
+    if (showsNote) values.note = v.note.trim();
     if (siteChange) values.punchSiteId = v.punchSiteId;
     if (shiftChange) { values.periodId = v.periodId; if (secondVisible && v.secondPeriodId) values.secondPeriodId = v.secondPeriodId; }
     if (cancellation) values.leaveRequestId = v.leaveRequestId;
-    if (excuse) Object.assign(values, {excuseType: v.excuseType, reason: v.reason, excuseTime: v.excuseTime || undefined});
+    if (excuse) Object.assign(values, {type: 'Attendance excuse', excuseType: permissionSubtype, reason: v.reason, excuseTime: v.excuseTime});
     if (loan) Object.assign(values, {loanAmount: v.loanAmount, repaymentInstallments: v.repaymentInstallments});
     if (isCorrection) {
       values.correctionReason = v.correctionReason;
@@ -200,7 +206,7 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
         <Field label={kind === 'leave' ? translate("نوع الإجازة", "Leave type", "休假类型") : translate("نوع الطلب", "Request type", "申请类型")} hidden={kind !== 'all' && kind !== 'leave'}>
           {status.field === 'type' && message}
           <Select label={translate("نوع الطلب", "Request type", "申请类型")} value={type} placeholder={translate("اختر النوع", "Choose a type", "选择类型")} options={typeOptions} disabled={applicant.pending} invalid={invalid('type')}
-            onChange={next => set({type: next, end: '', periodId: '', secondPeriodId: '', punchSiteId: '', leaveRequestId: ''})}/>
+            onChange={next => set({type: next, excuseTime: '', end: '', periodId: '', secondPeriodId: '', punchSiteId: '', leaveRequestId: ''})}/>
         </Field>
         {siteChange && <Field label={siteLabel}><Select label={siteLabel} value={v.punchSiteId} options={siteOptions} invalid={invalid('punchSiteId')}
           placeholder={translate('اختر الموقع', 'Choose a location', '选择地点')} onChange={punchSiteId => set({punchSiteId})}/></Field>}
@@ -215,9 +221,10 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
           options={cancellable.map(item => ({value: item.id, label: requestLabel(item.type, language) + ' · ' + item.date + ' — ' + (item.end ?? item.date)}))}
           onChange={leaveRequestId => { const l = cancellable.find(item => item.id === leaveRequestId); set({leaveRequestId, date: v.date && (v.date < session.today || v.date > (l?.end ?? l?.date ?? '')) ? '' : v.date}); }}/></Field>
         {noCancellable ? <Text style={t(16, 400, c.muted)}>{translate("لا توجد لديك إجازة معتمدة متاحة للإلغاء.", "You have no approved leave available to cancel.", "没有可取消的已批准休假。")}</Text> : null}
-        <Field label={translate("النوع", "Type", "类型")} hidden={!excuse}><Select value={v.excuseType} placeholder={translate("اختر نوع الاستئذان", "Choose a permission type", "选择请假类型")} invalid={invalid('excuseType')} onChange={excuseType => set({excuseType})}
-          options={(session.excuseTypes ?? []).map(value => ({value, label: optionLabels[value] ?? value}))}/></Field>
-        <Field label={translate("وقت الاستئذان", "Permission time", "请假时间")} hidden={!excuse}><TimeField label={translate("وقت الاستئذان", "Permission time", "请假时间")} value={v.excuseTime} onChange={excuseTime => set({excuseTime})}/></Field>
+        <Field label={permissionTimeLabel} hidden={!excuse}>
+          {status.field === 'excuseTime' && message}
+          <TimeField label={permissionTimeLabel} value={v.excuseTime} onChange={excuseTime => set({excuseTime})}/>
+        </Field>
         <View style={shiftChange ? {...row, gap: 12} : {gap: 14}}>
           <Field style={shiftChange && {flex: 1}} label={shiftChange ? translate("من", "From", "开始") : cancellation ? translate("تاريخ العودة للدوام", "Return-to-work date", "返岗日期") : leave ? translate("بدء", "Start", "开始") : translate("التاريخ", "Date", "日期")}>
             {status.field === 'date' && message}
@@ -260,9 +267,9 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
           <Select label={translate("السبب", "Reason", "原因")} value={v.correctionReason} placeholder={translate("اختر السبب", "Choose a reason", "选择原因")} invalid={invalid('correctionReason')} onChange={correctionReason => set({correctionReason})}
             options={(session.correctionReasons ?? []).map(value => ({value, label: optionLabels[value] ?? value}))}/>
         </Field>
-        <Field label={isCorrection ? translate("الوصف", "Description", "说明") : translate("السبب", "Reason", "原因")} hidden={!needsNote}>
+        <Field label={noteLabel} hidden={!showsNote}>
           {status.field === 'note' && message}
-          <TextArea value={v.note} onChangeText={note => set({note})} placeholder={translate("اكتب الوصف…", "Enter a description…", "输入说明…")} invalid={invalid('note')}/>
+          <TextArea value={v.note} onChangeText={note => set({note})} placeholder={leave ? translate("اختياري", "Optional", "选填") : translate("اكتب الوصف…", "Enter a description…", "输入说明…")} invalid={invalid('note')}/>
         </Field>
         {excuse || isCorrection || type === 'Sick leave' ? <Pressable accessibilityRole="button" onPress={attach} style={st.upload}>
           <Text style={t(14, 650)}>{v.attachment ? v.attachment.name : translate("اضغط لإرفاق ملف", "Tap to attach a file", "点击添加附件")}</Text>
@@ -270,7 +277,7 @@ export default function RequestForm({kind, date, session, api, onClose, onSent})
         </Pressable> : null}
         {preview ? <View style={st.preview}><Text style={t(16, 400, c.text, {lineHeight: 24})}>{preview}</Text></View> : null}
         <Button tone="teal" label={busy ? '…' : translate("إرسال", "Submit", "提交")} onPress={submit} disabled={applicant.pending || noCancellable || busy} style={{borderRadius: 8}}/>
-        {status.text && !['type', 'date', 'proposed', 'correctionReason', 'note'].includes(status.field) ? message : null}
+        {status.text && !['type', 'date', 'proposed', 'correctionReason', 'note', 'excuseTime'].includes(status.field) ? message : null}
       </View>
     </ScrollView>
   </Modal>;

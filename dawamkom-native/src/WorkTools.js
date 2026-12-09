@@ -1,6 +1,6 @@
 import React from 'react';
 import {Linking, Pressable, ScrollView, Share, Text, TextInput, View} from 'react-native';
-import {Directory, File, Paths} from 'expo-file-system';
+import {File} from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import {randomUUID} from 'expo-crypto';
 import {employeeRequest, origin, request} from '../api';
@@ -101,20 +101,15 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
   const shareSelected = () => run(async () => {
     const picked = (items ?? []).filter(item => selected.has(item.id));
     if (!picked.length) return;
-    const folder = new Directory(Paths.cache, 'dawamkom-share-' + randomUUID());
-    folder.create();
-    try {
+    const completed = await shareDocumentFiles(async folder => {
       const uris = [];
       for (const item of picked) {
         const {file} = await downloadDocument(workspace, item, folder);
         uris.push(file.uri);
       }
-      if (!active.current) return;
-      const completed = await shareDocumentFiles(uris);
-      if (completed && active.current) setSelected(new Set());
-    } finally {
-      if (folder.exists) folder.delete();
-    }
+      return uris;
+    }, () => active.current);
+    if (completed && active.current) setSelected(new Set());
   });
   const toggle = (setter, key) => setter(current => {
     const next = new Set(current);

@@ -19,7 +19,7 @@ export default function Requests({session, initialScope = 'team', initialFilter 
   const list = requestListForScope(session, scope);
   const q = query.trim().toLocaleLowerCase();
   const shown = list[filter].filter(request => {
-    const type = requestLabel(request.type, language) ?? '';
+    const type = requestLabel(request.type, language, request.excuseType) ?? '';
     return type.toLocaleLowerCase().includes(q) || (list.team && (request.employee ?? '').toLocaleLowerCase().includes(q));
   });
   const searchLabel = list.team ? label('ابحث باسم الموظف أو نوع الطلب', 'Search by employee or request type', '按员工或申请类型搜索')

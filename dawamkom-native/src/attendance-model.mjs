@@ -1,98 +1,109 @@
+import {checkoutClosesAt} from '../punch-timing.js';
+
 export function attendanceState(session, now, punches) {
-  const started = Date.parse(session.shiftStartsAt);
-  const outside = session.punchedOutToday || (session.shiftEndsAt != null && now >= session.shiftEndsAt);
-  const fixedActive = !outside && session.punchedInAt && (!Number.isFinite(started) || now >= started);
-  const working = session.flexibleActiveSince != null || Boolean(fixedActive);
-  const dayStart = Date.parse(session.today + 'T00:00:00+03:00');
-  const active = session.flexibleActiveSince != null ? Math.max(0,
-    Math.min(now, session.flexibleActiveUntil ?? dayStart + 86400000) - session.flexibleActiveSince) :
-    fixedActive ? Math.max(0, now - Date.parse(session.punchedInAt)) : 0;
+  const logs = punches?.day === session.today ? punches : null;
+  const pendingArrival = logs?.notices?.arrival?.status === 'pending' ? logs.notices.arrival.capturedAt : null;
+  const serverArrival = session.flexibleActiveSince ?? Date.parse(session.punchedInAt);
+  const arrival = Number.isFinite(serverArrival) && (!Number.isFinite(pendingArrival) || serverArrival > pendingArrival)
+    ? serverArrival : pendingArrival ?? Date.parse(logs?.arrival?.time);
+  const departure = Date.parse(logs?.departure?.time);
+  const window = session.punchWindows?.find(item=>item.start===session.openShiftStart) ??
+    session.punchWindows?.find(item=>arrival>=item.arrivalStart && arrival<=item.arrivalEnd);
+  const started = window?.start ?? Date.parse(session.shiftStartsAt);
+  const closesAt = session.departureClosesAt ?? checkoutClosesAt(window,session.flexibleActiveUntil ?? session.shiftEndsAt);
+  const paired = Number.isFinite(departure) && departure >= arrival;
+  const outside = closesAt !== null && now >= closesAt;
+  const hasOpenArrival = Number.isFinite(arrival) && !paired && (!session.punchedOutToday || Number.isFinite(pendingArrival));
+  const working = hasOpenArrival && !outside && now >= arrival && (!Number.isFinite(started) || now >= started);
+  const checkoutMissing = !working && !paired && Boolean(session.checkoutMissing || (hasOpenArrival && outside));
+  const absent = !Number.isFinite(arrival) && session.arrivalClosesAt != null && now >= session.arrivalClosesAt;
+  const activeSince = (window?.flexible || session.flexibleActiveSince != null) && Number.isFinite(started) ? Math.max(started,arrival) : arrival;
+  const active = working ? Math.max(0, now - activeSince) : 0;
   const work = session.attendanceWork;
   const completed = work?.date === session.today && Number.isFinite(work.completedMinutes)
     ? work.completedMinutes * 60000 : session.flexibleCompletedMilliseconds ?? 0;
   const elapsed = Math.floor((completed + active) / 60000);
-  const logs = punches?.day === session.today ? punches : null;
-  return {working, elapsed, logs};
+  return {working, elapsed, logs, checkoutMissing, absent};
 }
 
-// Compare the latest punch in each period independently, including overnight or split shifts.
-function shiftPhase(block, dayStatus, now) {
-  const {latest, first, head, status} = block;
-  if (!latest) return null;
-  const start = head?.scheduledStart ?? latest.shiftStart;
-  const end = head?.scheduledEnd ?? latest.shiftEnd;
-  const hasClock = Number.isFinite(now);
-  const ended = hasClock && Number.isFinite(end) && now >= end;
-  const active = hasClock && Number.isFinite(start) && Number.isFinite(end) && start <= now && now < end;
-  const approvedAt = latest.approvedDepartureAt ?? head?.approvedDepartureAt;
-  const excused = Number.isFinite(approvedAt) || status === 'excused' || (!status && dayStatus === 'Present with permission');
-  if (excused && (!Number.isFinite(approvedAt) || !hasClock || now >= approvedAt)) return 'excused';
-  if (latest.kind === 'in') {
-    if (latest.shiftClosed || ended) return 'incomplete';
-    if (hasClock && (now < start || now < Date.parse(latest.time))) return 'pending';
-    if (active || status === 'working' || dayStatus === 'Working') return 'working';
-    return 'pending';
-  }
-  if (!first) return latest.shiftClosed || ended ? 'incomplete' : 'pending';
-  if (status === 'shortfall' || status === 'incomplete') return status;
-  if (latest.shiftClosed === true || (latest.shiftClosed == null && ended)) return 'complete';
-  return 'checkedOut';
-}
-
-function personStatus(rows, dayStatus, leaveTypes, now) {
+function personStatus(rows, dayStatus, hasLeave) {
   const punches = rows.filter(r => r.kind === 'in' || r.kind === 'out');
-  if (!punches.length) return leaveTypes.length || dayStatus === 'Approved leave' ? 'leave' : 'absent';
-  const phases = teamShiftBlocks(rows).map(block => shiftPhase(block, dayStatus, now));
-  if (phases.includes('working')) return 'working';
-  if (dayStatus === 'Between shifts') return 'between';
-  if (dayStatus === 'Incomplete record' || phases.includes('incomplete')) return 'incomplete';
-  if (dayStatus === 'Insufficient hours' || phases.includes('shortfall')) return 'shortfall';
-  if (!dayStatus && rows.some(r => r.shiftClosed && (r.shiftStatus === 'absent' || r.shiftStatus === 'incomplete'))) return 'incomplete';
-  if (phases.includes('checkedOut')) return 'checkedOut';
-  if (phases.includes('pending') || dayStatus === 'Awaiting clock-in') return 'pending';
-  if (phases.includes('excused')) return 'excused';
-  if (rows.some(r => r.lateArrival)) return 'late';
-  return 'present';
-}
-
-// Crossing a boundary refreshes the visible cards even between API polls.
-export function teamStatusBoundaries(data) {
-  const times = new Set();
-  for (const row of [...(data?.punches ?? []), ...(data?.scheduledShifts ?? [])]) {
-    for (const time of [row.scheduledStart, row.scheduledEnd, row.shiftStart, row.shiftEnd, row.approvedDepartureAt, Date.parse(row.time)]) {
-      if (Number.isFinite(time)) times.add(time);
-    }
+  if (dayStatus === 'Absent') return 'absent';
+  if (dayStatus === 'Approved attendance permission') return 'permission';
+  if (!punches.length) {
+    if (hasLeave) return 'leave';
+    if (dayStatus === 'Not started') return 'notStarted';
+    return rows.some(row => row.shiftStatus === 'absent') ? 'absent' : 'awaitingArrival';
   }
-  return [...times].sort((a, b) => b - a);
+  if (dayStatus === 'Incomplete record') return 'incomplete';
+  if (dayStatus === 'Present with permission' || dayStatus === 'Present' && punches.some(row => row.arrivalExcused)) return 'present';
+  if (!dayStatus && rows.some(r => r.shiftClosed && (r.shiftStatus === 'absent' || r.shiftStatus === 'incomplete'))) return 'incomplete';
+  if (punches.some(r => r.shiftStatus === 'excused')) return 'present';
+  if (rows.some(r => r.lateArrival && !r.arrivalWithPermission)) return 'late';
+  return punches.some(r => r.kind === 'in') ? 'present' : 'incomplete';
 }
 
-export function teamPeople(data, branch, language, now) {
+export function teamAttendanceCard(rows,dayStatus,leaveTypes=[],hasLeave=false){
+  hasLeave=hasLeave||dayStatus==='Approved leave';
+  const status=personStatus(rows,dayStatus,hasLeave);
+  const usedPermission=rows.some(row=>row.arrivalWithPermission||row.departureWithPermission);
+  const completedWithArrivalPermission=!usedPermission&&status==='present'&&(dayStatus==='Present'||dayStatus==='Present with permission')&&
+    rows.some(row=>row.arrivalExcused) && !rows.some(row=>row.duringWorkExcused);
+  const withPermission=completedWithArrivalPermission||status==='present'&&(usedPermission||dayStatus==='Present with permission'||
+    rows.some(row=>row.shiftStatus==='excused'));
+  return {rows,status,hasLeave,leaveTypes,withPermission,completedWithArrivalPermission};
+}
+
+export function personalAttendanceCard(day){
+  if(day.teamCard&&(day.teamCard.rows.length||day.teamCard.hasScheduledShift||day.leave)){
+    const {status,rows,leaveTypes}=day.teamCard;
+    return teamAttendanceCard(rows,status,leaveTypes,day.leave);
+  }
+  if(day.leave)return teamAttendanceCard([],'Approved leave',[],true);
+  const punches=day.punches??[];
+  if(!punches.length)return day.status==='issue'?teamAttendanceCard([],'Absent'):null;
+  const status=day.status==='complete'?(day.attendedWithPermission?'Present with permission':'Present'):
+    day.status==='issue'?'Incomplete record':undefined;
+  const arrivalExcused=day.periods?.some(period=>period.arrivalExcused);
+  const rows=day.status==='complete'?punches.map(punch=>({...punch,
+    shiftStatus:day.attendedWithPermission&&!arrivalExcused?'excused':'complete',...(arrivalExcused?{arrivalExcused:true}:{})})):punches;
+  return teamAttendanceCard(rows,status);
+}
+
+export function teamPeople(data, branch, language) {
   const name = r => (language === 'ar' ? r.nameAr || r.name || r.nameEn : r.nameEn || r.name || r.nameAr) || '';
-  const approvedLeaves = (data?.approvedLeaves ?? []).filter(row => !branch || row.branchId === branch);
-  const leaveByStaff = new Map(approvedLeaves.map(row => [row.staffId, row]));
   const attendanceRows = [...(data?.punches ?? []), ...(data?.absentShifts ?? [])]
     .filter(row => !branch || row.branchId === branch);
+  const leaves = (data?.approvedLeaves ?? []).filter(row => !branch || row.branchId === branch);
+  const leaveByStaff = new Map(leaves.map(row => [row.staffId, row]));
   const staffInBranch = new Set([...attendanceRows.map(row => row.staffId), ...leaveByStaff.keys()]);
   const scheduledRows = (data?.scheduledShifts ?? []).filter(row => !branch || row.branchId === branch ||
     (row.branchId === undefined && staffInBranch.has(row.staffId)));
-  // A person on approved leave can have no punches and no scheduled periods.
-  const rowsByStaff = new Map(approvedLeaves.map(row => [row.staffId, []]));
+  const rowsByStaff = new Map(leaves.map(row => [row.staffId, []]));
   for (const row of [...attendanceRows, ...scheduledRows]) {
     if (!rowsByStaff.has(row.staffId)) rowsByStaff.set(row.staffId, []);
     rowsByStaff.get(row.staffId).push(row);
   }
   return [...rowsByStaff].map(([id, rows]) => {
     const leave = leaveByStaff.get(id);
-    const leaveTypes = leave?.types ?? [];
     const dayStatus = data.statusByStaff?.[id];
-    const state = personStatus(rows, dayStatus, leaveTypes, now);
-    return {id, name: name(leave ?? rows[0]), rows, leaveTypes, dayStatus,
-      status: state === 'excused' ? 'present' : state, withPermission: state === 'excused'};
+    return {id,name:name(leave??rows[0]),...teamAttendanceCard(rows,dayStatus,leave?.types??[],Boolean(leave))};
   }).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
 }
 
-export function teamMatchesStatus(person, status) {
-  return status === 'all' || person.status === status || (status === 'leave' && person.leaveTypes.length > 0);
+export function teamMatchesStatus(person, filter) {
+  if (filter === 'all') return true;
+  if (filter === 'leave') return person.hasLeave;
+  if (filter === 'excused') return person.withPermission;
+  if (filter === 'absent' && person.hasLeave) return false;
+  return person.status === filter;
+}
+
+export function teamStatusFilters(people) {
+  const count = key => people.filter(person => teamMatchesStatus(person, key)).length;
+  const primary = ['all', 'present', 'late', 'incomplete', 'absent'].map(key => ({key, count: count(key)}));
+  const optional = ['awaitingArrival', 'leave', 'permission', 'excused'].map(key => ({key, count: count(key)})).filter(filter => filter.count > 0);
+  return {primary, optional};
 }
 
 // Older servers omit per-shift totals. Only elapsed time within matched pairs counts.
@@ -111,6 +122,17 @@ function pairedMinutes(punches) {
   return elapsed === null ? null : Math.floor(elapsed / 60000);
 }
 
+export function personalDepartureExcused(day) {
+  return Boolean(day.attendedWithPermission || day.periods?.some(period => period.departureExcused) ||
+    day.teamCard?.rows?.some(row => row.departureExcused));
+}
+
+export function permissionPunch(day,punch) {
+  if(!punch)return punch;
+  return day.teamCard?.rows?.find(row=>row.kind===punch.kind&&row.time===punch.time&&
+    (row.arrivalWithPermission||row.departureWithPermission))??punch;
+}
+
 export function teamShiftBlocks(rows, workedByShift) {
   // One block per shift (like the live card): split by scheduled start, ordered by start time.
   const shifts = [...rows.reduce((map, r) => {
@@ -123,7 +145,9 @@ export function teamShiftBlocks(rows, workedByShift) {
     const head = list.find(r => Number.isFinite(r.scheduledStart) && Number.isFinite(r.scheduledEnd));
     const key = head?.scheduledStart ?? list[0].shiftStart;
     const minutes = workedByShift ? workedByShift[key] ?? null : pairedMinutes(sorted);
-    return {first, last, latest: sorted.at(-1), head, minutes, status: list.find(r => r.shiftStatus)?.shiftStatus,
+    return {first, last, head, minutes, arrivalExcused: !first && list.some(row => row.arrivalExcused || row.duringWorkExcused),
+      missedArrival: list.some(row => row.shiftStatus === 'absent'),
+      departureExcused: !last && list.some(row => row.departureExcused || row.shiftStatus === 'excused'),
       period: head?.periodName ?? list.find(r => r.periodName)?.periodName};
   });
 }
