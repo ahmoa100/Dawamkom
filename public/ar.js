@@ -156,7 +156,7 @@ export default {
   "Attendance alerts": "تنبيهات الحضور",
   "Configure attendance reminder notifications.": "تفضيل إرسال تذكيرات الحضور والانصراف.",
   "Wallet": "المحفظة",
-  "Document wallet alerts": "إشعارات محفظة المستندات",
+  "Document wallet alerts": "تنبيهات المحفظة",
   "Configure document expiry notifications.": "تفضيل إرسال تنبيهات قرب انتهاء المستندات.",
   "Notification preference saved.": "تم حفظ تفضيل الإشعارات.",
   "Choose when employees are reminded to clock in and out.": "اختر متى يتم تنبيه الموظفين لتسجيل حضورهم وانصرافهم.",

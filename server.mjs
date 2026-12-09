@@ -968,6 +968,8 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
         demand(body.documentSecondAlertMode===undefined||['normal','prominent'].includes(body.documentSecondAlertMode),'Choose a valid document alert style.');
         if(second!==undefined)settings.documentSecondReminderDays=second;
         if(body.documentSecondAlertMode!==undefined)settings.documentSecondAlertMode=body.documentSecondAlertMode;
+        if(body.enabled!==undefined)mutate(next,'/api/notification-preferences',
+          {key,enabled:body.enabled,scopeBranchId:body.scopeBranchId});
       }
       if(body.scopeBranchId) next.branchNotificationSettings={...next.branchNotificationSettings,[body.scopeBranchId]:settings};
       else next.notificationSettings = settings;

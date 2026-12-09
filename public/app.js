@@ -2378,7 +2378,12 @@ function notificationPreferences() {
   const editable={ 'employment-mail':state.isCompanyOwner, payroll:state.isCompanyOwner||state.canManagePayrollNotices };
   return tabs + (messages ? '' : '<div class="notification-preferences-columns">') + '<ul class="card notification-preferences">' + rows.map(([key, label, hint]) => {
     const disabled=Object.hasOwn(editable,key)&&!editable[key]?' disabled':'';
-    return '<li><div><strong>' + t(label) + '</strong><span class="hint">' + t(hint) +
+    const leadDays=key==='documents' ? documentReminderDays(state.notificationSettings) : null;
+    const description=leadDays!==null && enabled.documents ?
+      (leadDays===0 ? L('تنبيه يوم انتهاء المستند','Reminder on the document expiry date') :
+        L('التذكير الأول قبل انتهاء المستند بـ ', 'First reminder ') + new Intl.NumberFormat(language).format(leadDays) +
+        L(' يوم',' days before expiry')) : t(hint);
+    return '<li><div><strong>' + t(label) + '</strong><span class="hint">' + description +
     '</span></div><div class="notification-actions"><button type="button" class="button secondary compact" data-edit-notification="' + key +
     '" title="' + t('Edit') + '" aria-label="' + t('Edit') + ' — ' + t(label) + '"'+disabled+'>✎</button>' +
     '<button type="button" role="switch" class="leave-switch" data-notification-preference="' + key +
@@ -2502,16 +2507,22 @@ function openNotificationSettings(key) {
         '<input type="number" name="' + id + '-minutes" min="0" max="1440" step="1" required value="' + esc(rule.minutes) +
         '"' + (rule.enabled ? '' : ' disabled') + '></label></fieldset>';
     }).join('') :
+    '<label class="role-member"><input type="checkbox" name="documentsEnabled"'+
+    (state.notificationPreferences?.documents?' checked':'')+'><strong>'+
+    L('تفعيل تنبيه انتهاء المستندات','Enable document expiry alerts')+'</strong></label>'+
+    '<fieldset class="notification-rule"><legend>'+L('مواعيد التذكير','Reminder timing')+'</legend>'+
+    reminderRow('documentReminderDays','documentAlertMode',firstDays,settings.documentAlertMode??'normal',
+      L('قبل انتهاء المستند بكم يوم؟','Days before the document expires'),true) +
+    reminderRow('documentSecondReminderDays','documentSecondAlertMode',secondDays,settings.documentSecondAlertMode??'prominent',
+      L('التذكير الثاني قبل الانتهاء (اختياري)','Second reminder before expiry (optional)')) +
+    '<small>'+L('صفر يعني يوم الانتهاء. اجعل التذكير الثاني أقرب إلى تاريخ الانتهاء أو اتركه فارغًا.',
+      'Zero means the expiry day. Set the second reminder closer to expiry or leave it blank.')+'</small></fieldset>'+
     '<label class="role-member"><input type="checkbox" name="allManagers"' + (selected == null ? ' checked' : '') +
     '>' + t('All managers') + '</label><fieldset class="notification-rule" id="document-notification-recipients"' +
     (selected == null ? ' disabled' : '') + '><legend>' + (language==='ar'?'اختر الإداريين':'Choose administrators') + '</legend>' +
     (state.isCompanyOwner?'<label class="role-member"><input type="checkbox" name="recipients" value="account-owner"'+(selected==null||selected.includes('account-owner')?' checked':'')+'>'+(language==='ar'?'مسؤول الحساب':'Account owner')+'</label>':'')+people.map(person => '<label class="role-member"><input type="checkbox" name="recipients" value="' +
       esc(person.id) + '"' + (selected==null||selected.includes(person.id) ? ' checked' : '') + '>' + esc(staffName(person)) + '</label>').join('') +
-    '</fieldset>' + reminderRow('documentReminderDays','documentAlertMode',firstDays,settings.documentAlertMode??'normal',
-      language==='ar'?'التذكير الأول قبل الانتهاء (أيام)':'First reminder before expiry (days)',true) +
-    reminderRow('documentSecondReminderDays','documentSecondAlertMode',secondDays,settings.documentSecondAlertMode??'prominent',
-      language==='ar'?'التذكير الثاني قبل الانتهاء (أيام)':'Second reminder before expiry (days)') +
-    '<small>'+(language==='ar'?'يشمل المستندات والإقامات ورخص العمل. صفر يعني يوم الانتهاء، وترك التذكير الثاني فارغًا يوقفه.':'Applies to documents, residence and work permits. Zero means the expiry day. Leave the second reminder blank to turn it off.')+'</small>';
+    '</fieldset><small>'+L('يشمل المستندات والإقامات ورخص العمل.','Applies to documents, residence permits, and work permits.')+'</small>';
   dialog.innerHTML = '<header><h2 id="notification-settings-title">' + t(attendance ? 'Attendance alerts' : 'Document wallet alerts') +
     '</h2><button class="button secondary compact" type="button" aria-label="' + t('Close') +
     '">×</button></header><form id="notification-settings-form" data-key="' + key + '">' + details + button(t('Save')) + '</form>';
@@ -6557,7 +6568,11 @@ $('#main').addEventListener('submit', async (event) => {
       const enabled = form.elements[id].checked;
       const minutes = form.elements[id + '-minutes'];
       return [id, { enabled, minutes: minutes.validity.valid && minutes.value !== '' ? Number(minutes.value) : 5 }];
-    })) } : { key, recipients: form.elements.allManagers.checked ? null : fields.getAll('recipients'),documentAlertMode:values.documentAlertMode,documentReminderDays:Number(values.documentReminderDays), documentSecondReminderDays:values.documentSecondReminderDays===''?null:Number(values.documentSecondReminderDays), documentSecondAlertMode:values.documentSecondAlertMode };
+    })) } : { key, enabled:form.elements.documentsEnabled.checked,
+      recipients: form.elements.allManagers.checked ? null : fields.getAll('recipients'),
+      documentAlertMode:values.documentAlertMode,documentReminderDays:Number(values.documentReminderDays),
+      documentSecondReminderDays:values.documentSecondReminderDays===''?null:Number(values.documentSecondReminderDays),
+      documentSecondAlertMode:values.documentSecondAlertMode };
     run(event.submitter, () => save('notification-settings', body), 'Notification preference saved.');
     return;
   }
