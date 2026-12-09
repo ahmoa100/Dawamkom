@@ -13,6 +13,7 @@ import {dateText,dateFormatter,notificationDateText} from './date-format.js';
 import {createPickerWheel} from './date-controls.js';
 import {submitPunch,punchMessages,punchSavedMessage,punchLocationRulesFor,punchPositionError,queuedPunchRejection,attendanceClock,punchFeedbackText} from './punch-feedback.js';
 import {createPunchAudit} from './punch-audit.js';
+import {createPushRegistration} from './push-registration.js';
 import './ux.js';
 import { displayProfileAvatar } from './profile-avatar.js';
 document.addEventListener('profile-avatar-updated',event=>{if(session)session.photo=event.detail;});
@@ -2365,7 +2366,13 @@ requestForm.elements.date.addEventListener('input', () => {
 });
 requestForm.elements.date.addEventListener('change', loadCorrectionTimes);
 requestForm.elements.end.addEventListener('input', updateLeaveSummary);
-let nativePushToken;
+let nativePushRegistration = createPushRegistration();
+let nativePushStaff;
+function clearNativePushRegistration() {
+  nativePushRegistration.cancel();
+  nativePushRegistration = createPushRegistration();
+  nativePushStaff = undefined;
+}
 const seenAttendanceReminders = new Set();
 function showAttendanceReminders(latest) {
   for (const reminder of latest.attendanceReminders ?? []) {
@@ -2375,21 +2382,37 @@ function showAttendanceReminders(latest) {
     seenAttendanceReminders.add(reminder.id);
   }
 }
-async function registerNativePush(requestPermission = false) {
+function registerNativePush(requestPermission = false) {
   if (!window.dawamkomRequestNativePush || !session?.ok) return;
-  const current = session;
-  const result = await window.dawamkomRequestNativePush(requestPermission);
-  if (session !== current) return;
-  if (result.token) {
-    const saved = await api('native-push-token', {token: result.token, language: employeeLanguage});
-    if (!saved.ok) { if (requestPermission) employeeToast(tr('تعذّر تفعيل الإشعارات.'), 'error'); return; }
-    nativePushToken = result.token;
-    $('#employee-reminder-optin').hidden = true;
-    if (requestPermission) employeeToast(tr('تم تفعيل إشعارات الدوام.'));
-  } else if (requestPermission) employeeToast(tr(result.error ? 'تعذّر تفعيل الإشعارات.' : 'لم يتم السماح بالإشعارات.'), 'error');
+  const staffId = session.staffId;
+  if (nativePushStaff !== staffId) {
+    clearNativePushRegistration();
+    nativePushStaff = staffId;
+  }
+  return nativePushRegistration.register(async signal => {
+    const current = () => !signal.aborted && session?.staffId === staffId;
+    try {
+      const result = await window.dawamkomRequestNativePush(requestPermission);
+      if (!current()) return;
+      if (!result?.token) {
+        if (requestPermission) employeeToast(tr(result?.error ? 'تعذّر تفعيل الإشعارات.' : 'لم يتم السماح بالإشعارات.'), 'error');
+        return;
+      }
+      const saved = await api('native-push-token', {token: result.token, language: employeeLanguage}, signal);
+      if (!current()) return;
+      if (saved.ok) {
+        $('#employee-reminder-optin').hidden = true;
+        if (requestPermission) employeeToast(tr('تم تفعيل إشعارات الدوام.'));
+        return result.token;
+      }
+    } catch {
+      if (!current()) return;
+    }
+    if (requestPermission) employeeToast(tr('تعذّر تفعيل الإشعارات.'), 'error');
+  });
 }
 window.addEventListener('dawamkom-native-ready', () => {
-  if (session?.ok) { $('#employee-reminder-optin').hidden = Boolean(nativePushToken); void registerNativePush(); void refreshVisibleSession(); }
+  if (session?.ok) { $('#employee-reminder-optin').hidden = Boolean(nativePushRegistration.token); void registerNativePush(); void refreshVisibleSession(); }
 });
 $('#employee-enable-reminders').onclick = () => run($('#employee-enable-reminders'), () => registerNativePush(true));
 const supportsPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -2572,12 +2595,13 @@ let session;
 const documentNotices=documentAlertPresenter(()=>employeeLanguage);
 let punchInFlight = false;
 
-async function api(action, body, timeout) {
+async function api(action, body, timeoutOrSignal) {
+  const signal = typeof timeoutOrSignal === 'number' ? AbortSignal.timeout(timeoutOrSignal) : timeoutOrSignal;
   const write = body && !['login', 'logout', 'activate', 'punch', 'punch-area', 'punch-attempts', 'native-push-token', 'notification-language'].includes(action);
   const response = await (write ? saveInBackground : fetch)(location.pathname.replace(/\/employee\/?$/, '') + '/api/employee/' + action, body ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     ...(action === 'punch' && body.punchId ? {keepalive:true} : {}),
-    ...(timeout ? {signal: AbortSignal.timeout(timeout)} : {}),
+    ...(signal ? {signal} : {}),
   } : { cache: 'no-store', headers:{'X-Dawamkom-Request-Sites':'1', ...(window.dawamkomOfflineAttendance ? {'X-Dawamkom-Offline-Attendance':'1'} : {})}, signal: AbortSignal.timeout(15000) });
   if (action === 'session' && !response.ok) {
     if (response.status !== 401) throw new Error('Session temporarily unavailable');
@@ -2598,6 +2622,7 @@ async function refreshVisibleSession(afterPunch = false) {
       session = null;
       dashboard.hidden = true;
       correctionOutbox.bind(null);
+      clearNativePushRegistration();
       seenAttendanceReminders.clear();
       documentNotices.update([], null);
       publishOfflineAttendance(null);
@@ -2731,7 +2756,7 @@ async function show(forceLogin = false) {
     if (!session.notificationLanguage && employeeLanguage !== 'ar')
       void api('notification-language',{language:'en',onlyIfUnset:true}).catch(()=>{});
     showAttendanceReminders(session);
-    $('#employee-reminder-optin').hidden = !window.dawamkomRequestNativePush || Boolean(nativePushToken);
+    $('#employee-reminder-optin').hidden = !window.dawamkomRequestNativePush || Boolean(nativePushRegistration.token);
     void registerNativePush();
     session.clockOffset = Number.isFinite(session.serverNow) ? session.serverNow - Date.now() : 0;
     status.textContent = '';
@@ -2809,11 +2834,18 @@ change.onclick = () => run(change, () => authenticate(true));
 refresh.onclick = () => run(refresh, show);
 const logout = $('#employee-logout');
 logout.onclick = () => run(logout, async () => {
-  const registration = supportsPush ? await navigator.serviceWorker.getRegistration().catch(() => null) : null;
-  const subscription = await registration?.pushManager.getSubscription().catch(() => null);
-  const result = await api('logout', { pushEndpoint: subscription?.endpoint, nativePushToken });
-  if (!result.ok) throw new Error(result.error);
-  nativePushToken = undefined;
+  const push = nativePushRegistration;
+  const registeredToken = push.stop();
+  try {
+    const registration = supportsPush ? await navigator.serviceWorker.getRegistration().catch(() => null) : null;
+    const subscription = await registration?.pushManager.getSubscription().catch(() => null);
+    const result = await api('logout', { pushEndpoint: subscription?.endpoint, nativePushToken: await registeredToken });
+    if (!result.ok) throw new Error(result.error);
+  } catch (error) {
+    if (nativePushRegistration === push) push.resume();
+    throw error;
+  }
+  clearNativePushRegistration();
   seenAttendanceReminders.clear();
   employeeSalaryVisible = false;
   form.reset();

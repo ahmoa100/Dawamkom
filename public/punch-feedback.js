@@ -80,20 +80,21 @@ export async function submitPunch({timing, nextPunch, hasLocations, anywhere, si
   if (!online && !enqueue) { blocked('offline'); return; }
   if (enqueue && timing.allowed === false) { blocked('outside'); return; }
   if (enqueue && timing.cooldown) { blocked('cooldown'); return; }
-  let coords = {};
-  let locationIssue = !anywhere && !hasLocations ? 'noLocation' : undefined;
-  if (!anywhere && hasLocations) {
+  let coords;
+  if (!anywhere) {
+    if (hasLocations === false || (Array.isArray(sites) && !sites.length)) { blocked('noLocation'); return; }
+    if (!Array.isArray(sites)) { blocked('locationRulesUnavailable'); return; }
     report('locating','pending');
-    try { ({coords} = await locate()); }
-    catch(error) { locationIssue = error?.code === 1 ? 'locationDenied' : error?.code === 3 ? 'locationTimeout' : 'locationUnavailable'; }
-  }
-  const values = {latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy,kind:timing.kind};
-  if (!anywhere && !locationIssue) {
+    try { coords = (await locate())?.coords; }
+    catch (error) {
+      blocked(error?.code === 1 ? 'locationDenied' : error?.code === 3 ? 'locationTimeout' : 'locationUnavailable');
+      return;
+    }
     const error = punchPositionError(sites, coords);
     if (error) { blocked(error,'error',coords); return; }
   }
+  const values = {latitude:coords?.latitude,longitude:coords?.longitude,accuracy:coords?.accuracy,kind:timing.kind};
   if (enqueue) {
-    if (locationIssue) { blocked(locationIssue); return; }
     if (alreadyQueued) { blocked('alreadyQueued','notice',coords); return; }
     try { await enqueue({...values, capturedAt}); }
     catch {
@@ -110,10 +111,10 @@ export async function submitPunch({timing, nextPunch, hasLocations, anywhere, si
   try { result = await send(values); }
   catch { observe?.('failed','The server response could not be confirmed.',coords);report('uncertain'); return; }
   if (!result.ok) {
-    observe?.('failed',locationIssue ? punchMessages[locationIssue][1] : result.error || 'The server response could not be confirmed.',coords);
+    observe?.('failed',result.error || 'The server response could not be confirmed.',coords);
     if (result.httpStatus >= 500) report('uncertain');
     else if (result.attemptRecorded) {
-      const reason = rejectionMessages[result.error] ?? locationIssue;
+      const reason = rejectionMessages[result.error];
       const pair = punchMessages[reason] ?? reason;
       if (Array.isArray(pair)) report(pair.map(message => message.replace(/^.*?:\s*/, '')));
       else report(['لم تُعتمد البصمة.', 'Punch not accepted.']);

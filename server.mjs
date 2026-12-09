@@ -139,6 +139,7 @@ const files = new Map([
   ['/employee-follow-up.js', ['employee-follow-up.js', 'text/javascript']],
   ['/ticket-mentions.js', ['ticket-mentions.js', 'text/javascript']],
   ['/punch-feedback.js', ['punch-feedback.js', 'text/javascript']],
+  ['/push-registration.js', ['push-registration.js', 'text/javascript']],
   ['/punch-audit.js', ['punch-audit.js', 'text/javascript']],
   ['/employee-greetings.js', ['employee-greetings.js', 'text/javascript']],
   ['/employee-notifications-sw.js', ['employee-notifications-sw.js', 'text/javascript']],

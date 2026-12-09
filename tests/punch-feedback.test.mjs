@@ -110,12 +110,39 @@ test('missing arrival does not block checkout and confirmed success explains cor
  assert.equal((await submitPunch(x.options)).saved,true);assert.equal(x.sends(),1);
  assert.deepEqual(x.messages.at(-1).message,punchMessages.savedOutMissingIn);
 });
-test('GPS failures send an attempt without coordinates and explain the recorded rejection',async()=>{
- for(const [code,key] of [[1,'locationDenied'],[2,'locationUnavailable'],[3,'locationTimeout']]){
- const x=fixture({locate:async()=>{throw {code};},send:async body=>{
-   assert.equal(body.latitude,undefined);
-   return {ok:false,httpStatus:400,attemptRecorded:true,error:'Your phone did not return a valid location.'};
- }});await submitPunch(x.options);assert.ok(x.messages.at(-1).message[1].endsWith(punchMessages[key][1].split(': ')[1]));}
+test('required punches with missing locations or failed GPS never send or enter the queue',async()=>{
+ const cases=[
+   [{hasLocations:false,sites:[]},'noLocation'],
+   [{sites:[]},'noLocation'],
+   [{sites:undefined},'locationRulesUnavailable'],
+   [{locate:async()=>{throw {code:1};}},'locationDenied'],
+   [{locate:async()=>{throw {code:2};}},'locationUnavailable'],
+   [{locate:async()=>{throw {code:3};}},'locationTimeout'],
+   [{locate:async()=>({coords:null})},'locationUnavailable'],
+ ];
+ for(const [options,key] of cases)for(const buffered of [false,true]){
+   const observations=[];
+   const x=fixture({locate:()=>assert.fail('GPS should not run without approved locations'),...options,
+     observe:(...event)=>observations.push(event),
+     ...(buffered?{enqueue:()=>assert.fail('blocked punch must not be queued')}:{})});
+   assert.equal(await submitPunch(x.options),undefined);
+   assert.equal(x.sends(),0);
+   assert.deepEqual(x.messages.at(-1),{message:punchMessages[key],tone:'error'});
+   assert.ok(x.messages.every(({message,tone})=>message!==punchMessages.sending && !['queued','success'].includes(tone)));
+   assert.deepEqual(observations.map(e=>e.slice(0,2)),[['blocked',punchMessages[key][1]]]);
+ }
+});
+
+test('an anywhere punch with no configured sites skips GPS for direct submission and queueing',async()=>{
+ for(const buffered of [false,true]){
+   const entries=[];
+   const x=fixture({anywhere:true,hasLocations:false,sites:[],locate:()=>assert.fail('GPS should not run for an anywhere punch'),
+     ...(buffered?{enqueue:entry=>entries.push(entry)}:{})});
+   const result=await submitPunch(x.options);
+   assert.equal(buffered?result.queued:result.saved,true);
+   assert.equal(x.sends(),buffered?0:1);
+   assert.equal(entries.length,buffered?1:0);
+ }
 });
 test('dropped response, server failure and unconfirmed result never claim success or retry',async()=>{
  for(const send of [async()=>{throw new Error('timeout');},async()=>({ok:false,httpStatus:503}),async()=>({ok:true})]){

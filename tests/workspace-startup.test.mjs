@@ -80,6 +80,7 @@ test('periodic refresh signs out on HTTP 401 and keeps the session during transi
       session: account, dashboard: {hidden: false}, window: {}, document: {hidden: false}, punchInFlight: false, AbortSignal,
       location: {pathname: '/company/test/employee', replace: url => effects.push(url)},
       correctionOutbox: {bind: actor => { assert.equal(actor, null); effects.push('review actor cleared'); }},
+      clearNativePushRegistration: () => effects.push('push registration cleared'),
       seenAttendanceReminders: {clear: () => effects.push('reminders cleared')},
       publishOfflineAttendance: actor => { assert.equal(actor, null); effects.push('offline attendance cleared'); },
       documentNotices: {update: (items, actor) => { assert.equal(items.length, 0); assert.equal(actor, null); effects.push('notices cleared'); }},
@@ -93,7 +94,7 @@ test('periodic refresh signs out on HTTP 401 and keeps the session during transi
     if (status === 401) {
       assert.equal(context.session, null);
       assert.equal(context.dashboard.hidden, true);
-      assert.deepEqual(effects, ['review actor cleared', 'reminders cleared', 'notices cleared', 'offline attendance cleared', 'dawamkom-remembered-workspace', '/?signed-out=1']);
+      assert.deepEqual(effects, ['review actor cleared', 'push registration cleared', 'reminders cleared', 'notices cleared', 'offline attendance cleared', 'dawamkom-remembered-workspace', '/?signed-out=1']);
     } else {
       assert.equal(context.session, account);
       assert.equal(context.dashboard.hidden, false);
