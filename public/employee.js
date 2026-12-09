@@ -2579,7 +2579,11 @@ async function api(action, body, timeout) {
     ...(action === 'punch' && body.punchId ? {keepalive:true} : {}),
     ...(timeout ? {signal: AbortSignal.timeout(timeout)} : {}),
   } : { cache: 'no-store', headers:{'X-Dawamkom-Request-Sites':'1', ...(window.dawamkomOfflineAttendance ? {'X-Dawamkom-Offline-Attendance':'1'} : {})}, signal: AbortSignal.timeout(15000) });
-  if (action === 'session' && response.status !== 401 && !response.ok) throw new Error('Session temporarily unavailable');
+  if (action === 'session' && !response.ok) {
+    if (response.status !== 401) throw new Error('Session temporarily unavailable');
+    const data = await response.json().catch(() => null);
+    return { ok: false, pending: data?.pending === true, httpStatus: 401 };
+  }
   return { ok: response.ok, ...await response.json(), httpStatus: response.status };
 }
 let visibleSessionRefresh = 0;
@@ -2590,10 +2594,18 @@ async function refreshVisibleSession(afterPunch = false) {
   try {
     const latest = await api('session');
     if (refreshId !== visibleSessionRefresh || current !== session || dashboard.hidden) return;
-    if (!latest.ok) {
-      if (latest.httpStatus === 401) publishOfflineAttendance(null);
+    if (latest.httpStatus === 401) {
+      session = null;
+      dashboard.hidden = true;
+      correctionOutbox.bind(null);
+      seenAttendanceReminders.clear();
+      documentNotices.update([], null);
+      publishOfflineAttendance(null);
+      try { localStorage.removeItem('dawamkom-remembered-workspace'); } catch {}
+      location.replace('/?signed-out=1');
       return;
     }
+    if (!latest.ok) return;
     publishOfflineAttendance(latest);
     const changed = JSON.stringify([current.homeRequests, current.ownRequests]) !== JSON.stringify([latest.homeRequests, latest.ownRequests]);
     const tasksChanged=JSON.stringify([current.assignedTasks,current.followUpCommentAlerts,current.ticketWorkflowNotices,current.teamBoardInvites])!==JSON.stringify([latest.assignedTasks,latest.followUpCommentAlerts,latest.ticketWorkflowNotices,latest.teamBoardInvites]);
