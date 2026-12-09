@@ -52,8 +52,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
   const firstName = ((rtl ? session.nameAr : session.nameEn) || session.name || '').trim().split(/\s+/u)[0];
   const greeting = (riyadhHour(now) < 12 ? label("صباح الخير،", "Good morning,", "早上好，") : label("مساء الخير،", "Good evening,", "晚上好，")) + (firstName ? ' ' + firstName : '');
   const {elapsed, logs, working, checkoutMissing, absent} = attendanceState(session, now, punches);
-  const latest = Object.values(logs?.notices ?? {}).sort((a, b) => b.capturedAt - a.capturedAt)[0];
-  const punchState = latest?.status === 'pending' ? label('بانتظار المزامنة', 'Pending sync') : checkoutMissing ?
+  const punchState = session.pendingPunches > 0 ? label('بانتظار المزامنة', 'Pending sync') : checkoutMissing ?
     label('سجل غير مكتمل', 'Incomplete record', '考勤记录不完整') : absent ? label('غياب', 'Absent', '缺勤') : working ? label('في العمل', 'At work', '工作中') : logs?.departure ?
     label('خارج وقت العمل', 'Off duty', '已下班') : logs?.arrival ? label('تم تسجيل الحضور', 'Clock-in recorded') :
     logs ? label('لم تسجل بعد', 'No punch yet', '尚未打卡') : '—';

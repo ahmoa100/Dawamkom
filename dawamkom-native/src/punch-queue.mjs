@@ -13,6 +13,7 @@ export function createPunchQueue(storage, accountKey) {
   const receiptKey = 'dawamkom:punch-receipts:' + accountKey;
   let writes = Promise.resolve();
   let flushing;
+  const freshIds = new Set();
   const read = async name => JSON.parse((await storage.getItem(name)) ?? '[]');
   const persist = async (name, records) => {
     const payload = JSON.stringify(records);
@@ -38,7 +39,10 @@ export function createPunchQueue(storage, accountKey) {
       return serial(async () => {
         const items = await read(key);
         const existing = items.find(item => item.id === punch.id);
-        if (!existing) await persist(key, [...items, punch]);
+        if (!existing) {
+          await persist(key, [...items, punch]);
+          freshIds.add(punch.id);
+        }
         else if (JSON.stringify(existing) !== JSON.stringify(punch)) throw new Error('Conflicting punch ID');
       });
     },
@@ -51,7 +55,7 @@ export function createPunchQueue(storage, accountKey) {
           let receipt = await serial(async () => (await read(receiptKey)).find(r => r.id === punch.id));
           const recovering = Boolean(receipt);
           if (!receipt) {
-            try { receipt = await send(punch); } catch { return; }
+            try { receipt = await send(punch, freshIds.delete(punch.id)); } catch { return; }
           }
           if (receipt?.id !== punch.id || !['accepted', 'rejected'].includes(receipt.status)) return;
           if (!recovering && receipt.status === 'accepted' && Date.parse(receipt.punchTime) !== punch.capturedAt) return;

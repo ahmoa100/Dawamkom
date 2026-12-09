@@ -2,10 +2,8 @@ import {checkoutClosesAt} from '../punch-timing.js';
 
 export function attendanceState(session, now, punches) {
   const logs = punches?.day === session.today ? punches : null;
-  const pendingArrival = logs?.notices?.arrival?.status === 'pending' ? logs.notices.arrival.capturedAt : null;
   const serverArrival = session.flexibleActiveSince ?? Date.parse(session.punchedInAt);
-  const arrival = Number.isFinite(serverArrival) && (!Number.isFinite(pendingArrival) || serverArrival > pendingArrival)
-    ? serverArrival : pendingArrival ?? Date.parse(logs?.arrival?.time);
+  const arrival = Number.isFinite(serverArrival) ? serverArrival : Date.parse(logs?.arrival?.time);
   const departure = Date.parse(logs?.departure?.time);
   const window = session.punchWindows?.find(item=>item.start===session.openShiftStart) ??
     session.punchWindows?.find(item=>arrival>=item.arrivalStart && arrival<=item.arrivalEnd);
@@ -13,7 +11,7 @@ export function attendanceState(session, now, punches) {
   const closesAt = session.departureClosesAt ?? checkoutClosesAt(window,session.flexibleActiveUntil ?? session.shiftEndsAt);
   const paired = Number.isFinite(departure) && departure >= arrival;
   const outside = closesAt !== null && now >= closesAt;
-  const hasOpenArrival = Number.isFinite(arrival) && !paired && (!session.punchedOutToday || Number.isFinite(pendingArrival));
+  const hasOpenArrival = Number.isFinite(arrival) && !paired && !session.punchedOutToday;
   const working = hasOpenArrival && !outside && now >= arrival && (!Number.isFinite(started) || now >= started);
   const checkoutMissing = !working && !paired && Boolean(session.checkoutMissing || (hasOpenArrival && outside));
   const absent = !Number.isFinite(arrival) && session.arrivalClosesAt != null && now >= session.arrivalClosesAt;

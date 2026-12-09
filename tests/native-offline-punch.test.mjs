@@ -20,8 +20,10 @@ test('previous native queue survives update and restart, shows separate unsynced
   await queue.flush(async () => { throw Error('network unavailable'); });
   const restarted = createPunchQueue(memoryStore(data), 'staff');
   const local = homePunchDisplay(day, null, policy, await restarted.snapshot());
-  assert.equal(local.arrival.time, iso(arrival.capturedAt));
-  assert.equal(local.departure.time, iso(departure.capturedAt));
+  assert.equal(local.arrival, null);
+  assert.equal(local.departure, null);
+  assert.equal(local.notices.arrival.capturedAt, arrival.capturedAt);
+  assert.equal(local.notices.departure.capturedAt, departure.capturedAt);
   assert.equal(local.notices.arrival.status, 'pending');
   assert.equal(local.notices.departure.status, 'pending');
   assert.deepEqual(await createPunchQueue(memoryStore(data), 'someone-else').list(), []);
@@ -62,16 +64,17 @@ test('server correction replaces the provisional time and rejection never become
   await q.enqueue(entry('a', 'in', '16:30'));
   await q.enqueue(entry('b', 'out', '17:40'));
   await q.flush(async item => item.kind === 'in'
-    ? {id: 'a', status: 'accepted', punchTime: iso(at('16:31')), receivedAt: iso(at('18:20'))}
+    ? {id: 'a', status: 'accepted', punchTime: iso(at('16:30')), receivedAt: iso(at('18:20'))}
     : {id: 'b', status: 'rejected', error: 'Outside the punch time window.', receivedAt: iso(at('18:20'))});
   const display = homePunchDisplay(day, null, policy, await q.snapshot());
-  assert.equal(display.arrival.time, iso(at('16:31')));
-  assert.equal(display.notices.arrival.status, 'corrected');
+  assert.equal(display.arrival.time, iso(at('16:30')));
+  assert.equal(display.notices.arrival.status, 'accepted');
   assert.equal(display.departure, null);
   assert.equal(display.notices.departure.error, 'Outside the punch time window.');
   const afterEdit = homePunchDisplay(day, null, {...policy, serverNow: at('19:00'), punches: [
     {punchId: 'a', kind: 'in', time: iso(at('16:35'))}]}, await q.snapshot());
   assert.equal(afterEdit.arrival.time, iso(at('16:35')));
+  assert.equal(afterEdit.notices.arrival.status, 'corrected');
   const next = homePunchDisplay('2026-12-04', null, null, await q.snapshot());
   assert.equal(next, null);
 });

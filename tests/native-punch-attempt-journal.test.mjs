@@ -16,13 +16,12 @@ const win={start:at('09:00'),end:at('17:00'),arrivalStart:at('08:30'),arrivalEnd
 const policy={staffId:'staff',today,serverNow:at('07:00'),expiresAt:at('23:59'),windows:[win],punches:[],locations:{[today]:{anywhere:false,sites:[site]}}};
 const session={staffId:'staff',nextPunch:'in',hasLocations:true,punchWindows:[win],offlinePunchPolicy:policy};
 function harness(options={}) {
-  const mem=storage(),events=[],sent=[],ui=[];
+  const mem=storage(),events=[],ui=[];
   const journal=createPunchAttemptJournal(mem,'org','staff');
   const queue=createPunchQueue(mem,'org:staff');
-  const input={session,attempt:attempt(),journal,queue,isCurrent:()=>true,locate:async()=>({coords:coordinates}),
-    send:async b=>{sent.push(b);return {ok:true,saved:true,status:200};},
-    feedback:(value,tone)=>ui.push([value,tone]),onQueued:async()=>ui.push('queued'),onSaved:async()=>ui.push('saved'),...options};
-  return {input,events,sent,ui,queue,run:()=>recordNativePunch(input),async observations(){
+  const input={session,companyId:'org',useOfflinePolicy:true,attempt:attempt(),journal,queue,isCurrent:()=>true,locate:async()=>({coords:coordinates}),
+    feedback:(value,tone)=>ui.push([value,tone]),onQueued:()=>ui.push('queued'),...options};
+  return {input,events,ui,queue,run:()=>recordNativePunch(input),async observations(){
     await journal.flush(async e=>{events.push(e);return {ok:true,attemptId:e.attemptId,stage:e.stage};});
     return events;
   }};
@@ -58,7 +57,7 @@ test('valid offline punch and observations share one UUID, original time, GPS an
   assert.equal(tap.stage,'captured');assert.equal(queued.stage,'queued');
   assert.equal(queued.attemptId,actual.id);assert.equal(tap.capturedAt,actual.capturedAt);
   assert.equal(queued.latitude,actual.latitude);assert.equal(queued.accuracy,8);
-  assert.deepEqual(h.ui.filter(x=>typeof x==='string'),['queued']);assert.deepEqual(h.sent,[]);
+  assert.deepEqual(h.ui.filter(x=>typeof x==='string'),['queued']);
 });
 
 for(const [name,options,reason] of [
@@ -76,31 +75,33 @@ for(const [name,options,reason] of [
     const events=await h.observations();
     assert.deepEqual(events.map(e=>e.stage),['captured','blocked']);
     assert.match(events[1].reason,reason);
-    assert.deepEqual(await h.queue.list(),[]);assert.deepEqual(h.sent,[]);
+    assert.deepEqual(await h.queue.list(),[]);
     if(name==='outside workplace')assert.equal(events[1].latitude,30);
   });
 }
 
-test('normal online Android/iOS fallback preserves server submission and never invents a second GPS lookup',async ()=>{
+test('normal online Android/iOS flow retains coordinates and does one GPS lookup',async ()=>{
   let reads=0;
-  const h=harness({queue:null,session:{...session,punchWindows:[],offlinePunchPolicy:null},locate:async()=>{reads++;return {coords:coordinates};}});
+  const h=harness({useOfflinePolicy:false,session:{...session,punchWindows:[],offlinePunchPolicy:null},locate:async()=>{reads++;return {coords:coordinates};}});
   await h.run();const events=await h.observations();
-  assert.equal(reads,1);assert.equal(h.sent.length,1);assert.equal(h.sent[0].attemptId,'a');assert.equal(h.sent[0].queuedStaffId,'staff');
-  assert.equal(h.sent[0].punchId,undefined);assert.equal(h.sent[0].capturedAt,undefined);
-  assert.match(events[0].reason,/لا توجد نافذة/);assert.ok(h.ui.includes('saved'));
+  const [actual]=await h.queue.list();
+  assert.equal(reads,1);assert.equal(actual.id,'a');assert.equal(actual.staffId,'staff');assert.equal(actual.companyId,'org');
+  assert.equal(actual.longitude,coordinates.longitude);assert.equal(actual.capturedAt,at('09:00'));
+  assert.match(events[0].reason,/لا توجد نافذة/);assert.ok(h.ui.includes('queued'));
 });
 
-test('failed online delivery is uncertain while a server rejection is attributed to the same observed tap',async ()=>{
-  for(const [send,reason] of [[async()=>{throw Error('offline');},/تعذّر/],[async()=>({ok:false,status:400,error:'Synthetic rejection'}),/Synthetic rejection/]]){
-    const h=harness({queue:null,send});await h.run();const events=await h.observations();
-    assert.deepEqual(events.map(e=>e.stage),['captured','failed']);
-    assert.match(events[1].reason,reason);assert.equal(events[1].longitude,coordinates.longitude);assert.ok(!h.ui.includes('saved'));
-  }
+test('a local write failure gives an error and never signals a pending or saved punch',async ()=>{
+  const h=harness({useOfflinePolicy:false});
+  h.input.queue = {...h.queue,enqueue:async()=>{throw Error('disk');}};
+  await h.run();const events=await h.observations();
+  assert.deepEqual(events.map(e=>e.stage),['captured','failed']);
+  assert.match(events[1].reason,/تعذّر/);assert.equal(events[1].longitude,coordinates.longitude);
+  assert.ok(!h.ui.includes('queued'));assert.equal(await h.queue.last(),undefined);
 });
 
 test('a device observation storage failure does not block valid attendance, and a changed employee never sends a late punch',async ()=>{
   const h=harness({journal:{record:async()=>{throw Error('storage');}}});await h.run();assert.equal((await h.queue.list()).length,1);
   let active=true;
-  const switched=harness({queue:null,isCurrent:()=>active,locate:async()=>{active=false;return {coords:coordinates};}});
-  await switched.run();assert.equal(switched.sent.length,0);assert.ok(!switched.ui.includes('saved'));
+  const switched=harness({useOfflinePolicy:false,isCurrent:()=>active,locate:async()=>{active=false;return {coords:coordinates};}});
+  await switched.run();assert.equal(await switched.queue.last(),undefined);assert.ok(!switched.ui.includes('queued'));
 });

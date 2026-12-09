@@ -1,6 +1,7 @@
 // Copied from the website (public/punch-feedback.js) so the phone shows the same punch messages.
 // Never report an uncertain delivery as either a saved or a rejected punch.
 export const punchMessages = {
+  pendingSync: ['بانتظار المزامنة', 'Pending sync', '等待同步'],
   locating: ['جارٍ تحديد موقعك…', 'Finding your location…', "正在定位…"],
   sending: ['جارٍ إرسال البصمة، انتظر التأكيد…', 'Sending your punch. Please wait for confirmation…', "正在发送打卡，请等待确认…"],
   offline: ['لم تُرسل البصمة: لا يوجد اتصال بالإنترنت. اتصل ثم حاول مجددًا.', 'Punch not sent: you are offline. Reconnect and try again.', "打卡未发送：网络已断开。请连接后重试。"],
@@ -23,6 +24,7 @@ export const punchMessages = {
   savedOutMissingIn: ['تم حفظ بصمة الانصراف، لكن بصمة الدخول مفقودة.', 'Your clock-out was saved, but your clock-in is missing.', "下班打卡已保存，但缺少上班记录。"],
 };
 const rejectionMessages = {
+  'Use an attendance correction for this punch.': ['لم تُسجل البصمة تلقائيًا. قدّم طلب تصحيح لبصمة الحضور أو الانصراف.', 'Your punch could not be recorded automatically. Submit an attendance correction.', '无法自动记录该次打卡，请申请考勤更正。'],
   'Outside the punch time window.': 'outside',
   'Clock in before clocking out.': 'missingIn',
   'Wait before recording another punch.': 'cooldown',
@@ -31,57 +33,16 @@ const rejectionMessages = {
   'Location accuracy is too low. Move closer to the workplace centre and try again.': ['لم تُسجل البصمة: دقة الموقع غير كافية. اقترب من مركز موقع العمل وحاول مجددًا.', 'Punch not recorded: location accuracy is too low. Move closer to the workplace centre and try again.', "未记录打卡：定位精度不足。请靠近工作地点中心后重试。"],
   'You have already clocked in.': ['لم تُسجل بصمة جديدة: لديك بصمة حضور مسجلة مسبقًا. راجع سجل الحضور.', 'No new punch recorded: you have already clocked in. Check your attendance record.', "已有上班打卡记录，请查看考勤。"],
 };
-export async function submitPunch({timing, nextPunch, hasLocations, anywhere, online, locate, send, feedback, onLocationBlocked}) {
-  const report = (key, tone='error') => feedback(punchMessages[key] ?? key, key === 'cooldown' ? 'notice' : tone);
-  if (!online) { report('offline'); return; }
-  const blockLocation = async key => {
-    await onLocationBlocked?.(punchMessages[key]);
-    report(key);
-  };
+export async function locatePunch(locate) {
   let coords;
-  if (!anywhere) {
-    if (!hasLocations) { await blockLocation('noLocation'); return; }
-    report('locating','pending');
-    try { coords = (await locate())?.coords; }
-    catch (error) {
-      await blockLocation(error?.code === 1 ? 'locationDenied' : error?.code === 3 ? 'locationTimeout' : 'locationUnavailable');
-      return;
-    }
-    if (![coords?.latitude, coords?.longitude, coords?.accuracy].every(Number.isFinite) ||
-        Math.abs(coords.latitude) > 90 || Math.abs(coords.longitude) > 180 || coords.accuracy < 0) {
-      await blockLocation('locationUnavailable');
-      return;
-    }
+  try { coords = (await locate())?.coords; }
+  catch (error) {
+    return {error:punchMessages[error?.code === 1 ? 'locationDenied' : error?.code === 3 ? 'locationTimeout' : 'locationUnavailable']};
   }
-  report('sending','pending');
-  let result;
-  try { result = await send({latitude:coords?.latitude,longitude:coords?.longitude,accuracy:coords?.accuracy,kind:timing.kind}); }
-  catch { report('uncertain'); return; }
-  if (!result.ok) {
-    if (result.httpStatus >= 500) report('uncertain');
-    else if (result.attemptRecorded) {
-      const reason = rejectionMessages[result.error];
-      const pair = punchMessages[reason] ?? reason;
-      if (Array.isArray(pair)) report(pair.map(message => message.replace(/^.*?:\s*/, '')));
-      else report(['لم تُعتمد البصمة.', 'Punch not accepted.', "打卡未被接受。"]);
-    }
-    else if ([401,403].includes(result.httpStatus) && !rejectionMessages[result.error])
-      report(['لم تُسجل البصمة: تعذّر التحقق من صلاحية الدخول. حدّث الصفحة وسجّل الدخول مجددًا إذا طُلب منك.', 'Punch not recorded: your access could not be verified. Refresh and sign in again if prompted.', "未记录打卡：无法验证访问权限。请刷新并根据提示重新登录。"]);
-    else if (['You have already clocked in.', 'You have already clocked out.'].includes(result.error)) report(rejectionMessages[result.error], 'notice');
-    else report(rejectionMessages[result.error] ?? [
-      'لم تُسجل البصمة: ' + (result.error || 'رفض الخادم الطلب. تواصل مع مديرك.'),
-      'Punch not recorded: the server rejected the request. Contact your manager.',
-      '未记录打卡：服务器拒绝了请求，请联系主管。',
-    ]);
-    return;
-  }
-  if (result.saved !== true) { report('uncertain'); return; }
-  if (result.outsideTimeWindow) {
-    report('outsideShiftReview');
-    return;
-  }
-  report(timing.kind === 'in' ? 'savedIn' : nextPunch !== 'out' ? 'savedOutMissingIn' : 'savedOut','success');
-  return result;
+  if (![coords?.latitude, coords?.longitude, coords?.accuracy].every(Number.isFinite) ||
+      Math.abs(coords.latitude) > 90 || Math.abs(coords.longitude) > 180 || coords.accuracy < 0)
+    return {error:punchMessages.locationUnavailable};
+  return {coords};
 }
 
 export function queuedPunchRejection(error) {

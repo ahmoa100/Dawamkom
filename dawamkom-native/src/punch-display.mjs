@@ -24,10 +24,9 @@ export function homePunchDisplay(day, recorded, policy, journal) {
     const {kind, capturedAt} = event;
     if (!['in', 'out'].includes(kind) || !Number.isFinite(capturedAt)) continue;
     const serverEvent = official.get(event.id);
-    const status = serverEvent ? 'accepted' : event.status ?? 'pending';
+    const status = event.status ?? 'pending';
     const ms = occurredAt(serverEvent ?? event);
-    if (status !== 'rejected' && (status !== 'accepted' || serverEvent || !policy ||
-        !(Date.parse(event.receivedAt) <= policy.serverNow))) include(kind, ms);
+    if (status === 'accepted' && (serverEvent || !policy || !(Date.parse(event.receivedAt) <= policy.serverNow))) include(kind, ms);
 
     const received = Date.parse(event.receivedAt);
     if (localDate(capturedAt) !== day &&

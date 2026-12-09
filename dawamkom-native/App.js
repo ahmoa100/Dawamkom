@@ -5,13 +5,16 @@ import {useFonts} from 'expo-font';
 import * as Location from 'expo-location';
 import * as Crypto from 'expo-crypto';
 import {createPunchQueue} from './src/punch-queue.mjs';
+import {createPunchAttemptJournal} from './src/punch-attempt-journal.mjs';
+import {deliverQueuedPunch} from './src/punch-delivery.mjs';
+import {recordNativePunch} from './src/native-punch.mjs';
 import {createReviewOutbox} from './src/review-outbox.mjs';
 import {homePunchDisplay} from './src/punch-display.mjs';
 import {clock, riyadhDay} from './src/format';
 import {employeeRequest, origin} from './api';
 import {captureHome, homeAccount, homeSnapshots, matchesHomeAccount, offlineHome} from './src/offline-home.mjs';
-import {checkoutClosesAt, punchTiming} from './punch-timing';
-import {offlinePositionError, offlinePunchPlan} from './src/offline-punch-eligibility.mjs';
+import {checkoutClosesAt} from './punch-timing';
+import {offlinePunchPlan} from './src/offline-punch-eligibility.mjs';
 import {createThemedStyles, fontFiles, t, ThemeProvider, useTheme} from './src/theme';
 import {Gradient, IconButton} from './src/ui';
 import {Bell, Icon} from './src/icons';
@@ -35,7 +38,7 @@ import {confirmFace, faceIdRequired} from './src/faceid';
 import {onOpenNotification, registerPush} from './src/push';
 import {createPushRegistration} from './src/push-registration.mjs';
 import {employeeNotices} from './src/notices';
-import {punchMessages, queuedPunchRejection, submitPunch} from './src/punch-feedback';
+import {punchMessages, queuedPunchRejection} from './src/punch-feedback';
 
 const brandMark = require('./assets/brand-mark.png');
 const snapshots = homeSnapshots(AsyncStorage);
@@ -362,9 +365,13 @@ function EmployeeApp() {
     if (home) { setSession(home.session); setPunches(home.punches); }
   }, [session, tick]);
 
-  const queueAccount = (productionPunchQueue || pilotEnabled) && session?.queuedPunchEnabled && workspace && session.staffId
+  const useOfflinePolicy = (productionPunchQueue || pilotEnabled) && Boolean(session?.queuedPunchEnabled);
+  const queueAccount = workspace && session?.staffId
     ? workspace.prefix + ':' + session.staffId : null;
   const punchQueue = useMemo(() => queueAccount ? createPunchQueue(AsyncStorage, queueAccount) : null, [queueAccount]);
+  const companyId = workspace?.prefix.slice('/company/'.length);
+  const staffId = session?.staffId;
+  const attemptJournal = useMemo(() => companyId && staffId ? createPunchAttemptJournal(AsyncStorage, companyId, staffId) : null, [companyId, staffId]);
   const [punchView, setPunchView] = useState(null);
   const activeQueue = useRef(null);
   const validatingQueue = useRef(null);
@@ -380,48 +387,49 @@ function EmployeeApp() {
     if (activeQueue.current === punchQueue) setPunchView({account: queueAccount, journal});
   }, [punchQueue, queueAccount]);
   const flushPunches = useCallback(async () => {
-    if (!punchQueue || activeQueue.current !== punchQueue || AppState.currentState !== 'active') return;
+    const account = currentAccount.current;
+    const isCurrent = () => account && !account.invalid && !account.signingOut && currentAccount.current === account &&
+      account.prefix === workspace?.prefix && account.staffId === staffId && activeQueue.current === punchQueue &&
+      AppState.currentState === 'active';
+    if (!punchQueue || !isCurrent()) return;
     if (session.offlineSnapshot) {
       const pending = await punchQueue.list();
       if (!pending.length || activeQueue.current !== punchQueue || validatingQueue.current === punchQueue) return;
       validatingQueue.current = punchQueue;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      try { await reload(workspace, currentAccount.current, controller.signal); }
+      try { await reload(workspace, account, controller.signal); }
       finally {
         clearTimeout(timer);
         if (validatingQueue.current === punchQueue) validatingQueue.current = null;
       }
       return;
     }
-    let processed = false;
-    let latestReceipt;
-    await punchQueue.flush(async item => {
-      if (activeQueue.current !== punchQueue) return;
+    const request = async (action, data) => {
+      if (!isCurrent()) throw new Error('Account changed');
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      try {
-        const result = await employeeRequest(workspace, 'punch', {
-          punchId:item.id, capturedAt:item.capturedAt, kind:item.kind, queuedStaffId:session.staffId,
-          latitude:item.latitude, longitude:item.longitude, accuracy:item.accuracy,
-        }, {signal:controller.signal});
-        if (!result.ok || !result.receipt || (result.receipt.status === 'accepted' && result.saved !== true)) return;
-        return {...result.receipt, punchTime: result.punchTime};
-      } finally { clearTimeout(timer); }
-    }, (receipt, item) => {
-      processed = true;
-      latestReceipt = {receipt,item};
-    });
-    if (processed && activeQueue.current === punchQueue) {
+      try { return await employeeRequest(workspace, action, data, {signal:controller.signal}); }
+      finally { clearTimeout(timer); }
+    };
+    let latestReceipt;
+    // Observations have a separate endpoint and never block attendance delivery.
+    void attemptJournal?.flush(event => request('punch-attempts', {...event, companyId})).catch(() => {});
+    try {
+      await punchQueue.flush((item, fresh) => deliverQueuedPunch(item, {companyId, staffId, request, isCurrent, fresh}),
+        (receipt, item) => { latestReceipt = {receipt,item}; });
+    } finally {
+      await refreshPunchView().catch(() => {});
+    }
+    if (latestReceipt && isCurrent()) {
       const {receipt,item} = latestReceipt;
       const accepted = receipt.status === 'accepted';
       const messages = accepted ? punchMessages[item.kind === 'in' ? 'clockInConfirmed' : 'clockOutConfirmed'] : queuedPunchRejection(receipt.error);
       const time = clock(item.capturedAt, session.timeFormat, language);
       setToast({message:translate(...messages) + ' · ' + time,tone:accepted?'success':'error',at:Date.now()});
-      await refreshPunchView();
-      void reload().catch(() => {});
+      void reload(workspace, account).catch(() => {});
     }
-  }, [punchQueue,workspace,reload,translate,refreshPunchView,session?.staffId,session?.offlineSnapshot,session?.timeFormat,language]);
+  }, [punchQueue,workspace,reload,translate,refreshPunchView,companyId,staffId,attemptJournal,session?.offlineSnapshot,session?.timeFormat,language]);
   useEffect(() => {
     if (!punchQueue) return;
     let delay=1000, timer, stopped=false, running=false;
@@ -472,10 +480,10 @@ function EmployeeApp() {
   const queue = reviewScope && reviewView?.scope === reviewScope ? reviewView.items : [];
   const hidden = new Set(queue.map(item => item.id));
   const journal = punchView?.account === queueAccount ? punchView.journal : emptyPunchJournal;
-  const localPlan = punchQueue && offlinePunchPlan(session.offlinePunchPolicy, journal, now, session.staffId);
+  const localPlan = useOfflinePolicy && offlinePunchPlan(session.offlinePunchPolicy, journal, now, session.staffId);
   const day = riyadhDay(now);
   const homePunches = homePunchDisplay(day, punches, session.offlinePunchPolicy, journal);
-  const visible = {...session, today: day, ...(session.today !== day ? {scheduledPeriods: [], punchedInAt: null, punchedOutToday: false, arrivalClosesAt:null, departureClosesAt:null, checkoutMissing:false, flexibleActiveSince: null, flexibleCompletedMilliseconds: 0} : {}),
+  const visible = {...session, today: day, pendingPunches:journal.pending.length, ...(session.today !== day ? {scheduledPeriods: [], punchedInAt: null, punchedOutToday: false, arrivalClosesAt:null, departureClosesAt:null, checkoutMissing:false, flexibleActiveSince: null, flexibleCompletedMilliseconds: 0} : {}),
     ...(localPlan ? {timingKind: localPlan.timing.kind, punchAllowed:localPlan.timing.allowed} : {}), teamRequests: (session.teamRequests ?? []).filter(r => !hidden.has(r.id)),
     deviceRequests: (session.deviceRequests ?? []).filter(r => !hidden.has(r.requestId)),
     teamRequestHistory: (session.teamRequestHistory ?? []).filter(r => !hidden.has(r.id))};
@@ -498,57 +506,16 @@ function EmployeeApp() {
         } finally {clearTimeout(timer);}
       };
       const account = currentAccount.current;
-      const isCurrent = () => account && !account.invalid && !account.signingOut && currentAccount.current === account;
-      if (!isCurrent()) return;
-      if (punchQueue) {
-        const history = await punchQueue.snapshot();
-        const plan = offlinePunchPlan(session.offlinePunchPolicy, history, capturedAt, session.staffId);
-        if (!plan) {
-          feedback(['تحتاج إلى الاتصال لتحديث جدول الدوام ومواقع الحضور.', 'Reconnect to refresh your shift and attendance locations.', '请联网更新班次和考勤地点。'], 'error');
-          return;
-        }
-        if (plan.error) { feedback(plan.error, 'error'); return; }
-        let coords={};
-        if (!plan.rules.anywhere) {
-          feedback(punchMessages.locating,'pending');
-          try {({coords}=await locate());}
-          catch(error){
-            feedback(punchMessages[error?.code===1?'locationDenied':error?.code===3?'locationTimeout':'locationUnavailable'],'error');
-            return;
-          }
-          const locationError = offlinePositionError(plan.rules.sites, coords);
-          if (locationError) { feedback(locationError, 'error'); return; }
-        }
-        const {kind, shiftStart, shiftEnd, flexible} = plan.timing;
-        if (!isCurrent() || activeQueue.current !== punchQueue) return;
-        try {
-          await punchQueue.enqueue({id:Crypto.randomUUID(), capturedAt, kind, shiftStart, shiftEnd, flexible,
-            latitude:coords.latitude, longitude:coords.longitude, accuracy:coords.accuracy});
-        } catch {
-          feedback(punchMessages.localSaveUnverified,'error');
-          return;
-        }
-        await refreshPunchView().catch(() => {});
-        if (!isCurrent() || activeQueue.current !== punchQueue) return;
-        feedback(translate(...punchMessages[kind === 'in' ? 'clockInQueued' : 'clockOutQueued']) + ' · ' + clock(capturedAt, session.timeFormat, language), 'pending');
-        void flushPunches().catch(()=>{});
-        return;
-      }
-      if (session.offlineSnapshot) { feedback(punchMessages.offline, 'error'); return; }
-      const timing = punchTiming(session.punchWindows ?? [], capturedAt, session.nextPunch, session.openShiftStart, session.lastFlexiblePunch);
-      const result = await submitPunch({
-        timing, nextPunch: session.nextPunch, hasLocations: session.hasLocations, anywhere: session.punchFromAnywhere, online: true,
-        locate,
-        send: async values => {
-          if (!isCurrent()) throw new Error('Account changed');
-          const response = await employeeRequest(workspace, 'punch', values);
-          return {...response, httpStatus: response.status};
-        },
-        feedback: (message, tone) => { if (isCurrent()) feedback(message, tone); },
-      });
-      if (result?.saved && isCurrent()) await reload().catch(() => {});
-    } catch {
-      feedback(punchMessages.uncertain, 'error');
+      const isCurrent = () => account && !account.invalid && !account.signingOut && currentAccount.current === account &&
+        account.prefix === workspace.prefix && account.staffId === staffId && activeQueue.current === punchQueue;
+      await recordNativePunch({session, companyId, useOfflinePolicy, attempt:{attemptId:Crypto.randomUUID(), capturedAt, platform:Platform.OS},
+        queue:punchQueue, journal:attemptJournal, isCurrent, locate,
+        feedback:(messages,tone) => { if (isCurrent()) feedback(messages,tone); },
+        onQueued: item => {
+          feedback(translate(...punchMessages.pendingSync) + ' · ' + clock(item.capturedAt, session.timeFormat, language), 'pending');
+          void refreshPunchView().catch(() => {});
+          void flushPunches().catch(() => {});
+        }});
     } finally {
       inFlight.current = false;
       setBusy(false);
