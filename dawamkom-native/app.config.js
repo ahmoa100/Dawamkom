@@ -7,7 +7,7 @@ module.exports = ({ config }) => {
     ...config,
     name: 'دوامكم',
     slug: 'dawamkom',
-    version: '1.1.4',
+    version: '1.1.5',
     ios: {
       ...config.ios,
       bundleIdentifier: 'net.dawamkom.app',
