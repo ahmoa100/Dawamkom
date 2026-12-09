@@ -31,7 +31,7 @@ import { canResumeSetupGuide, mountSetupGuide, restartSetupGuide, setupGuideSave
 import { leaveDeductedDays, leaveBalancePreview, annualLeaveBalance as calculateAnnualLeaveBalance, futureAnnualLeave, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview } from './leave-balance.js';
 import ar from './ar.js';
 import { runReportJob } from './report-files.js';
-import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
+import { allowsAnywhere, allowsCompanyLocation, assignedToPunchLocation, schedulePunchSites, scheduledPunchSiteId, scheduledPunchAnywhere, assignedStaffForPeriod, defaultPeriodIds, effectivePeriodIds, isFlexiblePeriod, isScheduleRestDay, periodBounds, periodPunchWindow, periodOnDay, periodActiveOn, nextPeriodColor, periodColors, periodDisplayColor, periodAvailableFor, scheduledOvertimeMinutes } from './work-schedule.js';
 import { correctionPeriods, periodPunches } from './punch-correction.js';
 import { staffRoles as roleOptions, terminationReasons, settlementItems, employmentSettlement, estimatedTerminationWages } from './staff-options.js';
 import { annualLeaveDays, contractTerms, contractTypes, genders, jobTitles, nationalityCodes, probationDays, westernDigits } from './staff-options.js';
@@ -2908,15 +2908,44 @@ function weeklySchedule() {
     '</p><button type="button" id="schedule-clear-search" class="button secondary">' + (language === 'ar' ? 'مسح البحث' : 'Clear search') + '</button></div>' +
     (selectedScheduleCell ? scheduleAssignmentDialog() : '') + '</section>';
 }
+const periodTableClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone:'Asia/Riyadh',hour:'2-digit',minute:'2-digit',hourCycle:'h23',
+});
+function periodTableRange(from, to, midnight) {
+  if(!Number.isFinite(from) || !Number.isFinite(to))return '—';
+  const day = at => Math.floor((at-midnight)/86400000);
+  const dayLabel = offset => offset<0 ? L('اليوم السابق','Previous day') :
+    offset===1 ? L('اليوم التالي','Next day') : L('بعد يومين','Two days later');
+  const startDay=day(from), endDay=day(to);
+  const note=startDay===endDay ? (startDay ? dayLabel(startDay) : '') :
+    [startDay ? L('البداية ', 'Starts ') + dayLabel(startDay) : '', endDay ? L('النهاية ', 'Ends ') + dayLabel(endDay) : '']
+      .filter(Boolean).join(' · ');
+  return '<bdi dir="ltr">' + esc(periodTableClock.format(from)+'–'+periodTableClock.format(to)) +
+    '</bdi>' + (note ? '<small>'+note+'</small>' : '');
+}
 function workPeriods() {
   const countFormat = new Intl.NumberFormat(language);
+  const midnight=Date.parse(state.today+'T00:00:00+03:00');
   const rows = (state.workPeriods ?? []).map(period => {
     const { id, name, duration } = period;
     const disabled=!state.isCompanyOwner && Array.isArray(period.branchIds) && period.branchIds.some(id=>!state.locations.some(branch=>branch.id===id)) ? ' disabled' : '';
     const elapsed = [Math.floor(duration / 60), duration % 60];
-    const format = new Intl.NumberFormat(language, { minimumIntegerDigits: 2 });
+    const format = new Intl.NumberFormat('en', { minimumIntegerDigits: 2 });
+    const {start,end}=periodBounds(period,state.today);
+    const {flexible,arrivalStart,arrivalEnd,departureStart,departureEnd}=periodPunchWindow(period,start,end);
+    const timed=Boolean(period.start && period.end);
+    const arrival=flexible ? (timed ? periodTableRange(start,end,midnight) : L('طوال اليوم','All day')) :
+      periodTableRange(arrivalStart,arrivalEnd,midnight);
+    const departure=flexible ? L('بعد الحضور حتى ','After check-in until ') +
+      (timed && Number.isFinite(end) ? '<bdi dir="ltr">'+esc(periodTableClock.format(end))+'</bdi>'+
+        (end>=midnight+86400000 ? ' <small>'+L('اليوم التالي','Next day')+'</small>' : '') :
+        L('نهاية اليوم','end of day')) : periodTableRange(departureStart,departureEnd,midnight);
+    const hours=timed ? periodTableRange(start,end,midnight) : '';
     return ['<span class="period-dot" aria-hidden="true"' + periodColor(period) + '></span>' + esc(name),
-      '<bdi class="period-duration">' + elapsed.map(value => format.format(value)).join(':') + '</bdi>' + (isFlexiblePeriod(period) ? '<small>' + t('Flexible period') + ' · ' + periodHours(period) + '</small>' : ''),
+      '<bdi class="period-duration" dir="ltr">' + elapsed.map(value => format.format(value)).join(':') + '</bdi>' +
+      '<small class="period-table-hours">'+(flexible?t('Flexible period')+(hours?' · ':''):'')+hours+'</small>',
+      '<span class="period-window-value period-window-arrival">'+arrival+'</span>',
+      '<span class="period-window-value period-window-departure'+(flexible?' flexible':'')+'">'+departure+'</span>',
       ...(state.locations??[]).map(branch=>'<input class="period-branch-toggle" type="checkbox" data-period-branch="'+esc(id)+'" data-branch="'+esc(branch.id)+'" aria-label="'+esc(name+' — '+branch.name)+'"'+(periodAvailableFor(period,{branchId:branch.id})?' checked':'')+'>'),
       '<button type="button" class="button secondary compact" data-period-staff="' + esc(id) + '" aria-label="' +
         esc(t('Assigned employees') + ' — ' + name) + '">' + countFormat.format(assignedStaffForPeriod(state, id, state.today).length) + '</button>',
@@ -2930,7 +2959,8 @@ function workPeriods() {
   return '<section class="card"><div class="period-toolbar"><button type="button" id="add-period" class="button primary" aria-expanded="' +
     addingPeriod + '"><span aria-hidden="true">+ </span>' + t('Define a new period') + '</button></div>' +
     (addingPeriod ? periodDialog() : '') +
-    table([t('Period'), t('Duration'), ...(state.locations??[]).map(branch=>branch.name),
+    table([t('Period'), t('Duration'), L('نافذة الحضور','Check-in window'), L('نافذة الانصراف','Check-out window'),
+      ...(state.locations??[]).map(branch=>branch.name),
       t('Assigned employees'), t('Action')], rows, t('No periods yet.'), 'work-periods-table') + '</section>';
 }
 function openPeriodStaff(period, trigger) {

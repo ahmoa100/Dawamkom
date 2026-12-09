@@ -653,6 +653,28 @@ p { line-height: 1.5; }
 .period-window summary { cursor: pointer; font-weight: 700; }
 .period-times, .period-fields { display: grid; gap: 10px; }
 .period-times { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.work-periods-table { min-width: 760px; }
+.work-periods-table :is(th,td):is(:nth-child(2),:nth-child(3),:nth-child(4)) { text-align: center; }
+.work-periods-table td { padding-block: 10px; }
+.period-table-hours { display: block; margin-top: 3px; color: var(--muted); white-space: nowrap; }
+.period-window-value {
+  display: inline-block;
+  min-width: 112px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ui-raised, #d7e4e2) 34%, var(--ui-surface, #f6faf8));
+  font-size: .875rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.period-window-arrival {
+  border-color: color-mix(in srgb, var(--ui-positive, #448f76) 30%, var(--line));
+  background: color-mix(in srgb, var(--ui-positive, #448f76) 14%, var(--ui-surface, #f6faf8));
+}
+.period-window-value.flexible { font-weight: 500; }
+.period-window-value small, .period-table-hours small { color: var(--muted); font-weight: 500; }
 .work-periods-table th:last-child { text-align: end; }
 .work-periods-table td:last-child .actions { justify-content: end; }
 .period-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-block-start: 12px; }
