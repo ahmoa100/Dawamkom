@@ -26,24 +26,36 @@ const rejectionMessages = {
   'Location accuracy is too low. Move closer to the workplace centre and try again.': ['لم تُسجل البصمة: دقة الموقع غير كافية. اقترب من مركز موقع العمل وحاول مجددًا.', 'Punch not recorded: location accuracy is too low. Move closer to the workplace centre and try again.', "未记录打卡：定位精度不足。请靠近工作地点中心后重试。"],
   'You have already clocked in.': ['لم تُسجل بصمة جديدة: لديك بصمة حضور مسجلة مسبقًا. راجع سجل الحضور.', 'No new punch recorded: you have already clocked in. Check your attendance record.', "已有上班打卡记录，请查看考勤。"],
 };
-export async function submitPunch({timing, nextPunch, hasLocations, anywhere, online, locate, send, feedback}) {
+export async function submitPunch({timing, nextPunch, hasLocations, anywhere, online, locate, send, feedback, onLocationBlocked}) {
   const report = (key, tone='error') => feedback(punchMessages[key] ?? key, key === 'cooldown' ? 'notice' : tone);
   if (!online) { report('offline'); return; }
-  let coords = {};
-  let locationIssue = !anywhere && !hasLocations ? 'noLocation' : undefined;
-  if (!anywhere && hasLocations) {
+  const blockLocation = async key => {
+    await onLocationBlocked?.(punchMessages[key]);
+    report(key);
+  };
+  let coords;
+  if (!anywhere) {
+    if (!hasLocations) { await blockLocation('noLocation'); return; }
     report('locating','pending');
-    try { ({coords} = await locate()); }
-    catch(error) { locationIssue = error?.code === 1 ? 'locationDenied' : error?.code === 3 ? 'locationTimeout' : 'locationUnavailable'; }
+    try { coords = (await locate())?.coords; }
+    catch (error) {
+      await blockLocation(error?.code === 1 ? 'locationDenied' : error?.code === 3 ? 'locationTimeout' : 'locationUnavailable');
+      return;
+    }
+    if (![coords?.latitude, coords?.longitude, coords?.accuracy].every(Number.isFinite) ||
+        Math.abs(coords.latitude) > 90 || Math.abs(coords.longitude) > 180 || coords.accuracy < 0) {
+      await blockLocation('locationUnavailable');
+      return;
+    }
   }
   report('sending','pending');
   let result;
-  try { result = await send({latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy,kind:timing.kind}); }
+  try { result = await send({latitude:coords?.latitude,longitude:coords?.longitude,accuracy:coords?.accuracy,kind:timing.kind}); }
   catch { report('uncertain'); return; }
   if (!result.ok) {
     if (result.httpStatus >= 500) report('uncertain');
     else if (result.attemptRecorded) {
-      const reason = rejectionMessages[result.error] ?? locationIssue;
+      const reason = rejectionMessages[result.error];
       const pair = punchMessages[reason] ?? reason;
       if (Array.isArray(pair)) report(pair.map(message => message.replace(/^.*?:\s*/, '')));
       else report(['لم تُعتمد البصمة.', 'Punch not accepted.', "打卡未被接受。"]);

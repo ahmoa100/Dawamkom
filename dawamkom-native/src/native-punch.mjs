@@ -13,14 +13,9 @@ export async function recordNativePunch({session,attempt,queue,journal,isCurrent
     try { await journal?.record(attempt,stage,reason,coords); } catch {}
   }
   async function currentPosition() {
-    try {
-      const position=await locate();
-      coords=position.coords;
-      return position;
-    } catch (error) {
-      await observe('blocked',locationReason(error)[0]);
-      throw error;
-    }
+    const position=await locate();
+    coords=position?.coords;
+    return position;
   }
   const noteUnscheduled=Array.isArray(session.punchWindows) && !session.punchWindows.length && !session.offlineSnapshot;
   await observe('captured',noteUnscheduled?'لا توجد نافذة وردية في الجدول المتاح على الجهاز.':undefined);
@@ -35,7 +30,12 @@ export async function recordNativePunch({session,attempt,queue,journal,isCurrent
       if (!plan.rules.anywhere) {
         feedback(punchMessages.locating,'pending');
         try { await currentPosition(); }
-        catch (error) { feedback(locationReason(error),'error'); return; }
+        catch (error) {
+          const message = locationReason(error);
+          await observe('blocked',message[0]);
+          feedback(message,'error');
+          return;
+        }
         const error=offlinePositionError(plan.rules.sites,coords);
         if (error) { await observe('blocked',error[0]); feedback(error,'error'); return; }
       }
@@ -54,10 +54,9 @@ export async function recordNativePunch({session,attempt,queue,journal,isCurrent
     if (session.offlineSnapshot) { await observe('blocked',punchMessages.offline[0]); feedback(punchMessages.offline,'error'); return; }
     const timing=punchTiming(session.punchWindows ?? [],attempt.capturedAt,session.nextPunch,session.openShiftStart,session.lastFlexiblePunch);
     attempt.kind=timing.kind;
-    if (!session.punchFromAnywhere&&!session.hasLocations) await observe('blocked',punchMessages.noLocation[0]);
     const result=await submitPunch({
       timing,nextPunch:session.nextPunch,hasLocations:session.hasLocations,anywhere:session.punchFromAnywhere,online:true,
-      locate:currentPosition,feedback,
+      locate:currentPosition,feedback,onLocationBlocked:message=>observe('blocked',message[0]),
       send:async values=>{
         if (!isCurrent()) throw new Error('Account changed');
         let response;

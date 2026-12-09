@@ -8,22 +8,19 @@ import {listenForNotificationTaps} from './notification-target.mjs';
 // to every Expo push token registered at /api/employee/native-push-token.
 Notifications.setNotificationHandler({handleNotification: async () => ({shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false})});
 
-let current = null;
-export const pushToken = () => current;
-
-export async function registerPush(api, language = 'ar') {
-  try {
-    if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync('attendance', {name: language === 'ar' ? 'تذكيرات الدوام' : language === 'zh-CN' ? '考勤提醒' : 'Attendance reminders', importance: Notifications.AndroidImportance.HIGH});
-    let permissions = await Notifications.getPermissionsAsync();
-    if (!permissions.granted && permissions.canAskAgain !== false) permissions = await Notifications.requestPermissionsAsync();
-    if (!permissions.granted) return null;
-    const projectId = Constants.expoConfig?.extra?.eas?.projectId;
-    const {data} = await Notifications.getExpoPushTokenAsync({projectId});
-    const result = await api('native-push-token', {token: data, language: language === 'ar' ? 'ar' : 'en'});
-    if (result.ok === false) return null;
-    current = data;
-    return data;
-  } catch { return null; }
+export async function registerPush(api, language = 'ar', signal) {
+  if (signal?.aborted) return null;
+  if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync('attendance', {name: language === 'ar' ? 'تذكيرات الدوام' : language === 'zh-CN' ? '考勤提醒' : 'Attendance reminders', importance: Notifications.AndroidImportance.HIGH});
+  if (signal?.aborted) return null;
+  let permissions = await Notifications.getPermissionsAsync();
+  if (signal?.aborted) return null;
+  if (!permissions.granted && permissions.canAskAgain !== false) permissions = await Notifications.requestPermissionsAsync();
+  if (signal?.aborted || !permissions.granted) return null;
+  const projectId = Constants.expoConfig?.extra?.eas?.projectId;
+  const {data} = await Notifications.getExpoPushTokenAsync({projectId});
+  if (signal?.aborted || !data) return null;
+  const result = await api('native-push-token', {token: data, language: language === 'ar' ? 'ar' : 'en'});
+  return result?.ok === true ? data : null;
 }
 
 // The server links each notification to a page: …/employee#attendance, #requests, …

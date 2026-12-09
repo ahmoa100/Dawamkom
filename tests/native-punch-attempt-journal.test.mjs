@@ -90,6 +90,44 @@ test('normal online Android/iOS fallback preserves server submission and never i
   assert.match(events[0].reason,/لا توجد نافذة/);assert.ok(h.ui.includes('saved'));
 });
 
+test('direct native punch blocks no configured locations, foreground permission denial and GPS failures',async ()=>{
+  const cases=[
+    [{session:{...session,hasLocations:false},locate:()=>assert.fail('do not request GPS without sites')},/لم تحدد الإدارة/],
+    [{locate:async()=>{throw {code:1};}},/اسمح/],
+    [{locate:async()=>{throw {code:3};}},/مهلة/],
+    [{locate:async()=>{throw new Error('Location services off');}},/تعذّر تحديد/],
+    [{locate:async()=>({coords:{latitude:NaN}})},/تعذّر تحديد/],
+  ];
+  for(const [options,reason] of cases) {
+    const h=harness({queue:null,...options});
+    await h.run();
+    const events=await h.observations();
+    assert.deepEqual(events.map(e=>e.stage),['captured','blocked']);
+    assert.match(events[1].reason,reason);
+    assert.match(h.ui.at(-1)[0][0],reason);
+    assert.equal(h.ui.at(-1)[1],'error');
+    assert.deepEqual(h.sent,[]);
+    assert.ok(!h.ui.includes('saved') && !h.ui.includes('queued'));
+  }
+});
+
+test('native anywhere punches skip foreground location permission and GPS in both paths',async ()=>{
+  const anywhere={...policy,locations:{[today]:{anywhere:true,sites:[]}}};
+  const options={session:{...session,hasLocations:false,punchFromAnywhere:true,offlinePunchPolicy:anywhere},
+    locate:()=>assert.fail('do not ask location permission or GPS')};
+  const direct=harness({...options,queue:null});
+  await direct.run();
+  assert.equal(direct.sent.length,1);
+  assert.equal(direct.sent[0].latitude,undefined);
+  assert.ok(direct.ui.includes('saved'));
+  const buffered=harness(options);
+  await buffered.run();
+  assert.equal((await buffered.queue.list()).length,1);
+  assert.equal((await buffered.queue.list())[0].latitude,undefined);
+  assert.deepEqual(buffered.sent,[]);
+  assert.ok(buffered.ui.includes('queued'));
+});
+
 test('failed online delivery is uncertain while a server rejection is attributed to the same observed tap',async ()=>{
   for(const [send,reason] of [[async()=>{throw Error('offline');},/تعذّر/],[async()=>({ok:false,status:400,error:'Synthetic rejection'}),/Synthetic rejection/]]){
     const h=harness({queue:null,send});await h.run();const events=await h.observations();
