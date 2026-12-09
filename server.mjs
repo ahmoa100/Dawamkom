@@ -3641,10 +3641,10 @@ export async function handleRequest(req, res, punchBatch) {
         .map(person => [person.id, person])) : new Map();
       const scopedRequests = visibleWorkspace(workspace).requests;
       const teamRequestCard = request => {
-        const {id,staffId,approvalIndex,type,date,end,status,submittedOn,submittedAt,note,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,proposedIn,proposedOut,periodCorrections,excuseType,excuseTime,
+        const {id,staffId,approvalIndex,type,date,end,status,submittedOn,submittedAt,note,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,proposedIn,proposedOut,periodCorrections,correctionReason,excuseType,excuseTime,
           autoApproved,decidedAt,rejectionNote} = request;
         const person = staffById.get(staffId);
-        return {id,staffId,approvalIndex,type,date,end,status,submittedOn,submittedAt,note,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,proposedIn,proposedOut,periodCorrections,excuseType,excuseTime,
+        return {id,staffId,approvalIndex,type,date,end,status,submittedOn,submittedAt,note,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,proposedIn,proposedOut,periodCorrections,correctionReason,excuseType,excuseTime,
           autoApproved,decidedAt,rejectionNote,approvalSteps:approvalTrace(request),
           leaveApproval:annualLeaveApprovalPreview(withPriorDocumentedLeave(team.get(staffId) ?? person),today,workspace.requests,{id,staffId,type,date,end,status}),
           employee:person?.nameAr || person?.name};

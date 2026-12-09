@@ -1947,13 +1947,14 @@ test('HTTP recruitment decisions classify exclusions, preserve reviews, and comp
      assert.equal((await call(api,'owner',decision('blocked','excluded',{exclusionReason:'constructor'}))).status,400);
      assert.deepEqual(read(),before);
      for(const [candidateId,exclusionReason,source] of [
-       ['blocked','inappropriateConduct','blocked-tab'],['former','formerTamheer','former-tamheer'],['former-worker','formerEmployee','former-employee']
+       ['blocked','inappropriateConduct','blocked-tab'],['former','formerTamheer','former-tamheer'],['former-worker','formerEmployee','former-employee'],
+       ['unsuitable','unsuitable','jadarat'],['no-review','unsuitable','jadarat']
      ]){
        const decisionNote='ملاحظة تخص '+candidateId;
        const scoped=api+'?view=workspace&campaign=campaign&contact='+candidateId;
        let response=await call(scoped,'owner',decision(candidateId,'excluded',{exclusionReason,decisionNote}));
        assert.equal(response.status,200,JSON.stringify(response.data));
-       if(candidateId!=='former-worker'){
+       if(!['former-worker','no-review'].includes(candidateId)){
          const campaign=response.data.campaigns[0];
          const pending=campaign.members.find(item=>item.candidateId===candidateId).pendingRejection;
          const first=pending.firstEvaluatedAt;
@@ -1996,6 +1997,12 @@ test('HTTP recruitment decisions classify exclusions, preserve reviews, and comp
      const member=restored.data.campaigns[0].members.find(item=>item.candidateId==='former');
      assert.equal(member.removalHistory.at(-1).decisionNote,'ملاحظة تخص former');
      assert.equal(member.decisionNote,undefined);
+     const newCampaign=await call(api,'owner',{operation:'add-contacts-to-stage',version:read().recruitment.version,
+       campaignId:'another-campaign',stage:'hr',contactIds:['unsuitable','no-review']});
+     assert.equal(newCampaign.status,200,JSON.stringify(newCampaign.data));
+     assert.deepEqual(newCampaign.data.campaigns.find(item=>item.id==='another-campaign').members.map(item=>item.candidateId),['unsuitable','no-review']);
+     assert.deepEqual(newCampaign.data.campaigns.find(item=>item.id==='campaign').removedMembers.find(item=>item.candidateId==='unsuitable').reviews,
+       before.recruitment.campaigns[0].members.find(item=>item.candidateId==='unsuitable').reviews);
      const drafts=[];
      for(const hireType of ['tamheer','contract']){
        const response=await call(api,'owner',decision(hireType,'hired',{hireType,decisionNote:'أُقرّ التوظيف'}));
@@ -2052,15 +2059,15 @@ test('HTTP recruitment decisions classify exclusions, preserve reviews, and comp
      }
    },(workspace,{today})=>{
      Object.assign(workspace.rolePermissions.HR.values,{recruitmentView:true,recruitmentEdit:true,recruitmentDecide:false,staffCreate:false});
-     const ids=['blocked','former','former-worker','tamheer','contract','early','duplicate'];
+     const ids=['blocked','former','former-worker','tamheer','contract','early','duplicate','unsuitable','no-review'];
      workspace.recruitment={version:0,sources:{'blocked-tab':'القائمة السوداء','former-tamheer':'تمهير سابق معنا','former-employee':'موظف سابق معنا'},
        candidates:ids.map((id,i)=>({id,name:'مرشح '+id,source:'jadarat',email:id==='duplicate'?'s@example.com':id+'@example.test',
          phone:'96650000020'+i})),
        campaigns:[{id:'campaign',title:'ترشيح تجريبي',job:'General Manager',deadline:today,branch:'a',
          stages:[{id:'hr',evaluatorId:'hr'},{id:'final',label:'مراجعة القرار'}],members:ids.map(candidateId=>({
            candidateId,stage:candidateId==='early'?'hr':'final',priority:'medium',outcome:'active',
-           reviews:candidateId==='former-worker'?[]:[{stage:'hr',by:'Fixture',date:today,at:new Date(Date.now()-12*86400000).toISOString(),note:'Existing evaluation'}]
-         }))}]
+           reviews:['former-worker','no-review'].includes(candidateId)?[]:[{stage:'hr',by:'Fixture',date:today,at:new Date(Date.now()-12*86400000).toISOString(),note:'Existing evaluation'}]
+         }))},{id:'another-campaign',title:'ترشيح آخر',deadline:today,branch:'a',stages:[{id:'hr'}],members:[]}]
      };
    },{DAWAMAK_MAIL_WEBHOOK:'http://127.0.0.1:'+webhook.address().port,DAWAMAK_PUBLIC_ORIGIN:'https://www.dawamkom.net'});
  }finally{await new Promise(resolve=>webhook.close(resolve));}

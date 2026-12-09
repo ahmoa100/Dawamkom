@@ -259,8 +259,9 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       'المرشح أو نتيجة الترشيح غير متاحة. حدّث القائمة وحاول مرة أخرى.');
     const previousSource=candidate.source;
     const previousDoNotContact=candidate.doNotContact;
-    if (exclusionReason) {
-      const [label,pattern]=exclusionDestinations[exclusionReason];
+    const destinationRule = exclusionDestinations[exclusionReason];
+    if (destinationRule) {
+      const [label,pattern]=destinationRule;
       let destination=Object.keys(sources).find(id=>pattern.test(recruitmentLookup(sources[id]).replace(/\p{M}/gu,'').trim().replace(/\s+/gu,' ')));
       if (!destination) {
         destination=randomUUID();
@@ -268,8 +269,8 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       }
       candidate.source=destination;
       if(exclusionReason==='inappropriateConduct')candidate.doNotContact=true;
-      member.exclusionReason=exclusionReason;
     }
+    if (exclusionReason) member.exclusionReason=exclusionReason;
     if (staffDraft) {
       candidate.doNotContact=true;
       member.hireType=hireType;

@@ -1,6 +1,7 @@
 import {matchesRecruitmentPhone} from './recruitment-phone.js';
 
 export const nominationExclusionReasons = {
+  unsuitable: 'غير ملائم',
   inappropriateConduct: 'تعامل غير مناسب',
   formerTamheer: 'موظف تمهير سابق',
   formerEmployee: 'موظف سابق',

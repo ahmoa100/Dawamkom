@@ -1574,7 +1574,7 @@ function renderEmployeeRequests(){
  renderTeamRequestPage();
 }
 
-function requestApprovalTimeline(request) {
+function requestApprovalTimeline(request, showStepNumber = false) {
   const steps=request.autoApproved ? [{name:'النظام',nameEn:'System',status:'Approved',at:request.decidedAt}] : (request.approvalSteps??[]);
   if(!steps.length){
     const message=document.createElement('p');
@@ -1593,7 +1593,13 @@ function requestApprovalTimeline(request) {
     const arabicName=step.name==='HR'?'الموارد البشرية':(ar[step.name]??step.name);
     name.textContent=L(arabicName,step.nameEn||step.name);
     state.textContent=(step.status==='Approved'?'✓ ':'')+(statuses[step.status]??statuses['Not recorded']);
+    row.dataset.approvalStatus=step.status;
     if(step.status==='Pending') row.setAttribute('aria-current','step');
+    if (showStepNumber) {
+      const number=document.createElement('small');
+      number.textContent=L('المرحلة ','Step ')+new Intl.NumberFormat(L('ar-SA-u-nu-arab','en')).format(timeline.children.length+1);
+      row.append(number);
+    }
     row.append(name,state);
     if(step.actorName){
       const actor=document.createElement('small');
@@ -1611,12 +1617,75 @@ function requestApprovalTimeline(request) {
   return timeline;
 }
 
+function teamRequestSummary(request) {
+  const summary = document.createElement('section');
+  summary.className = 'employee-request-summary';
+  const name = request.employee || L('غير متاح', 'Unavailable');
+  summary.innerHTML = '<div class="employee-request-summary-heading">'+
+    '<span class="employee-initial" aria-hidden="true">'+esc(name.trim()[0]??'')+'</span>'+
+    '<div class="employee-request-summary-person"><small>'+L('مقدّم الطلب','Requested by')+'</small>'+
+    '<strong dir="auto">'+esc(name)+'</strong></div>'+
+    '<span class="employee-request-summary-status" data-status="'+esc(request.status)+'">'+esc(tr(ar[request.status]??request.status))+'</span></div>'+
+    '<dl><dt>'+ (request.type==='Missed punch'?L('تاريخ البصمة','Punch date'):L('التاريخ','Date'))+
+    '</dt><dd><bdi dir="ltr">'+esc(requestDates(request))+'</bdi></dd></dl>';
+  return summary;
+}
+
+function teamCorrectionDetails(request) {
+  const periods = request.periodCorrections?.length ? request.periodCorrections : [request];
+  return periods.flatMap(period => {
+    const edits = [
+      { kind: 'in', before: period.originalIn, proposed: period.proposedIn },
+      { kind: 'out', before: period.originalOut, proposed: period.proposedOut },
+    ].filter(({proposed})=>proposed);
+    if (!edits.length) return [];
+    const panel = document.createElement('section');
+    panel.className = 'employee-request-correction';
+    const clock = employeeClock();
+    edits.forEach(({ kind, before, proposed }, index) => {
+      const arrival = kind === 'in';
+      const heading = document.createElement('h3');
+      heading.textContent = before === null
+        ? (arrival ? L('إضافة بصمة حضور','Add clock-in punch') : L('إضافة بصمة انصراف','Add clock-out punch'))
+        : (arrival ? L('تصحيح بصمة الحضور','Correct clock-in punch') : L('تصحيح بصمة الانصراف','Correct clock-out punch'));
+      panel.append(heading);
+      if (index === 0 && period.periodName) {
+        const shift = document.createElement('p');
+        shift.textContent = period.shiftStart && period.shiftEnd
+          ? correctionPeriodLabel(period.periodName, period.shiftStart, period.shiftEnd) : period.periodName;
+        panel.append(shift);
+      }
+      const original = before === null ? L('لا توجد بصمة','No recorded punch') :
+        (before && Number.isFinite(Date.parse(before)) ? clock.format(new Date(before)) : L('غير متاح في الطلب','Unavailable in request'));
+      const proposedTime = /^\d{2}:\d{2}$/.test(proposed) && request.date
+        ? Date.parse(request.date+'T'+proposed+':00+03:00') : NaN;
+      const pair = document.createElement('dl');
+      pair.innerHTML = '<div><dt>'+(arrival?L('الحضور المسجّل','Recorded clock-in'):L('الانصراف المسجّل','Recorded clock-out'))+
+        '</dt><dd><bdi>'+esc(original)+'</bdi></dd></div>'+
+        '<div class="employee-request-correction-proposed"><dt>'+(arrival?L('الحضور المطلوب','Requested clock-in'):L('الانصراف المطلوب','Requested clock-out'))+
+        '</dt><dd><bdi>'+esc(Number.isFinite(proposedTime)?clock.format(proposedTime):proposed)+'</bdi></dd></div>';
+      panel.append(pair);
+    });
+    return [panel];
+  });
+}
+
 function openRequestDetails(request) {
+  const teamRequest = Boolean(request.staffId);
   const dialog=document.createElement('dialog');dialog.className='employee-sheet';dialog.setAttribute('aria-label',employeeRequestLabel(request.type, request.excuseType));
   const header=document.createElement('header'),heading=document.createElement('h2'),close=document.createElement('button');heading.textContent=employeeRequestLabel(request.type, request.excuseType);close.type='button';close.className='button secondary';close.textContent=L('إغلاق', 'Close');close.onclick=()=>dialog.close();header.append(heading,close);dialog.append(header);
-  const fields=[['الحالة',tr(ar[request.status]??request.status)],['الاعتماد',request.autoApproved?(L('اعتماد تلقائي بواسطة النظام — إداري دون مدير مباشر', 'Automatically approved by the system — administrator without a direct manager')):null],['المدة',requestDates(request)],['مكان التحضير',request.punchSiteName],['السبب',request.note],['ملاحظات الرفض',request.rejectionNote]];
+  if (teamRequest) dialog.classList.add('employee-review-details');
+  if (teamRequest) {
+    dialog.append(teamRequestSummary(request));
+    if (request.type === 'Missed punch') dialog.append(...teamCorrectionDetails(request));
+  }
+  const fields=[['الحالة',teamRequest?null:tr(ar[request.status]??request.status)],['الاعتماد',request.autoApproved?(L('اعتماد تلقائي بواسطة النظام — إداري دون مدير مباشر', 'Automatically approved by the system — administrator without a direct manager')):null],['المدة',teamRequest?null:requestDates(request)],['مكان التحضير',request.punchSiteName],
+    ['الفترة',teamRequest && request.type!=='Missed punch'?request.periodName:null],
+    [L('الوقت المطلوب','Requested time'),teamRequest?request.excuseTime:null],
+    ['سبب تصحيح البصمة',teamRequest&&request.correctionReason?tr(ar[request.correctionReason]??request.correctionReason):null],
+    ['السبب',request.note],['ملاحظات الرفض',request.rejectionNote]];
   for(const [label,value]of fields){if(!value)continue;const paragraph=document.createElement('p');paragraph.textContent=tr(label)+': '+value;dialog.append(paragraph);}
-  for (const period of request.periodCorrections ?? []) {
+  for (const period of teamRequest ? [] : (request.periodCorrections ?? [])) {
     const card = document.createElement('fieldset'), legend = document.createElement('legend');
     card.className = 'employee-correction-period';
     legend.textContent = correctionPeriodLabel(period.periodName, period.shiftStart, period.shiftEnd);
@@ -1634,9 +1703,13 @@ function openRequestDetails(request) {
     dialog.append(card);
   }
   if(request.loanAmount){const note=document.createElement('p');note.textContent=request.loanAmount+' SAR · '+request.repaymentInstallments+' '+(L('دفعات', 'installments'));dialog.append(note);}
-  const title=document.createElement('h3');title.textContent=L('مسار الموافقة', 'Approval progress');dialog.append(title);
-  const timeline=requestApprovalTimeline(request);
-  dialog.append(timeline);
+  const title=document.createElement('h3');title.textContent=L('مسار الموافقة', 'Approval progress');const timeline=requestApprovalTimeline(request,teamRequest);
+  if (teamRequest) {
+    const approval=document.createElement('section');
+    approval.className='employee-request-approval';
+    approval.append(title,timeline);
+    dialog.append(approval);
+  } else dialog.append(title,timeline);
   if(request.attachmentName){const attachment=document.createElement('a');attachment.href=location.pathname.replace(/\/employee\/?$/,'')+'/api/employee/request-attachment/'+encodeURIComponent(request.id);attachment.textContent=request.attachmentName;dialog.append(attachment);}
   dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();
   const current=timeline.querySelector('[aria-current="step"]');
