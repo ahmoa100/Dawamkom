@@ -145,6 +145,8 @@ function transferNomination(campaign, keepId, mergeId) {
     const active = moving.pendingRejection ? moving : surviving;
     const previous = active === moving ? surviving : moving;
     active.reviews = [...(active.reviews ?? []),...(previous.reviews ?? [])].sort(byEventTime);
+    if (active.stageAppointments || previous.stageAppointments)
+      active.stageAppointments={...previous.stageAppointments,...active.stageAppointments};
     campaign.members = campaign.members.filter(member=>member!==previous);
   }
   for (const member of [...campaign.members,...(campaign.removedMembers ?? [])]) {

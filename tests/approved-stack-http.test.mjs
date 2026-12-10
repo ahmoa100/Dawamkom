@@ -3775,6 +3775,46 @@ test('during-work permission excuses an empty shift without recording attendance
   assert.deepEqual([...split.absent].map(shift=>shift.period.id),['pm']);
 });
 
+test('recruitment visit appointment is validated, scoped and retained after WhatsApp stage advancement',async()=>fixture(async({call,read})=>{
+ const route='/api/recruitment';
+ const save={operation:'save-stage-appointment',version:0,campaignId:'visit',candidateId:'candidate',
+   stageId:'invite',date:'2026-12-13',time:'16:00'};
+ const before=read().recruitment;
+ assert.equal((await call(route,'s',save)).status,401);
+ for(const patch of [{stageId:'hr'},{date:'2026-02-30'},{time:'24:00'},{candidateId:'blocked'}]){
+   assert.equal((await call(route,'hr',{...save,...patch})).status,400);
+ }
+ assert.deepEqual(read().recruitment,before);
+ assert.equal((await call(route,'hr',save)).status,200);
+ const saved=read().recruitment.campaigns[0].members[0];
+ assert.deepEqual(saved.stageAppointments.invite,{
+   date:save.date,time:save.time,updatedAt:saved.stageAppointments.invite.updatedAt,updatedBy:'employee:hr',
+ });
+ assert.ok(Date.parse(saved.stageAppointments.invite.updatedAt));
+ assert.equal(saved.stage,'invite');
+ assert.deepEqual(saved.reviews,before.campaigns[0].members[0].reviews);
+ const stale=await call(route,'hr',{...save,time:'17:00'});
+ assert.equal(stale.status,400);
+ assert.match(stale.data.error,/تغيّرت بيانات التوظيف/);
+ assert.equal((await call(route,'hr',{operation:'move-candidates',version:1,campaignId:'visit',
+   candidateIds:['candidate'],stage:'hr',contactStageId:'invite'})).status,200);
+ const after=read().recruitment.campaigns[0].members[0];
+ assert.equal(after.stage,'hr');
+ assert.deepEqual(after.stageAppointments,saved.stageAppointments);
+ assert.equal((await call(route,'hr',{...save,version:2,time:'17:00'})).status,400);
+},workspace=>{
+ Object.assign(workspace.rolePermissions.HR.values,{recruitmentView:true,recruitmentEdit:true});
+ workspace.recruitment={version:0,candidates:[
+   {id:'candidate',name:'Fictional candidate',phone:'966500001230',source:'jadarat'},
+   {id:'blocked',name:'Fictional blocked contact',phone:'966500001231',source:'jadarat',doNotContact:true},
+ ],campaigns:[{id:'visit',title:'Fictional nomination',branch:'a',
+   stages:[{id:'invite',kind:'communication',channel:'whatsapp',evaluatorId:'hr'},{id:'hr'}],
+   members:['candidate','blocked'].map(candidateId=>({candidateId,stage:'invite',outcome:'active',reviews:[]})),
+ }]};
+}));
+
+
+
 test('contact duplicate reviews count groups globally and merge history across nominations',async()=>fixture(async({call,read})=>{
  const path='/api/recruitment';
  const queue=path+'?view=contact-duplicates';

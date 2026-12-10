@@ -114,6 +114,39 @@ const intakeStatuses = {contact:'تواصل أولي',form:'النموذج مك�
 const scoreLabels = {english:'اللغة الإنجليزية',teaching:'التدريس التجريبي',communication:'التواصل داخل الفصل'};
 const stageChannels = {whatsapp:'واتساب',email:'إيميل'};
 const stageMessageTokens = {name:'{{الاسم}}',date:'{{التاريخ}}',time:'{{الوقت}}'};
+const appointmentTimeZone='Asia/Riyadh';
+const appointmentDateFormat=new Intl.DateTimeFormat('ar-SA-u-ca-gregory',{
+  timeZone:appointmentTimeZone,weekday:'long',day:'numeric',month:'long',year:'numeric',
+});
+const appointmentTimeFormat=new Intl.DateTimeFormat('ar-SA',{
+  timeZone:appointmentTimeZone,hour:'numeric',minute:'2-digit',
+});
+function visitAppointmentLabels({date,time}) {
+  const instant=new Date(date+'T'+time+':00+03:00');
+  return {date:appointmentDateFormat.format(instant),time:appointmentTimeFormat.format(instant)};
+}
+function includeVisitAppointment(draft,appointment) {
+  const {date,time}=visitAppointmentLabels(appointment);
+  const hasDate=draft.includes(stageMessageTokens.date), hasTime=draft.includes(stageMessageTokens.time);
+  const message=draft.replaceAll(stageMessageTokens.date,date).replaceAll(stageMessageTokens.time,time).trim();
+  if (hasDate && hasTime) return message;
+  const missing=hasDate?'وقت الزيارة · '+time:hasTime?'تاريخ الزيارة · '+date:
+    'موعد الزيارة يوم '+date+'، الساعة '+time+' بتوقيت السعودية.';
+  return [message,missing].filter(Boolean).join('\n\n');
+}
+function visitAppointmentSummary(appointment,edit=false) {
+  if (!appointment && !edit) return '';
+  const labels=appointment && visitAppointmentLabels(appointment);
+  return '<div class="recruitment-visit-appointment"><div><small>موعد الزيارة</small>'+
+    (labels?'<strong>'+esc(labels.date+' · '+labels.time)+'</strong>':'')+'</div>'+
+    (edit?'<button class="button secondary compact" type="button" data-recruit="board-appointment">'+
+      (labels?'تعديل':'تحديد موعد')+'</button>':'')+'</div>';
+}
+function visitAppointmentFields(appointment,required=false) {
+  return '<div class="stage-message-visit" data-stage-message-visit><label>تاريخ الزيارة<input type="date" name="visitDate" value="'+
+    esc(appointment?.date??'')+'"'+(required?' required':'')+'></label><label>وقت الزيارة<input type="time" name="visitTime" value="'+
+    esc(appointment?.time??'')+'"'+(required?' required':'')+'></label></div>';
+}
 const englishLevelScale = 'levels-20';
 const formerEnglishLevels = {1:'A1',2:'A2',3:'B1',4:'B2',5:'C1',6:'C2'};
 const scoreChoices = {english:Object.fromEntries(Array.from({length:20},(_,index)=>[index+1,String(index+1)])),
@@ -195,7 +228,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     const response = await (body ? saveInBackground : fetch)(scopedEndpoint(candidate), body ? {
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
       ...(body.operation==='import'?{signal:AbortSignal.timeout(30000)}:{}),
-      ...(['move-candidates','reset-evaluations'].includes(body.operation)?{signal:AbortSignal.timeout(15000)}:{}),
+      ...(['move-candidates','reset-evaluations','save-stage-appointment'].includes(body.operation)?{signal:AbortSignal.timeout(15000)}:{}),
       ...(['bulk-contacts','finalize-nomination','confirm-rejection-notice','resolve-contact-duplicate'].includes(body.operation)?{signal:AbortSignal.timeout(30000)}:{}),
       ...(body.stageStars!==undefined||body.stageCriterionStars!==undefined||body.evaluationStageId!==undefined?{signal:AbortSignal.timeout(15000)}:{}),
     } : {cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -1180,7 +1213,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       '<strong>'+esc(stageName(stage))+'</strong></span>'+
       (activeReview.leading?'<bdi dir="ltr">'+compactScore(activeReview.leading.score)+'</bdi>':
         stage.criteria?.length?'<span class="candidate-stage-phase">بانتظار التقييم</span>':'')+
-      '</summary>'+activeReview.evaluation+'</details>':'';
+      '</summary>'+activeReview.evaluation+
+      visitAppointmentSummary(record.stageAppointments?.[stage.id],canContact&&!item.removedFromContactsOn&&stage.channel==='whatsapp')+'</details>':'';
     const positions=current.stages.map((step,i)=>{
       if(i===index)return '';
       const {leading,evaluation}=orderedReviews(step);
@@ -1193,6 +1227,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         '<details class="candidate-stage-accordion" name="candidate-stage-accordion" data-review-stage="'+esc(step.id)+'">'+
         '<summary><span class="candidate-timeline-marker" aria-hidden="true">'+(completed?'✓':numbers.format(i+1))+
         '</span><strong class="candidate-timeline-main">'+esc(stageName(step))+'</strong>'+summary+'</summary>'+evaluation+
+        visitAppointmentSummary(record.stageAppointments?.[step.id])+
         (reviewable?'<div class="candidate-stage-review-action">'+reviewButton(step)+'</div>':'')+'</details></li>';
     }).join('');
     const path=positions?'<details class="candidate-path"><summary><strong>عرض مسار الترشيح</strong>'+
@@ -1214,6 +1249,54 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         upcoming.length===1?reviewButton(upcoming[0],true):'')+
       button('تفاصيل المرشح','board-details',!(canNotify||canDecide||canContact||evaluateCurrent||upcoming.length===1))+'</footer></aside>';
   };
+  async function saveStageAppointment(item,current,stage,date,time) {
+    if (!date || !time) throw Error('حدد تاريخ الزيارة ووقتها.');
+    if (writes || movePending || routinePending || bulkPending || reordering)
+      throw Error('انتظر تأكيد التعديل الجاري ثم حاول مجددًا.');
+    try {
+      await update({operation:'save-stage-appointment',campaignId:current.id,candidateId:item.id,stageId:stage.id,date,time});
+    } catch(error) {
+      if(error instanceof TypeError || error.name==='TimeoutError')
+        throw Error('تعذّر تأكيد حفظ الموعد. تحقق من الاتصال وحاول مرة أخرى.');
+      throw error;
+    }
+    return campaign()?.members.find(member=>member.candidateId===item.id)?.stageAppointments?.[stage.id];
+  }
+  function editBoardAppointment(control) {
+    const current=campaign(), item=person(boardId);
+    const member=item&&current?.members.find(row=>row.candidateId===item.id);
+    const stage=current?.stages.find(step=>step.id===member?.stage);
+    if (!item || !member || stage?.channel!=='whatsapp' || !canContactInStage(stage,member,item)) return;
+    const appointment=member.stageAppointments?.[stage.id];
+    const slot=control.closest('.recruitment-visit-appointment');
+    const before=slot.innerHTML;
+    slot.classList.add('is-editing');
+    slot.innerHTML='<form>'+visitAppointmentFields(appointment,true)+
+      '<p class="hint">بتوقيت السعودية</p><div class="visit-appointment-actions">'+
+      '<button type="submit" class="button primary compact">حفظ الموعد</button>'+
+      '<button type="button" class="button secondary compact" data-cancel-appointment>إلغاء</button></div><p role="alert"></p></form>';
+    const form=slot.querySelector('form');
+    form.querySelector('[data-cancel-appointment]').onclick=()=>{
+      slot.classList.remove('is-editing');
+      slot.innerHTML=before;
+      slot.querySelector('button').focus();
+    };
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const finish=beginSaveControl(event.submitter);
+      if (!finish) return;
+      const cancel=form.querySelector('[data-cancel-appointment]');
+      cancel.disabled=true;
+      const status=form.querySelector('[role=alert]');
+      status.textContent='جارٍ حفظ الموعد…';
+      try {
+        await saveStageAppointment(item,current,stage,form.elements.visitDate.value,form.elements.visitTime.value);
+        if (host.isConnected && campaignId===current.id) draw();
+      } catch(error) { status.textContent=error.message; }
+      finally { cancel.disabled=false; finish(); }
+    };
+    form.elements.visitDate.focus({preventScroll:true});
+  }
   function composeStageMessage(item,current,stage) {
     const next=current.stages[current.stages.findIndex(step=>step.id===stage.id)+1];
     const channel=stageChannels[stage.channel];
@@ -1223,18 +1306,22 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     const destination=whatsapp?phoneKey(recipient):recipient;
     const hasAddress=whatsapp?/^[1-9]\d{7,14}$/.test(destination):/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(destination??'');
     const initial=(stage.messageTemplate??'').replaceAll(stageMessageTokens.name,()=>item.name);
+    let appointment=whatsapp?current.members.find(member=>member.candidateId===item.id)?.stageAppointments?.[stage.id]:undefined;
+    const messageDraft=appointment?includeVisitAppointment(initial,appointment):initial;
     const dialog=drawer('إرسال عبر '+channel,'<form class="stage-message-form" data-ux-no-draft>'+
       '<div class="stage-message-body">'+nominationIdentity(item,stageName(stage))+
       '<dl class="nomination-data nomination-surface"><div><dt>'+(whatsapp?'رقم واتساب':'البريد الإلكتروني')+'</dt><dd><bdi dir="ltr">'+esc(recipient||'—')+'</bdi></dd></div>'+
       (next?'<div><dt>المرحلة التالية</dt><dd>'+esc(stageName(next))+'</dd></div>':'')+'</dl>'+
-      '<div class="stage-message-visit" data-stage-message-visit><label>تاريخ الزيارة<input type="date" name="visitDate"></label>'+
-      '<label>وقت الزيارة<input type="time" name="visitTime"></label></div>'+
-      '<label>رسالة المرشح<textarea name="message" rows="5" maxlength="1000" required>'+esc(initial)+'</textarea></label>'+
+      '<div data-message-appointment>'+(appointment?visitAppointmentSummary(appointment):visitAppointmentFields())+
+      (whatsapp&&!appointment?'<div class="visit-appointment-actions"><small class="hint">بتوقيت السعودية</small>'+
+        '<button type="button" class="button secondary compact" data-save-appointment>حفظ الموعد</button></div>':'')+'</div>'+
+      '<label>'+(whatsapp?'معاينة رسالة واتساب':'رسالة المرشح')+'<textarea name="message" rows="'+(whatsapp?7:5)+
+      '" maxlength="'+(whatsapp?1300:1000)+'" required>'+esc(messageDraft)+'</textarea></label>'+
       '<p class="hint">'+(!hasAddress?(whatsapp?'أضف رقم الجوال في بيانات المرشح.':'أضف البريد الإلكتروني في بيانات المرشح.'):
         (whatsapp?'يفتح '+(whatsappWeb?'واتساب ويب':'واتساب')+' في نافذة جديدة لإكمال الإرسال.':'يفتح تطبيق البريد لإكمال الإرسال.')+
         (next?' عند فتحه، ينتقل المرشح إلى المرحلة التالية.':''))+'</p></div>'+
       '<footer class="stage-review-footer"><p role="alert"></p><div>'+
-      '<button type="submit" class="button primary"'+(hasAddress?'':' disabled')+'>إرسال عبر '+channel+'</button></div></footer></form>',
+      '<button type="submit" class="button primary"'+(hasAddress?'':' disabled')+'>'+(whatsapp?'فتح واتساب':'إرسال عبر '+channel)+'</button></div></footer></form>',
       async(values,form)=>{
         const live=campaign();
         const member=live?.members.find(entry=>entry.candidateId===item.id);
@@ -1248,8 +1335,11 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         if(next&&(movePending||writes||routinePending||bulkPending||reordering))
           throw Error('انتظر تأكيد التعديل الجاري ثم حاول مجددًا.');
         if(!opened){
-          const message=values.get('message').trim()
-            .replaceAll(stageMessageTokens.name,()=>candidate.name)
+          const draft=values.get('message').trim().replaceAll(stageMessageTokens.name,()=>candidate.name);
+          if (whatsapp && !appointment && (values.get('visitDate') || values.get('visitTime') ||
+            draft.includes(stageMessageTokens.date) || draft.includes(stageMessageTokens.time)))
+            throw Error('حدد تاريخ ووقت الزيارة واحفظ الموعد قبل فتح واتساب.');
+          const message=whatsapp?draft:draft
             .replaceAll(stageMessageTokens.date,dateText(values.get('visitDate')))
             .replaceAll(stageMessageTokens.time,values.get('visitTime')??'');
           if(!message)throw Error('اكتب نص الرسالة.');
@@ -1271,6 +1361,30 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     dialog.id='recruitment-stage-message';
     let opened=false;
     const message=dialog.querySelector('[name=message]');
+    const appointmentPanel=dialog.querySelector('[data-message-appointment]');
+    if (whatsapp) {
+      const save=dialog.querySelector('[data-save-appointment]');
+      if (!save) return;
+      const form=dialog.querySelector('form');
+      const status=form.querySelector('[role=alert]');
+      save.onclick=async()=>{
+        const finish=beginSaveControl(save);
+        if (!finish) return;
+        const open=form.querySelector('[type=submit]');
+        open.disabled=true;
+        status.textContent='جارٍ حفظ الموعد…';
+        try {
+          appointment=await saveStageAppointment(item,current,stage,form.elements.visitDate.value,form.elements.visitTime.value);
+          if (!appointment) throw Error('أعد فتح الرسالة للتحقق من الموعد المحفوظ.');
+          message.value=includeVisitAppointment(message.value,appointment);
+          appointmentPanel.innerHTML=visitAppointmentSummary(appointment);
+          status.textContent='تم حفظ الموعد.';
+          if (host.isConnected && campaignId===current.id) draw();
+        } catch(error) { status.textContent=error.message; }
+        finally { open.disabled=!hasAddress; finish(); }
+      };
+      return;
+    }
     const visit=dialog.querySelector('[data-stage-message-visit]');
     const visitFields=[['date',visit.querySelector('[name=visitDate]')],['time',visit.querySelector('[name=visitTime]')]];
     const sync=()=>{
@@ -2872,6 +2986,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       }
       showBoardPopover(control,event.detail===0);
     }
+    else if(action==='board-appointment') editBoardAppointment(control);
     else if(action==='board-contact'){
       const item=person(id||boardId), current=campaign();
       const member=item&&current?.members.find(row=>row.candidateId===item.id);

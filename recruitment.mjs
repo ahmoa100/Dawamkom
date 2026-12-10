@@ -549,6 +549,22 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       (campaign.evaluationResets??=[]).push({at:new Date().toISOString(),by:actorId,
         candidates:selected.map(({candidateId,reviews})=>({candidateId,reviews}))});
       for(const item of selected)item.reviews=[];
+    } else if (body.operation === 'save-stage-appointment') {
+      const stage=campaign.stages.find(step=>step.id===body.stageId);
+      require(stage?.kind==='communication' && stage.channel==='whatsapp' && member?.stage===stage.id &&
+        member.outcome==='active' && !member.pendingRejection && candidate && !candidate.excluded &&
+        !candidate.doNotContact && !candidate.removedFromContactsOn,
+        'الموعد متاح فقط للمرشح في مرحلة تواصل واتساب الحالية.');
+      require(!stage.evaluatorId || stage.evaluatorId===access.evaluatorId || access.contactAcrossStages,
+        'تحديد الموعد متاح لمسؤول التواصل أو المدير العام المخوّل.');
+      const {date,time}=body;
+      require(typeof date==='string' && /^[1-9]\d{3}-\d{2}-\d{2}$/.test(date) &&
+        Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10)===date &&
+        typeof time==='string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time),
+        'أدخل تاريخ ووقت الزيارة بصيغة صحيحة.');
+      member.stageAppointments={...member.stageAppointments,[stage.id]:{
+        date,time,updatedAt:new Date().toISOString(),updatedBy:actorId,
+      }};
     } else if (body.operation === 'advance-visible' || body.operation === 'move-candidates') {
       const advance=body.operation==='advance-visible';
       const stageIndex=campaign.stages.findIndex(stage=>stage.id===body.stage);

@@ -4853,3 +4853,20 @@ html dialog#recruitment-contact-merge[open] {
   .recruitment-merge-avatar { flex-basis:28px; block-size:28px; }
   .recruitment-merge-card dl { margin-inline:6px; }
 }
+
+.recruitment-visit-appointment {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  border:1px solid color-mix(in srgb,var(--ui-positive) 34%,var(--line)); border-radius:9px;
+  background:color-mix(in srgb,var(--ui-positive) 12%,var(--ui-surface)); padding:9px 11px;
+}
+.candidate-current-stage > .recruitment-visit-appointment, .candidate-stage-accordion > .recruitment-visit-appointment { margin:0 9px 9px; }
+.recruitment-visit-appointment > div { display:grid; gap:2px; min-inline-size:0; }
+.recruitment-visit-appointment small { color:var(--muted); line-height:1.4; }
+.recruitment-visit-appointment strong { font-size:.9rem; }
+.recruitment-visit-appointment .button { flex:0 0 auto; min-block-size:32px; }
+.recruitment-visit-appointment.is-editing { display:block; }
+.recruitment-visit-appointment form label { flex-basis:120px; }
+.recruitment-visit-appointment form > p { margin:4px 0; }
+.recruitment-visit-appointment [role=alert]:empty, [data-message-appointment]:has(> [hidden]):not(:has(button)) { display:none; }
+.visit-appointment-actions { display:flex; align-items:center; justify-content:flex-end; gap:6px; margin-block-start:6px; }
+.visit-appointment-actions > small { margin-inline-end:auto; }
