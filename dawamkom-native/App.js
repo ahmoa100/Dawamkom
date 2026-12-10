@@ -43,6 +43,13 @@ import {punchMessages, queuedPunchRejection} from './src/punch-feedback';
 const brandMark = require('./assets/brand-mark.png');
 const snapshots = homeSnapshots(AsyncStorage);
 const walletPositionKey = (prefix, staffId) => 'dawamkom-wallet-position:' + prefix + ':' + staffId;
+
+async function saveWalletPosition(key, accountId) {
+  try {
+    if (accountId === null) await AsyncStorage.removeItem(key);
+    else await AsyncStorage.setItem(key, accountId);
+  } catch { /* Wallet navigation can continue if its position cannot be saved. */ }
+}
 const emptyPunchJournal = {pending: [], receipts: []};
 // Tab order as it appears on the phone, right to left.
 const tabs = [
@@ -212,7 +219,7 @@ function EmployeeApp() {
     if (!account || currentAccount.current !== account) return Promise.resolve();
     account.invalid = true;
     account.pushRegistration?.cancel();
-    if (account.staffId) void AsyncStorage.removeItem(walletPositionKey(account.prefix, account.staffId)).catch(() => {});
+    if (account.staffId) void saveWalletPosition(walletPositionKey(account.prefix, account.staffId), null);
     setSession(null); setWorkspace(null); setPunches(null); setTab('home'); setForm(null); setHomeTool(null);
     setDetail(null); setBell(false); setAttendanceShare(null);
     return snapshots.clear(account);
@@ -252,7 +259,7 @@ function EmployeeApp() {
     if (!account?.staffId || account.invalid || account.signingOut) return;
     const key = walletPositionKey(account.prefix, account.staffId);
     setHomeTool(tool => tool?.kind === 'documents' ? {...tool, accountId:id} : tool);
-    void (id === null ? AsyncStorage.removeItem(key) : AsyncStorage.setItem(key, id)).catch(() => {});
+    void saveWalletPosition(key, id);
   };
 
   // Reopen the last account: its cookie session first, then the saved password if the person kept it.

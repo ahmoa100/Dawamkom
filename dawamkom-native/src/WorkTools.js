@@ -245,9 +245,9 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
     <ScrollView style={{flex: 1}} contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled">
       {documents&&canOpenAccounts&&<View style={[styles.walletTabs,row]}>
           {canOpenDocuments&&<Button label={label('المستندات','Documents')} style={{flex:1}}
-            tone={!showingAccounts?'teal':'secondary'} onPress={()=>{onWalletAccountChange(null);setWalletTab('documents');}}/>}
+            tone={!showingAccounts?'teal':'secondary'} onPress={()=>{setWalletTab('documents');onWalletAccountChange?.(null);}}/>}
           <Button label={label('الحسابات','Accounts')} style={{flex:1}} tone={showingAccounts?'teal':'secondary'}
-            onPress={()=>{if(!showingAccounts){onWalletAccountChange('');setWalletTab('accounts');}}}/>
+            onPress={()=>{if(!showingAccounts){setWalletTab('accounts');onWalletAccountChange?.('');}}}/>
         </View>}
         {!showingAccounts&&<>
         {missingTicket && !draft && <Text accessibilityLiveRegion="polite" style={t(14, 500, c.muted)}>{label('لم تعد هذه التذكرة متاحة.', 'This ticket is no longer available.')}</Text>}

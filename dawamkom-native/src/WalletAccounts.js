@@ -11,7 +11,39 @@ import {createThemedStyles, useLayout, useTheme} from './theme';
 
 import {useCopyConfirmation} from './use-copy-confirmation';
 
-export default function WalletAccounts({workspace,initialAccountId,onAccountChange}) {
+function validateAccounts(response, failure) {
+  if (!Array.isArray(response.accounts) || response.accounts.some(account =>
+    typeof account?.id !== 'string' || !account.id || typeof account.name !== 'string' ||
+    !Number.isSafeInteger(account.version) || account.version < 1 ||
+    (account.url != null && typeof account.url !== 'string') ||
+    (account.username != null && typeof account.username !== 'string'))) throw Error(failure);
+  return response;
+}
+
+class WalletAccountsErrorBoundary extends React.Component {
+  state = {failed:false};
+
+  static getDerivedStateFromError() { return {failed:true}; }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return this.props.recovery(() => this.setState({failed:false}));
+  }
+}
+
+export default function WalletAccounts(props) {
+  const {label}=useLanguage();
+  const {type:t}=useLayout();
+  const failure=label('تعذّر فتح الحسابات. حاول مرة أخرى.','Could not open accounts. Try again.');
+  return <WalletAccountsErrorBoundary recovery={retry=><>
+    <Text accessibilityRole="alert" style={t(14)}>{failure}</Text>
+    <Button label={label('إعادة المحاولة','Retry')} onPress={retry}/>
+  </>}>
+    <WalletAccountList {...props}/>
+  </WalletAccountsErrorBoundary>;
+}
+
+function WalletAccountList({workspace,initialAccountId,onAccountChange}) {
   const {c,mode}=useTheme();
   const {label}=useLanguage();
   const {type:t,row,text}=useLayout();
@@ -45,12 +77,13 @@ export default function WalletAccounts({workspace,initialAccountId,onAccountChan
     setLoadError(false);setRevalidating(true);setRevealed(null);
     try{
       const data=await request(endpoint,undefined,{signal:AbortSignal.timeout(12000)});
-      if(!data.ok)throw Error();
-      if(reads.current===stamp){setSnapshot(data);setRevalidating(false);}
+      if(!data.ok)throw Error(failure);
+      const accounts=validateAccounts(data,failure);
+      if(reads.current===stamp){setSnapshot(accounts);setRevalidating(false);}
     }catch{
       if(reads.current===stamp)setLoadError(true);
     }
-  },[endpoint]);
+  },[endpoint,failure]);
   React.useEffect(()=>{
     void load();
     const sub=AppState.addEventListener('change',state=>{
@@ -67,7 +100,7 @@ export default function WalletAccounts({workspace,initialAccountId,onAccountChan
     setRevealed(null);
     const next=expanded===id?'':id;
     setExpanded(next);
-    onAccountChange(next);
+    onAccountChange?.(next);
     clearCopy();setMessage('');
   }
   async function useValue(account,key,show=false){
@@ -79,6 +112,7 @@ export default function WalletAccounts({workspace,initialAccountId,onAccountChan
     try{
       const value=key==='password'?(await call('?'+new URLSearchParams({password:'1',id:account.id}))).password:account[key];
       if(generation.current!==stamp)return;
+      if(typeof value!=='string'||!value.length)throw Error(label('هذه المعلومة غير متاحة.','This value is unavailable.'));
       if(show)setRevealed({id:account.id,password:value});
       else {
         if(!await setStringAsync(value))throw Error(label('تعذّر النسخ.','Could not copy.'));
@@ -101,7 +135,7 @@ export default function WalletAccounts({workspace,initialAccountId,onAccountChan
     if(existing)for(const key of ['url','username','password'])if(body[key]==='')delete body[key];
     running.current=true;setBusy(true);setFormError('');
     try{
-      setSnapshot(await call('',body));
+      setSnapshot(validateAccounts(await call('',body),failure));
       setDraft(null);
       setMessage(label('حُفظ الحساب.','Account saved.'));
     }catch(error){setFormError(error.message);}
