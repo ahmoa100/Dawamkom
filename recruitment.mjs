@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { formatRecruitmentPhone, recruitmentPhoneKey as candidatePhone, recruitmentContactPhoneKeys, recruitmentPhoneList, recruitmentPhoneListLimit } from './public/recruitment-phone.js';
-import {filterRecruitmentContacts, isFinalDecisionStage, matchesRecruitmentContact, nominationExclusionReasons, nominationHireOptions, recruitmentLookup, visitResponseDay, visitResponseDeadline, visitResponseReminderDays} from './public/recruitment-contacts.js';
+import {filterRecruitmentContacts, isFinalDecisionStage, matchesRecruitmentContact, nominationExclusionReasons, nominationHireOptions, recruitmentEnglishName, recruitmentLookup, visitResponseDay, visitResponseDeadline, visitResponseReminderDays} from './public/recruitment-contacts.js';
 
 export const recruitmentSources = {jadarat:'جدارات',tamheer:'تمهير',other:'أخرى'};
-export const candidateFields = ['name','phone','phone2','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
+export const candidateFields = ['name','nameEn','phone','phone2','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
 const intakeStatuses = ['contact','form','pool'];
 const scoreLimits = {english:6,teaching:5,communication:5};
 const englishLevelScale = 'levels-20';
@@ -270,8 +270,12 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     require(!existing(key),'رقم الجوال الثاني مسجّل لدى جهة اتصال أخرى.');
     return formatRecruitmentPhone(phone);
   };
+  const englishName=({name,nameEn})=>({
+    nameEn:nameEn||recruitmentEnglishName(name).slice(0,200),nameEnGenerated:!nameEn,
+  });
+  const contactField=(key,value)=>field(value,['phone','phone2'].includes(key)?40:200,['name','phone'].includes(key));
   const addCandidate = (row, source, existing) => {
-    const details = Object.fromEntries(candidateFields.map(key=>[key,field(row[key]??'',['phone','phone2'].includes(key)?40:200,['name','phone'].includes(key))]));
+    const details = Object.fromEntries(candidateFields.map(key=>[key,contactField(key,row[key]??'')]));
     const number = candidatePhone(details.phone);
     require(number.length>=8 && number.length<=15,'رقم الجوال غير صحيح.');
     const previous = existing.get(number);
@@ -279,7 +283,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     details.phone2=validateSecondPhone(details.phone2,details.phone,key=>existing.has(key));
     const intakeStatus=row.intakeStatus ?? 'contact';
     require(intakeStatuses.includes(intakeStatus),'اختر حالة تسجيل صالحة.');
-    const contact = {id:randomUUID(),...details,phone:formatRecruitmentPhone(details.phone),number,source,createdOn:today,intakeStatus};
+    const contact = {id:randomUUID(),...details,...englishName(details),phone:formatRecruitmentPhone(details.phone),number,source,createdOn:today,intakeStatus};
     data.candidates.push(contact);
     for (const key of recruitmentContactPhoneKeys(contact)) existing.set(key,contact);
   };
@@ -411,15 +415,36 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     candidate.englishAssessment = {value:body.level,by:actor,date:today,at:new Date().toISOString(),
       ...(scale===englishLevelScale?{scale}:{}),
     };
-  } else if (body.operation === 'intake') {
+  } else if (body.operation === 'intake' || body.operation === 'edit-contact') {
     const intakeStatus = body.intakeStatus ?? candidate?.intakeStatus ?? 'pool';
     require(access.edit && candidate && !candidate.removedFromContactsOn && intakeStatuses.includes(intakeStatus) && typeof body.doNotContact==='boolean',
       'تحقق من حالة التسجيل والصلاحيات.');
-    if (Object.hasOwn(body,'phone2') && body.phone2 !== (candidate.phone2 ?? '')) {
-      const second=validateSecondPhone(body.phone2,candidate.phone || candidate.number,key=>data.candidates.some(item=>
-        item.id!==candidate.id && !item.removedFromContactsOn && recruitmentContactPhoneKeys(item).includes(key)));
+    const usedByAnother=key=>data.candidates.some(item=>
+      item.id!==candidate.id && !item.removedFromContactsOn && recruitmentContactPhoneKeys(item).includes(key));
+    const editing=body.operation==='edit-contact';
+    const previousPhone=candidate.phone||candidate.number||'';
+    const phone=editing&&Object.hasOwn(body,'phone')?contactField('phone',body.phone):previousPhone;
+    const changedPhone=candidatePhone(phone)!==candidatePhone(previousPhone);
+    if(changedPhone){
+      const key=candidatePhone(phone);
+      require(/^[+\d٠-٩۰-۹()\s.\-]+$/u.test(phone)&&key.length>=8&&key.length<=15,'رقم الجوال غير صحيح.');
+      require(!usedByAnother(key),'رقم الجوال مسجّل لدى جهة اتصال أخرى.');
+    }
+    if(changedPhone || (Object.hasOwn(body,'phone2') && body.phone2 !== (candidate.phone2 ?? ''))) {
+      const second=validateSecondPhone(body.phone2??candidate.phone2??'',phone,usedByAnother);
       if (second) candidate.phone2=second;
       else delete candidate.phone2;
+    }
+    if(editing){
+      for(const key of candidateFields){
+        if(!['phone','phone2','nameEn'].includes(key)&&Object.hasOwn(body,key))candidate[key]=contactField(key,body[key]);
+      }
+      if(phone!==previousPhone){
+        candidate.phone=formatRecruitmentPhone(phone);
+        candidate.number=candidatePhone(phone);
+      }
+      if(Object.hasOwn(body,'nameEn')||!candidate.nameEn||candidate.nameEnGenerated)Object.assign(candidate,
+        englishName({name:candidate.name,nameEn:Object.hasOwn(body,'nameEn')?contactField('nameEn',body.nameEn):''}));
     }
     const previousSource=candidate.source;
     require(body.source===undefined || (typeof body.source==='string' && Object.hasOwn(sources,body.source)),

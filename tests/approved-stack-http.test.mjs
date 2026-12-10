@@ -3933,6 +3933,46 @@ test('recruitment visit appointment is validated, scoped and retained after What
 
 
 
+test('contact profile edits save manual and generated English names without losing nomination history',async()=>fixture(async({call,read})=>{
+ const route='/api/recruitment';
+ const created=await call(route,'owner',{operation:'candidate',version:0,name:'مريم عبدالله البلوي',phone:'0500000100',
+  source:'other',city:'تبوك'});
+ assert.equal(created.status,200,JSON.stringify(created.data));
+ const added=read().recruitment.candidates.find(item=>item.phone==='966500000100');
+ assert.equal(added.nameEn,'Maryam Abdullah Al-Balawi');
+ assert.equal(added.nameEnGenerated,true);
+ const edit={operation:'edit-contact',candidateId:'legacy',version:1,name:'سارة محمد الشمري',nameEn:'Sara Mohammed Al Shammari',
+  phone:'0500000101',phone2:'0500000102',email:'sara@example.test',city:'الرياض',specialty:'إدارة الأعمال',
+  source:'other',doNotContact:false,contactNote:'تحديث تجريبي'};
+ assert.equal((await call(route,'s',edit)).status,401);
+ assert.equal((await call(route,'owner',{...edit,phone:'0500000100'})).status,400);
+ assert.equal((await call(route,'owner',{...edit,phone2:edit.phone})).status,400);
+ const campaigns=read().recruitment.campaigns;
+ assert.equal((await call(route,'owner',edit)).status,200);
+ const existing=read().recruitment.candidates.find(item=>item.id==='legacy');
+ assert.equal(existing.nameEn,edit.nameEn);
+ assert.equal(existing.nameEnGenerated,false);
+ assert.equal(existing.phone,'966500000101');
+ assert.equal(existing.phone2,'966500000102');
+ assert.equal(existing.email,edit.email);
+ assert.equal(existing.city,edit.city);
+ assert.equal(existing.specialty,edit.specialty);
+ assert.equal(existing.contactHistory.at(-1).note,edit.contactNote);
+ assert.deepEqual(read().recruitment.campaigns,campaigns);
+ const directory=await call(route+'?view=directory&query=Sara%20Mohammed','owner');
+ assert.equal(directory.data.contacts[0].id,'legacy');
+ const renamed=await call(route,'owner',{operation:'edit-contact',version:2,candidateId:'legacy',name:'نورة سلمان البلوي',doNotContact:false});
+ assert.equal(renamed.status,200);
+ assert.equal(read().recruitment.candidates.find(item=>item.id==='legacy').nameEn,edit.nameEn);
+ const regenerated=await call(route,'owner',{operation:'edit-contact',version:3,candidateId:'legacy',nameEn:'',doNotContact:false});
+ assert.equal(regenerated.status,200);
+ assert.equal(read().recruitment.candidates.find(item=>item.id==='legacy').nameEn,'Noura Salman Al-Balawi');
+},workspace=>{
+ workspace.recruitment={version:0,candidates:[{id:'legacy',name:'سارة الشمري',phone:'966500000109',source:'other',
+  contactHistory:[{note:'سجل سابق'}]}],campaigns:[{id:'test',title:'ترشيح تجريبي',job:'اختبار',branch:'a',stages:[{id:'hr'}],
+  members:[{candidateId:'legacy',stage:'hr',outcome:'active',reviews:[{stage:'hr',note:'تقييم سابق'}]}]}]};
+}));
+
 test('contact duplicate reviews count groups globally and merge history across nominations',async()=>fixture(async({call,read})=>{
  const path='/api/recruitment';
  const queue=path+'?view=contact-duplicates';

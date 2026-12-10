@@ -3387,11 +3387,11 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
 .recruitment-other-sources { color:var(--muted); font-weight:600; }
 .recruitment-eligibility > div { display:flex; align-items:center; gap:10px; }
 .recruitment-eligibility .leave-switch { flex:none; cursor:pointer; }
-#recruitment-contact-edit.side-drawer { padding:0; overflow:hidden; inline-size:min(440px,100%); }
-#recruitment-contact-edit[open] { display:flex; flex-direction:column; }
-#recruitment-contact-edit > header { margin:0; padding:14px 20px; border-block-end:1px solid var(--line); }
-#recruitment-contact-edit > header h2 { font-size:1.1rem; }
-#recruitment-contact-edit .recruitment-contact-edit-form {
+.recruitment-contact-editor.side-drawer { padding:0; overflow:hidden; inline-size:min(440px,100%); }
+.recruitment-contact-editor[open] { display:flex; flex-direction:column; }
+.recruitment-contact-editor > header { margin:0; padding:14px 20px; border-block-end:1px solid var(--line); }
+.recruitment-contact-editor > header h2 { font-size:1.1rem; }
+.recruitment-contact-editor .recruitment-contact-edit-form {
   flex:1; min-block-size:0; grid-template-rows:auto minmax(0,1fr) auto; gap:0;
 }
 .recruitment-contact-edit-form > .ux-unsaved { grid-row:1; margin:0; padding:8px 20px 0; color:var(--ui-warning,var(--muted)); }
@@ -3399,8 +3399,8 @@ html[dir="rtl"] dialog:is(#role-dialog, #period-dialog):has(form) {
   grid-row:2; display:grid; align-content:start; gap:16px; min-block-size:0;
   overflow:auto; overscroll-behavior:contain; padding:16px 20px 24px;
 }
-.recruitment-contact-edit-name { margin:0; font-weight:700; overflow-wrap:anywhere; }
 .recruitment-contact-edit-body label { margin:0; min-inline-size:0; }
+.recruitment-contact-edit-body .recruitment-name-hint { margin-block-start:-5px; }
 .recruitment-contact-edit-body :is(select,textarea) { margin:0; min-inline-size:0; }
 .recruitment-contact-edit-body textarea { resize:vertical; }
 .recruitment-contact-edit-body .recruitment-contact-opt-out {

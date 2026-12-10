@@ -7,17 +7,18 @@ import { downloadReport } from './report-files.js';
 import { nationalityCodes } from './staff-options.js';
 import { maxSuggestionHeaders, suggestionHeader } from './recruitment-import-headers.js';
 import { formatRecruitmentPhone, recruitmentPhoneKey as phoneKey, recruitmentContactPhones, recruitmentContactPhoneKeys, recruitmentPhoneList, recruitmentPhoneListLimit } from './recruitment-phone.js';
-import {isFinalDecisionStage, matchesRecruitmentContact as matchesQuery, nominationExclusionReasons, nominationHireOptions, recruitmentLookup as lookup, visitResponseDay, visitResponseReminderDays} from './recruitment-contacts.js';
+import {isFinalDecisionStage, matchesRecruitmentContact as matchesQuery, nominationExclusionReasons, nominationHireOptions, recruitmentEnglishName, recruitmentLookup as lookup, visitResponseDay, visitResponseReminderDays} from './recruitment-contacts.js';
 import { isMobileDevice } from './device-interface.js';
 
 const candidateLabels = {
-  name:'الاسم',phone:'الجوال',phone2:'الجوال ٢',email:'البريد الإلكتروني',city:'المدينة',nationality:'الجنسية',age:'العمر',
+  name:'الاسم',nameEn:'الاسم بالإنجليزية',phone:'الجوال',phone2:'الجوال ٢',email:'البريد الإلكتروني',city:'المدينة',nationality:'الجنسية',age:'العمر',
   gender:'الجنس',maritalStatus:'الحالة الاجتماعية',drives:'هل يقود سيارة؟',children:'عدد الأطفال',
   experience:'سنوات الخبرة في المجال',employed:'هل هو على رأس العمل؟',mixedWork:'هل يستطيع العمل في مكان مختلط؟',
   specialty:'التخصص الجامعي',language:'مستوى اللغة الإنجليزية',availability:'التفرغ',accommodation:'هل لدى المتقدم إعاقة أو يحتاج إلى تهيئة؟',
 };
 const aliases = {
   name:['اسم الباحث عن العمل','اسم المتقدم على التدريب','الإسم الثلاثي','اسم المتقدم','name'],
+  nameEn:['الاسم بالإنجليزية','الاسم بالانجليزي','English name','Name in English'],
   phone:['رقم التواصل','رقم الجوال','رقم للتواصل مبتدئا ب 05','mobile','phone'],
   phone2:['الجوال 2','رقم الجوال الثاني','جوال بديل','phone 2','alternate phone'],
   city:['مدينة الباحث عن العمل','هل تسكن/ين مدينة تبوك','city'],
@@ -186,8 +187,6 @@ const options = (values, selected) => Object.entries(values).map(([id,label]) =>
 const field = (name, label, required = false, type = 'text') => '<label>'+label+'<input name="'+name+'" type="'+type+'"'+(required?' required':'')+'></label>';
 const namedChoices = labels => Object.fromEntries(labels.map(label=>[label,label]));
 const emptyChoice = '<option value="">اختر</option>';
-const candidateSelect = (name, choices, label = candidateLabels[name]) =>
-  '<label>'+label+'<select name="'+name+'">'+emptyChoice+options(choices)+'</select></label>';
 const countChoices = max => namedChoices([
   ...Array.from({length:max + 1},(_,number)=>String(number)),(max + 1)+' فأكثر',
 ]);
@@ -509,13 +508,14 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     const ratings=Object.entries(latestScores(item.id));
     const memberships=history(item.id);
     const stageReviews=cardTab==='scores'?contactStageReviews(memberships):'';
-    const detailFields=Object.keys(candidateLabels).filter(key=>!['name','phone','phone2','email','city'].includes(key)&&item[key]);
+    const detailFields=Object.keys(candidateLabels).filter(key=>!['name','nameEn','phone','phone2','email','city'].includes(key)&&item[key]);
     const contents={
       applications:cardTab==='applications'?applicationResponses(item):'',
       info:'<dl class="recruitment-contact-essentials"><div><dt>الجوال</dt><dd><bdi dir="ltr">'+esc(item.phone||'—')+'</bdi></dd></div>'+
         (item.phone2?'<div><dt>الجوال ٢</dt><dd><bdi dir="ltr">'+esc(item.phone2)+'</bdi></dd></div>':'')+
         '<div><dt>المسؤول</dt><dd>'+esc(ownerName(item.contactOwnerId)||'غير مسند')+'</dd></div>'+
         '<div class="recruitment-contact-email"><dt>البريد الإلكتروني</dt><dd><bdi dir="ltr">'+esc(item.email||'—')+'</bdi></dd></div>'+
+        '<div class="recruitment-contact-email"><dt>الاسم بالإنجليزية</dt><dd><bdi dir="ltr">'+esc(item.nameEn||recruitmentEnglishName(item.name)||'—')+'</bdi></dd></div>'+
         (hasTamheerEligibility(item.source)?'<div><dt>مؤهل لتمهير</dt><dd>'+(item.source==='tamheer'?'نعم':'لا')+'</dd></div>':'')+'</dl>'+
         '<details class="recruitment-contact-more"><summary>بيانات إضافية</summary><dl class="recruitment-contact-fields">'+
         detailFields.map(key=>'<div><dt>'+candidateLabels[key]+(key==='language'?' المصرّح به':'')+'</dt><dd><bdi>'+esc(item[key])+'</bdi></dd></div>').join('')+
@@ -546,9 +546,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       '</span><div><h2>'+esc(item.name)+'</h2><p>'+esc([item.city,contactSources(item)].filter(Boolean).join(' · '))+'</p></div></div>'+
       '<div class="recruitment-contact-status"><span class="recruitment-status">'+esc(contactStatus(item))+'</span>'+englishAssessmentLine(item)+
       (data.access.edit?button('تقييم اللغة','contact-english-assessment'):'')+'</div>'+tabs(panels,cardTab,'card-tab')+
-      contents[cardTab]+'</div><footer class="recruitment-contact-actions">'+button('عرض الترشيحات','contact-campaigns',true)+
-      (data.access.edit?button('تعديل','edit-contact')+'<button type="button" class="button secondary compact recruitment-contact-delete" data-recruit="delete-contact">حذف</button>':'')+
-      '</footer></aside>';
+      contents[cardTab]+'</div>'+
+      (data.access.edit?'<footer class="recruitment-contact-actions">'+button('تعديل','edit-contact',true)+
+        '<button type="button" class="button secondary compact recruitment-contact-delete" data-recruit="delete-contact">حذف</button></footer>':'')+
+      '</aside>';
   };
   const poolTable = () => {
     const people=contactResults;
@@ -1863,34 +1864,124 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       '</div></fieldset>';
     return {html,read:dialog=>[...dialog.querySelectorAll('[data-criterion]:checked')].map(input=>({id:input.dataset.criterion}))};
   };
-  const editIntake = item => {
+  async function openContactEditor(item, control) {
+    if(!data.access.edit)return;
+    if(control)control.disabled=true;
+    let saudiCities;
+    try {
+      ({saudiCities}=await import('./recruitment-saudi-cities.js'));
+    } catch {
+      const status=host.querySelector('[data-recruit-error]');
+      if(status)status.textContent='تعذر تحميل قائمة المدن. حاول مرة أخرى.';
+      return;
+    } finally {
+      if(control)control.disabled=false;
+    }
+    if(!host.isConnected||(control&&!control.isConnected))return;
+    const sourceId=item?.source??(contactSource==='all'?'jadarat':contactSource);
+    const sourceChoices={...sources()};
+    if(!Object.hasOwn(sourceChoices,sourceId))sourceChoices[sourceId]=sourceId;
     const owners=Object.fromEntries((data.contactOwners??[]).map(owner=>[owner.id,owner.name]));
-    const source=Object.hasOwn(sources(),item.source)?item.source:'other';
-    const dialog=drawer('تعديل جهة الاتصال','<form class="recruitment-contact-edit-form">'+
-      '<div class="recruitment-contact-edit-body"><p class="recruitment-contact-edit-name">'+esc(item.name)+'</p>'+
-      '<label>الجوال<input type="tel" dir="ltr" value="'+esc(item.phone||'')+'" readonly></label>'+
-      '<label>الجوال ٢<input type="tel" dir="ltr" name="phone2" maxlength="40" value="'+esc(item.phone2||'')+'"></label>'+
-      '<label>المسؤول<select name="contactOwnerId">'+options({'':'غير مسند',...owners},item.contactOwnerId??'')+'</select></label>'+
-      '<label>ملاحظة التواصل<textarea name="contactNote" maxlength="500" rows="3"></textarea></label>'+
-      '<label class="recruitment-contact-opt-out"><span>عدم التواصل</span><input type="checkbox" name="doNotContact"'+(item.doNotContact?' checked':'')+'></label>'+
-      '<div class="recruitment-contact-tab"><label>تبويب جهة الاتصال<select name="source" required>'+options(sources(),source)+'</select></label>'+
-      eligibilityMarkup+'</div></div>'+
-      '<footer class="recruitment-contact-edit-footer"><p role="alert"></p>'+submit('حفظ')+'</footer></form>',async values=>{
-        await update({
-          operation:'intake',candidateId:item.id,doNotContact:values.has('doNotContact'),
-          phone2:values.get('phone2'),contactOwnerId:values.get('contactOwnerId'),contactNote:values.get('contactNote'),source:values.get('source'),
-        });
-        const destination=person(item.id).source;
-        if(mode==='pool'&&contactSource!=='all'&&destination!==item.source){contactSource=destination;contactPage=0;}
-      });
-    dialog.id='recruitment-contact-edit';
-    const tab=dialog.querySelector('[name=source]');
-    const eligibility=bindTamheerEligibility(dialog,source);
-    tab.addEventListener('change',()=>eligibility.reset(tab.value));
-    dialog.querySelector('[data-tamheer-control] [role=switch]').addEventListener('input',()=>{
-      tab.value=eligibility.read()?'tamheer':'jadarat';
+    if(item?.contactOwnerId&&!Object.hasOwn(owners,item.contactOwnerId))owners[item.contactOwnerId]='المسؤول السابق';
+    const namesByMaritalStatus=maritalChoices(item?.gender??'');
+    const maritalValue=Object.keys(namesByMaritalStatus).find(value=>namesByMaritalStatus[value]===item?.maritalStatus)??item?.maritalStatus??'';
+    const selectField=(name,choices,label=candidateLabels[name],selected=item?.[name]??'')=>{
+      const values=selected&&!Object.hasOwn(choices,selected)?{...choices,[selected]:selected}:choices;
+      return '<label>'+label+'<select name="'+name+'">'+emptyChoice+options(values,selected)+'</select></label>';
+    };
+    const textField=(name,{type='text',required=false,dir='auto',value=item?.[name]??''}={})=>
+      '<label>'+candidateLabels[name]+'<input name="'+name+'" type="'+type+'" dir="'+dir+'" maxlength="'+
+      (['phone','phone2'].includes(name)?40:200)+'" value="'+esc(value)+'"'+(required?' required':'')+'></label>';
+    const cities=item?.city&&!saudiCities.includes(item.city)?[item.city,...saudiCities]:saudiCities;
+    const dialog=drawer(item?'تعديل جهة الاتصال':'إضافة شخص','<form class="recruitment-contact-edit-form">'+
+      '<div class="recruitment-contact-edit-body">'+
+      '<div><details><summary>لصق بيانات جهة اتصال</summary>'+
+      '<label>صف البيانات<textarea data-contact-paste rows="3" maxlength="10000" placeholder="الصق صفًا من النموذج أو جدول البيانات"></textarea></label>'+
+      '<button type="button" class="button secondary" data-fill-contact>تعبئة الحقول</button></details>'+
+      '<p class="hint" role="status" data-contact-paste-status></p></div>'+
+      textField('name',{required:true})+textField('nameEn',{dir:'ltr',value:item?.nameEnGenerated?'':item?.nameEn??''})+
+      '<p class="hint recruitment-name-hint">اتركه فارغًا لتوليد الاسم من العربية تلقائيًا.</p>'+
+      textField('phone',{required:true,type:'tel',dir:'ltr',value:item?.phone||item?.number||''})+
+      textField('phone2',{type:'tel',dir:'ltr'})+
+      '<div class="recruitment-contact-tab"><label>المصدر<select name="source" required>'+
+      options(sourceChoices,sourceId)+'</select></label>'+eligibilityMarkup+'</div>'+
+      '<p class="recruitment-other-sources" data-contact-source-note role="status" hidden></p>'+
+      '<label>حالة التسجيل<select name="intakeStatus">'+options(intakeStatuses,item?(item.intakeStatus??'pool'):'contact')+'</select></label>'+
+      textField('email',{dir:'ltr'})+
+      '<div class="recruitment-city-field">'+selectField('city',namedChoices(cities))+
+      '<input type="search" data-city-search aria-label="ابحث عن مدينة" placeholder="ابحث عن مدينة"></div>'+
+      selectField('nationality',candidateNationalities())+textField('age')+
+      selectField('gender',namedChoices(['أنثى','ذكر']))+selectField('maritalStatus',namesByMaritalStatus,candidateLabels.maritalStatus,maritalValue)+
+      selectField('drives',namedChoices(['نعم','لا','لدي سائق']))+
+      selectField('children',countChoices(20))+selectField('experience',countChoices(60))+
+      selectField('employed',yesNo)+selectField('mixedWork',yesNo)+
+      textField('specialty')+selectField('language',namedChoices(['مبتدئ','متوسط','متقدم']))+
+      selectField('accommodation',yesNo,'هل لدى المتقدم إعاقة؟')+
+      (item?textField('availability')+
+        '<label>المسؤول<select name="contactOwnerId">'+options({'':'غير مسند',...owners},item.contactOwnerId??'')+'</select></label>'+
+        '<label>ملاحظة التواصل<textarea name="contactNote" maxlength="500" rows="3"></textarea></label>'+
+        '<label class="recruitment-contact-opt-out"><span>عدم التواصل</span><input type="checkbox" name="doNotContact"'+(item.doNotContact?' checked':'')+'></label>':'')+
+      '</div><footer class="recruitment-contact-edit-footer"><p role="alert"></p>'+submit('حفظ')+'</footer></form>',async values=>{
+      const details=Object.fromEntries(values);
+      const marital=maritalChoices(details.gender);
+      if(Object.hasOwn(marital,details.maritalStatus))details.maritalStatus=marital[details.maritalStatus];
+      const tamheerEligible=eligibility.read();
+      if(item){
+        if(details.contactOwnerId===(item.contactOwnerId??''))delete details.contactOwnerId;
+        await update({operation:'edit-contact',candidateId:item.id,...details,doNotContact:values.has('doNotContact'),tamheerEligible});
+        const destination=person(item.id)?.source;
+        if(mode==='pool'&&contactSource!=='all'&&destination&&destination!==item.source){contactSource=destination;contactPage=0;}
+      }else{
+        await update({operation:'candidate',...details,tamheerEligible});
+        if(contactSource!=='all')contactSource=tamheerEligible===undefined?details.source:tamheerEligible?'tamheer':'jadarat';
+        contactPage=0;
+        query='';
+      }
     });
-  };
+    dialog.id=item?'recruitment-contact-edit':'recruitment-contact-create';
+    dialog.classList.add('recruitment-contact-editor');
+    bindPastedRecruitmentContact(dialog,numbers);
+    const {name,nameEn,source,gender,maritalStatus,city}=dialog.querySelector('form').elements;
+    const refreshNameSuggestion=()=>{nameEn.placeholder=recruitmentEnglishName(name.value);};
+    name.addEventListener('input',refreshNameSuggestion);
+    refreshNameSuggestion();
+    const eligibility=bindTamheerEligibility(dialog,source.value);
+    source.onchange=()=>eligibility.reset(source.value);
+    dialog.querySelector('[data-tamheer-control] [role=switch]').addEventListener('input',()=>{
+      source.value=eligibility.read()?'tamheer':'jadarat';
+    });
+    const phoneNote=dialog.querySelector('[data-contact-source-note]');
+    let phoneTimer, phoneRequest;
+    for(const phone of dialog.querySelectorAll('[name="phone"],[name="phone2"]'))phone.oninput=()=>{
+      clearTimeout(phoneTimer);
+      phoneRequest?.abort();
+      phoneNote.hidden=true;
+      const key=phoneKey(phone.value);
+      if(key.length<8)return;
+      const request=phoneRequest=new AbortController();
+      phoneTimer=setTimeout(async()=>{
+        try {
+          const {contacts}=await readView('directory',{phone:key},request.signal);
+          const present=contacts.find(contact=>contact.id!==item?.id);
+          if(request.signal.aborted||!dialog.open||!present)return;
+          phoneNote.textContent='رقم الجوال مسجّل مسبقًا في تبويب «'+contactSources(present)+'».';
+          phoneNote.hidden=false;
+        } catch {}
+      },200);
+    };
+    dialog.addEventListener('close',()=>{clearTimeout(phoneTimer);phoneRequest?.abort();},{once:true});
+    gender.onchange=()=>{
+      for(const [value,label] of Object.entries(maritalChoices(gender.value)))maritalStatus.querySelector('option[value="'+value+'"]').textContent=label;
+    };
+    dialog.querySelector('[data-city-search]').oninput=event=>{
+      const term=lookup(event.currentTarget.value);
+      const selected=city.value;
+      const matches=cities.filter(name=>name===selected||lookup(name).includes(term));
+      city.innerHTML=emptyChoice+options(namedChoices(matches),selected);
+      if(!matches.length)city.options[0].textContent='لا توجد مدينة مطابقة';
+    };
+  }
+
   const editEnglishAssessment = item => {
     const assessment=item.englishAssessment;
     const usesCurrentScale=assessment?.scale===englishLevelScale;
@@ -2092,7 +2183,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
   function bindCandidateDetails(dialog,item) {
     dialog.querySelector('[data-intake-edit]')?.addEventListener('click',async()=>{
       await bindSideDrawer(dialog)();
-      editIntake(item);
+      await openContactEditor(item);
     });
     const select=dialog.querySelector('[data-placement-level]');
     if(!select)return;
@@ -2982,7 +3073,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         anchor?.focus({preventScroll:true});
       }else{contactId='';draw();}
     }
-    else if(action==='edit-contact'){const item=person(contactId);if(item)editIntake(item);}
+    else if(action==='edit-contact'){const item=person(contactId);if(item)await openContactEditor(item,control);}
     else if(action==='delete-contact'&&data.access.edit){
       const item=person(contactId);
       if(!item)return;
@@ -2996,7 +3087,6 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       const item=person(contactId);
       if(item&&data.access.edit)editEnglishAssessment(item);
     }
-    else if(action==='contact-campaigns'){cardTab='campaigns';draw();}
     else if(action==='fit-stages'){
       const board=host.querySelector('.recruitment-board');
       setStageScale(board,1);
@@ -3309,85 +3399,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     } else if (action==='import') {
       openImport();
     } else if (action==='candidate') {
-      control.disabled=true;
-      let saudiCities;
-      try {
-        ({saudiCities}=await import('./recruitment-saudi-cities.js'));
-      } catch {
-        const status=host.querySelector('[data-recruit-error]');
-        if(status) status.textContent='تعذر تحميل قائمة المدن. حاول مرة أخرى.';
-        return;
-      } finally {
-        control.disabled=false;
-      }
-      if(!control.isConnected) return;
-      const dialog=drawer('إضافة شخص',form(
-        '<div><details><summary>لصق بيانات جهة اتصال</summary>'+
-        '<label>صف البيانات<textarea data-contact-paste rows="3" maxlength="10000" placeholder="الصق صفًا من النموذج أو جدول البيانات"></textarea></label>'+
-        '<button type="button" class="button secondary" data-fill-contact>تعبئة الحقول</button></details>'+
-        '<p class="hint" role="status" data-contact-paste-status></p></div>'+
-        field('name',candidateLabels.name,true)+field('phone',candidateLabels.phone,true,'tel')+
-        '<label>الجوال ٢<input type="tel" dir="ltr" name="phone2" maxlength="40"></label>'+
-        '<label>المصدر<select name="source">'+options(sources(),contactSource==='all'?'jadarat':contactSource)+'</select></label>'+
-        eligibilityMarkup+
-        '<p class="recruitment-other-sources" data-contact-source-note role="status" hidden></p>'+
-        '<label>حالة التسجيل<select name="intakeStatus">'+options(intakeStatuses,'contact')+'</select></label>'+
-        field('email',candidateLabels.email)+
-        '<div class="recruitment-city-field">'+candidateSelect('city',namedChoices(saudiCities))+
-          '<input type="search" data-city-search aria-label="ابحث عن مدينة" placeholder="ابحث عن مدينة"></div>'+
-        candidateSelect('nationality',candidateNationalities())+field('age',candidateLabels.age)+
-        candidateSelect('gender',namedChoices(['أنثى','ذكر']))+candidateSelect('maritalStatus',maritalChoices(''))+
-        candidateSelect('drives',namedChoices(['نعم','لا','لدي سائق']))+
-        candidateSelect('children',countChoices(20))+candidateSelect('experience',countChoices(60))+
-        candidateSelect('employed',yesNo)+candidateSelect('mixedWork',yesNo)+
-        field('specialty',candidateLabels.specialty)+candidateSelect('language',namedChoices(['مبتدئ','متوسط','متقدم']))+
-        candidateSelect('accommodation',yesNo,'هل لدى المتقدم إعاقة؟')
-      ),async values=>{
-        const details=Object.fromEntries(values);
-        if(details.maritalStatus) details.maritalStatus=maritalChoices(details.gender)[details.maritalStatus];
-        await update({operation:'candidate',...details,tamheerEligible:eligibility.read()});
-        if(contactSource!=='all') contactSource=eligibility.read()===undefined?details.source:eligibility.read()?'tamheer':'jadarat';
-        contactPage=0;query='';
-      });
-      const phones=dialog.querySelectorAll('[name="phone"],[name="phone2"]');
-      bindPastedRecruitmentContact(dialog,numbers);
-      const source=dialog.querySelector('[name="source"]');
-      const note=dialog.querySelector('[data-contact-source-note]');
-      const eligibility=bindTamheerEligibility(dialog,source.value);
-      source.onchange=()=>eligibility.reset(source.value);
-      let phoneTimer, phoneRequest;
-      for (const phone of phones) phone.oninput=()=>{
-        clearTimeout(phoneTimer);
-        phoneRequest?.abort();
-        note.hidden=true;
-        const key=phoneKey(phone.value);
-        if(key.length<8)return;
-        const request=phoneRequest=new AbortController();
-        phoneTimer=setTimeout(async()=>{
-          try {
-            const {contacts:[present]}=await readView('directory',{phone:key},request.signal);
-            if(request.signal.aborted||!dialog.open||!present)return;
-            note.textContent='رقم الجوال مسجّل مسبقًا في تبويب «'+contactSources(present)+'».';
-            note.hidden=false;
-          } catch {}
-        },200);
-      };
-      const gender=dialog.querySelector('[name="gender"]');
-      const marital=dialog.querySelector('[name="maritalStatus"]');
-      gender.onchange=()=>{
-        for (const [value,label] of Object.entries(maritalChoices(gender.value))) {
-          marital.querySelector('option[value="'+value+'"]').textContent=label;
-        }
-      };
-      const city=dialog.querySelector('[name="city"]');
-      const citySearch=dialog.querySelector('[data-city-search]');
-      citySearch.oninput=()=>{
-        const term=lookup(citySearch.value);
-        const selected=city.value;
-        const matches=saudiCities.filter(name=>name===selected || lookup(name).includes(term));
-        city.innerHTML=emptyChoice+options(namedChoices(matches),selected);
-        if(!matches.length) city.options[0].textContent='لا توجد مدينة مطابقة';
-      };
+      await openContactEditor(null,control);
     } else if (action==='campaign') {
       openCampaignCreator();
     } else if (action==='scorecard') {
