@@ -46,6 +46,12 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
   const [walletGrants, setWalletGrants] = React.useState(null);
   const canViewFiles = session?.canViewDocuments !== false && walletGrants?.canView === true;
   const canManageFiles = session?.canManageDocuments !== false && walletGrants?.canManage === true;
+
+  const [sharingLink, setSharingLink] = React.useState(false);
+  const [linkSelection, setLinkSelection] = React.useState(new Set());
+  const [activeLinks, setActiveLinks] = React.useState(null);
+  const [generatedLink, setGeneratedLink] = React.useState(null);
+  const shareEndpoint = workspace.prefix + '/api/documents/shares';
   const [ticketId, setTicketId] = React.useState(initialTicketId ?? null);
   const [missingTicket, setMissingTicket] = React.useState(false);
   const [search, setSearch] = React.useState('');
@@ -162,15 +168,62 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
     disabled={disabled} onPress={action} style={[styles.iconButton, disabled && {opacity: 0.45}]}>
     <Icon name={name} size={21} color={c.mint}/>
   </Pressable>;
+
+  const refreshLinks = async () => {
+    const result = await request(shareEndpoint);
+    if (!result.ok) throw Error(errorLabel);
+    if (active.current) setActiveLinks(result.shares);
+  };
+  const openShareLinks = () => {
+    setSharingLink(true);
+    setLinkSelection(new Set());
+    setGeneratedLink(null);
+    setActiveLinks(null);
+    void run(refreshLinks);
+  };
+  const createShareLink = () => run(async () => {
+    const result = await request(shareEndpoint, {action:'create', ids:[...linkSelection]});
+    if (!result.ok) throw Error(errorLabel);
+    if (active.current) setGeneratedLink({id:result.id, url:new URL(result.path, origin).href});
+    await refreshLinks();
+  });
+  const revokeShareLink = id => run(async () => {
+    const result = await request(shareEndpoint, {action:'revoke', id});
+    if (!result.ok) throw Error(errorLabel);
+    if (active.current) setGeneratedLink(current=>current?.id===id?null:current);
+    await refreshLinks();
+  });
+  const showShareLinks = () => <View style={styles.list}>
+    <Text style={t(14, 400, c.muted)}>{label(
+      'أي شخص معه الرابط يمكنه عرض وتنزيل المستندات التي تختارها لمدة ٩٠ يومًا.',
+      'Anyone with the link can view and download the documents you select for 90 days.')}</Text>
+    <Text style={t(15, 700)}>{label('اختر المستندات', 'Select documents')}</Text>
+    {items.map(item => <Pressable key={item.id} accessibilityRole="checkbox" accessibilityLabel={item.name}
+      accessibilityState={{checked:linkSelection.has(item.id), disabled:busy}} disabled={busy}
+      onPress={() => toggle(setLinkSelection, item.id)}
+      style={[styles.document, row, linkSelection.has(item.id) && styles.selectedDocument]}>
+      <Text aria-hidden style={t(18, 700, c.mint)}>{linkSelection.has(item.id) ? '☑' : '☐'}</Text>
+      <Text style={[t(14, 650), {flex:1}]}>{item.name}</Text>
+    </Pressable>)}
+    {!items.length && <Text style={t(14, 400, c.muted)}>{label('لا توجد مستندات.', 'No documents.')}</Text>}
+    <Button tone="teal" label={label('إنشاء الرابط', 'Create link')} disabled={busy || !linkSelection.size} onPress={createShareLink}/>
+    {generatedLink && <Button label={label('مشاركة الرابط', 'Share link')} disabled={busy}
+      onPress={() => run(() => Share.share({message:generatedLink.url}))}/>}
+    <Text style={t(15, 700)}>{label('الروابط النشطة', 'Active links')}</Text>
+    {activeLinks?.map(link => <View key={link.id} style={[styles.document,row]}>
+      <Text style={[t(14, 400),{flex:1}]}>{link.names.join(label('، ', ', '))}</Text>
+      <Button label={label('إلغاء الرابط','Revoke link')} disabled={busy} onPress={() => revokeShareLink(link.id)}/>
+    </View>)}
+    {activeLinks?.length===0 && <Text style={t(14, 400, c.muted)}>{label('لا توجد روابط نشطة.', 'No active links.')}</Text>}
+    {activeLinks===null && !busy && <Button label={label('إعادة المحاولة', 'Retry')} onPress={() => run(refreshLinks)}/>}
+  </View>;
   const showWallet = () => <View style={styles.list}>
     <Text style={t(14, 400, c.muted)}>{(items?.length ?? 0) + ' ' + label('مستندًا', 'documents') + ' · ' +
       (items?.filter(item => matchDocument(item, 'soon')).length ?? 0) + ' ' + label('قريبة الانتهاء', 'expiring soon') + ' · ' +
       (items?.filter(item => matchDocument(item, 'undated')).length ?? 0) + ' ' + label('بدون تاريخ', 'undated')}</Text>
     <View style={[row, styles.actions]}>
-      {canViewFiles && iconButton('link', label('مشاركة الرابط', 'Share link'), () => run(() => {
-        const url = new URL(workspace.prefix + '/access?view=documents', origin).href;
-        return Share.share({message: url, url});
-      }))}
+      {canViewFiles && canManageFiles && iconButton('link',
+        label('مشاركة المستندات برابط', 'Share documents by link'), openShareLinks)}
       {canManageFiles && <Button label={label('رفع مستند', 'Upload document')} style={{flex: 1}} tone="teal" disabled={busy}
         onPress={() => run(() => Linking.openURL(new URL(workspace.prefix + '/?walletUpload=1#documents', origin).href))}/>}
     </View>
@@ -219,7 +272,8 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
   }, [ticketId, items, ticket]);
   const close = () => {
     if (busy) return;
-    if (ticketId) { setTicketId(null); run(load); }
+    if (sharingLink) { setSharingLink(false); setError(false); }
+    else if (ticketId) { setTicketId(null); run(load); }
     else if (draft) setDraft(null);
     else onClose();
   };
@@ -227,11 +281,11 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
     onChange();
     await load().catch(() => { if (active.current) setError(true); });
   };
-  return <BottomSheet visible expanded onClose={close} title={draft ? label('فتح تذكرة', 'Open ticket') : ticket?.name || title}>
+  return <BottomSheet visible expanded onClose={close} title={draft ? label('فتح تذكرة', 'Open ticket') : sharingLink ? label('مشاركة المستندات برابط','Share documents by link') : ticket?.name || title}>
     {ticket ? <FollowUpTicket key={ticket.id} workspace={workspace} ticket={ticket} staffId={staffId}
       branches={branches} statusLabels={statusLabels} onChange={updateList}/> : <>
     <ScrollView style={{flex: 1}} contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled">
-      {documents&&canOpenAccounts&&<View style={[styles.walletTabs,row]}>
+      {documents&&!sharingLink&&canOpenAccounts&&<View style={[styles.walletTabs,row]}>
           {canOpenDocuments&&<Button label={label('المستندات','Documents')} style={{flex:1}}
             tone={!showingAccounts?'teal':'secondary'} onPress={()=>setWalletTab('documents')}/>}
           <Button label={label('الحسابات','Accounts')} style={{flex:1}} tone={showingAccounts?'teal':'secondary'}
@@ -243,7 +297,7 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
       {error && !items && <Button label={label('إعادة المحاولة', 'Retry')} onPress={() => run(load)}/>}
       {!items && !error ? <Text style={t(14, 400)}>{label("جارٍ التحميل…", "Loading…", "加载中…")}</Text> : null}
       </>}
-        {showingAccounts?<WalletAccounts workspace={workspace}/>:documents ? items && showWallet() : draft ? <View style={styles.list}>
+        {showingAccounts?<WalletAccounts workspace={workspace}/>:documents ? items && (sharingLink && canViewFiles && canManageFiles ? showShareLinks() : showWallet()) : draft ? <View style={styles.list}>
         <Field label={label('الموضوع', 'Subject')}><TextInput style={[styles.input, text]} keyboardAppearance={mode} value={draft.name} maxLength={180} onChangeText={name => setDraft({...draft, name})}/></Field>
         <Field label={label('الفرع', 'Branch')}><Select label={label('الفرع', 'Branch')} value={draft.branchId} options={options(eligibleBranches)}
           onChange={branchId => setDraft({...draft, branchId, assigneeId: ''})}/></Field>
@@ -278,7 +332,7 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
         {shown?.length === 0 && <Text style={t(14, 400)}>{label('لا توجد تذاكر في هذه القائمة.', 'No tickets in this list.')}</Text>}
       </>}
     </ScrollView></>}
-    {documents && canViewFiles && selected.size > 0 && <ShareButton onPress={shareSelected} busy={busy}
+    {documents && !sharingLink && canViewFiles && selected.size > 0 && <ShareButton onPress={shareSelected} busy={busy}
       label={label('مشاركة المستندات المحددة', 'Share selected documents', '共享所选文档')}/>}
   </BottomSheet>;
 }
