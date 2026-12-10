@@ -3964,20 +3964,22 @@ test('recruitment keeps scheduled visits in place until attendance starts the re
 
 
 
-test('contact profile edits save manual and generated English names without losing nomination history',async()=>fixture(async({call,read})=>{
+test('contact profile saves English names and keeps identity numbers in authorized contact details',async()=>fixture(async({call,read})=>{
  const route='/api/recruitment';
  const created=await call(route,'owner',{operation:'candidate',version:0,name:'مريم عبدالله البلوي',phone:'0500000100',
-  source:'other',city:'تبوك'});
+  source:'other',city:'تبوك',identityNumber:'٠٠٩٩٩٠٠١'});
  assert.equal(created.status,200,JSON.stringify(created.data));
  const added=read().recruitment.candidates.find(item=>item.phone==='966500000100');
  assert.equal(added.nameEn,'Maryam Abdullah Al-Balawi');
  assert.equal(added.nameEnGenerated,true);
+ assert.equal(added.identityNumber,'00999001');
  const edit={operation:'edit-contact',candidateId:'legacy',version:1,name:'سارة محمد الشمري',nameEn:'Sara Mohammed Al Shammari',
   phone:'0500000101',phone2:'0500000102',email:'sara@example.test',city:'الرياض',specialty:'إدارة الأعمال',
-  source:'other',doNotContact:false,contactNote:'تحديث تجريبي'};
+  source:'other',doNotContact:false,contactNote:'تحديث تجريبي',identityNumber:'۰۰۹۹۹۰۰۲'};
  assert.equal((await call(route,'s',edit)).status,401);
  assert.equal((await call(route,'owner',{...edit,phone:'0500000100'})).status,400);
  assert.equal((await call(route,'owner',{...edit,phone2:edit.phone})).status,400);
+ assert.equal((await call(route,'owner',{...edit,identityNumber:'00999A02'})).status,400);
  const campaigns=read().recruitment.campaigns;
  assert.equal((await call(route,'owner',edit)).status,200);
  const existing=read().recruitment.candidates.find(item=>item.id==='legacy');
@@ -3988,17 +3990,34 @@ test('contact profile edits save manual and generated English names without losi
  assert.equal(existing.email,edit.email);
  assert.equal(existing.city,edit.city);
  assert.equal(existing.specialty,edit.specialty);
+ assert.equal(existing.identityNumber,'00999002');
  assert.equal(existing.contactHistory.at(-1).note,edit.contactNote);
  assert.deepEqual(read().recruitment.campaigns,campaigns);
  const directory=await call(route+'?view=directory&query=Sara%20Mohammed','owner');
  assert.equal(directory.data.contacts[0].id,'legacy');
+ assert.equal(directory.data.contacts[0].identityNumber,undefined);
+ const contactRoute=route+'?view=workspace&contact=legacy';
+ const detail=await call(contactRoute,'owner');
+ assert.equal(detail.status,200);
+ assert.equal(detail.data.candidates.find(item=>item.id==='legacy').identityNumber,'00999002');
+ assert.ok(Number.isFinite(detail.data.serverNow));
+ const readOnly=await call(contactRoute,'hr');
+ assert.equal(readOnly.status,200);
+ assert.equal(readOnly.data.candidates.find(item=>item.id==='legacy').identityNumber,undefined);
+ const board=await call(route+'?view=workspace&campaign=test','owner');
+ assert.equal(board.data.candidates.find(item=>item.id==='legacy').identityNumber,undefined);
  const renamed=await call(route,'owner',{operation:'edit-contact',version:2,candidateId:'legacy',name:'نورة سلمان البلوي',doNotContact:false});
  assert.equal(renamed.status,200);
  assert.equal(read().recruitment.candidates.find(item=>item.id==='legacy').nameEn,edit.nameEn);
+ assert.equal(read().recruitment.candidates.find(item=>item.id==='legacy').identityNumber,'00999002');
  const regenerated=await call(route,'owner',{operation:'edit-contact',version:3,candidateId:'legacy',nameEn:'',doNotContact:false});
  assert.equal(regenerated.status,200);
  assert.equal(read().recruitment.candidates.find(item=>item.id==='legacy').nameEn,'Noura Salman Al-Balawi');
+ const cleared=await call(route,'owner',{operation:'edit-contact',version:4,candidateId:'legacy',identityNumber:'',doNotContact:false});
+ assert.equal(cleared.status,200);
+ assert.equal((await call(contactRoute,'owner')).data.candidates.find(item=>item.id==='legacy').identityNumber,undefined);
 },workspace=>{
+ workspace.rolePermissions.HR.values.recruitmentView=true;
  workspace.recruitment={version:0,candidates:[{id:'legacy',name:'سارة الشمري',phone:'966500000109',source:'other',
   contactHistory:[{note:'سجل سابق'}]}],campaigns:[{id:'test',title:'ترشيح تجريبي',job:'اختبار',branch:'a',stages:[{id:'hr'}],
   members:[{candidateId:'legacy',stage:'hr',outcome:'active',reviews:[{stage:'hr',note:'تقييم سابق'}]}]}]};

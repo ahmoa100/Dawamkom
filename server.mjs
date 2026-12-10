@@ -3383,9 +3383,10 @@ export async function handleRequest(req, res, punchBatch) {
       const assessments = !paginated || ids.size ? recruitmentEnglishAssessments(data) : null;
       const assigned = new Set(data.campaigns.flatMap(campaign=>campaign.stages.map(stage=>stage.evaluatorId)));
       const stageAssignees = recruitmentStageAssignees(source).filter(person=>recruitmentAccess.edit||assigned.has(person.id));
-      const candidates = (paginated ? data.candidates.filter(candidate=>ids.has(candidate.id)) : data.candidates).map(({number,accommodation,...candidate})=>({
+      const candidates = (paginated ? data.candidates.filter(candidate=>ids.has(candidate.id)) : data.candidates).map(({number,accommodation,identityNumber,...candidate})=>({
         ...candidate,englishAssessment:assessments.get(candidate.id),
         ...(recruitmentAccess.edit?{accommodation}:{}),
+        ...(recruitmentAccess.edit&&candidate.id===contactId&&identityNumber?{identityNumber}:{}),
       }));
       const campaigns=data.campaigns.map(({evaluationResets,members,removedMembers,applicationForm,...campaign})=>{
         if (applicationForm) {
@@ -3403,7 +3404,7 @@ export async function handleRequest(req, res, punchBatch) {
         contactCount++;
         if (item.city) contactCities.add(item.city);
       }
-      const summary=paginated ? {version:data.version,criteria:data.criteria,contactCount,
+      const summary=paginated ? {version:data.version,criteria:data.criteria,contactCount,serverNow:Date.now(),
         contactCities:[...contactCities].sort((a,b)=>a.localeCompare(b,'ar')),loadedCampaign:active?.id} : data;
       return {...summary, applicationReviews:undefined, contactMerges:undefined, contactDuplicateDismissals:undefined,
         duplicateCounts:recruitmentAccess.edit?contactDuplicateCounts(data):undefined,

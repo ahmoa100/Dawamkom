@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { formatRecruitmentPhone, recruitmentPhoneKey as candidatePhone, recruitmentContactPhoneKeys, recruitmentPhoneList, recruitmentPhoneListLimit } from './public/recruitment-phone.js';
 import {filterRecruitmentContacts, isFinalDecisionStage, matchesRecruitmentContact, nominationExclusionReasons, nominationHireOptions, recruitmentEnglishName, recruitmentLookup, visitResponseDay, visitResponseDeadline, visitResponseReminderDays} from './public/recruitment-contacts.js';
+import {westernDigits} from './public/staff-options.js';
 
 export const recruitmentSources = {jadarat:'جدارات',tamheer:'تمهير',other:'أخرى'};
-export const candidateFields = ['name','nameEn','phone','phone2','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
+export const candidateFields = ['name','nameEn','identityNumber','phone','phone2','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
 const intakeStatuses = ['contact','form','pool'];
 const scoreLimits = {english:6,teaching:5,communication:5};
 const englishLevelScale = 'levels-20';
@@ -273,9 +274,15 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
   const englishName=({name,nameEn})=>({
     nameEn:nameEn||recruitmentEnglishName(name).slice(0,200),nameEnGenerated:!nameEn,
   });
-  const contactField=(key,value)=>field(value,['phone','phone2'].includes(key)?40:200,['name','phone'].includes(key));
+  const contactField=(key,value)=>{
+    if(key!=='identityNumber')return field(value,['phone','phone2'].includes(key)?40:200,['name','phone'].includes(key));
+    const identityNumber=westernDigits(field(value,20));
+    require(!identityNumber||/^\d{5,20}$/.test(identityNumber),'رقم الهوية يجب أن يتكون من ٥ إلى ٢٠ رقمًا.');
+    return identityNumber;
+  };
   const addCandidate = (row, source, existing) => {
     const details = Object.fromEntries(candidateFields.map(key=>[key,contactField(key,row[key]??'')]));
+    if(!details.identityNumber)delete details.identityNumber;
     const number = candidatePhone(details.phone);
     require(number.length>=8 && number.length<=15,'رقم الجوال غير صحيح.');
     const previous = existing.get(number);

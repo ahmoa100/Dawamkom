@@ -7,7 +7,7 @@ import { downloadReport } from './report-files.js';
 import { nationalityCodes } from './staff-options.js';
 import { maxSuggestionHeaders, suggestionHeader } from './recruitment-import-headers.js';
 import { formatRecruitmentPhone, recruitmentPhoneKey as phoneKey, recruitmentContactPhones, recruitmentContactPhoneKeys, recruitmentPhoneList, recruitmentPhoneListLimit } from './recruitment-phone.js';
-import {isFinalDecisionStage, matchesRecruitmentContact as matchesQuery, nominationExclusionReasons, nominationHireOptions, recruitmentEnglishName, recruitmentLookup as lookup, visitResponseDay, visitResponseReminderDays} from './recruitment-contacts.js';
+import {isFinalDecisionStage, matchesRecruitmentContact as matchesQuery, nominationExclusionReasons, nominationHireOptions, recruitmentEnglishName, recruitmentLookup as lookup, visitResponseDay, visitResponseDurationDays, visitResponseReminderDays} from './recruitment-contacts.js';
 import { isMobileDevice } from './device-interface.js';
 
 const candidateLabels = {
@@ -221,6 +221,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
   const requestedCampaign=link.get('campaign'), requestedCandidate=link.get('candidate');
   if(requestedCampaign){mode='campaigns';campaignId=requestedCampaign;}
   let data;
+  let serverClockOffset=0;
   let city='', contactId='', cardTab='info', contactPage=0, contactSource='all';
   let applicationFormFeedback='';
   const readError='تعذّر تحميل البيانات. تحقق من الاتصال وحاول مجددًا.';
@@ -242,6 +243,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     } : {cache:'no-store',signal:AbortSignal.timeout(8000)});
     const result = await response.json();
     if (!response.ok) throw Object.assign(new Error(result.error || 'تعذر حفظ التغيير.'),{status:response.status});
+    if(Number.isFinite(result.serverNow))serverClockOffset=result.serverNow-Date.now();
     return result;
   };
   try { data = await api(); } catch {
@@ -516,6 +518,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         '<div><dt>المسؤول</dt><dd>'+esc(ownerName(item.contactOwnerId)||'غير مسند')+'</dd></div>'+
         '<div class="recruitment-contact-email"><dt>البريد الإلكتروني</dt><dd><bdi dir="ltr">'+esc(item.email||'—')+'</bdi></dd></div>'+
         '<div class="recruitment-contact-email"><dt>الاسم بالإنجليزية</dt><dd><bdi dir="ltr">'+esc(item.nameEn||recruitmentEnglishName(item.name)||'—')+'</bdi></dd></div>'+
+        (data.access.edit?'<div><dt>رقم الهوية</dt><dd><bdi dir="ltr">'+esc(item.identityNumber||'—')+'</bdi></dd></div>':'')+
         (hasTamheerEligibility(item.source)?'<div><dt>مؤهل لتمهير</dt><dd>'+(item.source==='tamheer'?'نعم':'لا')+'</dd></div>':'')+'</dl>'+
         '<details class="recruitment-contact-more"><summary>بيانات إضافية</summary><dl class="recruitment-contact-fields">'+
         detailFields.map(key=>'<div><dt>'+candidateLabels[key]+(key==='language'?' المصرّح به':'')+'</dt><dd><bdi>'+esc(item[key])+'</bdi></dd></div>').join('')+
@@ -1622,10 +1625,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         Math.max(current.stages.length,1)+';--stage-scale:'+scale+'">'+boardMembers(current,groups)+'</div></section></div>';
   };
   function refreshResponseTimers() {
-    const now=Date.now();
+    const now=Date.now()+serverClockOffset;
     for(const timer of host.querySelectorAll('[data-visit-response-due]')){
       const remaining=Date.parse(timer.dataset.visitResponseDue)-now;
-      const days=Math.ceil(remaining/visitResponseDay);
+      const days=Math.min(visitResponseDurationDays,Math.ceil(remaining/visitResponseDay));
       timer.dataset.tone=remaining<=0?'overdue':days<=visitResponseReminderDays?'soon':'normal';
       timer.textContent=remaining<=0?'متأخر':days===1?'أقل من يوم':days===2?'يومان':
         numbers.format(days)+(days<=10?' أيام':' يومًا');
@@ -1931,6 +1934,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       '<p class="hint" role="status" data-contact-paste-status></p></div>'+
       textField('name',{required:true})+textField('nameEn',{dir:'ltr',value:item?.nameEnGenerated?'':item?.nameEn??''})+
       '<p class="hint recruitment-name-hint">اتركه فارغًا لتوليد الاسم من العربية تلقائيًا.</p>'+
+      '<label>رقم الهوية<input name="identityNumber" type="text" dir="ltr" inputmode="numeric" maxlength="20" autocomplete="off" value="'+esc(item?.identityNumber??'')+'"></label>'+
       textField('phone',{required:true,type:'tel',dir:'ltr',value:item?.phone||item?.number||''})+
       textField('phone2',{type:'tel',dir:'ltr'})+
       '<div class="recruitment-contact-tab"><label>المصدر<select name="source" required>'+

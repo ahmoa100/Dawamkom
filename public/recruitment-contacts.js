@@ -9,8 +9,9 @@ export const nominationExclusionReasons = {
 
 export const nominationHireOptions = {tamheer:'تم التوظيف في تمهير',contract:'تم التوظيف بعقد'};
 export const visitResponseDay = 86_400_000;
+export const visitResponseDurationDays = 14;
 export const visitResponseReminderDays = 3;
-export const visitResponseDeadline = attendedAt => new Date(attendedAt + 14 * visitResponseDay).toISOString();
+export const visitResponseDeadline = attendedAt => new Date(attendedAt + visitResponseDurationDays * visitResponseDay).toISOString();
 
 export const isFinalDecisionStage = (stages,stage) => Boolean(stage && stages.at(-1)===stage &&
   stage.kind!=='communication' && (stage.id==='decision' || /^(?:مراجعة القرار|القرار النهائي)$/u.test(stage.label?.trim())));
