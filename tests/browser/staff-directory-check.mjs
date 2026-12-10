@@ -292,6 +292,7 @@ try {
       const card=page.locator('[data-recruit=board-card][data-id="'+largeDirectory[0].id+'"]');
       assert.equal(await card.locator('.recruitment-stage-status[data-stage-state="complete"]').count(),0);
       assert.equal(await card.locator('.recruitment-stage-status[data-stage-state="skipped"]').innerText(),'–');
+      assert.match(await card.locator('.recruitment-stage-status[data-stage-state="current"]').getAttribute('data-stage-label'),/اختبار اللغة/);
       await card.click();
       const popup=page.locator('#recruitment-candidate-popover');
       await popup.getByText('عرض مسار الترشيح',{exact:true}).click();

@@ -1085,8 +1085,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     for(const member of current.members) totals.set(member.stage,(totals.get(member.stage)??0)+1);
     const legacyScoredStages=new Set(current.members.flatMap(member=>
       member.reviews.filter(review=>reviewScore(review)!==null).map(review=>review.stage)));
-    const evaluationStages=current.stages.flatMap((step,position)=>
-      step.kind!=='communication'&&(step.criteria?.length||legacyScoredStages.has(step.id))?[{step,position}]:[]);
+    const evaluationStages=current.stages.flatMap((step,position)=>{
+      const hasScores=Boolean(step.criteria?.length)||legacyScoredStages.has(step.id);
+      return step.kind!=='communication'&&(!isFinalDecisionStage(current.stages,step)||hasScores)?[{step,position}]:[];
+    });
     return current.stages.map((stage,index)=>{
       const members=groups.get(stage.id), total=totals.get(stage.id)??0;
       const enabled={
