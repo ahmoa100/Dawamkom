@@ -600,7 +600,8 @@ function EmployeeApp() {
         {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)} onShareAction={setAttendanceShare} onOwnHeight={ownCalendar.setBody}
           onCorrection={date => setForm({kind: 'Missed punch', date})}/>}
         {tab === 'more' && <More key={moreRootKey} session={visible} workspace={workspace}
-          onNavigate={() => scroller.current?.scrollTo({y: 0, animated: false})} onChange={() => reload().catch(() => {})} onLogout={logout}/>}
+          onOpenWorkTool={kind => setHomeTool({kind})}
+          onNavigate={() => scroller.current?.scrollTo({y: 0, animated: false})} onLogout={logout}/>}
       </Animated.ScrollView>
       {tab === 'attendance' && attendanceShare && <ShareButton {...attendanceShare} style={st.floatingShare}/>}
     </View>

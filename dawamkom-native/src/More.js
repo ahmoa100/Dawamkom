@@ -12,7 +12,6 @@ import LanguageSwitch from './LanguageSwitch';
 import {dateText} from './format';
 import {confirmFace, faceIdAvailable, faceIdEnabled, setFaceId} from './faceid';
 import {savedLogin} from './Login';
-import WorkTools from './WorkTools';
 import LeaveDetails, {AccountPageHeader, availableLeave} from './LeaveDetails';
 
 // المزيد (manager-preview-more-grid): a 2×2 grid of cards, and الإعدادات opens حسابي.
@@ -20,13 +19,13 @@ const jobTitles = {'General Manager': 'مدير عام', Manager: 'مدير', Em
 const days = (n, language) => Number.isFinite(n) ? new Intl.NumberFormat(language, {style: 'unit', unit: 'day', unitDisplay: 'long', maximumFractionDigits: 2}).format(n) : '—';
 const open = path => Linking.openURL(new URL(path, origin).href);
 
-export default function More({session, workspace, onLogout, onChange, onNavigate}) {
+export default function More({session, workspace, onLogout, onNavigate, onOpenWorkTool}) {
   const {c} = useTheme();
   const st = useStyles();
   const {label, rtl} = useLanguage();
   const {type: t, row} = useLayout();
   const [view, setView] = React.useState('grid');
-  const [sheet, setSheet] = React.useState(null);
+  const [showTasks, setShowTasks] = React.useState(false);
   const cards = [
     ['tasks', label('المهام', 'Tasks', '任务'), 'cardRequest', true],
     ['documents', label('المحفظة', 'Wallet', '钱包'), 'cardLeave', session.canViewDocuments || session.canManageDocuments || session.canViewWalletAccounts || session.canManageWalletAccounts],
@@ -37,17 +36,20 @@ export default function More({session, workspace, onLogout, onChange, onNavigate
   return <View style={st.layout}>
     <View style={[st.grid, row]}>
       {cards.map(([key, label, icon]) => <Pressable key={key} accessibilityRole="button" accessibilityLabel={label}
-        onPress={() => { if (key === 'settings') setView('settings'); else setSheet(key); if (key !== 'tasks') onNavigate(); }}
+        onPress={() => {
+          if (key === 'tasks') { setShowTasks(true); return; }
+          onNavigate();
+          if (key === 'settings') setView('settings');
+          else onOpenWorkTool(key);
+        }}
         style={({pressed}) => [st.card, {alignItems: rtl ? 'flex-end' : 'flex-start'}, pressed && {opacity: 0.85}]}>
         <View style={st.cardHighlight}/>
         <Icon name={icon} size={21} color={c.mint}/>
         <Text style={t(16, 700, c.text, {lineHeight: 24})}>{label}</Text>
       </Pressable>)}
     </View>
-    {sheet === 'tasks' && <AssignedTasks key={JSON.stringify([workspace.prefix, session.staffId])}
-      prefix={workspace.prefix} staffId={session.staffId} onClose={() => setSheet(null)}/>}
-    {(sheet === 'documents' && (session.canViewDocuments || session.canManageDocuments || session.canViewWalletAccounts || session.canManageWalletAccounts) || sheet === 'follow-up' && session.canManageFollowUp) &&
-      <WorkTools key={sheet} kind={sheet} workspace={workspace} staffId={session.staffId} session={session} onChange={onChange} onClose={() => setSheet(null)}/>}
+    {showTasks && <AssignedTasks key={JSON.stringify([workspace.prefix, session.staffId])}
+      prefix={workspace.prefix} staffId={session.staffId} onClose={() => setShowTasks(false)}/>}
   </View>;
 }
 
