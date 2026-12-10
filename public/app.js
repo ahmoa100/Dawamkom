@@ -3721,15 +3721,25 @@ function mountReportPeople(result, onChange, searchable = false) {
   const branchField = branches ? '<label class="report-toolbar-field"><span>' + t('Branch') + '</span>' + branches + '</label>' : '';
   const employees = L('الموظفون','Employees');
   filters.innerHTML = searchable ?
-    '<div class="report-toolbar-field report-staff-search"><div class="report-staff-label"><label for="report-staff-query">' + employees + '</label>' +
-    '<span data-report-staff-selection aria-live="polite"></span></div><input type="search" id="report-staff-query" autocomplete="off" aria-controls="report-staff-results" placeholder="' + t('Search by employee name') + '">' +
-    '<div class="report-employee-options report-staff-results" id="report-staff-results" hidden><button type="button" class="button secondary compact" data-report-all-staff>' + t('All employees') + '</button><div data-report-staff-options></div></div></div>' + branchField :
+    '<label class="report-toolbar-field report-staff-search"><span>' + employees + '</span>' +
+    '<input type="search" id="report-staff-query" autocomplete="off" placeholder="' + t('Search by employee name') + '"></label>' + branchField :
     branchField + '<div class="report-toolbar-field"><span>' + employees + '</span><details class="report-employee-picker"><summary>' + t('Everyone') +
     '</summary><div class="report-employee-options"></div></details></div>';
   result.before(filters);
   const branch = filters.querySelector('select');
   const people = state.staff.filter(person => person.status !== 'Removed');
-  if (searchable) return mountReportStaffSearch(filters, people, branch, onChange);
+  if (searchable) {
+    const input = filters.querySelector('input');
+    const index = people.map(person => ({id:person.id, branchId:person.branchId,
+      name:normalizeSearch([person.name,person.nameAr,person.nameEn].filter(Boolean).join(' '))}));
+    input.oninput = onChange;
+    if (branch) branch.onchange = onChange;
+    return () => {
+      const query = normalizeSearch(input.value);
+      return new Set(index.filter(person => (!branch?.value || person.branchId === branch.value) &&
+        person.name.includes(query)).map(person => person.id));
+    };
+  }
   const options = filters.querySelector('.report-employee-options');
   const summary = filters.querySelector('summary');
   const selectedIds = () => new Set([...options.querySelectorAll('[name="report-staff"]:checked')].map(input => input.value));
@@ -3759,54 +3769,6 @@ function mountReportPeople(result, onChange, searchable = false) {
   };
   populate();
   return selectedIds;
-}
-function mountReportStaffSearch(filters, people, branch, onChange) {
-  const picker = filters.querySelector('.report-staff-search');
-  const input = picker.querySelector('input');
-  const results = picker.querySelector('.report-staff-results');
-  const options = results.querySelector('[data-report-staff-options]');
-  const all = results.querySelector('[data-report-all-staff]');
-  const selection = picker.querySelector('[data-report-staff-selection]');
-  const selected = new Set();
-  const index = people.map(person => ({id:person.id, branchId:person.branchId, name:staffName(person),
-    search:normalizeSearch([person.name,person.nameAr,person.nameEn].filter(Boolean).join(' '))}));
-  const inBranch = person => !branch?.value || person.branchId === branch.value;
-  const renderOptions = () => {
-    const query = normalizeSearch(input.value);
-    const matches = index.filter(person => inBranch(person) && person.search.includes(query));
-    all.setAttribute('aria-pressed', String(selected.size === 0));
-    options.innerHTML = matches.map(person => '<label class="role-member"><input type="checkbox" value="' + esc(person.id) + '"' +
-      (selected.has(person.id) ? ' checked' : '') + '>' + esc(person.name) + '</label>').join('') ||
-      '<p class="hint">' + t('No employees match your search.') + '</p>';
-  };
-  const open = () => { renderOptions(); results.hidden = false; };
-  input.onfocus = input.onclick = input.oninput = open;
-  picker.onfocusout = event => {
-    if (event.relatedTarget && !picker.contains(event.relatedTarget)) results.hidden = true;
-  };
-  picker.onkeydown = event => {
-    if (event.key === 'Escape' && !results.hidden) { event.preventDefault(); input.focus(); results.hidden = true; }
-    if (event.key === 'ArrowDown' && event.target === input) {
-      event.preventDefault();
-      if (results.hidden) open();
-      (options.querySelector('input') ?? all).focus();
-    }
-  };
-  const refresh = () => {
-    selection.textContent = selected.size === 1 ? index.find(person => selected.has(person.id)).name : selected.size ?
-      t('{count} employees selected').replace('{count}',new Intl.NumberFormat(language).format(selected.size)) : '';
-    all.setAttribute('aria-pressed', String(selected.size === 0));
-    onChange();
-  };
-  options.onchange = event => {
-    const employee = event.target;
-    if (employee.checked) selected.add(employee.value);
-    else selected.delete(employee.value);
-    refresh();
-  };
-  all.onclick = () => { selected.clear(); input.value = ''; renderOptions(); refresh(); };
-  if (branch) branch.onchange = () => { renderOptions(); onChange(); };
-  return () => new Set(index.filter(person => inBranch(person) && (!selected.size || selected.has(person.id))).map(person => person.id));
 }
 function attendanceFollowUp(daily = false) {
   const start = daily ? state.today : state.today.slice(0, 7) + '-01';
@@ -3898,9 +3860,11 @@ function mountAttendanceFollowUp(panel, reportType) {
   const form = dialog.querySelector('form');
   const { start, end } = form.elements;
   const daily = reportType === 'attendance-records';
-  const selectedIds = mountReportPeople(panel, showReport, daily);
+  let filterRecords;
+  const selectedIds = mountReportPeople(panel, () => daily ? filterRecords() : showReport(), daily);
+  const reportStaffIds = daily ? new Set(state.staff.filter(person => person.status !== 'Removed').map(person => person.id)) : null;
   function showReport() {
-    const staffIds = selectedIds();
+    const staffIds = reportStaffIds ?? selectedIds();
     const filterControls = panel.querySelector('.report-people-toolbar');
     const focusedFilter = filterControls?.contains(document.activeElement) ? document.activeElement : null;
     if (filterControls) {
@@ -3914,7 +3878,25 @@ function mountAttendanceFollowUp(panel, reportType) {
     $('#open-follow-up-period').onclick = () => dialog.showModal();
     if (daily) mountReportDayNavigation(panel, $('#open-follow-up-period'), start, end, showReport);
     else mountReportMonthNavigation(panel, 'open-follow-up-period', start, end, showReport);
-    mountReportExport(panel, reportType, start.value, end.value);
+    const updateExport = mountReportExport(panel, reportType, start.value, end.value);
+    if (daily) {
+      const wrap = panel.querySelector('.table-wrap');
+      const empty = panel.querySelector('[data-report-records-empty]');
+      const rows = [...panel.querySelectorAll('.attendance-records-table tbody tr')].map(row =>
+        ({row, staffId:row.querySelector('[data-report-record-staff]').dataset.reportRecordStaff}));
+      filterRecords = () => {
+        const matches = selectedIds();
+        let count = 0;
+        for (const {row,staffId} of rows) {
+          row.hidden = !matches.has(staffId);
+          if (!row.hidden) count++;
+        }
+        if (wrap) wrap.hidden = count === 0;
+        if (empty) empty.hidden = count !== 0 || rows.length === 0;
+        updateExport(count);
+      };
+      filterRecords();
+    }
     focusedFilter?.focus({preventScroll:true});
   }
   bindReportPeriodCancel(dialog, [start, end], '[data-cancel-period]');
@@ -3995,8 +3977,8 @@ function mountReportExport(panel, type, start, end) {
   const context=document.createElement('div');context.className='ux-report-context';
   toolbar.classList.add('report-toolbar-compact');
   const records = ['attendance-records','overtime'].includes(type);
-  const count = new Intl.NumberFormat(language).format(panel.querySelectorAll('tbody tr').length);
-  context.textContent = count + ' ' + (records ? L('سجل','records') : L('موظف','employees'));
+  const countFormat = new Intl.NumberFormat(language);
+  if (type === 'attendance-records') context.setAttribute('role', 'status');
   const filters = toolbar.querySelector('.report-people-toolbar');
   const period = toolbar.querySelector('.report-toolbar-period');
   const exportMenu = toolbar.querySelector('.report-export');
@@ -4012,6 +3994,12 @@ function mountReportExport(panel, type, start, end) {
 
   const menu = panel.querySelector('.report-export');
   const options = [...panel.querySelectorAll('[data-report-format]')];
+  const updateExport = count => {
+    const label = countFormat.format(count) + ' ' + (records ? L('سجل','records') : L('موظف','employees'));
+    if (context.textContent !== label) context.textContent = label;
+    for (const option of options) option.disabled = count === 0;
+  };
+  updateExport(panel.querySelectorAll('tbody tr:not([hidden])').length);
   menu.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !menu.open) return;
     event.preventDefault();
@@ -4022,9 +4010,8 @@ function mountReportExport(panel, type, start, end) {
     if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
   });
   for (const option of options) {
-    option.disabled = !panel.querySelector('tbody tr');
     option.onclick = () => {
-      const rows = [...panel.querySelectorAll('thead tr:last-child, tbody tr')].map(row =>
+      const rows = [...panel.querySelectorAll('thead tr:last-child, tbody tr:not([hidden])')].map(row =>
         [...row.cells].filter(cell=>!cell.hidden).map(cell => cell.textContent.trim()));
       const body = { type, start, end, language, format: option.dataset.reportFormat, rows };
       menu.open = false;
@@ -4036,12 +4023,11 @@ function mountReportExport(panel, type, start, end) {
         },onDownload:()=>say('Report added to issued history.')});
     };
   }
+  return updateExport;
 }
 document.addEventListener('click', event => {
   const menu = $('.report-export[open]');
   if (menu && !menu.contains(event.target)) menu.open = false;
-  const search = $('.report-staff-search');
-  if (search && !search.contains(event.target)) search.querySelector('.report-staff-results').hidden = true;
 });
 function issuedReports() {
   const issuedAt = dateFormatter(language, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh', calendar: 'gregory' });
@@ -4091,17 +4077,21 @@ function attendanceRecordsReport(staffIds, start, end) {
         entry.source || (entry.deviceDetails || entry.device && entry.device !== 'Unknown device' ? t('Electronic punch') : '—');
     const device = [...new Set([entry.deviceDetails?.model, entry.deviceDetails?.os, imported ? null : entry.device]
       .filter(value => value && value !== 'Unknown device'))];
-    rows.push({day:entry.date, timestamp:Date.parse(entry.time), cells:[staffName(person),
+    rows.push({day:entry.date, timestamp:Date.parse(entry.time), staffId:person.id, cells:[staffName(person),
       dayLabel.format(new Date(entry.date)), time(entry.time), method, entry.site || '—',
       [t(entry.kind === 'in' ? 'Check in' : 'Check out'), ...device].join(' · ')]});
   }
   attendanceReportSummary(staffIds, Date.parse(start), Date.parse(end), false, (person, day) => {
-    rows.push({day, timestamp:0, cells:[staffName(person), dayLabel.format(new Date(day)), '—', '—', '—', t('Absence')]});
+    rows.push({day, timestamp:0, staffId:person.id, cells:[staffName(person), dayLabel.format(new Date(day)), '—', '—', '—', t('Absence')]});
   });
   rows.sort((a,b)=>b.day.localeCompare(a.day) || b.timestamp-a.timestamp);
   return table(['Staff member','Punch day and date','Punch time','Recording method','Record location','Additional information'].map(t),
-    rows.map(row=>row.cells.map(esc)), t('No attendance records in this period.'), 'attendance-records-table',
-    [['Basic details', 1], ['Report columns', 5]]);
+    rows.map(({staffId,cells:[name,...details]})=>[
+      '<span data-report-record-staff="' + esc(staffId) + '">' + esc(name) + '</span>', ...details.map(esc),
+    ]), t('No attendance records in this period.'), 'attendance-records-table',
+    [['Basic details', 1], ['Report columns', 5]]) +
+    '<p class="empty" data-report-records-empty hidden>' +
+    L('لا توجد سجلات مطابقة للبحث.', 'No attendance records match your search.') + '</p>';
 }
 function attendanceReportSummary(staffIds, first, last, followUp = false, onAbsence) {
   const dayMs = 86400000, minuteMs = 60000;
