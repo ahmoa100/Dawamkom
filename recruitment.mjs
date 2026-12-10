@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { formatRecruitmentPhone, recruitmentPhoneKey as candidatePhone, recruitmentPhoneList, recruitmentPhoneListLimit } from './public/recruitment-phone.js';
+import { formatRecruitmentPhone, recruitmentPhoneKey as candidatePhone, recruitmentContactPhoneKeys, recruitmentPhoneList, recruitmentPhoneListLimit } from './public/recruitment-phone.js';
 import {filterRecruitmentContacts, isFinalDecisionStage, matchesRecruitmentContact, nominationExclusionReasons, nominationHireOptions, recruitmentLookup} from './public/recruitment-contacts.js';
 
 export const recruitmentSources = {jadarat:'جدارات',tamheer:'تمهير',other:'أخرى'};
-export const candidateFields = ['name','phone','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
+export const candidateFields = ['name','phone','phone2','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
 const intakeStatuses = ['contact','form','pool'];
 const scoreLimits = {english:6,teaching:5,communication:5};
 const englishLevelScale = 'levels-20';
@@ -102,10 +102,15 @@ export function normalizeRecruitmentPhones(workspace) {
   let changed = false;
   for (const contact of workspace.recruitment?.candidates ?? []) {
     const phone = formatRecruitmentPhone(contact.phone);
-    if (typeof phone !== 'string' || !/^9665\d{8}$/.test(phone) ||
-      (contact.phone === phone && contact.number === phone)) continue;
-    contact.phone = contact.number = phone;
-    changed = true;
+    if (typeof phone === 'string' && /^9665\d{8}$/.test(phone) && (contact.phone !== phone || contact.number !== phone)) {
+      contact.phone = contact.number = phone;
+      changed = true;
+    }
+    const second = formatRecruitmentPhone(contact.phone2);
+    if (typeof second === 'string' && /^9665\d{8}$/.test(second) && contact.phone2 !== second) {
+      contact.phone2 = second;
+      changed = true;
+    }
   }
   return changed;
 }
@@ -192,9 +197,9 @@ export function recruitmentContactPage(data, today, search) {
       const byPhone = new Map(phones.keys.map(phone=>[phone,[]]));
       for (const item of data.candidates) {
         if (!canShow(item)) continue;
-        byPhone.get(candidatePhone(item.phone||item.number))?.push(item);
+        for (const key of recruitmentContactPhoneKeys(item)) byPhone.get(key)?.push(item);
       }
-      matches = [...byPhone.values()].flat();
+      matches = [...new Map([...byPhone.values()].flat().map(item=>[item.id,item])).values()];
       unmatchedPhones = [...byPhone.values()].filter(contacts=>!contacts.length).length;
     } else {
       matches = data.candidates.filter(item => canShow(item) && matchesRecruitmentContact(item,query));
@@ -209,7 +214,7 @@ export function recruitmentContactPage(data, today, search) {
   const page = Math.min(Math.max(0,Number.parseInt(search.get('page'),10)||0),Math.max(0,Math.ceil(matches.length/limit)-1));
   const assessmentIds = campaignId ? null : new Set(recruitmentEnglishAssessments(data).keys());
   const contacts = matches.slice(page*limit,(page+1)*limit).map(item => campaignId
-    ? {id:item.id,name:item.name,phone:item.phone||item.number,...(members.has(item.id)
+    ? {id:item.id,name:item.name,phone:item.phone||item.number,phone2:item.phone2,...(members.has(item.id)
         ? {alreadyAdded:true,stage:campaignStages.get(members.get(item.id))??{id:members.get(item.id)}} : {})}
     : {id:item.id,name:item.name,source:item.source,city:item.city,intakeStatus:item.intakeStatus,
       excluded:item.excluded,doNotContact:item.doNotContact,contactOwnerId:item.contactOwnerId,
@@ -234,17 +239,27 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       'حدد أهلية تمهير لجهة اتصال في جدارات أو تمهير.');
     return body.tamheerEligible ? 'tamheer' : 'jadarat';
   };
+  const validateSecondPhone = (value, primary, existing) => {
+    const phone = field(value,40);
+    if (!phone) return '';
+    const key = candidatePhone(phone);
+    require(/^[+\d٠-٩۰-۹()\s.\-]+$/u.test(phone) && key.length>=8 && key.length<=15,'رقم الجوال الثاني غير صحيح.');
+    require(key!==candidatePhone(primary),'رقم الجوال الثاني يجب أن يختلف عن الجوال الأساسي.');
+    require(!existing(key),'رقم الجوال الثاني مسجّل لدى جهة اتصال أخرى.');
+    return formatRecruitmentPhone(phone);
+  };
   const addCandidate = (row, source, existing) => {
-    const details = Object.fromEntries(candidateFields.map(key=>[key,field(row[key]??'',key==='phone'?40:200,['name','phone'].includes(key))]));
+    const details = Object.fromEntries(candidateFields.map(key=>[key,field(row[key]??'',['phone','phone2'].includes(key)?40:200,['name','phone'].includes(key))]));
     const number = candidatePhone(details.phone);
     require(number.length>=8 && number.length<=15,'رقم الجوال غير صحيح.');
     const previous = existing.get(number);
     require(!previous,'رقم الجوال مسجّل مسبقًا في تبويب '+(sources[previous?.source]??sources.other)+'.');
+    details.phone2=validateSecondPhone(details.phone2,details.phone,key=>existing.has(key));
     const intakeStatus=row.intakeStatus ?? 'contact';
     require(intakeStatuses.includes(intakeStatus),'اختر حالة تسجيل صالحة.');
     const contact = {id:randomUUID(),...details,phone:formatRecruitmentPhone(details.phone),number,source,createdOn:today,intakeStatus};
     data.candidates.push(contact);
-    existing.set(number, contact);
+    for (const key of recruitmentContactPhoneKeys(contact)) existing.set(key,contact);
   };
   const recordContactChange = (contact, note, previousSource, countsAsContact = true) => {
     const {source} = contact;
@@ -350,8 +365,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     const existing = new Map();
     for (const item of data.candidates) {
       if (item.removedFromContactsOn) continue;
-      const key = candidatePhone(item.phone ?? item.number);
-      if (!existing.has(key)) existing.set(key, item);
+      for (const key of recruitmentContactPhoneKeys(item)) if (!existing.has(key)) existing.set(key,item);
     }
     for (const row of rows) {
       require(row && typeof row==='object' && !Array.isArray(row),'سجل غير صالح.');
@@ -379,6 +393,12 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     const intakeStatus = body.intakeStatus ?? candidate?.intakeStatus ?? 'pool';
     require(access.edit && candidate && !candidate.removedFromContactsOn && intakeStatuses.includes(intakeStatus) && typeof body.doNotContact==='boolean',
       'تحقق من حالة التسجيل والصلاحيات.');
+    if (Object.hasOwn(body,'phone2') && body.phone2 !== (candidate.phone2 ?? '')) {
+      const second=validateSecondPhone(body.phone2,candidate.phone || candidate.number,key=>data.candidates.some(item=>
+        item.id!==candidate.id && !item.removedFromContactsOn && recruitmentContactPhoneKeys(item).includes(key)));
+      if (second) candidate.phone2=second;
+      else delete candidate.phone2;
+    }
     const previousSource=candidate.source;
     require(body.source===undefined || (typeof body.source==='string' && Object.hasOwn(sources,body.source)),
       'اختر تبويبًا متاحًا لجهة الاتصال.');

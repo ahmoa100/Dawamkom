@@ -1,6 +1,6 @@
 
 import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { formatRecruitmentPhone, recruitmentPhoneKey } from './public/recruitment-phone.js';
+import { formatRecruitmentPhone, recruitmentPhoneKey, recruitmentContactPhoneKeys } from './public/recruitment-phone.js';
 import { recruitmentLookup } from './public/recruitment-contacts.js';
 import { saudiCities } from './public/recruitment-saudi-cities.js';
 import { applicationFields, enabledApplicationFields, renderApplicationPage } from './public/recruitment-application-page.js';
@@ -128,14 +128,14 @@ function contactMatches(recruitment, applicant) {
   const [emailName,emailDomain] = applicant.email.split('@');
   return recruitment.candidates.flatMap(contact => {
     const reasons = [];
-    const previousPhone = contactPhone(contact), previousEmail = emailText(contact.email);
-    if (phone && previousPhone === phone) reasons.push('رقم الجوال مطابق');
+    const previousPhones = recruitmentContactPhoneKeys(contact), previousEmail = emailText(contact.email);
+    if (phone && previousPhones.includes(phone)) reasons.push('رقم الجوال مطابق');
     if (applicant.email && previousEmail === applicant.email) reasons.push('البريد الإلكتروني مطابق');
     if (!reasons.length && !contact.removedFromContactsOn) {
       const savedName = nameKey(contact.name), [savedEmailName,savedDomain] = previousEmail.split('@');
       if (nameWords.length>=3 && savedName===name) reasons.push('الاسم الكامل مطابق');
       else if (nameWords.length>=2 && (savedName===name || near(savedName,name)) &&
-        (near(previousPhone,phone) || (emailDomain===savedDomain && near(emailName,savedEmailName))))
+        (previousPhones.some(previous=>near(previous,phone)) || (emailDomain===savedDomain && near(emailName,savedEmailName))))
         reasons.push('تشابه في الاسم وبيانات التواصل');
     }
     return reasons.length ? [{id:contact.id,reasons}] : [];
@@ -163,7 +163,9 @@ function attachApplication(recruitment,contact,application,updateFields) {
     const fields = {};
     if (application.name) fields.name = application.name;
     if (application.city) fields.city = application.city;
-    if (application.phone && !other.some(item=>contactPhone(item)===contactPhone(application))) {
+    const phone = contactPhone(application);
+    if (phone && !recruitmentContactPhoneKeys(contact).includes(phone) &&
+      !other.some(item=>recruitmentContactPhoneKeys(item).includes(phone))) {
       fields.phone = application.phone;
       fields.number = contactPhone(application);
     }
@@ -249,7 +251,7 @@ export function applicationReviewPage(data,params) {
     if (!review) return null;
     const candidateIds = new Map(data.candidates.map(item=>[item.id,item]));
     const phone = contactPhone(review.application);
-    const phoneOwners = phone?data.candidates.filter(item=>contactPhone(item)===phone).map(item=>item.id):[];
+    const phoneOwners = phone?data.candidates.filter(item=>recruitmentContactPhoneKeys(item).includes(phone)).map(item=>item.id):[];
     const emailOwners = review.application.email?data.candidates.filter(item=>emailText(item.email)===review.application.email).map(item=>item.id):[];
     const matches = review.matches.flatMap(match => {
       const contact = candidateIds.get(match.id);

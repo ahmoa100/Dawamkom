@@ -4841,12 +4841,9 @@ html dialog#recruitment-contact-merge[open] {
 .recruitment-merge-note { margin:17px 0; color:var(--muted); font-size:.88rem; }
 .recruitment-merge-actions { border-block-start:1px solid var(--line); padding-block-start:15px; }
 .recruitment-merge-actions .button { min-inline-size:125px; min-block-size:42px; }
-.recruitment-merge-choice {
-  margin-block:0 16px; padding:10px 12px; border:1px solid var(--line); border-radius:8px;
-}
-.recruitment-merge-choice label { display:flex; gap:8px; align-items:flex-start; margin-block:6px; }
-.recruitment-merge-choice input { margin-block-start:3px; }
-.recruitment-merge-choice p { margin:8px 0 0; }
+.recruitment-merge-check { display:inline-flex; align-items:baseline; gap:8px; cursor:pointer; }
+.recruitment-merge-check input { inline-size:16px; block-size:16px; flex:0 0 auto; margin:0; accent-color:var(--ui-positive); align-self:center; }
+
 .recruitment-merge-applications { margin-block-start:16px; }
 #recruitment-contact-merge [data-duplicate-status]:empty { display:none; }
 @media(max-width:480px) {

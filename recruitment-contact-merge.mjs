@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { candidateFields, recruitmentSources } from './recruitment.mjs';
-import { formatRecruitmentPhone, recruitmentPhoneKey } from './public/recruitment-phone.js';
+import { formatRecruitmentPhone, recruitmentPhoneKey, recruitmentContactPhones, recruitmentContactPhoneKeys } from './public/recruitment-phone.js';
 import { recruitmentLookup } from './public/recruitment-contacts.js';
 
 const indexes = new WeakMap();
 const nameKey = name => recruitmentLookup(name).replace(/\p{M}|ـ/gu, '').replace(/ة/g, 'ه')
   .replace(/ى/g, 'ي').replace(/\s+/g, ' ');
 const emailKey = email => String(email ?? '').trim().toLowerCase();
-const phoneKey = contact => recruitmentPhoneKey(contact.phone || contact.number);
+const phoneFields=['phone','phone2'];
 const pairKey = (first, second) => JSON.stringify([first, second].sort());
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const usablePhone = phone => /^\d{8,15}$/.test(phone) && !/^(\d)\1+$/.test(phone);
@@ -19,10 +19,10 @@ const reviewMessages = {
 };
 
 function contactKeys(contact) {
-  const phone = phoneKey(contact), email = emailKey(contact.email);
+  const phone = recruitmentContactPhoneKeys(contact).filter(usablePhone), email = emailKey(contact.email);
   const name = nameKey(contact.name), city = recruitmentLookup(contact.city);
   return {
-    phone: usablePhone(phone) ? phone : '',
+    phone,
     email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email) ? email : '',
     name: city && name.split(' ').length >= 3 && name !== 'مقدم طلب توظيف' ? JSON.stringify([name, city]) : '',
   };
@@ -39,7 +39,7 @@ function contactIndex(data) {
     contacts.set(contact.id, contact);
     const identity = contactKeys(contact);
     keys.set(contact.id, identity);
-    for (const [kind, value] of Object.entries(identity)) {
+    for (const [kind, values] of Object.entries(identity)) for (const value of Array.isArray(values) ? values : [values]) {
       if (!value) continue;
       const key = kind + ':' + value;
       if (!buckets.has(key)) buckets.set(key, []);
@@ -89,11 +89,15 @@ function contactIndex(data) {
       component.push(neighbor);
     }
     const right = neighbors.values().next().value;
-    const reasons = Object.keys(reviewMessages).filter(kind => kind !== 'formattedPhone' &&
-      keys.get(left)[kind] && keys.get(left)[kind] === keys.get(right)[kind]);
-    if (reasons.includes('phone') && (contacts.get(left).phone || contacts.get(left).number) !==
-      (contacts.get(right).phone || contacts.get(right).number)) reasons[0] = 'formattedPhone';
-    cases.push({id:idFor(left,right), contacts:[left,right], reasons:reasons.map(kind=>reviewMessages[kind]), size:component.length});
+    const first = keys.get(left), second = keys.get(right);
+    const sharedPhones = first.phone.filter(phone=>second.phone.includes(phone));
+    const reasons = ['email','name'].filter(kind=>first[kind] && first[kind]===second[kind]);
+    if (sharedPhones.length) {
+      const raw = id=>recruitmentContactPhones(contacts.get(id)).find(phone=>recruitmentPhoneKey(phone)===sharedPhones[0]);
+      reasons.unshift(raw(left)===raw(right) ? 'phone' : 'formattedPhone');
+    }
+    cases.push({id:idFor(left,right), contacts:[left,right], reasons:reasons.map(kind=>reviewMessages[kind]),
+      sharedPhones,size:component.length});
   }
   const result = {version:data.version, cases, contacts};
   indexes.set(data, result);
@@ -122,8 +126,8 @@ export function contactDuplicatePage(data, params) {
         if (entry.candidateId===id) evaluations += entry.reviews?.length ?? 0;
       }
     }
-    const {name,email,city,doNotContact,excluded} = contact;
-    return {id,name,email,city,phone:contact.phone || contact.number,source:sources[contact.source] ?? sources.other,
+    const {name,email,city,phone2,doNotContact,excluded} = contact;
+    return {id,name,email,city,phone:contact.phone || contact.number,phone2,source:sources[contact.source] ?? sources.other,
       doNotContact,excluded,campaigns,evaluations,applications:contact.applications?.length ?? 0,
       contacts:contact.contactHistory?.length ?? 0};
   });
@@ -163,7 +167,36 @@ function preserveApplicationMatches(data, keepId, mergeId) {
   }
 }
 
-export function resolveContactDuplicate(workspace, {pairId, keepId, decision, version}, actor, today) {
+function selectedContactFields(choices, keep, duplicate) {
+  const people = new Map([[keep.id,keep],[duplicate.id,duplicate]]);
+  const fields = {};
+  const phoneValue = (person, field)=>field==='phone' ? person.phone || person.number : person.phone2;
+  const phoneValues = [...recruitmentContactPhones(keep),...recruitmentContactPhones(duplicate)];
+  if (choices===undefined) return {fields,phones:[...new Map(phoneValues.map(value=>[recruitmentPhoneKey(value),value])).values()].slice(0,2)};
+  if (!choices || typeof choices!=='object' || Array.isArray(choices)) throw new Error('راجع البيانات المحددة للدمج.');
+  for (const field of ['name','email','city','source']) {
+    if (choices[field]===null && ['email','city'].includes(field)) {
+      fields[field]='';
+      continue;
+    }
+    const person = people.get(choices[field]);
+    const value = field==='source' ? person?.source || (person ? 'other' : '') : person?.[field];
+    if (!value) throw new Error('اختر قيمة متاحة لكل بيان ترغب في اعتماده.');
+    fields[field]=value;
+  }
+  if (!Array.isArray(choices.phones) || choices.phones.length>2 || (!choices.phones.length && phoneValues.some(value=>usablePhone(recruitmentPhoneKey(value)))))
+    throw new Error('حدد رقم جوال واحدًا أو رقمين مختلفين.');
+  const phones = choices.phones.map(choice=>{
+    const person=people.get(choice?.id);
+    const value=person && phoneFields.includes(choice?.field) && phoneValue(person,choice.field);
+    if (!value || !usablePhone(recruitmentPhoneKey(value))) throw new Error('اختر رقم جوال صالحًا من البطاقتين.');
+    return value;
+  });
+  if (new Set(phones.map(recruitmentPhoneKey)).size!==phones.length) throw new Error('حدد رقمين مختلفين.');
+  return {fields,phones};
+}
+
+export function resolveContactDuplicate(workspace, {pairId, keepId, decision, version, choices}, actor, today) {
   const data = workspace.recruitment;
   if (data.version!==version) throw new Error('تغيّرت جهات الاتصال. حدّث المقارنة وحاول مرة أخرى.');
   const index = contactIndex(data);
@@ -177,6 +210,7 @@ export function resolveContactDuplicate(workspace, {pairId, keepId, decision, ve
   if (!pair.contacts.includes(keepId)) throw new Error('اختر جهة الاتصال الأساسية.');
   const mergeId = pair.contacts.find(id=>id!==keepId);
   const keep = index.contacts.get(keepId), duplicate = index.contacts.get(mergeId);
+  const {fields, phones} = selectedContactFields(choices,keep,duplicate);
   const overlaps = data.campaigns.flatMap(campaign=>{
     const first = campaign.members.find(member=>member.candidateId===keepId);
     const second = campaign.members.find(member=>member.candidateId===mergeId);
@@ -187,22 +221,26 @@ export function resolveContactDuplicate(workspace, {pairId, keepId, decision, ve
 
   (data.contactMerges ??= []).push({
     at:new Date().toISOString(),by:actor,keepId,from:structuredClone(duplicate),
-    priorFields:Object.fromEntries(['source','phone','number','email','name','city','doNotContact','excluded','englishAssessment']
+    priorFields:Object.fromEntries(['source','phone','phone2','number','email','name','city','doNotContact','excluded','englishAssessment']
       .filter(field=>Object.hasOwn(keep,field)).map(field=>[field,keep[field]])),
     overlaps:structuredClone(overlaps),
   });
   for (const key of [...candidateFields,'contactOwnerId']) {
-    if (key==='phone' && (keep.phone || keep.number)) continue;
+    if (phoneFields.includes(key) || Object.hasOwn(fields,key)) continue;
     if (!String(keep[key] ?? '').trim() && String(duplicate[key] ?? '').trim()) keep[key]=duplicate[key];
   }
-  const phone = formatRecruitmentPhone(keep.phone || keep.number || duplicate.number);
-  if (phone) {
-    keep.phone=phone;
-    keep.number=recruitmentPhoneKey(phone);
-  }
   const classification = source => recruitmentLookup(data.sources?.[source]).replace(/\p{M}/gu,'');
-  if (classification(duplicate.source)==='القائمة السوداء' || (!keep.source && duplicate.source)) keep.source=duplicate.source;
-  keep.doNotContact=Boolean(keep.doNotContact || duplicate.doNotContact || classification(keep.source)==='القائمة السوداء');
+  const blacklisted = [keep.source,duplicate.source].some(source=>classification(source)==='القائمة السوداء');
+  if (!Object.hasOwn(fields,'source') && (classification(duplicate.source)==='القائمة السوداء' || (!keep.source && duplicate.source)))
+    keep.source=duplicate.source;
+  Object.assign(keep,fields);
+  if (phones.length) {
+    keep.phone=formatRecruitmentPhone(phones[0]);
+    keep.number=recruitmentPhoneKey(keep.phone);
+  }
+  if (phones[1]) keep.phone2=formatRecruitmentPhone(phones[1]);
+  else delete keep.phone2;
+  keep.doNotContact=Boolean(keep.doNotContact || duplicate.doNotContact || blacklisted);
   keep.excluded=Boolean(keep.excluded || duplicate.excluded);
   if (duplicate.englishAssessment && (!keep.englishAssessment || byEventTime(keep.englishAssessment,duplicate.englishAssessment)<0))
     keep.englishAssessment=duplicate.englishAssessment;

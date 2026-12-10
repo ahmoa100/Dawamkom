@@ -36,6 +36,14 @@ export function formatRecruitmentPhone(value) {
   return mobile ? '966' + mobile : value;
 }
 
+export function recruitmentContactPhones(contact) {
+  return [contact.phone || contact.number, contact.phone2].filter(Boolean);
+}
+
+export function recruitmentContactPhoneKeys(contact) {
+  return [...new Set(recruitmentContactPhones(contact).map(recruitmentPhoneKey).filter(Boolean))];
+}
+
 export function matchesRecruitmentPhone(value, query) {
   if (!/^[+\d٠-٩۰-۹()\s-]+$/.test(query)) return false;
   const search = phoneParts(query).digits;

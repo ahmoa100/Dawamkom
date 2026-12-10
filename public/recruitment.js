@@ -6,12 +6,12 @@ import { dateText, notificationDateText } from './date-format.js';
 import { downloadReport } from './report-files.js';
 import { nationalityCodes } from './staff-options.js';
 import { maxSuggestionHeaders, suggestionHeader } from './recruitment-import-headers.js';
-import { formatRecruitmentPhone, recruitmentPhoneKey as phoneKey, recruitmentPhoneList, recruitmentPhoneListLimit } from './recruitment-phone.js';
+import { formatRecruitmentPhone, recruitmentPhoneKey as phoneKey, recruitmentContactPhones, recruitmentContactPhoneKeys, recruitmentPhoneList, recruitmentPhoneListLimit } from './recruitment-phone.js';
 import {isFinalDecisionStage, matchesRecruitmentContact as matchesQuery, nominationExclusionReasons, nominationHireOptions, recruitmentLookup as lookup} from './recruitment-contacts.js';
 import { isMobileDevice } from './device-interface.js';
 
 const candidateLabels = {
-  name:'الاسم',phone:'الجوال',email:'البريد الإلكتروني',city:'المدينة',nationality:'الجنسية',age:'العمر',
+  name:'الاسم',phone:'الجوال',phone2:'الجوال ٢',email:'البريد الإلكتروني',city:'المدينة',nationality:'الجنسية',age:'العمر',
   gender:'الجنس',maritalStatus:'الحالة الاجتماعية',drives:'هل يقود سيارة؟',children:'عدد الأطفال',
   experience:'سنوات الخبرة في المجال',employed:'هل هو على رأس العمل؟',mixedWork:'هل يستطيع العمل في مكان مختلط؟',
   specialty:'التخصص الجامعي',language:'مستوى اللغة الإنجليزية',availability:'التفرغ',accommodation:'هل لدى المتقدم إعاقة أو يحتاج إلى تهيئة؟',
@@ -19,6 +19,7 @@ const candidateLabels = {
 const aliases = {
   name:['اسم الباحث عن العمل','اسم المتقدم على التدريب','الإسم الثلاثي','اسم المتقدم','name'],
   phone:['رقم التواصل','رقم الجوال','رقم للتواصل مبتدئا ب 05','mobile','phone'],
+  phone2:['الجوال 2','رقم الجوال الثاني','جوال بديل','phone 2','alternate phone'],
   city:['مدينة الباحث عن العمل','هل تسكن/ين مدينة تبوك','city'],
   specialty:['اسم التخصص','التخصص العام','ماهو تخصصك الجامعي'],
   experience:['سنوات الخبرة','كم عدد سنين الخبرة في مجالك؟'],
@@ -65,7 +66,7 @@ function pastedRecruitmentContact(text) {
   if(row[start]&&/^\d{2}$/.test(age)&&gender)Object.assign(values,{name:row[start],age,gender});
   const phones=new Set(row.filter(cell=>/^[+\d٠-٩۰-۹()\s-]+$/.test(cell))
     .map(phoneKey).filter(key=>/^9665\d{8}$/.test(key)));
-  if(phones.size===1)values.phone=[...phones][0];
+  if (phones.size===1 || phones.size===2) [values.phone,values.phone2]=phones;
   const emails=new Set(row.filter(cell=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cell)));
   if(emails.size===1)values.email=[...emails][0];
   const marital=new Set(row.map(contactMaritalStatus).filter(Boolean));
@@ -82,14 +83,14 @@ function bindPastedRecruitmentContact(dialog,numbers) {
   dialog.querySelector('[data-fill-contact]').onclick=()=>{
     try {
       const data=pastedRecruitmentContact(field.value);
-      const normalize={phone:phoneKey,age:decimalDigits,gender:contactGender,maritalStatus:contactMaritalStatus,
+      const normalize={phone:phoneKey,phone2:phoneKey,age:decimalDigits,gender:contactGender,maritalStatus:contactMaritalStatus,
         children:decimalDigits,experience:decimalDigits};
       let filled=0;
       for(const key of Object.keys(candidateLabels)){
         const input=controls.namedItem(key);
         if(!input||input.value.trim()||!data[key])continue;
         const value=normalize[key]?.(data[key])??data[key].trim();
-        if(!value||value.length>(key==='phone'?40:200))continue;
+        if(!value||value.length>(['phone','phone2'].includes(key)?40:200))continue;
         if(input instanceof HTMLSelectElement&&!Array.from(input.options).some(option=>option.value===value))continue;
         input.value=value;
         input.dispatchEvent(new Event('input',{bubbles:true}));
@@ -242,8 +243,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     const {contacts}=await readView('directory');
     const index = new Map();
     for (const item of contacts) {
-      const key = phoneKey(item.phone);
-      if (!index.has(key)) index.set(key, item);
+      for (const key of recruitmentContactPhoneKeys(item)) if (!index.has(key)) index.set(key,item);
     }
     return index;
   };
@@ -467,10 +467,11 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     const ratings=Object.entries(latestScores(item.id));
     const memberships=history(item.id);
     const stageReviews=cardTab==='scores'?contactStageReviews(memberships):'';
-    const detailFields=Object.keys(candidateLabels).filter(key=>!['name','phone','email','city'].includes(key)&&item[key]);
+    const detailFields=Object.keys(candidateLabels).filter(key=>!['name','phone','phone2','email','city'].includes(key)&&item[key]);
     const contents={
       applications:cardTab==='applications'?applicationResponses(item):'',
       info:'<dl class="recruitment-contact-essentials"><div><dt>الجوال</dt><dd><bdi dir="ltr">'+esc(item.phone||'—')+'</bdi></dd></div>'+
+        (item.phone2?'<div><dt>الجوال ٢</dt><dd><bdi dir="ltr">'+esc(item.phone2)+'</bdi></dd></div>':'')+
         '<div><dt>المسؤول</dt><dd>'+esc(ownerName(item.contactOwnerId)||'غير مسند')+'</dd></div>'+
         '<div class="recruitment-contact-email"><dt>البريد الإلكتروني</dt><dd><bdi dir="ltr">'+esc(item.email||'—')+'</bdi></dd></div>'+
         (hasTamheerEligibility(item.source)?'<div><dt>مؤهل لتمهير</dt><dd>'+(item.source==='tamheer'?'نعم':'لا')+'</dd></div>':'')+'</dl>'+
@@ -619,22 +620,37 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     heading.insertAdjacentHTML('afterend','<p>مراجعة جهات الاتصال المتشابهة</p>');
     const panel=dialog.querySelector('[data-duplicate-panel]');
     const status=dialog.querySelector('[data-duplicate-status]');
-    let current, pending=false, confirm=false, keepId='', message='';
+    let current, pending=false, confirm=false, choices, message='';
+    const requiredFields=['name','source'];
+    const keptPhone=(contact,field)=>contact?.[field]||'';
+    const phoneSelectable=value=>{
+      const key=phoneKey(value);
+      return /^\d{8,15}$/.test(key) && !/^(\d)\1+$/.test(key);
+    };
+    const chosenPhoneValues=()=>choices.phones.map(({id,field})=>keptPhone(current.pair.contacts.find(item=>item.id===id),field));
+    const reviewCheckbox=(contact,field,label,content)=>'<label class="recruitment-merge-check">'+
+      '<input type="checkbox" data-merge-field="'+field+'" data-contact-id="'+esc(contact.id)+'" aria-label="'+
+      esc(label+' · '+contact.name)+'"><span>'+content+'</span></label>';
 
     const contactCard=(contact,index)=> {
-      const fields=[['الجوال',contact.phone,true],['البريد الإلكتروني',contact.email,true],['المدينة',contact.city],
-        ['المصدر',contact.source],['السجل المرتبط',[
+      const fields=[['phone','الجوال',contact.phone,true],...(current.pair.contacts.some(item=>item.phone2)?[['phone2','الجوال ٢',contact.phone2,true]]:[]),
+        ['email','البريد الإلكتروني',contact.email,true],['city','المدينة',contact.city],
+        ['source','المصدر',contact.source],['','السجل المرتبط',[
           [contact.campaigns,'ترشيح'],[contact.evaluations,'تقييم'],[contact.contacts,'تواصل'],[contact.applications,'طلب تقديم'],
         ].filter(([total])=>total).map(([total,label])=>numbers.format(total)+' '+label).join(' · ')]];
       return '<article class="recruitment-merge-card"><header><span class="recruitment-merge-avatar" aria-hidden="true">'+esc(contact.name?.[0]||'ج')+
-        '</span><div><small>جهة الاتصال '+numbers.format(index+1)+'</small><h3>'+esc(contact.name||'—')+'</h3></div></header>'+
+        '</span><div><small>جهة الاتصال '+numbers.format(index+1)+'</small><h3>'+
+        (contact.name?reviewCheckbox(contact,'name','الاسم',esc(contact.name)):'—')+'</h3></div></header>'+
         (contact.doNotContact||contact.excluded?'<p class="recruitment-merge-restriction">'+
           (contact.doNotContact?'عدم التواصل':'مستبعد')+'</p>':'')+
-        '<dl>'+fields.map(([label,value,ltr],field)=>{
-          const matches=field===0&&current.pair.reasons.some(reason=>reason.includes('الجوال')) ||
-            field===1&&current.pair.reasons.some(reason=>reason.includes('البريد الإلكتروني'));
+        '<dl>'+fields.map(([field,label,value,ltr])=>{
+          const phone=field==='phone'||field==='phone2';
+          const matches=phone&&current.pair.sharedPhones?.includes(phoneKey(value)) ||
+            field==='email'&&current.pair.reasons.some(reason=>reason.includes('البريد الإلكتروني'));
+          const content=ltr?'<bdi dir="ltr">'+esc(value||'—')+'</bdi>':esc(value||'—');
+          const selectable=field&&value&&(!phone||phoneSelectable(value));
           return '<div'+(matches?' class="recruitment-merge-match-row"':'')+'><dt>'+label+'</dt><dd>'+
-            (ltr?'<bdi dir="ltr">'+esc(value||'—')+'</bdi>':esc(value||'—'))+'</dd></div>';
+            (selectable?reviewCheckbox(contact,field,label,content):content)+'</dd></div>';
         }).join('')+'</dl></article>';
     };
     const refresh=async page=>{
@@ -643,7 +659,19 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       data.duplicateCounts=current.counts;
       syncDuplicateAlert();
       confirm=false;
-      keepId=current.pair?.contacts[0].id??'';
+      if (current.pair) {
+        const [main,other]=current.pair.contacts;
+        choices=Object.fromEntries(['name','email','city','source'].map(field=>[field,main[field]?main.id:other[field]?other.id:null]));
+        choices.phones=[];
+        for (const field of ['phone','phone2']) {
+          if (phoneSelectable(main[field]) && !chosenPhoneValues().some(value=>phoneKey(value)===phoneKey(main[field])))
+            choices.phones.push({id:main.id,field});
+        }
+        if (!choices.phones.length) {
+          const field=['phone','phone2'].find(field=>phoneSelectable(other[field]));
+          if (field) choices.phones.push({id:other.id,field});
+        }
+      }
       render();
     };
     async function run(action,loading='جارٍ التحميل…') {
@@ -684,19 +712,32 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         (pair.size>2?'<p class="hint">'+numbers.format(pair.size)+' جهات اتصال متشابهة في هذه الحالة. تتحدّث المقارنة بعد تسجيل القرار.</p>':'')+
         '<div class="recruitment-merge-cards">'+pair.contacts.map(contactCard).join('')+'</div>'+
         '<p class="recruitment-merge-note">عند الدمج، تُحفظ الترشيحات والتقييمات وسجل التواصل في جهة الاتصال الموحّدة.</p>'+
-        (confirm?'<fieldset class="recruitment-merge-choice"><legend>اختر جهة الاتصال الأساسية</legend>'+
-          pair.contacts.map(contact=>'<label><input type="radio" name="contact-merge-keep" value="'+esc(contact.id)+'"'+
-            (keepId===contact.id?' checked':'')+'><span>'+esc(contact.name||contact.phone||contact.email||'جهة اتصال')+
-            (contact.phone?' · <bdi dir="ltr">'+esc(contact.phone)+'</bdi>':'')+'</span></label>').join('')+
-          '<p class="hint">تُعتمد بيانات الجهة الأساسية وتُستكمل الخانات الفارغة من الجهة الأخرى.</p></fieldset>':'')+
+        '<p class="hint" data-merge-hint></p>'+
         '<div class="recruitment-merge-actions">'+(confirm?
           actionButton('merge','تأكيد الدمج','primary')+actionButton('back','رجوع'):
           actionButton('confirm','مراجعة الدمج','primary')+actionButton('separate','إبقاء منفصل'))+'</div>'+applications;
+      syncChoices();
+    }
+    function syncChoices() {
+      for (const control of panel.querySelectorAll('[data-merge-field]')) {
+        const {mergeField:field,contactId:id}=control.dataset;
+        control.checked=field==='phone'||field==='phone2' ?
+          choices.phones.some(item=>item.id===id&&item.field===field) : choices[field]===id;
+        control.disabled=confirm;
+      }
+      const hint=panel.querySelector('[data-merge-hint]');
+      const phoneValues=chosenPhoneValues();
+      if (hint) hint.textContent=confirm ?
+        (phoneValues.length?'الجوال الأساسي '+phoneValues[0]+(phoneValues[1]?' · الجوال ٢ '+phoneValues[1]:''):'سيتم اعتماد البيانات المحددة.') :
+        'اختر قيمة لكل بيان. يمكنك اختيار رقمين مختلفين، ويُحفظ الأول كجوال أساسي.';
+      const requiresPhone=current.pair.contacts.some(item=>[item.phone,item.phone2].some(phoneSelectable));
+      const merge=panel.querySelector('[data-duplicate-action=merge],[data-duplicate-action=confirm]');
+      if (merge) merge.disabled=requiresPhone&&!phoneValues.length;
     }
     async function save(decision) {
       const {pair,version,page}=current;
       await update({operation:'resolve-contact-duplicate',pairId:pair.id,decision,version,
-        ...(decision==='merge'?{keepId}:{})});
+        ...(decision==='merge'?{keepId:pair.contacts[0].id,choices}:{})});
       message=decision==='merge'?'تم دمج جهتي الاتصال.':'تقرر إبقاء جهتي الاتصال منفصلتين.';
       if (decision==='merge') {
         if (pair.contacts.some(contact=>contact.id===contactId)) contactId='';
@@ -710,7 +751,22 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       }
     }
     panel.addEventListener('change',event=>{
-      if (event.target.name==='contact-merge-keep') keepId=event.target.value;
+      const control=event.target;
+      const {mergeField:field,contactId:id}=control.dataset;
+      if (!field || pending || confirm) return;
+      let feedback='';
+      if (field==='phone'||field==='phone2') {
+        if (!control.checked) choices.phones=choices.phones.filter(item=>item.id!==id||item.field!==field);
+        else {
+          const number=phoneKey(keptPhone(current.pair.contacts.find(item=>item.id===id),field));
+          if (chosenPhoneValues().some(value=>phoneKey(value)===number)) feedback='هذا الرقم محدد بالفعل.';
+          else if (choices.phones.length>=2) feedback='يمكنك اعتماد رقمين فقط. ألغِ تحديد أحد الرقمين أولًا.';
+          else choices.phones.push({id,field});
+        }
+      } else if (control.checked) choices[field]=id;
+      else if (!requiredFields.includes(field)) choices[field]=null;
+      syncChoices();
+      status.textContent=feedback;
     });
     panel.addEventListener('click',event=>{
       const control=event.target.closest('[data-duplicate-action]');
@@ -723,7 +779,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         confirm=action==='confirm';
         status.textContent='';
         render();
-        panel.querySelector(confirm?'[name=contact-merge-keep]:checked':'[data-duplicate-action=confirm]').focus();
+        panel.querySelector(confirm?'[data-duplicate-action=merge]':'[data-duplicate-action=confirm]').focus();
       } else if (action==='applications') {
         dialog.querySelector('[data-close]').click();
         openApplicationReviews();
@@ -1147,6 +1203,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       '<div class="recruitment-inspector-body"><div class="candidate-profile-identity"><span aria-hidden="true">'+esc([...item.name.trim()][0]||'')+
       '</span><div><h2>'+esc(item.name)+'</h2><p>'+esc(current.job)+'</p></div></div>'+
       '<dl class="candidate-profile-data"><div><dt>الجوال</dt><dd><bdi dir="ltr">'+esc(item.phone||'—')+'</bdi></dd></div>'+
+      (item.phone2?'<div><dt>الجوال ٢</dt><dd><bdi dir="ltr">'+esc(item.phone2)+'</bdi></dd></div>':'')+
       '<div><dt>المدينة</dt><dd>'+esc(item.city||'—')+'</dd></div>'+
       '<div><dt>المصدر</dt><dd>'+esc(contactSources(item))+'</dd></div></dl>'+
       (record.pendingRejection?'<p class="hint">'+rejectionMarker+' '+rejectionLabel+'</p>':'')+activeStage+path+'</div>'+
@@ -1615,6 +1672,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     const source=Object.hasOwn(sources(),item.source)?item.source:'other';
     const dialog=drawer('تعديل جهة الاتصال','<form class="recruitment-contact-edit-form">'+
       '<div class="recruitment-contact-edit-body"><p class="recruitment-contact-edit-name">'+esc(item.name)+'</p>'+
+      '<label>الجوال<input type="tel" dir="ltr" value="'+esc(item.phone||'')+'" readonly></label>'+
+      '<label>الجوال ٢<input type="tel" dir="ltr" name="phone2" maxlength="40" value="'+esc(item.phone2||'')+'"></label>'+
       '<label>المسؤول<select name="contactOwnerId">'+options({'':'غير مسند',...owners},item.contactOwnerId??'')+'</select></label>'+
       '<label>ملاحظة التواصل<textarea name="contactNote" maxlength="500" rows="3"></textarea></label>'+
       '<label class="recruitment-contact-opt-out"><span>عدم التواصل</span><input type="checkbox" name="doNotContact"'+(item.doNotContact?' checked':'')+'></label>'+
@@ -1623,7 +1682,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       '<footer class="recruitment-contact-edit-footer"><p role="alert"></p>'+submit('حفظ')+'</footer></form>',async values=>{
         await update({
           operation:'intake',candidateId:item.id,doNotContact:values.has('doNotContact'),
-          contactOwnerId:values.get('contactOwnerId'),contactNote:values.get('contactNote'),source:values.get('source'),
+          phone2:values.get('phone2'),contactOwnerId:values.get('contactOwnerId'),contactNote:values.get('contactNote'),source:values.get('source'),
         });
         const destination=person(item.id).source;
         if(mode==='pool'&&contactSource!=='all'&&destination!==item.source){contactSource=destination;contactPage=0;}
@@ -1820,6 +1879,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       !['name','phone','city','email'].includes(key)&&item[key]&&(key!=='accommodation'||data.access.edit))
       .map(([key,label])=>nominationInfo(label+(key==='language'?' المصرّح به':''),item[key])).join('');
     return '<dl class="nomination-data nomination-surface">'+nominationInfo('الجوال',item.phone||'—')+
+      (item.phone2?nominationInfo('الجوال ٢',item.phone2):'')+
       nominationInfo('البريد الإلكتروني',item.email||'—')+nominationInfo('المدينة',item.city||'—')+
       nominationInfo('المصدر',contactSources(item))+nominationInfo('حالة التواصل',contactStatus(item))+'</dl>'+
       '<section class="nomination-surface candidate-placement"><div class="candidate-placement-row">'+
@@ -2194,7 +2254,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         }
         seen.add(key);
         const row={key,contact:previous??contact};
-        if(previous) row.move={existingContactId:previous.id,previousSource,phone:previous.phone};
+        if(previous) row.move={existingContactId:previous.id,previousSource,phone:key};
         rows[row.move?'existing':'fresh'].push(row);
         const selected=checked.get(key);
         if(selected&&selected.move?.existingContactId===row.move?.existingContactId&&
@@ -2922,7 +2982,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
               const status=item.alreadyAdded?'مضاف للترشيح'+(item.stage?.id?' · '+stageName(item.stage):''):'';
               return '<label class="stage-contact-row"><input type="checkbox" value="'+esc(item.id)+
                 '"'+(item.alreadyAdded?' checked disabled':chosen.has(item.id)?' checked':'')+'><span class="stage-contact-person"><strong dir="auto">'+esc(item.name)+'</strong>'+
-                (item.phone?'<bdi dir="ltr">'+esc(item.phone)+'</bdi>':'')+
+                recruitmentContactPhones(item).map(phone=>'<bdi dir="ltr">'+esc(phone)+'</bdi>').join('')+
                 (status?'<small class="muted">'+esc(status)+'</small>':'')+'</span></label>';
             }).join('')+
               (phones?.hasUnclear?'<p class="stage-contact-empty" role="status">تم تجاوز أرقام بصيغة غير واضحة.</p>':'')+
@@ -3070,6 +3130,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         '<button type="button" class="button secondary" data-fill-contact>تعبئة الحقول</button></details>'+
         '<p class="hint" role="status" data-contact-paste-status></p></div>'+
         field('name',candidateLabels.name,true)+field('phone',candidateLabels.phone,true,'tel')+
+        '<label>الجوال ٢<input type="tel" dir="ltr" name="phone2" maxlength="40"></label>'+
         '<label>المصدر<select name="source">'+options(sources(),contactSource==='all'?'jadarat':contactSource)+'</select></label>'+
         eligibilityMarkup+
         '<p class="recruitment-other-sources" data-contact-source-note role="status" hidden></p>'+
@@ -3091,14 +3152,14 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         if(contactSource!=='all') contactSource=eligibility.read()===undefined?details.source:eligibility.read()?'tamheer':'jadarat';
         contactPage=0;query='';
       });
-      const phone=dialog.querySelector('[name="phone"]');
+      const phones=dialog.querySelectorAll('[name="phone"],[name="phone2"]');
       bindPastedRecruitmentContact(dialog,numbers);
       const source=dialog.querySelector('[name="source"]');
       const note=dialog.querySelector('[data-contact-source-note]');
       const eligibility=bindTamheerEligibility(dialog,source.value);
       source.onchange=()=>eligibility.reset(source.value);
       let phoneTimer, phoneRequest;
-      phone.oninput=()=>{
+      for (const phone of phones) phone.oninput=()=>{
         clearTimeout(phoneTimer);
         phoneRequest?.abort();
         note.hidden=true;

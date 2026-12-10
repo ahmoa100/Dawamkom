@@ -3848,3 +3848,49 @@ test('contact duplicate reviews count groups globally and merge history across n
     evaluationResets:[{candidates:[{candidateId:'two',reviews:[]}]}]},
   {id:'previous',title:'آخر',stages:[{id:'hr'}],members:[member('two','another campaign')]}]};
 }));
+
+test('recruitment stores a second phone, searches both numbers and merges only selected fields',async()=>fixture(async({call,read})=>{
+ const path='/api/recruitment';
+ const queue=path+'?view=contact-duplicates';
+ let state=(await call(path,'owner')).data;
+ const add={operation:'candidate',name:'مها تجريبية',source:'other',phone:'0500003000',phone2:'٠٥٠٠٠٠٣٠٠١',version:state.version};
+ assert.equal((await call(path,'owner',{...add,phone2:'+966500003000'})).status,400);
+ const added=await call(path,'owner',add);
+ assert.equal(added.status,200,JSON.stringify(added.data.error));
+ const person=added.data.candidates.find(item=>item.name===add.name);
+ assert.equal(person.phone2,'966500003001');
+ for(const query of ['0500003000','0500003001','+966 50 000 3001']) {
+   const result=await call(path+'?view=contacts&query='+encodeURIComponent(query),'owner');
+   assert.deepEqual(result.data.contacts.map(item=>item.id),[person.id]);
+ }
+ const lookup=await call(path+'?view=directory&phone=966500003001','owner');
+ assert.deepEqual(lookup.data.contacts.map(item=>item.id),[person.id]);
+ assert.equal((await call(path,'owner',{...add,version:added.data.version,phone:'0500003001',phone2:''})).status,400);
+ const candidateLookup=await call(path+'?view=contacts&campaign=campaign&phoneList=1&query=0500003000%200500003001','owner');
+ assert.deepEqual(candidateLookup.data.contacts.map(item=>item.id),[person.id]);
+ assert.equal(candidateLookup.data.unmatchedPhones,0);
+ const editable={operation:'intake',candidateId:person.id,doNotContact:false,version:added.data.version};
+ const changed=await call(path,'owner',{...editable,phone2:'0500003002'});
+ assert.equal(changed.status,200);
+ assert.equal(changed.data.candidates.find(item=>item.id===person.id).phone2,'966500003002');
+ assert.equal((await call(path,'owner',{...editable,version:changed.data.version,phone2:'0500001111'})).status,400);
+ const pending=(await call(queue,'owner')).data;
+ assert.equal(pending.counts.contacts,1);
+ const merge={operation:'resolve-contact-duplicate',decision:'merge',pairId:pending.pair.id,version:pending.version,keepId:'a'};
+ const fields={name:'b',email:'a',source:'b',city:'a',phones:[{id:'b',field:'phone'},{id:'a',field:'phone'}]};
+ assert.equal((await call(path,'owner',{...merge,choices:{...fields,email:'external'}})).status,400);
+ assert.equal((await call(path,'owner',{...merge,choices:{...fields,phones:[{id:'a',field:'phone'},{id:'a',field:'phone'}]}})).status,400);
+ assert.equal((await call(path,'owner',{...merge,choices:{...fields,phones:[]}})).status,400);
+ const done=await call(path,'owner',{...merge,choices:fields});
+ assert.equal(done.status,200,JSON.stringify(done.data.error));
+ const kept=read().recruitment.candidates.find(item=>item.id==='a');
+ assert.deepEqual([kept.name,kept.email,kept.source,kept.city,kept.phone,kept.phone2,kept.doNotContact],
+  ['ساره محمد العتيبي','original@example.test','tamheer','تبوك','966500002222','966500001111',true]);
+ assert.equal((await call(queue,'owner')).data.counts.contacts,0);
+ assert.equal((await call(path+'?view=contacts&query=0500001111','owner')).data.contacts[0].id,kept.id);
+},workspace=>{
+ workspace.recruitment={version:0,sources:{blacklist:'القائمة السوداء'},candidates:[
+  {id:'a',name:'سارة محمد العتيبي',phone:'0500001111',email:'original@example.test',city:'تبوك',source:'blacklist'},
+  {id:'b',name:'ساره محمد العتيبي',phone:'0500002222',email:'alternate@example.test',city:'تبوك',source:'tamheer'},
+ ],campaigns:[{id:'campaign',title:'ترشيح تجريبي',members:[],stages:[{id:'hr'}]}]};
+}));

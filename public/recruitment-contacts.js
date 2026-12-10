@@ -1,4 +1,4 @@
-import {matchesRecruitmentPhone} from './recruitment-phone.js';
+import {matchesRecruitmentPhone, recruitmentContactPhones} from './recruitment-phone.js';
 
 export const nominationExclusionReasons = {
   unsuitable: 'غير ملائم',
@@ -16,8 +16,9 @@ export const recruitmentLookup = value => String(value ?? '').normalize('NFKC').
 
 export function matchesRecruitmentContact(contact, query) {
   if(!query.trim())return true;
-  return recruitmentLookup([contact.name,contact.phone,contact.email].join(' ')).includes(recruitmentLookup(query)) ||
-    matchesRecruitmentPhone(contact.phone,query);
+  const phones = recruitmentContactPhones(contact);
+  return recruitmentLookup([contact.name,...phones,contact.email].join(' ')).includes(recruitmentLookup(query)) ||
+    phones.some(phone=>matchesRecruitmentPhone(phone,query));
 }
 
 export function filterRecruitmentContacts(data, {source,city,owner,status,query}, today) {

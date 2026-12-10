@@ -6,7 +6,7 @@ import {documentMaxBytes,documentDisplayName} from './public/document-reader.js'
 import {documentSuggestionTextLimit,suggestDocument} from './document-suggestions.mjs';
 import {accountWallet} from './account-wallet.mjs';
 import { recruitmentCriteria, recruitmentEnglishAssessments, recruitmentRejectionAlerts, recruitmentState, updateRecruitment, recruitmentSources, normalizeRecruitmentPhones, recruitmentContactPage, recruitmentSuggestions } from './recruitment.mjs';
-import { recruitmentPhoneKey } from './public/recruitment-phone.js';
+import { recruitmentContactPhoneKeys } from './public/recruitment-phone.js';
 import { contactDuplicateCounts, contactDuplicatePage, resolveContactDuplicate } from './recruitment-contact-merge.mjs';
 import { recruitmentSuggestionHeaders, suggestRecruitmentColumns } from './recruitment-column-suggestions.mjs';
 import {hasAdministration,hasRolePermission,hasDocumentWalletAccess,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
@@ -3382,8 +3382,8 @@ export async function handleRequest(req, res, punchBatch) {
       if (view==='directory') {
         if (!recruitmentAccess.edit) return send(403,{error:'لا تملك صلاحية تعديل التوظيف.'});
         const key=url.searchParams.get('phone');
-        const contacts=recruitmentState(workspace).candidates.filter(item=>!item.removedFromContactsOn&&(!key||recruitmentPhoneKey(item.phone)===key))
-          .map(({id,name,phone,source})=>({id,name,phone,source}));
+        const contacts=recruitmentState(workspace).candidates.filter(item=>!item.removedFromContactsOn&&(!key||recruitmentContactPhoneKeys(item).includes(key)))
+          .map(({id,name,phone,number,phone2,source})=>({id,name,phone:phone||number,phone2,source}));
         return send(200,{contacts});
       }
       return send(200,recruitmentPayload(workspace));
