@@ -587,7 +587,7 @@ function EmployeeApp() {
     <BottomNav tab={tab} onTab={openTab}/>
     {(homeTool?.kind === 'documents' && (visible.canViewDocuments || visible.canManageDocuments || visible.canViewWalletAccounts || visible.canManageWalletAccounts) || homeTool?.kind === 'follow-up' && visible.canManageFollowUp) &&
       <WorkTools key={homeTool.kind} kind={homeTool.kind} initialTicketId={homeTool.itemId} workspace={workspace} staffId={visible.staffId} session={visible} onClose={() => setHomeTool(null)} onChange={() => reload().catch(() => {})}/>}
-    <RequestDetails request={detail?.request} onClose={() => setDetail(null)}>
+    <RequestDetails workspace={workspace} request={detail?.request} onClose={() => setDetail(null)}>
       {detail?.approval ? <ApprovalActions request={detail.request} onDecide={(...args) => { setDetail(null); decide(...args); }}/> : null}
     </RequestDetails>
     {queue.length ? <View pointerEvents="box-none" style={[st.queue, {bottom: 78 + insetsBottom}]}>

@@ -8,6 +8,7 @@ import {clock, requestDates} from './format';
 import {requestLabel, requestStatus} from './labels';
 import {useLanguage} from './language';
 import {requestApprovalTrace} from './request-approval-trace.mjs';
+import {openRequestAttachment} from './request-attachment';
 
 // .employee-sheet on a phone: full screen, 18 px padding, title + إغلاق on top.
 export function Sheet({visible, title, onClose, children}) {
@@ -29,7 +30,7 @@ export function Sheet({visible, title, onClose, children}) {
 }
 
 // openRequestDetails(): status, dates, reason, corrected periods and the approval path.
-export function RequestDetails({request, onClose, children}) {
+export function RequestDetails({workspace, request, onClose, children}) {
   const {c} = useTheme();
   const st = useStyles();
   const {type: t} = useLayout();
@@ -55,10 +56,51 @@ export function RequestDetails({request, onClose, children}) {
           <Text key={label} style={t(16, 400, c.text, {lineHeight: 22})}>{label + ' · ' + (original ? clock(Date.parse(original), undefined, language) : translate("لا توجد بصمة مسجلة", "No punch recorded", "暂无打卡记录")) + ' ⟶ ' + proposed}</Text>)}
       </View>)}
       {request.loanAmount ? <Text style={[t(16), {marginBottom: 16}]}>{request.loanAmount + ' SAR · ' + request.repaymentInstallments + translate(" دفعات", " installments", " 期")}</Text> : null}
+      <RequestAttachment key={request.id} workspace={workspace} request={request}/>
       <ApprovalTimeline rows={rows} summary={summary}/>
       {children}
     </>}
   </Sheet>;
+}
+
+function RequestAttachment({workspace, request}) {
+  const {c, badge} = useTheme();
+  const st = useStyles();
+  const {type: t, row} = useLayout();
+  const {label} = useLanguage();
+  const opening = React.useRef(null);
+  const [pending, setPending] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
+  const name = request.attachmentName;
+  React.useEffect(() => () => opening.current?.abort(), []);
+
+  const open = async () => {
+    if (opening.current) return;
+    const controller = new AbortController();
+    opening.current = controller;
+    setPending(true);
+    setFailed(false);
+    try {
+      await openRequestAttachment(workspace, request, controller.signal);
+    } catch {
+      if (!controller.signal.aborted) setFailed(true);
+    } finally {
+      opening.current = null;
+      if (!controller.signal.aborted) setPending(false);
+    }
+  };
+
+  return <View style={st.attachment}>
+    <Text accessibilityRole="header" style={t(15, 700, c.text)}>{label('المرفقات', 'Attachments', '附件')}</Text>
+    {name ? <View style={[row, st.attachmentRow]}>
+      <Text style={[t(14, 500, c.text), {flex: 1, minWidth: 0}]}>{name}</Text>
+      <Button label={pending ? label('جارٍ الفتح…', 'Opening…', '正在打开…') : label('فتح المرفق', 'Open attachment', '打开附件')}
+        onPress={open} disabled={pending}/>
+    </View> : <Text style={t(14, 400, c.muted)}>{label('لا توجد مرفقات', 'No attachments', '没有附件')}</Text>}
+    {failed && <Text accessibilityRole="alert" style={t(14, 500, badge.red[1])}>
+      {label('تعذّر فتح المرفق. حاول مرة أخرى.', 'Could not open the attachment. Try again.', '无法打开附件，请重试。')}
+    </Text>}
+  </View>;
 }
 
 function ApprovalTimeline({rows, summary}) {
@@ -122,6 +164,8 @@ const useStyles = createThemedStyles((c) => ({
   requester: {gap: 4, marginBottom: 16},
   period: {borderWidth: 1, borderColor: c.line, borderRadius: 12, paddingHorizontal: 10, paddingBottom: 10, paddingTop: 20, gap: 8, marginTop: 11, marginBottom: 0},
   legend: {position: 'absolute', top: -12, right: 10, paddingHorizontal: 6, backgroundColor: c.panel},
+  attachment: {padding: 12, gap: 6, borderWidth: 1, borderColor: c.line, borderRadius: 12, marginTop: 8},
+  attachmentRow: {alignItems: 'center', gap: 10},
   timeline: {marginTop: 8, marginBottom: 16, padding: 14, borderWidth: 1, borderRadius: 16, borderColor: c.line, backgroundColor: c.panel},
   summary: {marginTop: 8},
   stageScroll: {direction: 'ltr', marginTop: 13},
