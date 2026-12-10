@@ -972,7 +972,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       input.checked=moveSelection.has(input.value);
       input.disabled=movePending;
     }
-    for(const contact of host.querySelectorAll('[data-board-contact]'))contact.hidden=movePending;
+    for(const control of host.querySelectorAll('[data-board-contact], [data-recruit="board-attended"]'))control.hidden=movePending;
     const all=controls.querySelector('[data-board-select-all]');
     all.checked=visible.size>0&&moveSelection.size===visible.size;
     all.indeterminate=moveSelection.size>0&&!all.checked;
@@ -1107,11 +1107,16 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         const source=esc(pending?rejectionLabel:contactSources(item));
         const name=esc(item.name);
         const shortName=esc(boardCandidateName(item.name));
+        const canContact=canContactInStage(stage,member,item);
+        const canRecordAttendance=canContact&&stage.channel==='whatsapp'&&current.stages[index+1]&&!item.removedFromContactsOn;
         const contact=canSendRejection(member)?'<button type="button" class="recruitment-card-contact recruitment-rejection-contact" data-board-contact="whatsapp"'+
           ' data-recruit="board-rejection-message" data-id="'+esc(item.id)+'" aria-haspopup="dialog" aria-label="رسالة استبعاد '+name+'">'+stageChannelIcon('whatsapp')+'</button>':
-          canContactInStage(stage,member,item)?'<button type="button" class="recruitment-card-contact" data-board-contact="'+stage.channel+
+          canContact?'<button type="button" class="recruitment-card-contact" data-board-contact="'+stage.channel+
           '" data-recruit="board-contact" data-id="'+esc(item.id)+'" aria-haspopup="dialog" aria-label="إعداد إرسال عبر '+stageChannels[stage.channel]+' إلى '+name+
           '" title="إرسال عبر '+stageChannels[stage.channel]+'"'+(movePending?' hidden':'')+'>'+stageChannelIcon(stage.channel)+'</button>':'';
+        const contactActions=canRecordAttendance?'<div class="recruitment-row-visit-actions">'+contact+
+          '<button type="button" class="recruitment-card-contact recruitment-card-attended" data-recruit="board-attended" data-id="'+
+          esc(item.id)+'" aria-label="تسجيل حضور '+name+'"'+(movePending?' hidden':'')+'>حضر</button></div>':contact;
         const dueAt=member.outcome==='active'&&member.visitResponse?.dueAt;
         const responseTimer=dueAt?'<span class="recruitment-response-timer" data-visit-response-due="'+esc(dueAt)+
           '" title="مهلة الرد على المرشح · '+esc(notificationDateText(dueAt))+'"></span>':'';
@@ -1120,9 +1125,11 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
           (pending?' aria-description="'+rejectionLabel+'"':englishDescription(item))+(movable&&!selectingMove&&!movePending?' data-candidate-drag':'')+
           '><strong><span class="recruitment-candidate-name" title="'+name+'">'+shortName+'</span>'+(pending?rejectionMarker:englishMarker(item))+responseTimer+'</strong>'+
           '<small title="'+source+'">'+source+'</small></button>';
-        return picking||contact?'<div class="recruitment-move-card">'+(picking?'<input type="checkbox" data-board-move-pick value="'+esc(item.id)+
-          '" aria-label="تحديد '+esc(item.name)+'"'+(moveSelection.has(item.id)?' checked':'')+'>':'')+card+contact+
+        const row=picking||contact?'<div class="recruitment-move-card">'+(picking?'<input type="checkbox" data-board-move-pick value="'+esc(item.id)+
+          '" aria-label="تحديد '+name+'"'+(moveSelection.has(item.id)?' checked':'')+'>':'')+card+contactActions+
           (movable?'<span data-board-group-grip data-id="'+esc(item.id)+'" title="اسحب المحددين إلى مرحلة أخرى" aria-hidden="true" hidden>⠿</span>':'')+'</div>':card;
+        return canRecordAttendance?'<div class="recruitment-visit-row">'+row+
+          '<p class="recruitment-move-feedback" data-visit-attendance-status role="status"></p></div>':row;
       }).join('')+(members.length?'':'<p class="hint">'+(total?'لا يوجد مرشحون مطابقون.':'لا يوجد مرشحون.')+'</p>')+
       '</div><button type="button" class="recruitment-stage-resize" data-stage-resize aria-label="تغيير عرض المراحل" '+
       'aria-keyshortcuts="ArrowLeft ArrowRight Home" title="اسحب لتغيير عرض المراحل"></button></section>';
@@ -1199,8 +1206,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     if (!item || !boardMatches(item)) return '';
     const index=current.stages.findIndex(stage=>stage.id===record.stage), stage=current.stages[index];
     const canContact=canContactInStage(stage,record,item);
-    const whatsapp=canContact&&stage.channel==='whatsapp';
-    const canRecordAttendance=whatsapp&&!item.removedFromContactsOn&&Boolean(current.stages[index+1]);
+    const canComposeEmail=canContact&&stage.channel==='email';
     const editable=data.access.edit&&!item.excluded;
     const decisionStage=isFinalDecisionStage(current.stages,stage);
     const canDecide=editable&&data.access.decide&&decisionStage&&record.outcome==='active'&&!record.pendingRejection;
@@ -1259,22 +1265,18 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       (record.pendingRejection?'<p class="hint">'+rejectionMarker+' '+rejectionLabel+'</p>':'')+activeStage+path+'</div>'+
       '<footer class="recruitment-inspector-actions">'+
       (canNotify?button('رسالة الاستبعاد عبر واتساب','board-rejection-message',true):canDecide?button('النتيجة','board-decision',true)+(evaluateCurrent?reviewButton(stage):''):
-        whatsapp?'<div class="recruitment-visit-controls">'+
-          '<button type="button" class="button secondary" data-recruit="board-contact">'+stageChannelIcon('whatsapp')+'واتساب</button>'+
-          (canRecordAttendance?button('حضر','board-attended',true):'')+'</div>':
-        canContact?button('إعداد الإرسال','board-contact',true):
+        canComposeEmail?button('إعداد الإرسال','board-contact',true):
         evaluateCurrent?button(stage?.criteria?.length?'تسجيل تقييم':'إضافة ملاحظة','board-review',true):
         upcoming.length===1?reviewButton(upcoming[0],true):'')+
-      button('تفاصيل المرشح','board-details',!(canNotify||canDecide||canContact||evaluateCurrent||upcoming.length===1))+
-      (canRecordAttendance?'<p class="recruitment-move-feedback" data-visit-attendance-status role="status"></p>':'')+'</footer></aside>';
+      button('تفاصيل المرشح','board-details',!(canNotify||canDecide||canComposeEmail||evaluateCurrent||upcoming.length===1))+'</footer></aside>';
   };
   async function recordBoardAttendance(control) {
-    const current=campaign(), item=person(boardId);
+    const current=campaign(), item=person(control.dataset.id);
     const member=item&&current?.members.find(row=>row.candidateId===item.id);
     const index=current?.stages.findIndex(step=>step.id===member?.stage)??-1;
     const stage=current?.stages[index], next=current?.stages[index+1];
     if(!member||!next||stage?.channel!=='whatsapp'||item.removedFromContactsOn||!canContactInStage(stage,member,item))return;
-    const status=control.closest('footer').querySelector('[data-visit-attendance-status]');
+    const status=control.closest('.recruitment-visit-row').querySelector('[data-visit-attendance-status]');
     if(writes||movePending||routinePending||bulkPending||reordering){
       status.textContent='انتظر تأكيد التعديل الجاري ثم حاول مجددًا.';
       return;
@@ -1399,7 +1401,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       (whatsapp?whatsappDrafts:'<label>رسالة المرشح<textarea name="message" rows="5" maxlength="1000" required>'+esc(initial)+'</textarea></label>')+
       '<p class="hint">'+(!hasAddress?(whatsapp?'أضف رقم الجوال في بيانات المرشح.':'أضف البريد الإلكتروني في بيانات المرشح.'):
         (whatsapp?'أكمل الإرسال في '+(whatsappWeb?'واتساب ويب':'واتساب')+'.':'يفتح تطبيق البريد لإكمال الإرسال.')+
-        (next?(whatsapp?' استخدم «حضر» في بطاقة المرشح عند حضوره.':' ينتقل المرشح إلى المرحلة التالية بعد فتح الرسالة.') :''))+'</p></div>'+
+        (next?(whatsapp?' استخدم «حضر» في صف المرشح عند حضوره.':' ينتقل المرشح إلى المرحلة التالية بعد فتح الرسالة.') :''))+'</p></div>'+
       '<footer class="stage-review-footer"><p role="alert"></p><div>'+
       '<button type="submit" class="button primary"'+(hasAddress?'':' disabled')+'>'+(whatsapp?'فتح واتساب':'إرسال عبر '+channel)+'</button></div></footer></form>',
       async(values,form)=>{

@@ -4414,14 +4414,6 @@ html[data-theme="dark"] .candidate-stage-stars > span { color:#f5c16a; }
   border-block-start:1px solid var(--line);
 }
 .candidate-compact-review > footer > button { flex:1 0 auto; min-block-size:40px; margin:0; }
-.recruitment-visit-controls { display:flex; flex:2 0 auto; gap:8px; }
-.recruitment-visit-controls > button {
-  display:inline-flex; align-items:center; justify-content:center; gap:6px;
-  flex:1 0 auto; min-block-size:40px; margin:0;
-}
-.recruitment-visit-controls svg { inline-size:16px; block-size:16px; color:var(--ui-positive); }
-.recruitment-inspector-actions [data-visit-attendance-status] { flex-basis:100%; margin:0; }
-.recruitment-inspector-actions [data-visit-attendance-status]:empty { display:none; }
 .candidate-compact-scorecard { border:1px solid var(--line); border-radius:9px; }
 .candidate-compact-scorecard > summary, .candidate-compact-score > summary { display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; }
 .candidate-compact-scorecard > summary { padding:10px; font-size:.86rem; }
@@ -4478,7 +4470,7 @@ html[data-theme="dark"] .candidate-stage-stars > span { color:#f5c16a; }
 .recruitment-move-card > input { position:absolute; z-index:1; inset-block-start:50%; inset-inline-start:9px; transform:translateY(-50%); }
 .recruitment-board .recruitment-move-card:has(>input) .recruitment-person { padding-inline-start:34px; }
 .recruitment-move-card > input:checked + .recruitment-person { border-color:var(--ui-positive); background:var(--ui-raised); }
-.recruitment-board .recruitment-move-card:has(.recruitment-card-contact:not([hidden])) .recruitment-person { padding-inline-end:38px; }
+.recruitment-board .recruitment-move-card:has(> .recruitment-card-contact:not([hidden])) .recruitment-person { padding-inline-end:38px; }
 .recruitment-card-contact {
   position:absolute; inset-inline-end:5px; inset-block-start:50%; transform:translateY(-50%);
   display:grid; place-items:center; inline-size:29px; block-size:29px; margin:0; padding:0;
@@ -4488,14 +4480,44 @@ html[data-theme="dark"] .candidate-stage-stars > span { color:#f5c16a; }
 .recruitment-card-contact[data-board-contact=whatsapp] { color:var(--ui-positive); }
 .recruitment-card-contact:is(:hover,:focus-visible) { background:var(--ui-hover); }
 .recruitment-card-contact[hidden] { display:none; }
+.recruitment-visit-row .recruitment-move-card {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:5px;
+  padding-inline-end:5px; border:1px solid var(--line); border-radius:9px;
+  background:color-mix(in srgb,var(--ui-raised) 29%,var(--card));
+}
+.recruitment-visit-row .recruitment-move-card > input { position:static; transform:none; margin-inline-start:8px; }
+.recruitment-visit-row .recruitment-move-card:has(.recruitment-person:is(:hover,[aria-expanded=true])) { background:var(--ui-hover); }
+.recruitment-visit-row .recruitment-move-card:has(>input:checked) { border-color:var(--ui-positive); background:var(--ui-raised); }
+.recruitment-board .recruitment-visit-row .recruitment-move-card .recruitment-person {
+  min-block-size:34px; padding-inline:0 4px; border:0; background:transparent;
+}
+.recruitment-row-visit-actions { display:flex; gap:4px; }
+.recruitment-row-visit-actions:not(:has(button:not([hidden]))) { display:none; }
+.recruitment-row-visit-actions .recruitment-card-contact { position:static; transform:none; }
+.recruitment-card-attended { inline-size:40px; font-size:.75rem; font-weight:600; color:var(--ui-positive); }
+.recruitment-visit-row [data-visit-attendance-status] { margin:4px 0 0; padding-inline:6px; }
+.recruitment-visit-row [data-visit-attendance-status]:empty { display:none; }
 @media (hover:hover) and (pointer:fine) {
   .recruitment-move-card:not(:hover,:focus-within) > .recruitment-card-contact:not(.recruitment-rejection-contact) { opacity:0; pointer-events:none; }
 }
 .recruitment-move-card:has(> [data-board-group-grip]:not([hidden])) .recruitment-person { padding-inline-end:29px; }
-.recruitment-move-card:has(> [data-board-group-grip]:not([hidden])):has(> .recruitment-card-contact:not([hidden])) {
+.recruitment-move-card:has(> [data-board-group-grip]:not([hidden])):has(.recruitment-card-contact:not([hidden])) {
   .recruitment-person { min-block-size:68px; }
   .recruitment-card-contact { inset-block-start:4px; transform:none; }
   [data-board-group-grip] { inset-block-start:auto; inset-block-end:4px; inset-inline-end:7px; transform:none; }
+}
+.recruitment-visit-row .recruitment-move-card:has(> [data-board-group-grip]:not([hidden])) {
+  min-block-size:68px;
+  .recruitment-row-visit-actions { align-self:start; margin-block-start:4px; }
+}
+@container (max-width:210px) {
+  .recruitment-visit-row .recruitment-move-card { grid-template-columns:auto minmax(0,1fr); gap:0 5px; }
+  .recruitment-visit-row .recruitment-person { display:grid; justify-content:stretch; gap:1px; }
+  .recruitment-visit-row .recruitment-person small { margin-inline-start:0; max-inline-size:100%; }
+  .recruitment-row-visit-actions { grid-column:1 / -1; justify-self:end; padding-block-end:4px; }
+  .recruitment-visit-row .recruitment-move-card:has(> [data-board-group-grip]:not([hidden])) .recruitment-row-visit-actions {
+    padding-inline-end:24px;
+  }
 }
 [data-board-group-grip] {
   position:absolute; z-index:1; inset-block-start:50%; inset-inline-end:4px; transform:translateY(-50%);
