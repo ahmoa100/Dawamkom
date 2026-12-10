@@ -240,6 +240,9 @@ try {
     const firstName=cards.first().locator('.recruitment-candidate-name');
     assert.equal(await firstName.innerText(),'ريم الشمري');
     assert.equal(await firstName.getAttribute('title'),importMatches[0].name);
+    const evaluatedSquare=cards.first().locator('.recruitment-stage-status[data-stage-state="complete"]');
+    assert.equal(await evaluatedSquare.innerText(),'✓');
+    assert.match(await evaluatedSquare.getAttribute('data-stage-label'),/الموارد البشرية/);
     await cards.first().click();
     assert.equal(await page.locator('#recruitment-candidate-popover h2').innerText(),importMatches[0].name);
     assert.equal(await page.getByRole('button',{name:'نقل للمرحلة التالية',exact:true}).count(),0);
@@ -287,8 +290,14 @@ try {
     await review.waitFor({state:'hidden'});
     if(width===1240){
       const card=page.locator('[data-recruit=board-card][data-id="'+largeDirectory[0].id+'"]');
+      assert.equal(await card.locator('.recruitment-stage-status[data-stage-state="complete"]').count(),0);
+      assert.equal(await card.locator('.recruitment-stage-status[data-stage-state="skipped"]').innerText(),'–');
       await card.click();
       const popup=page.locator('#recruitment-candidate-popover');
+      await popup.getByText('عرض مسار الترشيح',{exact:true}).click();
+      const skipped=popup.locator('[data-review-stage=hr]');
+      await skipped.getByText('لم يُسجّل تقييم',{exact:true}).waitFor();
+      assert.equal(await skipped.locator('.candidate-timeline-marker').innerText(),'١');
       const stage=popup.locator('[data-review-stage=language]');
       assert.equal(await stage.evaluate(element=>element.open),true);
       await stage.getByText('لا توجد معايير تقييم لهذه المرحلة.',{exact:true}).waitFor();

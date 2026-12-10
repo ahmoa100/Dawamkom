@@ -1,4 +1,5 @@
 import {icon} from './ux.js';
+import {bindCopyIndicator,confirmClipboardCopy,writeClipboardText} from './document-wallet.js';
 import {beginSaveControl} from './background-save.js';
 
 export function mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAccounts}) {
@@ -12,6 +13,10 @@ export function mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAc
   const list=panel.querySelector('[data-wallet-list]');
   const search=panel.querySelector('input');
   const feedback=panel.querySelector('[role=status]');
+  const copyStatus=document.createElement('span');
+  copyStatus.className='wallet-copy-status';
+  copyStatus.setAttribute('role','status');
+  panel.append(copyStatus);
   const endpoint=companyPrefix+'/api/wallet-accounts';
   const labels={url:L('رابط الموقع','Website URL'),username:L('اسم المستخدم','Username'),password:L('كلمة المرور','Password')};
   const masked='••••••••••••';
@@ -32,15 +37,15 @@ export function mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAc
 
   const action=(name,label,attrs)=>'<button class="button secondary compact wallet-account-icon" type="button" '+attrs+
     ' title="'+esc(label)+'" aria-label="'+esc(label)+'">'+icon(name)+'</button>';
-  const field=(key,value,extras='')=>'<div class="wallet-account-row"><div><dt>'+labels[key]+'</dt><dd><bdi data-account-value="'+key+'">'+
-    esc(value)+'</bdi></dd></div><div class="wallet-account-tools">'+extras+
+  const field=(key,value,extras='')=>'<div class="wallet-account-row'+(key==='url'?' wallet-account-site':'')+'"><div><dt>'+labels[key]+'</dt>'+
+    (value===undefined?'':'<dd><bdi data-account-value="'+key+'">'+esc(value)+'</bdi></dd>')+'</div><div class="wallet-account-tools">'+extras+
     action('copy',L('نسخ ','Copy ')+labels[key],'data-account-copy="'+key+'"')+'</div></div>';
   function card(account){
     return '<article class="wallet-account-card" data-wallet-id="'+esc(account.id)+'"><header><div><span class="wallet-account-mark">'+
       icon('key')+'</span><h2>'+esc(account.name)+'</h2></div>'+
       (snapshot.canManage?'<button type="button" class="button secondary compact" data-edit-account>'+icon('edit')+
         L('تعديل','Edit')+'</button>':'')+'</header>'+
-      (snapshot.canView?'<dl>'+field('url',account.url)+field('username',account.username)+field('password',masked,
+      (snapshot.canView?'<dl>'+field('url')+field('username',account.username)+field('password',masked,
         action('eye',L('إظهار كلمة المرور','Show password'),'data-account-reveal aria-pressed="false"'))+'</dl>':'')+'</article>';
   }
   function render(){
@@ -51,6 +56,7 @@ export function mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAc
     const rows=snapshot.accounts.filter(item=>[item.name,item.url,item.username].some(value=>value?.toLocaleLowerCase().includes(term)));
     list.innerHTML=rows.length?rows.map(card).join(''):
       '<p class="hint">'+(term?L('لا توجد حسابات مطابقة.','No matching accounts.'):L('لا توجد حسابات بعد.','No accounts yet.'))+'</p>';
+    for(const button of list.querySelectorAll('[data-account-copy]'))bindCopyIndicator(button);
   }
   function switchTab(accounts){
     active=accounts;
@@ -148,18 +154,23 @@ export function mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAc
     if(reveal&&revealed===account.id){clearReveal();return;}
     const stamp=generation;
     target.disabled=true;
+    target.removeAttribute('data-copy-confirmed');
+    feedback.textContent='';
     try{
-      const secret=key==='password'?(await request('?'+new URLSearchParams({id:account.id,password:'1'}))).password:account[key];
-      if(!active||stamp!==generation||!container.isConnected)return;
+      const value=key==='password'?request('?'+new URLSearchParams({id:account.id,password:'1'})).then(data=>{
+        if(!active||stamp!==generation||!container.isConnected)throw Error();
+        return data.password;
+      }):account[key];
       if(reveal){
+        const secret=await value;
         clearReveal();
         revealed=account.id;
         container.querySelector('[data-account-value=password]').textContent=secret;
         target.setAttribute('aria-pressed','true');
         target.setAttribute('aria-label',L('إخفاء كلمة المرور','Hide password'));
       }else{
-        await navigator.clipboard.writeText(secret);
-        feedback.textContent=L('تم النسخ.','Copied.');
+        await writeClipboardText(value);
+        if(stamp===generation&&target.isConnected)confirmClipboardCopy(target,copyStatus,L('تم النسخ.','Copied.'));
       }
     }catch(error){
       if(stamp===generation)feedback.textContent=error.message||L('تعذّر النسخ.','Could not copy.');

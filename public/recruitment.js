@@ -1083,6 +1083,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
   const boardMembers = (current,groups) => {
     const totals=new Map();
     for(const member of current.members) totals.set(member.stage,(totals.get(member.stage)??0)+1);
+    const legacyScoredStages=new Set(current.members.flatMap(member=>
+      member.reviews.filter(review=>reviewScore(review)!==null).map(review=>review.stage)));
+    const evaluationStages=current.stages.flatMap((step,position)=>
+      step.kind!=='communication'&&(step.criteria?.length||legacyScoredStages.has(step.id))?[{step,position}]:[]);
     return current.stages.map((stage,index)=>{
       const members=groups.get(stage.id), total=totals.get(stage.id)??0;
       const enabled={
@@ -1123,10 +1127,24 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         const dueAt=member.outcome==='active'&&member.visitResponse?.dueAt;
         const responseTimer=dueAt?'<span class="recruitment-response-timer" data-visit-response-due="'+esc(dueAt)+
           '" title="مهلة الرد على المرشح · '+esc(notificationDateText(dueAt))+'"></span>':'';
+        const milestones=evaluationStages.map(({step,position})=>{
+          const leading=leadingStageReview(step,member.reviews.filter(review=>review.stage===step.id).reverse());
+          const state=leading?'complete':position<index?'skipped':position===index?'current':'upcoming';
+          const detail=leading?'التقييم مسجّل · '+compactScore(leading.score):
+            state==='skipped'?'تم تجاوز المرحلة بدون تقييم':state==='current'?'المرحلة الحالية · بانتظار التقييم':'بانتظار التقييم';
+          return {label:stageName(step),state,detail};
+        });
+        const progressDescription=milestones.map(({label,detail})=>label+' · '+detail).join('، ');
+        const progress=milestones.length?'<span class="recruitment-stage-progress" data-stage-description="'+esc(progressDescription)+'" aria-hidden="true">'+
+          milestones.map(({label,state,detail})=>'<span class="recruitment-stage-status" data-stage-state="'+state+
+            '" data-stage-label="'+esc(label)+'" data-stage-detail="'+esc(detail)+'">'+
+            (state==='complete'?'✓':state==='skipped'?'–':'')+'</span>').join('')+'</span>':'';
+        const description=[pending?rejectionLabel:item.englishAssessment?'':englishPending,progressDescription].filter(Boolean).join(' · ');
         const card='<button type="button" class="recruitment-person" data-recruit="board-card" data-id="'+esc(item.id)+'" aria-label="'+name+'"'+
           (selectingMove?'':' aria-expanded="false"')+
-          (pending?' aria-description="'+rejectionLabel+'"':englishDescription(item))+(movable&&!selectingMove&&!movePending?' data-candidate-drag':'')+
-          '><strong><span class="recruitment-candidate-name" title="'+name+'">'+shortName+'</span>'+(pending?rejectionMarker:englishMarker(item))+responseTimer+'</strong>'+
+          (description?' aria-description="'+esc(description)+'"':'')+(movable&&!selectingMove&&!movePending?' data-candidate-drag':'')+
+          '><span class="recruitment-candidate-summary"><strong><span class="recruitment-candidate-name" title="'+name+'">'+shortName+'</span>'+
+          (pending?rejectionMarker:englishMarker(item))+responseTimer+'</strong>'+progress+'</span>'+
           '<small title="'+source+'">'+source+'</small></button>';
         const row=picking||contact?'<div class="recruitment-move-card">'+(picking?'<input type="checkbox" data-board-move-pick value="'+esc(item.id)+
           '" aria-label="تحديد '+name+'"'+(moveSelection.has(item.id)?' checked':'')+'>':'')+card+contactActions+
@@ -1140,7 +1158,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
   };
   const reviewCriteria=review=>review.stageEvaluation?.length?review.stageEvaluation:
     Object.entries(review.criteriaScores??{}).map(([id,points])=>({label:criterionName(id),points,maxPoints:10}));
-  const criterionValue=criterion=>criterion.stars??(criterion.maxPoints>0?10*criterion.points/criterion.maxPoints:null);
+  const criterionValue=criterion=>Number.isFinite(criterion.stars)?criterion.stars:
+    (criterion.maxPoints>0&&Number.isFinite(criterion.points)?10*criterion.points/criterion.maxPoints:null);
   const meanScore=values=>{
     const scores=values.filter(Number.isFinite);
     return scores.length?Math.round(100*scores.reduce((sum,score)=>sum+score,0)/scores.length)/100:null;
@@ -1151,6 +1170,10 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     const actor=review.actorId??'';
     if(actor==='public-demo'||actor.startsWith('company:'))return 'account-owner';
     return actor.replace(/^employee:/,'');
+  };
+  const leadingStageReview=(step,ordered)=>{
+    const scored=ordered.map(review=>({review,score:reviewScore(review)})).filter(({score})=>score!==null);
+    return scored.find(({review})=>reviewAssessorId(review)===step.evaluatorId)??scored[0];
   };
   const compactScore=score=>(score??'—')+'/10';
   const ratingStars=score=>'<span class="candidate-stage-stars" aria-hidden="true" dir="rtl">'+
@@ -1226,8 +1249,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     }
     const orderedReviews=step=>{
       const ordered=reviews.get(step.id)?.slice().reverse()??[];
-      const scored=ordered.map(review=>({review,score:reviewScore(review)})).filter(({score})=>score!==null);
-      const leading=scored.find(({review})=>reviewAssessorId(review)===step.evaluatorId)??scored[0];
+      const leading=leadingStageReview(step,ordered);
       const shown=leading?[leading.review,...ordered.filter(review=>review!==leading.review)]:ordered;
       return {leading,evaluation:(shown.length?shown:[null]).map(review=>expandedStageReview(step,review)).join('')};
     };
@@ -1243,8 +1265,11 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       if(i===index)return '';
       const {leading,evaluation}=orderedReviews(step);
       const reviewable=upcoming.includes(step);
-      const completed=index>=0&&i<index;
-      const phase=completed?'تم الانتقال':reviewable?(step.criteria?.length?'متاحة للتقييم':'متاحة للملاحظة'):'قادمة';
+      const passed=index>=0&&i<index;
+      const communication=step.kind==='communication';
+      const completed=Boolean(leading)||(passed&&communication);
+      const phase=passed?(communication?'تم الانتقال':'لم يُسجّل تقييم'):
+        reviewable?(step.criteria?.length?'متاحة للتقييم':'متاحة للملاحظة'):'قادمة';
       const summary=leading?'<bdi class="candidate-stage-summary-score" dir="ltr">'+compactScore(leading.score)+'</bdi>':
         '<span class="candidate-stage-phase">'+phase+'</span>';
       return '<li class="candidate-timeline-step" data-state="'+(completed?'complete':'later')+'">'+
@@ -1632,13 +1657,56 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       timer.dataset.tone=remaining<=0?'overdue':days<=visitResponseReminderDays?'soon':'normal';
       timer.textContent=remaining<=0?'متأخر':days===1?'أقل من يوم':days===2?'يومان':
         numbers.format(days)+(days<=10?' أيام':' يومًا');
-      timer.closest('button').setAttribute('aria-description',[
-        timer.closest('button').querySelector('.recruitment-rejection-marker')?rejectionLabel:'',
+      const card=timer.closest('button');
+      card.setAttribute('aria-description',[
+        card.querySelector('.recruitment-language-pending')?.title,
+        card.querySelector('.recruitment-stage-progress')?.dataset.stageDescription,
         timer.title,timer.textContent,
       ].filter(Boolean).join(' · '));
     }
   }
+  let stageHintTimer, stageHint, stageHintEvents;
+  function dismissStageHint() {
+    clearTimeout(stageHintTimer);
+    stageHintEvents?.abort();
+    stageHint?.remove();
+    stageHint=undefined;
+  }
+  host.onpointerover=event=>{
+    const square=event.target.closest('[data-stage-detail]');
+    if(!square||event.pointerType==='touch'||square.contains(event.relatedTarget))return;
+    dismissStageHint();
+    stageHintTimer=setTimeout(()=>{
+      if(!square.isConnected||!square.matches(':hover'))return;
+      const tip=document.createElement('div');
+      const title=document.createElement('strong'), detail=document.createElement('span');
+      tip.className='recruitment-stage-hint';
+      tip.popover='manual';
+      tip.role='tooltip';
+      title.textContent=square.dataset.stageLabel;
+      detail.textContent=square.dataset.stageDetail;
+      tip.append(title,detail);
+      host.append(tip);
+      stageHint=tip;
+      tip.showPopover();
+      const bounds=square.getBoundingClientRect();
+      const x=bounds.left+(bounds.width-tip.offsetWidth)/2;
+      const y=bounds.bottom+6+tip.offsetHeight<=innerHeight-6?bounds.bottom+6:bounds.top-tip.offsetHeight-6;
+      tip.style.left=Math.max(6,Math.min(x,innerWidth-tip.offsetWidth-6))+'px';
+      tip.style.top=Math.max(6,y)+'px';
+      stageHintEvents=new AbortController();
+      const signal=stageHintEvents.signal;
+      window.addEventListener('scroll',dismissStageHint,{capture:true,passive:true,signal});
+      window.addEventListener('resize',dismissStageHint,{signal});
+      window.addEventListener('keydown',key=>{if(key.key==='Escape')dismissStageHint();},{signal});
+    },500);
+  };
+  host.onpointerout=event=>{
+    const square=event.target.closest('[data-stage-detail]');
+    if(square&&!square.contains(event.relatedTarget))dismissStageHint();
+  };
   function draw() {
+    dismissStageHint();
     clearInterval(responseClock);
     closeBoardPopover?.(true);
     closeMoveMenu?.();
@@ -2914,6 +2982,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
   };
   const stageAt = event => document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-board-stage]');
   host.onpointerdown = event => {
+    dismissStageHint();
     if (event.button !== 0 || drag || stageSizing) return;
     suppressCandidateClick=false;
     const resize=event.target.closest('[data-stage-resize]');
