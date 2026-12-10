@@ -77,7 +77,10 @@ function WalletAccountList({workspace,initialAccountId,onAccountChange}) {
     setLoadError(false);setRevalidating(true);setRevealed(null);
     try{
       const data=await request(endpoint,undefined,{signal:AbortSignal.timeout(12000)});
-      if(!data.ok)throw Error(failure);
+      if(!data.ok){
+        if(reads.current===stamp&&[401,403,404,410].includes(data.status))setSnapshot(null);
+        throw Error(failure);
+      }
       const accounts=validateAccounts(data,failure);
       if(reads.current===stamp){setSnapshot(accounts);setRevalidating(false);}
     }catch{
@@ -115,6 +118,8 @@ function WalletAccountList({workspace,initialAccountId,onAccountChange}) {
       if(typeof value!=='string'||!value.length)throw Error(label('هذه المعلومة غير متاحة.','This value is unavailable.'));
       if(show)setRevealed({id:account.id,password:value});
       else {
+        await onAccountChange?.(account.id);
+        if(generation.current!==stamp)return;
         if(!await setStringAsync(value))throw Error(label('تعذّر النسخ.','Could not copy.'));
         if(generation.current===stamp)confirmCopy(account.id+':'+key);
       }
@@ -131,6 +136,15 @@ function WalletAccountList({workspace,initialAccountId,onAccountChange}) {
   async function save(){
     if(running.current)return;
     const existing=draft.version!==undefined;
+    if(!existing){
+      const filled=Object.keys(labels).filter(key=>draft[key].trim()).length;
+      if(snapshot?.optionalFields?!filled:filled!==Object.keys(labels).length){
+        setFormError(snapshot?.optionalFields
+          ?label('أدخل معلومة واحدة على الأقل لحفظ الحساب.','Enter at least one detail to save the account.')
+          :label('أكمل حقول الحساب لحفظه.','Complete the account fields to save it.'));
+        return;
+      }
+    }
     const body={...draft,operation:existing?'edit':'create'};
     if(existing)for(const key of ['url','username','password'])if(body[key]==='')delete body[key];
     running.current=true;setBusy(true);setFormError('');
@@ -143,13 +157,13 @@ function WalletAccountList({workspace,initialAccountId,onAccountChange}) {
   }
   const copy=(name,description,onPress,key)=> <Pressable key={key} accessibilityRole="button" accessibilityLabel={description}
     style={styles.icon} onPress={onPress}><Icon name={name} size={20} color={c.mint}/></Pressable>;
-  const visible=(snapshot?.accounts??[]).filter(account=>[account.name,account.url,account.username]
+  const untitled=label('حساب بدون اسم','Unnamed account');
+  const visible=(snapshot?.accounts??[]).filter(account=>[account.name||untitled,account.url,account.username]
     .some(value=>value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   return <View style={styles.list}>
     {!snapshot&&!loadError&&<Text style={t(14,400,c.muted)}>{label('جارٍ تحميل الحسابات…','Loading accounts…')}</Text>}
-    {snapshot&&<View style={[styles.list,revalidating&&{opacity:0}]} pointerEvents={revalidating?'none':'auto'}
-      accessibilityElementsHidden={revalidating} importantForAccessibility={revalidating?'no-hide-descendants':'auto'}>
-      {snapshot.canManage&&<Button label={label('+ إضافة حساب','+ Add account')} tone="teal" onPress={()=>edit(null)}/>}
+    {snapshot&&<View style={styles.list}>
+      {snapshot.canManage&&<Button label={label('+ إضافة حساب','+ Add account')} tone="teal" disabled={revalidating} onPress={()=>edit(null)}/>}
       <View style={styles.panel}>
         <TextInput style={[styles.input,text]} keyboardAppearance={mode} value={query}
           onChangeText={value=>{generation.current++;setRevealed(null);setQuery(value);}}
@@ -160,22 +174,28 @@ function WalletAccountList({workspace,initialAccountId,onAccountChange}) {
             accessibilityState={{expanded:expanded===account.id}}>
             <Icon name="key" size={23} color={c.mint}/>
             <View style={{flex:1,minWidth:0}}>
-              <Text style={t(16,700,expanded===account.id?c.mint:c.text)}>{account.name}</Text>
+              <Text style={t(16,700,expanded===account.id?c.mint:c.text)}>{account.name||untitled}</Text>
             </View>
             <Text style={t(18,500)}>{expanded===account.id?'⌄':label('‹','›')}</Text>
           </Pressable>
           {expanded===account.id&&<View style={styles.detail}>
-            {snapshot.canView&&['url','username','password'].map(key=><View key={key} style={[styles.line,row]}>
+            <View style={[styles.list,revalidating&&{opacity:0}]} pointerEvents={revalidating?'none':'auto'}
+              accessibilityElementsHidden={revalidating} importantForAccessibility={revalidating?'no-hide-descendants':'auto'}>
+            {snapshot.canView&&['url','username','password'].map(key=>{
+              const available=key==='password'?account.hasPassword!==false:Boolean(account[key]);
+              return <View key={key} style={[styles.line,row]}>
               <View style={{flex:1,minWidth:0}}><Text style={t(12,400,c.muted)}>{labels[key]}</Text>
-                {key!=='url'&&<Text selectable={key!=='password'} style={t(14,500)}>{key!=='password'?account[key]:
+                {(!available||key!=='url')&&<Text selectable={available&&key==='username'} style={t(14,500)}>{
+                  !available?label('غير مضاف','Not set'):key!=='password'?account[key]:
                   revealed?.id===account.id?revealed.password:'••••••••••••'}</Text>}</View>
-              <View style={[row,styles.actions]}>
+              {available&&<View style={[row,styles.actions]}>
                 {key==='password'&&copy('filePreview',revealed?.id===account.id?label('إخفاء كلمة المرور','Hide password'):
                   label('إظهار كلمة المرور','Show password'),()=>useValue(account,key,true),'reveal')}
                 {copy(copied===account.id+':'+key?'check':'copy',label('نسخ ','Copy ')+labels[key],()=>useValue(account,key),'copy')}
-              </View>
-            </View>)}
+              </View>}
+            </View>;})}
             {snapshot.canManage&&<Button label={label('تعديل الحساب','Edit account')} onPress={()=>edit(account)}/>}
+            </View>
           </View>}
         </View>)}
         {!visible.length&&<Text style={t(14,400,c.muted)}>{query?label('لا توجد حسابات مطابقة.','No matching accounts.'):label('لا توجد حسابات بعد.','No accounts yet.')}</Text>}
@@ -195,7 +215,8 @@ function WalletAccountList({workspace,initialAccountId,onAccountChange}) {
             keyboardAppearance={mode} autoCorrect={false} autoCapitalize={key==='name'?'sentences':'none'}
             secureTextEntry={key==='password'} keyboardType={key==='url'?'url':'default'}
             maxLength={{name:160,url:2048,username:512,password:1024}[key]}
-            placeholder={draft.version!==undefined&&key!=='name'?label('اتركه فارغًا للإبقاء على الحالي','Leave blank to keep'):undefined}
+            placeholder={draft.version!==undefined&&key!=='name'?label('اتركه فارغًا للإبقاء على الحالي','Leave blank to keep'):
+              snapshot?.optionalFields?label('اختياري','Optional'):undefined}
             placeholderTextColor={c.muted} onChangeText={value=>setDraft(old=>({...old,[key]:value}))}/>
         </Field>)}
         {formError?<Text accessibilityRole="alert" style={t(14,400,c.muted)}>{formError}</Text>:null}

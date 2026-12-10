@@ -44,11 +44,16 @@ const brandMark = require('./assets/brand-mark.png');
 const snapshots = homeSnapshots(AsyncStorage);
 const walletPositionKey = (prefix, staffId) => 'dawamkom-wallet-position:' + prefix + ':' + staffId;
 
-async function saveWalletPosition(key, accountId) {
-  try {
-    if (accountId === null) await AsyncStorage.removeItem(key);
-    else await AsyncStorage.setItem(key, accountId);
-  } catch { /* Wallet navigation can continue if its position cannot be saved. */ }
+let walletPositionWrite = Promise.resolve();
+function saveWalletPosition(key, accountId) {
+  const write = walletPositionWrite.then(() => accountId === null
+    ? AsyncStorage.removeItem(key) : AsyncStorage.setItem(key, accountId));
+  walletPositionWrite = write.catch(() => {});
+  return walletPositionWrite;
+}
+async function readWalletPosition(key) {
+  await walletPositionWrite;
+  try { return await AsyncStorage.getItem(key); } catch { return null; }
 }
 const emptyPunchJournal = {pending: [], receipts: []};
 // Tab order as it appears on the phone, right to left.
@@ -219,14 +224,13 @@ function EmployeeApp() {
     if (!account || currentAccount.current !== account) return Promise.resolve();
     account.invalid = true;
     account.pushRegistration?.cancel();
-    if (account.staffId) void saveWalletPosition(walletPositionKey(account.prefix, account.staffId), null);
     setSession(null); setWorkspace(null); setPunches(null); setTab('home'); setForm(null); setHomeTool(null);
     setDetail(null); setBell(false); setAttendanceShare(null);
     return snapshots.clear(account);
   }, []);
 
   const reload = useCallback(async (space = workspace, account = currentAccount.current, signal) => {
-    const valid = () => account && !account.invalid && currentAccount.current === account && account.prefix === space?.prefix;
+    const valid = () => account && !account.invalid && !account.signingOut && currentAccount.current === account && account.prefix === space?.prefix;
     if (!valid()) throw new Error('Session changed');
     const sequence = ++account.sequence;
     let result;
@@ -243,6 +247,12 @@ function EmployeeApp() {
       throw new Error('Session identity changed');
     }
     account.staffId = result.staffId;
+    if (!account.walletRestored && (result.canViewWalletAccounts || result.canManageWalletAccounts)) {
+      const id = await readWalletPosition(walletPositionKey(account.prefix, result.staffId));
+      if (!valid() || sequence !== account.sequence) throw new Error('Session changed');
+      account.walletRestored = true;
+      if (id !== null) setHomeTool(tool => tool ?? {kind: 'documents', accountId: id});
+    }
     const next = {...result, clockOffset: Number.isFinite(result.serverNow) ? result.serverNow - Date.now() : 0};
     setWorkspace(space);
     setSession(next);
@@ -259,7 +269,7 @@ function EmployeeApp() {
     if (!account?.staffId || account.invalid || account.signingOut) return;
     const key = walletPositionKey(account.prefix, account.staffId);
     setHomeTool(tool => tool?.kind === 'documents' ? {...tool, accountId:id} : tool);
-    void saveWalletPosition(key, id);
+    return saveWalletPosition(key, id);
   };
 
   // Reopen the last account: its cookie session first, then the saved password if the person kept it.
@@ -278,16 +288,8 @@ function EmployeeApp() {
       if (!live || currentAccount.current !== account) return;
       account.staffId = cached?.staffId ?? null;
       const timer = cached ? setTimeout(() => controller.abort(), 5000) : null;
-      const restoreWallet = async (next, signedInAccount) => {
-        if (!next.canViewWalletAccounts && !next.canManageWalletAccounts) return;
-        const id = await AsyncStorage.getItem(walletPositionKey(signedInAccount.prefix, next.staffId));
-        if (live && currentAccount.current === signedInAccount && !signedInAccount.invalid && id !== null) {
-          setHomeTool({kind: 'documents', accountId: id});
-        }
-      };
       try {
-        const next = await reload(saved.workspace, account, controller.signal);
-        await restoreWallet(next, account);
+        await reload(saved.workspace, account, controller.signal);
       } catch (error) {
         if (!live || currentAccount.current !== account) return;
         if (error.networkUnavailable && !account.invalid) {
@@ -299,8 +301,7 @@ function EmployeeApp() {
             const renewed = homeAccount(origin, space, saved.email);
             renewed.staffId = account.staffId;
             currentAccount.current = renewed;
-            const next = await reload(space, renewed);
-            await restoreWallet(next, renewed);
+            await reload(space, renewed);
           }
         }
       } finally {
@@ -381,7 +382,9 @@ function EmployeeApp() {
   // The website refreshes the visible session every 30 seconds.
   useEffect(() => {
     if (!workspace || !session) return;
-    const refresh = () => { reload().catch(() => {}); };
+    const refresh = () => {
+      if (AppState.currentState === 'active') reload().catch(() => {});
+    };
     const timer = setInterval(refresh, 30000);
     const listener = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
     return () => { clearInterval(timer); listener.remove(); };
@@ -564,6 +567,7 @@ function EmployeeApp() {
     const account = currentAccount.current;
     if (!account || account.invalid || account.signingOut) return;
     account.signingOut = true;
+    if (account.staffId) void saveWalletPosition(walletPositionKey(account.prefix, account.staffId), null);
     setRestoring(true);
     const nativePushToken = await account.pushRegistration?.stop();
     const controller = new AbortController();
