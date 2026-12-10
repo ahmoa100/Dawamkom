@@ -5,7 +5,7 @@ import {documentAlerts} from './public/document-alerts.js';
 import {documentMaxBytes,documentDisplayName} from './public/document-reader.js';
 import {documentSuggestionTextLimit,suggestDocument} from './document-suggestions.mjs';
 import {accountWallet} from './account-wallet.mjs';
-import { recruitmentCriteria, recruitmentEnglishAssessments, recruitmentRejectionAlerts, recruitmentState, updateRecruitment, recruitmentSources, normalizeRecruitmentPhones, recruitmentContactPage, recruitmentSuggestions } from './recruitment.mjs';
+import { recruitmentCriteria, recruitmentEnglishAssessments, recruitmentRejectionAlerts, recruitmentVisitResponseAlerts, recruitmentState, updateRecruitment, recruitmentSources, normalizeRecruitmentPhones, recruitmentContactPage, recruitmentSuggestions } from './recruitment.mjs';
 import { recruitmentContactPhoneKeys } from './public/recruitment-phone.js';
 import { contactDuplicateCounts, contactDuplicatePage, resolveContactDuplicate } from './recruitment-contact-merge.mjs';
 import { recruitmentSuggestionHeaders, suggestRecruitmentColumns } from './recruitment-column-suggestions.mjs';
@@ -3339,6 +3339,9 @@ export async function handleRequest(req, res, punchBatch) {
       if(!viewer||!owner&&!hasAdministration(source,employee))return [];
       return recruitmentRejectionAlerts(recruitmentState(source),viewer,{details:owner||recruitmentAccess.view});
     };
+    const visitResponseAlerts=source=>recruitmentAccess.view
+      ? recruitmentVisitResponseAlerts(recruitmentState(source),recruitmentAccess.evaluatorId,{branches:recruitmentAccess.hireBranches})
+      : [];
     const recruitmentSuggestionKey = !demo && partner && (canManageCompany || signedIntoCompany) &&
       recruitmentAccess.view && recruitmentAccess.edit && process.env.DAWAMAK_GEMINI_API_KEY?.trim();
     const recruitmentContactOwners = (source,needsView=false) => (source.staff??[])
@@ -3593,6 +3596,7 @@ export async function handleRequest(req, res, punchBatch) {
         ? source.staff.find(person => person.email?.toLowerCase() === partner?.email?.toLowerCase() && person.email && eligibleApprover(person,source))
         : employee;
       return send(200, { recruitmentRejections:rejectionAlerts(source,signedIntoCompany||demo?'account-owner':employee?.id),
+        recruitmentVisitResponses:visitResponseAlerts(source),
         teamBoardInvites:boardNotices(signedIntoCompany?'account-owner':employee?.id), payrollAlerts:payrollAlerts(source,employee), documentAlerts:documentAlerts(demo?.state??workspace,date(),signedIntoCompany?null:employee),requests: current.requests.map(item=>requestSummary(item,source)), leaveTypes: current.leaveTypes,
         residencyAlerts: residencyAlerts(current,date(),signedIntoCompany?null:employee),
         followUpCommentAlerts:followUpCommentAlerts(source,date(),employee,signedIntoCompany).filter(item=>!item.workspaceTask),
@@ -3792,6 +3796,7 @@ export async function handleRequest(req, res, punchBatch) {
         ticketWorkflowNotices:visibleTicketNotices(workspace,today,employee),
         canUseFollowUp:true,
         teamBoardInvites:boardNotices(employee.id),recruitmentRejections:rejectionAlerts(workspace,employee.id),
+        recruitmentVisitResponses:visitResponseAlerts(workspace),
         offlinePunchPolicy: req.headers['x-dawamkom-offline-attendance'] === '1' && queuedPunchEnabled(employee) ? {
           staffId:employee.id, today, serverNow:now, expiresAt:midnight + dayMilliseconds,
           windows:punchWindows, arrivalClosesAt, workedMinutes:todayAttendance.workedMinutes,

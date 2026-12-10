@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { formatRecruitmentPhone, recruitmentPhoneKey as candidatePhone, recruitmentContactPhoneKeys, recruitmentPhoneList, recruitmentPhoneListLimit } from './public/recruitment-phone.js';
-import {filterRecruitmentContacts, isFinalDecisionStage, matchesRecruitmentContact, nominationExclusionReasons, nominationHireOptions, recruitmentLookup} from './public/recruitment-contacts.js';
+import {filterRecruitmentContacts, isFinalDecisionStage, matchesRecruitmentContact, nominationExclusionReasons, nominationHireOptions, recruitmentLookup, visitResponseDay, visitResponseDeadline, visitResponseReminderDays} from './public/recruitment-contacts.js';
 
 export const recruitmentSources = {jadarat:'جدارات',tamheer:'تمهير',other:'أخرى'};
 export const candidateFields = ['name','phone','phone2','email','city','nationality','age','gender','maritalStatus','drives','children','experience','employed','mixedWork','specialty','language','availability','accommodation'];
@@ -67,6 +67,28 @@ export function recruitmentRejectionAlerts(data,viewer,{details=true,now=Date.no
     id:'recruitment-rejection:'+campaignId+':'+candidateId+':'+(overdue?'overdue':'due'),overdue,dueAt,
     ...(details?{campaignId,candidateId,name:candidates.get(candidateId)}:{}),
   }));
+}
+
+export function recruitmentVisitResponseAlerts(data,viewer,{now=Date.now(),branches}={}) {
+  const candidates=new Map(data.candidates.map(candidate=>[candidate.id,candidate.name]));
+  const alerts=[];
+  for(const campaign of data.campaigns){
+    if(branches && !branches.includes(campaign.branch))continue;
+    for(const member of campaign.members){
+      const response=member.visitResponse;
+      if(!response||member.outcome!=='active')continue;
+      const due=Date.parse(response.dueAt);
+      if(!Number.isFinite(due)||now<due-visitResponseReminderDays*visitResponseDay)continue;
+      const evaluator=campaign.stages.find(stage=>stage.id===member.stage)?.evaluatorId;
+      if(viewer!=='account-owner'&&viewer!==rejectionActor(response.openedBy)&&viewer!==evaluator)continue;
+      const pending=member.pendingRejection;
+      if(pending?.reviewerIds?.includes(viewer)&&(!pending.dueAt||Date.parse(pending.dueAt)<=due))continue;
+      const overdue=now>=due;
+      alerts.push({id:['recruitment-visit-response',campaign.id,member.candidateId,response.id,overdue?'overdue':'due'].join(':'),
+        campaignId:campaign.id,candidateId:member.candidateId,name:candidates.get(member.candidateId),dueAt:response.dueAt,overdue});
+    }
+  }
+  return alerts;
 }
 
 function archiveCampaignMembers(campaign, members, actorId) {
@@ -565,6 +587,24 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       member.stageAppointments={...member.stageAppointments,[stage.id]:{
         date,time,updatedAt:new Date().toISOString(),updatedBy:actorId,
       }};
+    } else if (body.operation === 'record-visit-invitation') {
+      const stageIndex=campaign.stages.findIndex(step=>step.id===body.stageId);
+      const stage=campaign.stages[stageIndex], next=campaign.stages[stageIndex+1];
+      const appointment=member?.stageAppointments?.[body.stageId];
+      require(stage?.kind==='communication'&&stage.channel==='whatsapp'&&member?.stage===stage.id&&
+        member.outcome==='active'&&!member.pendingRejection&&!candidate.excluded&&!candidate.doNotContact&&
+        !candidate.removedFromContactsOn&&candidatePhone(candidate.phone)===body.phone&&/^[1-9]\d{7,14}$/.test(body.phone),
+        'تغيّرت مرحلة التواصل أو بيانات المرشح. افتح الرسالة من جديد.');
+      require(!stage.evaluatorId||stage.evaluatorId===access.evaluatorId||access.contactAcrossStages,
+        'التواصل متاح لمسؤول المرحلة أو المدير العام المخوّل.');
+      require(appointment&&appointment.date===body.date&&appointment.time===body.time&&next?.id===body.nextStageId,
+        'تغيّر الموعد أو مسار الترشيح. افتح الرسالة من جديد.');
+      require(['ar','en'].includes(body.language)&&typeof body.id==='string'&&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(body.id),
+        'تحقق من لغة الرسالة.');
+      member.visitResponse={id:body.id,dueAt:visitResponseDeadline(appointment),openedAt:new Date().toISOString(),
+        openedBy:actorId,language:body.language,stageId:stage.id};
+      if(next)member.stage=next.id;
     } else if (body.operation === 'advance-visible' || body.operation === 'move-candidates') {
       const advance=body.operation==='advance-visible';
       const stageIndex=campaign.stages.findIndex(stage=>stage.id===body.stage);

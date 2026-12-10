@@ -1,4 +1,4 @@
-import {recruitmentRejectionAlerts} from '../recruitment.mjs';
+import {recruitmentRejectionAlerts,recruitmentVisitResponseAlerts} from '../recruitment.mjs';
 import {canReviewBrowserRequest} from '../public/browser-approval.js';
 import {rolePermissionKeys} from '../public/role-permissions.js';
 import {attendanceCardState,attendanceReader,attendanceState} from '../public/ux-model.js';
@@ -3893,11 +3893,32 @@ test('recruitment visit appointment is validated, scoped and retained after What
  const stale=await call(route,'hr',{...save,time:'17:00'});
  assert.equal(stale.status,400);
  assert.match(stale.data.error,/تغيّرت بيانات التوظيف/);
- assert.equal((await call(route,'hr',{operation:'move-candidates',version:1,campaignId:'visit',
-   candidateIds:['candidate'],stage:'hr',contactStageId:'invite'})).status,200);
+ const open={operation:'record-visit-invitation',version:1,campaignId:'visit',candidateId:'candidate',
+   stageId:'invite',nextStageId:'hr',date:save.date,time:save.time,phone:'966500001230',language:'en',
+   id:'12345678-1234-4123-8123-123456789abc'};
+ for(const [actor,patch] of [['other',{}],['hr',{time:'15:00'}],['hr',{phone:'966500001239'}],['hr',{language:'th'}]]){
+   assert.equal((await call(route,actor,{...open,...patch})).status,400);
+ }
+ assert.equal(read().recruitment.campaigns[0].members[0].visitResponse,undefined);
+ assert.equal((await call(route,'hr',open)).status,200);
  const after=read().recruitment.campaigns[0].members[0];
  assert.equal(after.stage,'hr');
  assert.deepEqual(after.stageAppointments,saved.stageAppointments);
+ assert.equal(after.visitResponse.id,open.id);
+ assert.equal(after.visitResponse.language,'en');
+ assert.equal(after.visitResponse.dueAt,'2026-12-27T13:00:00.000Z');
+ assert.equal((await call(route,'hr',{...open,version:2})).status,400);
+ assert.deepEqual(read().recruitment.campaigns[0].members[0].visitResponse,after.visitResponse);
+ const alerts=(actor,at,branches)=>
+   recruitmentVisitResponseAlerts(read().recruitment,actor,{now:Date.parse(at),branches});
+ assert.deepEqual(alerts('hr','2026-12-24T12:59:59Z',['a']),[]);
+ assert.equal(alerts('hr','2026-12-24T13:00:00Z',['a'])[0].overdue,false);
+ assert.equal(alerts('account-owner','2026-12-27T13:00:00Z')[0].overdue,true);
+ assert.deepEqual(alerts('hr','2026-12-27T13:00:00Z',['b']),[]);
+ assert.deepEqual(alerts('other','2026-12-27T13:00:00Z',['a','b']),[]);
+ const decided=read().recruitment;
+ decided.campaigns[0].members[0].outcome='hired';
+ assert.deepEqual(recruitmentVisitResponseAlerts(decided,'account-owner',{now:Date.parse('2026-12-27T13:00:00Z')}),[]);
  assert.equal((await call(route,'hr',{...save,version:2,time:'17:00'})).status,400);
 },workspace=>{
  Object.assign(workspace.rolePermissions.HR.values,{recruitmentView:true,recruitmentEdit:true});

@@ -2444,6 +2444,14 @@ function employeeNotices(latest) {
    location.assign(prefix+'/#recruitment?'+new URLSearchParams({campaign:notice.campaignId,candidate:notice.candidateId}));
   }:undefined,
  });
+ for(const notice of latest.recruitmentVisitResponses??[])items.push({
+  id:notice.id,action:true,title:notice.overdue?L('تأخر الرد على المرشح','Candidate response overdue'):L('تذكير بالرد على المرشح','Reply to candidate'),
+  body:notice.name??'',date:notice.dueAt,
+  open:()=>{
+   const prefix=location.pathname.replace(/\/employee\/?$/,'');
+   location.assign(prefix+'/#recruitment?'+new URLSearchParams({campaign:notice.campaignId,candidate:notice.candidateId}));
+  },
+ });
  for(const notice of latest.ticketWorkflowNotices??[])items.push({id:'ticket-workflow:'+notice.itemId+':'+notice.id,action:notice.type!=='reminder',title:ticketNoticeLabel(notice,L),body:notice.name,date:notice.at,ticketWorkflowId:notice.itemId});
  for(const comment of latest.followUpCommentAlerts??[])items.push({
   id:'task-comment:'+comment.itemId+':'+comment.commentId,action:false,
@@ -2636,6 +2644,7 @@ async function refreshVisibleSession(afterPunch = false) {
     const tasksChanged=JSON.stringify([current.assignedTasks,current.followUpCommentAlerts,current.ticketWorkflowNotices,current.teamBoardInvites])!==JSON.stringify([latest.assignedTasks,latest.followUpCommentAlerts,latest.ticketWorkflowNotices,latest.teamBoardInvites]);
     current.followUpCommentAlerts=latest.followUpCommentAlerts;
     current.recruitmentRejections=latest.recruitmentRejections;
+    current.recruitmentVisitResponses=latest.recruitmentVisitResponses;
     current.ticketWorkflowNotices=latest.ticketWorkflowNotices;current.canUseFollowUp=latest.canUseFollowUp;
     const documentsChanged=JSON.stringify(current.documentAlerts)!==JSON.stringify(latest.documentAlerts);
     current.documentAlerts=latest.documentAlerts;documentNotices.update(latest.documentAlerts,location.pathname+'|'+current.email);

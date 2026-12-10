@@ -1115,6 +1115,12 @@ async function refreshManagementAlerts() {
       label:notice.overdue?L('تأخرت رسالة استبعاد مرشح','Candidate rejection message overdue'):L('رسالة استبعاد تحتاج الإرسال','Send candidate rejection message'),
       detail:[notice.name,notificationDateText(notice.dueAt)].filter(Boolean).join(' · '),
     })));
+    managementAlerts.push(...(snapshot.recruitmentVisitResponses??[]).map(notice=>({
+      id:notice.id,
+      page:'recruitment?'+new URLSearchParams({campaign:notice.campaignId,candidate:notice.candidateId}),
+      label:notice.overdue?L('تأخر الرد على المرشح','Candidate response overdue'):L('تذكير بالرد على المرشح','Reply to candidate'),
+      detail:[notice.name,notificationDateText(notice.dueAt)].filter(Boolean).join(' · '),
+    })));
     managementAlerts.push(...(snapshot.teamBoardInvites??[]).map(board=>({
       id:'team-board:'+board.id+':'+(board.noticeId||board.at),page:'tasks',boardId:board.id,
       label:language==='ar'?'إشارة إليك في لوحة':'Board mention',detail:board.name,at:board.at,
