@@ -91,11 +91,11 @@ function addCampaignContacts(campaign, rows) {
         removalHistory:[...(member.removalHistory??[]).slice(-19),{at:removedAt,by:removedBy,outcome:member.outcome,
           ...(decisionReason?{decisionReason}:{}),...(exclusionReason?{exclusionReason}:{}),
           ...(decisionNote?{decisionNote}:{}),...(hireType?{hireType}:{}),...(staffDraftId?{staffDraftId}:{}),...(rejectionNotice?{rejectionNotice}:{})}]});
-      restored.add(id);
+      restored.add(old);
     } else campaign.members.push({candidateId:id,stage,priority:'medium',outcome:'active',reviews:[]});
     members.add(id);
   }
-  if (restored.size) campaign.removedMembers=campaign.removedMembers.filter(member=>!restored.has(member.candidateId));
+  if (restored.size) campaign.removedMembers=campaign.removedMembers.filter(member=>!restored.has(member));
 }
 
 export function normalizeRecruitmentPhones(workspace) {
@@ -251,7 +251,8 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
     contact.contactHistory = [...(contact.contactHistory??[]), {
       date:today, by:actor, note, status:contact.intakeStatus??'pool', doNotContact:Boolean(contact.doNotContact),
       ...(source!==previousSource ? {previousSource,source} : {}),
-    }].slice(-100);
+    }];
+    if (!(data.contactMerges ?? []).some(merge=>merge.keepId===contact.id)) contact.contactHistory=contact.contactHistory.slice(-100);
     if (note && countsAsContact) contact.lastContactOn=today;
   };
   const finalizeNomination = (outcome,exclusionReason,decisionNote,hireType) => {

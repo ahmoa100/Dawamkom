@@ -7,6 +7,7 @@ import {documentSuggestionTextLimit,suggestDocument} from './document-suggestion
 import {accountWallet} from './account-wallet.mjs';
 import { recruitmentCriteria, recruitmentEnglishAssessments, recruitmentRejectionAlerts, recruitmentState, updateRecruitment, recruitmentSources, normalizeRecruitmentPhones, recruitmentContactPage, recruitmentSuggestions } from './recruitment.mjs';
 import { recruitmentPhoneKey } from './public/recruitment-phone.js';
+import { contactDuplicateCounts, contactDuplicatePage, resolveContactDuplicate } from './recruitment-contact-merge.mjs';
 import { recruitmentSuggestionHeaders, suggestRecruitmentColumns } from './recruitment-column-suggestions.mjs';
 import {hasAdministration,hasRolePermission,hasDocumentWalletAccess,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
 import {enrichmentPatch} from './public/employee-enrichment.js';
@@ -58,7 +59,7 @@ releaseDigest.update('recruitment-column-suggestions.mjs')
   .update(readFileSync(new URL('./recruitment-column-suggestions.mjs',import.meta.url)));
 releaseDigest.update('recruitment-application-forms.mjs')
   .update(readFileSync(new URL('./recruitment-application-forms.mjs',import.meta.url)));
-for (const file of ['attendance-attempts.mjs', 'attendance-summary-mail.mjs', 'document-suggestions.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'mysql-storage.mjs', 'company-credentials.mjs', ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
+for (const file of ['attendance-attempts.mjs', 'attendance-summary-mail.mjs', 'document-suggestions.mjs', 'recruitment-contact-merge.mjs', 'recruitment.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'mysql-storage.mjs', 'company-credentials.mjs', ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
   releaseDigest.update(file).update(readFileSync(new URL(file, import.meta.url)));
 }
 const releaseVersion = releaseDigest.digest('hex').slice(0,16);
@@ -3330,7 +3331,8 @@ export async function handleRequest(req, res, punchBatch) {
       }
       const summary=paginated ? {version:data.version,criteria:data.criteria,contactCount,
         contactCities:[...contactCities].sort((a,b)=>a.localeCompare(b,'ar')),loadedCampaign:active?.id} : data;
-      return {...summary, applicationReviews:undefined, suspectedDuplicates:recruitmentAccess.edit?(data.applicationReviews?.length??0):0,
+      return {...summary, applicationReviews:undefined, contactMerges:undefined, contactDuplicateDismissals:undefined,
+        duplicateCounts:recruitmentAccess.edit?contactDuplicateCounts(data):undefined,
         criteriaLibrary:recruitmentCriteria(data), today:date(), sources:{...recruitmentSources,...data.sources}, candidates,campaigns,
         access:recruitmentAccess, importSuggestionsAvailable:Boolean(recruitmentSuggestionKey),
         contactOwners:recruitmentContactOwners(source), stageEvaluators:recruitmentStageEvaluators(source), stageAssignees,
@@ -3349,6 +3351,10 @@ export async function handleRequest(req, res, punchBatch) {
     if (req.method === 'GET' && path === '/api/recruitment') {
       if (!demo && (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view)) return send(403,{error:'لا تملك صلاحية الاطلاع على التوظيف.'});
       const view=url.searchParams.get('view');
+      if (view==='contact-duplicates') {
+        if (!recruitmentAccess.edit) return send(403,{error:'لا تملك صلاحية مراجعة التكرارات.'});
+        return send(200,contactDuplicatePage(recruitmentState(workspace),url.searchParams));
+      }
       if (view==='application-reviews') {
         if (!recruitmentAccess.edit) return send(403,{error:'لا تملك صلاحية مراجعة التكرارات.'});
         const result=applicationReviewPage(recruitmentState(workspace),url.searchParams);
@@ -3363,7 +3369,7 @@ export async function handleRequest(req, res, punchBatch) {
       if (view==='contacts') {
         const data=recruitmentState(workspace);
         const result=recruitmentContactPage(data,date(),url.searchParams);
-        return send(200,{...result,suspectedDuplicates:recruitmentAccess.edit?(data.applicationReviews?.length??0):0});
+        return send(200,{...result,duplicateCounts:recruitmentAccess.edit?contactDuplicateCounts(data):undefined});
       }
       if (view==='suggestions') {
         const data=recruitmentState(workspace);
@@ -4169,7 +4175,7 @@ export async function handleRequest(req, res, punchBatch) {
           ? {...campaign,members:campaign.members.map(member=>ids?.has(member.candidateId)?{...member}:member)}
           : campaign),
       }:structuredClone(recruitment)};
-      if(!moveOnly&&body.operation!=='delete-application-form')normalizeRecruitmentPhones(next);
+      if (!moveOnly && !['delete-application-form','resolve-contact-duplicate'].includes(body.operation)) normalizeRecruitmentPhones(next);
       const actor = demo ? 'مسؤول المعاينة' : signedIntoCompany ? partner.contactName || partner.name : employee.nameAr || employee.name;
       let result,staffDraft;
       try {
@@ -4193,6 +4199,10 @@ export async function handleRequest(req, res, punchBatch) {
           if(!deleteApplicationForm(campaign,body.formId,body.formVersion))
             return send(409,{error:'تغيّر نموذج التقديم. حدّث الصفحة قبل حذفه.'});
           next.recruitment.version++;
+        } else if (body.operation==='resolve-contact-duplicate') {
+          if (body.version!==recruitment.version)
+            return send(409,{error:'تغيّرت جهات الاتصال. حدّث المقارنة وحاول مرة أخرى.'});
+          resolveContactDuplicate(next,body,actor,date());
         } else if (body.operation==='resolve-application-review') {
           resolveApplicationReview(next.recruitment,body);
         } else result=updateRecruitment(next.recruitment,body,actor,date(),workspace.locations??[],recruitmentAccess,

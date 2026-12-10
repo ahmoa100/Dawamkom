@@ -3774,3 +3774,77 @@ test('during-work permission excuses an empty shift without recording attendance
   assert.equal(split.status,'Absent');
   assert.deepEqual([...split.absent].map(shift=>shift.period.id),['pm']);
 });
+
+test('contact duplicate reviews count groups globally and merge history across nominations',async()=>fixture(async({call,read})=>{
+ const path='/api/recruitment';
+ const queue=path+'?view=contact-duplicates';
+ const before=read();
+ assert.equal((await call(queue,'s')).status,401);
+ assert.equal((await call(queue,'hr')).status,403);
+ assert.equal((await call(path,'hr',{operation:'resolve-contact-duplicate'})).status,403);
+ const first=await call(queue,'owner');
+ assert.equal(first.status,200);
+ assert.deepEqual(first.data.counts,{contacts:2,applications:1});
+ assert.deepEqual(first.data.pair.contacts.map(item=>item.id),['one','two']);
+ assert.equal(first.data.pair.contacts[1].evaluations,3);
+ assert.equal(first.data.pair.contacts[1].accommodation,undefined);
+ const filtered=await call(path+'?view=contacts&city=none','owner');
+ assert.equal(filtered.data.total,0);
+ assert.deepEqual(filtered.data.duplicateCounts,first.data.counts);
+ const decision={operation:'resolve-contact-duplicate',version:first.data.version,pairId:first.data.pair.id,decision:'merge',keepId:'one'};
+ assert.equal((await call(path,'owner',{...decision,keepId:'three'})).status,400);
+ assert.deepEqual(read().recruitment,before.recruitment);
+ const results=await Promise.all([call(path,'owner',decision),call(path,'owner',decision)]);
+ assert.deepEqual(results.map(row=>row.status).sort(),[200,409]);
+ const saved=results.find(row=>row.status===200).data;
+ assert.deepEqual(saved.duplicateCounts,{contacts:1,applications:1});
+ assert.equal(saved.contactMerges,undefined);
+ assert.equal(saved.contactDuplicateDismissals,undefined);
+ const after=read();
+ const one=after.recruitment.candidates.find(item=>item.id==='one');
+ assert.equal(after.recruitment.candidates.some(item=>item.id==='two'),false);
+ assert.equal(one.phone,'966500001234');
+ assert.equal(one.email,'second@example.test');
+ assert.equal(one.source,'blacklist');
+ assert.equal(one.doNotContact,true);
+ assert.deepEqual(one.contactHistory.slice(0,2),before.recruitment.candidates.slice(0,2).flatMap(item=>item.contactHistory));
+ assert.deepEqual(one.applications,before.recruitment.candidates.slice(0,2).flatMap(item=>item.applications));
+ const [campaign,previousCampaign]=after.recruitment.campaigns;
+ assert.equal(campaign.members.length,1);
+ assert.equal(campaign.members[0].candidateId,'one');
+ assert.deepEqual(campaign.members[0].reviews,before.recruitment.campaigns[0].members.flatMap(member=>member.reviews));
+ assert.equal(campaign.removedMembers[0].candidateId,'one');
+ assert.deepEqual(campaign.removedMembers[0].reviews,before.recruitment.campaigns[0].removedMembers[0].reviews);
+ assert.equal(campaign.evaluationResets[0].candidates[0].candidateId,'one');
+ assert.equal(previousCampaign.members[0].candidateId,'one');
+ assert.equal(after.staffDrafts[0].recruitmentCandidateId,'one');
+ assert.deepEqual(after.recruitment.applicationReviews[0].matches[0].reasons,['الاسم','الجوال']);
+ assert.equal(after.recruitment.contactMerges[0].from.id,'two');
+ const next=(await call(queue,'owner')).data;
+ const separate={operation:'resolve-contact-duplicate',version:next.version,pairId:next.pair.id,decision:'separate'};
+ assert.equal((await call(path,'owner',separate)).status,200);
+ assert.deepEqual((await call(queue,'owner')).data.counts,{contacts:0,applications:1});
+ assert.equal(read().recruitment.candidates.length,3);
+ const submit=(await call(path+'?view=application-reviews&id=application','owner')).data;
+ assert.deepEqual(submit.matches.map(item=>item.id),['one']);
+},workspace=>{
+ Object.assign(workspace.rolePermissions.HR.values,{recruitmentView:true,recruitmentEdit:false});
+ const date='2026-11-01',later='2026-11-02';
+ const one={id:'one',name:'سارة عبدالله العتيبي',phone:'0500001234',city:'تبوك',source:'jadarat',
+  contactHistory:[{note:'first note',date}],applications:[{id:'one-application',date}]};
+ const two={id:'two',name:'سارة العتيبي',phone:'+966 50 000 1234',email:'second@example.test',city:'تبوك',
+  source:'blacklist',accommodation:'private fixture value',contactHistory:[{note:'second note',date:later}],
+  applications:[{id:'two-application',date:later}]};
+ const member=(candidateId,note,day=date)=>({candidateId,stage:'hr',priority:'medium',outcome:'active',
+  reviews:[{stage:'hr',date:day,at:day+'T10:00:00.000Z',by:'Fixture',note}]});
+ workspace.staffDrafts=[{id:'linked',recruitmentCandidateId:'two'}];
+ workspace.recruitment={version:0,sources:{blacklist:'القائمة السوداء'},candidates:[one,two,
+  {id:'three',name:'نورة محمد السالم',city:'تبوك',email:'Noura@example.test'},
+  {id:'four',name:'نورة السالم',city:'تبوك',email:'noura@example.test'}],
+  applicationReviews:[{id:'application',application:{name:'سارة',email:'',phone:''},
+    matches:[{id:'one',reasons:['الاسم']},{id:'two',reasons:['الجوال']}]}],
+  campaigns:[{id:'current',title:'حالي',stages:[{id:'hr'}],members:[member('one','first review'),member('two','second review',later)],
+    removedMembers:[{...member('two','archived review'),removedAt:later}],
+    evaluationResets:[{candidates:[{candidateId:'two',reviews:[]}]}]},
+  {id:'previous',title:'آخر',stages:[{id:'hr'}],members:[member('two','another campaign')]}]};
+}));

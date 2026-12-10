@@ -195,7 +195,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
       ...(body.operation==='import'?{signal:AbortSignal.timeout(30000)}:{}),
       ...(['move-candidates','reset-evaluations'].includes(body.operation)?{signal:AbortSignal.timeout(15000)}:{}),
-      ...(['bulk-contacts','finalize-nomination','confirm-rejection-notice'].includes(body.operation)?{signal:AbortSignal.timeout(30000)}:{}),
+      ...(['bulk-contacts','finalize-nomination','confirm-rejection-notice','resolve-contact-duplicate'].includes(body.operation)?{signal:AbortSignal.timeout(30000)}:{}),
       ...(body.stageStars!==undefined||body.stageCriterionStars!==undefined||body.evaluationStageId!==undefined?{signal:AbortSignal.timeout(15000)}:{}),
     } : {cache:'no-store',signal:AbortSignal.timeout(8000)});
     const result = await response.json();
@@ -588,7 +588,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
         if(request.signal.aborted)return;
         contactResults=result.contacts;
         contactTotal=result.total;
-        data.suspectedDuplicates=result.suspectedDuplicates??0;
+        data.duplicateCounts=result.duplicateCounts;
         syncDuplicateAlert();
         confirmedContactPage=contactPage=result.page;
         contactReadKey=contactPageKey();
@@ -602,11 +602,136 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       }
     },delay);
   }
+  const duplicateTotal=()=> (data.duplicateCounts?.contacts??0)+(data.duplicateCounts?.applications??0);
   function syncDuplicateAlert() {
-    const alert=host.querySelector('[data-recruit=application-reviews]');
-    if (!alert) return;
-    alert.hidden=!data.suspectedDuplicates;
-    alert.textContent='تكرارات محتملة · '+numbers.format(data.suspectedDuplicates??0);
+    const badge=host.querySelector('[data-duplicate-count]');
+    if (badge) badge.textContent=numbers.format(duplicateTotal());
+  }
+
+  function openContactDuplicates() {
+    const dialog=drawer('دمج وإصلاح','<div class="recruitment-merge-content"><div data-duplicate-panel aria-busy="true"></div>'+
+      '<p class="job-review-status" data-duplicate-status role="status">جارٍ تحميل الحالات…</p></div>');
+    dialog.id='recruitment-contact-merge';
+    const heading=dialog.querySelector('header h2');
+    const text=document.createElement('div');
+    heading.replaceWith(text);
+    text.append(heading);
+    heading.insertAdjacentHTML('afterend','<p>مراجعة جهات الاتصال المتشابهة</p>');
+    const panel=dialog.querySelector('[data-duplicate-panel]');
+    const status=dialog.querySelector('[data-duplicate-status]');
+    let current, pending=false, confirm=false, keepId='', message='';
+
+    const contactCard=(contact,index)=> {
+      const fields=[['الجوال',contact.phone,true],['البريد الإلكتروني',contact.email,true],['المدينة',contact.city],
+        ['المصدر',contact.source],['السجل المرتبط',[
+          [contact.campaigns,'ترشيح'],[contact.evaluations,'تقييم'],[contact.contacts,'تواصل'],[contact.applications,'طلب تقديم'],
+        ].filter(([total])=>total).map(([total,label])=>numbers.format(total)+' '+label).join(' · ')]];
+      return '<article class="recruitment-merge-card"><header><span class="recruitment-merge-avatar" aria-hidden="true">'+esc(contact.name?.[0]||'ج')+
+        '</span><div><small>جهة الاتصال '+numbers.format(index+1)+'</small><h3>'+esc(contact.name||'—')+'</h3></div></header>'+
+        (contact.doNotContact||contact.excluded?'<p class="recruitment-merge-restriction">'+
+          (contact.doNotContact?'عدم التواصل':'مستبعد')+'</p>':'')+
+        '<dl>'+fields.map(([label,value,ltr],field)=>{
+          const matches=field===0&&current.pair.reasons.some(reason=>reason.includes('الجوال')) ||
+            field===1&&current.pair.reasons.some(reason=>reason.includes('البريد الإلكتروني'));
+          return '<div'+(matches?' class="recruitment-merge-match-row"':'')+'><dt>'+label+'</dt><dd>'+
+            (ltr?'<bdi dir="ltr">'+esc(value||'—')+'</bdi>':esc(value||'—'))+'</dd></div>';
+        }).join('')+'</dl></article>';
+    };
+    const refresh=async page=>{
+      current=await readView('contact-duplicates',{page});
+      if (!dialog.isConnected) return;
+      data.duplicateCounts=current.counts;
+      syncDuplicateAlert();
+      confirm=false;
+      keepId=current.pair?.contacts[0].id??'';
+      render();
+    };
+    async function run(action,loading='جارٍ التحميل…') {
+      if (pending) return;
+      pending=true;
+      panel.inert=true;
+      panel.setAttribute('aria-busy','true');
+      status.textContent=loading;
+      try { await action(); status.textContent=message; }
+      catch(error) {
+        status.textContent=(message?message+' ':'')+error.message;
+        const retry=document.createElement('button');
+        retry.type='button';
+        retry.className='button secondary compact';
+        retry.textContent='تحديث المقارنة';
+        retry.onclick=()=>{message='';void run(()=>refresh(current?.page??0));};
+        status.append(' ',retry);
+      } finally {
+        pending=false;
+        panel.inert=false;
+        panel.setAttribute('aria-busy','false');
+      }
+    }
+    const actionButton=(action,label,style='secondary',disabled=false)=>
+      '<button type="button" class="button '+style+'" data-duplicate-action="'+action+'"'+(disabled?' disabled':'')+'>'+label+'</button>';
+    function render() {
+      const {pair,counts,page}=current;
+      const applications=counts.applications?'<div class="recruitment-merge-applications">'+
+        actionButton('applications','مراجعة تكرار طلبات التقديم ('+numbers.format(counts.applications)+')','secondary compact')+'</div>':'';
+      if (!pair) {
+        panel.innerHTML='<p class="empty">ما فيه جهات اتصال متشابهة بانتظار المراجعة.</p>'+applications;
+        return;
+      }
+      panel.innerHTML='<div class="recruitment-merge-nav"><strong>الحالة '+numbers.format(page+1)+' من '+numbers.format(counts.contacts)+
+        '</strong><div>'+actionButton('previous','السابق','secondary compact',page===0)+
+        actionButton('next','التالي','secondary compact',page+1>=counts.contacts)+'</div></div>'+
+        '<div class="recruitment-merge-reason"><strong>سبب الاشتباه</strong><span>'+esc(pair.reasons.join(' · '))+'</span></div>'+
+        (pair.size>2?'<p class="hint">'+numbers.format(pair.size)+' جهات اتصال متشابهة في هذه الحالة. تتحدّث المقارنة بعد تسجيل القرار.</p>':'')+
+        '<div class="recruitment-merge-cards">'+pair.contacts.map(contactCard).join('')+'</div>'+
+        '<p class="recruitment-merge-note">عند الدمج، تُحفظ الترشيحات والتقييمات وسجل التواصل في جهة الاتصال الموحّدة.</p>'+
+        (confirm?'<fieldset class="recruitment-merge-choice"><legend>اختر جهة الاتصال الأساسية</legend>'+
+          pair.contacts.map(contact=>'<label><input type="radio" name="contact-merge-keep" value="'+esc(contact.id)+'"'+
+            (keepId===contact.id?' checked':'')+'><span>'+esc(contact.name||contact.phone||contact.email||'جهة اتصال')+
+            (contact.phone?' · <bdi dir="ltr">'+esc(contact.phone)+'</bdi>':'')+'</span></label>').join('')+
+          '<p class="hint">تُعتمد بيانات الجهة الأساسية وتُستكمل الخانات الفارغة من الجهة الأخرى.</p></fieldset>':'')+
+        '<div class="recruitment-merge-actions">'+(confirm?
+          actionButton('merge','تأكيد الدمج','primary')+actionButton('back','رجوع'):
+          actionButton('confirm','مراجعة الدمج','primary')+actionButton('separate','إبقاء منفصل'))+'</div>'+applications;
+    }
+    async function save(decision) {
+      const {pair,version,page}=current;
+      await update({operation:'resolve-contact-duplicate',pairId:pair.id,decision,version,
+        ...(decision==='merge'?{keepId}:{})});
+      message=decision==='merge'?'تم دمج جهتي الاتصال.':'تقرر إبقاء جهتي الاتصال منفصلتين.';
+      if (decision==='merge') {
+        if (pair.contacts.some(contact=>contact.id===contactId)) contactId='';
+        clearContactSelection();
+        contactReadKey='';
+      }
+      if (host.isConnected) draw();
+      if (dialog.isConnected) {
+        panel.innerHTML='';
+        await refresh(page);
+      }
+    }
+    panel.addEventListener('change',event=>{
+      if (event.target.name==='contact-merge-keep') keepId=event.target.value;
+    });
+    panel.addEventListener('click',event=>{
+      const control=event.target.closest('[data-duplicate-action]');
+      if (!control || pending) return;
+      const action=control.dataset.duplicateAction;
+      message='';
+      if (action==='previous'||action==='next') {
+        void run(()=>refresh(current.page+(action==='next'?1:-1)));
+      } else if (action==='confirm'||action==='back') {
+        confirm=action==='confirm';
+        status.textContent='';
+        render();
+        panel.querySelector(confirm?'[name=contact-merge-keep]:checked':'[data-duplicate-action=confirm]').focus();
+      } else if (action==='applications') {
+        dialog.querySelector('[data-close]').click();
+        openApplicationReviews();
+      } else {
+        void run(()=>save(action),'جارٍ حفظ القرار…');
+      }
+    });
+    void run(()=>refresh(0));
   }
   function openApplicationReviews() {
     const dialog=drawer('مراجعة التكرارات','<div class="job-review-drawer"><div data-review-content aria-busy="true"></div>'+
@@ -628,7 +753,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       const result=await readView('application-reviews',{page});
       if (!dialog.isConnected) return;
       page=result.page;
-      data.suspectedDuplicates=result.total;
+      data.duplicateCounts={...data.duplicateCounts,applications:result.total};
       syncDuplicateAlert();
       panel.innerHTML=result.items.length?'<p class="hint">اختر طلب تقديم لمقارنة بياناته بجهة الاتصال الحالية.</p>'+
         '<div class="job-review-list">'+result.items.map(item=>'<button class="button secondary" type="button" data-review-id="'+esc(item.id)+'">'+
@@ -677,9 +802,9 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       [id,label.replace(/^(تمهير سابق|موظف سابق) معنا$/,'$1')]));
     return '<div class="recruitment-split recruitment-pool-layout"><section class="recruitment-workspace" aria-labelledby="recruitment-contacts-title">'+
       '<header class="recruitment-contacts-heading stitch-page-header"><div class="stitch-heading"><h1 id="recruitment-contacts-title">جهات الاتصال</h1></div>'+
-      (data.access.edit?'<div class="recruitment-pool-actions"><button type="button" class="button secondary job-duplicate-alert" data-recruit="application-reviews"'+
-        (!data.suspectedDuplicates?' hidden':'')+'>تكرارات محتملة · '+numbers.format(data.suspectedDuplicates??0)+'</button>'+
-        button('إضافة شخص','candidate',true)+button('إضافة من ملف','import')+'</div>':'')+
+      (data.access.edit?'<div class="recruitment-pool-actions">'+button('إضافة شخص','candidate',true)+button('إضافة من ملف','import')+
+        '<button type="button" class="button secondary recruitment-merge-trigger" data-recruit="contact-duplicates" aria-haspopup="dialog">'+
+        'دمج وإصلاح <span class="recruitment-merge-count" data-duplicate-count>'+numbers.format(duplicateTotal())+'</span></button></div>':'')+
       '</header><div class="recruitment-contact-controls"><div class="recruitment-contact-filters">'+field('query','بحث بالاسم أو الجوال',false,'search')+
       '<label>تخصيص<select data-contact-source-filter>'+options(classifications,contactSource)+'</select></label>'+
       '<label>المدينة<select data-city-filter>'+options({'':'كل المدن',...cities},city)+'</select></label>'+
@@ -2899,7 +3024,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       }catch(error){host.querySelector('[data-recruit-error]').textContent=error.message;}
       finally{control.disabled=false;}
     }
-    else if(action==='application-reviews'&&data.access.edit) openApplicationReviews();
+    else if(action==='contact-duplicates'&&data.access.edit) openContactDuplicates();
     else if(action==='edit-criteria'){drawer('معايير الاختيار',form('<label>المعايير الافتراضية<textarea name="criteria" maxlength="500">'+esc(data.criteria)+'</textarea></label>'),null, values=>({operation:'criteria',criteria:values.get('criteria').trim()}));}
     else if (action==='mode') {
       mode=id;query='';clearContactSelection();

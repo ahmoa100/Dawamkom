@@ -4789,3 +4789,70 @@ html[data-appearance=medium] #recruitment-application-editor { --job-builder-pag
 .job-review-card .job-review-difference { background:var(--surface-2,var(--panel)); }
 .job-review-status:empty { display:none; }
 @media (max-width:375px) { .job-review-comparison { grid-template-columns:1fr; } }
+
+.recruitment-merge-trigger { display:inline-flex; gap:9px; align-items:center; }
+.recruitment-merge-count {
+  display:grid; place-items:center; min-inline-size:24px; block-size:24px; padding-inline:4px; border-radius:999px;
+  background:color-mix(in srgb,var(--ui-positive) 22%,var(--ui-surface)); color:var(--text); font-size:.8rem; font-weight:700;
+}
+html dialog#recruitment-contact-merge[open] {
+  width:min(680px,100vw); max-width:100vw; height:100dvh; max-height:100dvh; box-sizing:border-box; padding:0;
+  border-inline-start:1px solid var(--line); border-radius:0 14px 14px 0; background:var(--ui-surface); overflow:auto;
+}
+#recruitment-contact-merge > header {
+  margin:0; padding:24px 26px 19px; align-items:flex-start; border-block-end:1px solid var(--line);
+}
+#recruitment-contact-merge > header h2 { font-size:1.6rem; line-height:1.3; }
+#recruitment-contact-merge > header p { margin:5px 0 0; color:var(--muted); font-size:.95rem; }
+#recruitment-contact-merge > header .button { min-inline-size:38px; min-block-size:38px; font-size:1.15rem; }
+.recruitment-merge-content { padding:21px 26px; }
+.recruitment-merge-nav { display:flex; justify-content:space-between; align-items:center; margin-block-end:14px; }
+.recruitment-merge-nav > div, .recruitment-merge-actions { display:flex; gap:8px; flex-wrap:wrap; }
+.recruitment-merge-reason, .recruitment-merge-card .recruitment-merge-match-row {
+  border:1px solid color-mix(in srgb,var(--ui-positive) 40%,var(--line));
+  background:color-mix(in srgb,var(--ui-positive) 13%,var(--ui-surface));
+}
+.recruitment-merge-reason {
+  display:flex; gap:8px 14px; flex-wrap:wrap; align-items:center; border-radius:10px; padding:12px 13px; margin-block-end:15px;
+}
+.recruitment-merge-reason strong { font-size:.84rem; color:var(--text); }
+.recruitment-merge-cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.recruitment-merge-card {
+  min-inline-size:0; border:1px solid var(--line); border-radius:12px;
+  background:color-mix(in srgb,var(--ui-raised) 16%,var(--ui-surface));
+}
+#recruitment-contact-merge .recruitment-merge-card header {
+  justify-content:flex-start; align-items:center; gap:10px; min-height:76px; margin-block-end:0; padding:12px;
+}
+.recruitment-merge-card h3 { margin:2px 0 0; font-size:1.04rem; overflow-wrap:anywhere; }
+.recruitment-merge-card small, .recruitment-merge-card dt { color:var(--muted); }
+.recruitment-merge-avatar {
+  display:grid; place-items:center; flex:0 0 37px; block-size:37px; border-radius:50%;
+  background:color-mix(in srgb,var(--ui-positive) 25%,var(--ui-surface)); color:var(--text); font-weight:700;
+}
+.recruitment-merge-card:nth-child(2) .recruitment-merge-avatar { background:var(--ui-raised); }
+.recruitment-merge-card dl { margin:0 12px 12px; }
+.recruitment-merge-card dl div { display:grid; min-height:48px; padding:7px 8px; border-block-start:1px solid var(--line); }
+.recruitment-merge-card dt { font-size:.79rem; }
+.recruitment-merge-card dd { margin:1px 0 0; font-size:.9rem; overflow-wrap:anywhere; }
+.recruitment-merge-card bdi { font-family:Inter,sans-serif; font-size:.82rem; }
+.recruitment-merge-card .recruitment-merge-match-row { border-radius:7px; margin-block-end:4px; font-weight:700; }
+.recruitment-merge-restriction { margin:0 12px 8px; font-size:.8rem; font-weight:700; }
+.recruitment-merge-note { margin:17px 0; color:var(--muted); font-size:.88rem; }
+.recruitment-merge-actions { border-block-start:1px solid var(--line); padding-block-start:15px; }
+.recruitment-merge-actions .button { min-inline-size:125px; min-block-size:42px; }
+.recruitment-merge-choice {
+  margin-block:0 16px; padding:10px 12px; border:1px solid var(--line); border-radius:8px;
+}
+.recruitment-merge-choice label { display:flex; gap:8px; align-items:flex-start; margin-block:6px; }
+.recruitment-merge-choice input { margin-block-start:3px; }
+.recruitment-merge-choice p { margin:8px 0 0; }
+.recruitment-merge-applications { margin-block-start:16px; }
+#recruitment-contact-merge [data-duplicate-status]:empty { display:none; }
+@media(max-width:480px) {
+  #recruitment-contact-merge > header, .recruitment-merge-content { padding-inline:12px; }
+  .recruitment-merge-cards { gap:6px; }
+  #recruitment-contact-merge .recruitment-merge-card header { align-items:flex-start; gap:5px; padding-inline:6px; }
+  .recruitment-merge-avatar { flex-basis:28px; block-size:28px; }
+  .recruitment-merge-card dl { margin-inline:6px; }
+}
