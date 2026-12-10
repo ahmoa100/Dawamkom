@@ -232,6 +232,130 @@ export async function showWalletPreview(file, url, L) {
   }
 }
 
+
+export function openDocumentShare(endpoint, documents, L) {
+  const title=L('مشاركة المستندات برابط','Share documents by link');
+  const dialog=employeeActionDialog(title,L('إغلاق','Close'),'wallet-share-dialog');
+  const form=document.createElement('form');
+  form.setAttribute('data-ux-no-draft','');
+  form.innerHTML='<p class="hint">'+L('أي شخص معه الرابط يمكنه عرض وتنزيل المستندات التي تختارها لمدة ٩٠ يومًا.',
+    'Anyone with the link can view and download the documents you select for 90 days.')+'</p>'+
+    '<fieldset><legend>'+L('اختر المستندات','Select documents')+'</legend><div class="wallet-share-choices"></div></fieldset>'+
+    '<div class="actions"><button type="submit" class="button primary" disabled>'+
+    L('إنشاء الرابط','Create link')+'</button></div><div data-share-result hidden><label>'+
+    L('رابط المشاركة','Share link')+'<input type="url" readonly dir="ltr"></label>'+
+    '<button type="button" class="button secondary">'+L('نسخ الرابط','Copy link')+'</button></div><p role="status"></p>';
+  const choices=form.querySelector('.wallet-share-choices');
+  for (const {id,name} of documents) {
+    const label=document.createElement('label');
+    const box=document.createElement('input');
+    box.type='checkbox';
+    box.name='file';
+    box.value=id;
+    const text=document.createElement('bdi');
+    text.textContent=name;
+    label.append(box,text);
+    choices.append(label);
+  }
+  if (!documents.length) choices.textContent=L('لا توجد مستندات.','No documents.');
+  const links=document.createElement('section');
+  links.className='wallet-share-active';
+  const heading=document.createElement('h3');
+  heading.textContent=L('الروابط النشطة','Active links');
+  const rows=document.createElement('div');
+  links.append(heading,rows);
+  dialog.append(form,links);
+  const submit=form.querySelector('[type=submit]');
+  const result=form.querySelector('[data-share-result]');
+  const input=result.querySelector('input');
+  const status=form.querySelector('[role=status]');
+  const errorText=L('تعذّر إكمال الطلب. تحقق من الاتصال وحاول مرة أخرى.','Could not complete the request. Check your connection and try again.');
+  function updateSubmit(){
+    submit.disabled=form.getAttribute('aria-busy')==='true'||!choices.querySelector(':checked');
+  }
+  async function request(body) {
+    const response=await fetch(endpoint+'/shares',{
+      ...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{}),
+      redirect:'error',signal:AbortSignal.timeout(12000),
+    });
+    const data=await response.json();
+    if (!response.ok) throw Error(data.error||errorText);
+    return data;
+  }
+  async function refresh() {
+    try {
+      const {shares}=await request();
+      if (!dialog.open) return;
+      rows.replaceChildren();
+      if (!shares.length) {
+        rows.textContent=L('لا توجد روابط نشطة.','No active links.');
+        return;
+      }
+      for (const share of shares) {
+        const row=document.createElement('div');
+        const label=document.createElement('span');
+        label.textContent=share.names.join(L('، ', ', '));
+        const revoke=document.createElement('button');
+        revoke.className='button secondary compact';
+        revoke.type='button';
+        revoke.textContent=L('إلغاء الرابط','Revoke link');
+        revoke.onclick=async()=>{
+          revoke.disabled=true;
+          try {
+            await request({action:'revoke',id:share.id});
+            if (result.dataset.shareId===share.id) {
+              result.hidden=true;
+              input.value='';
+            }
+            status.textContent=L('تم إلغاء الرابط.','Link revoked.');
+            await refresh();
+          } catch { status.textContent=errorText; }
+          finally { revoke.disabled=false; }
+        };
+        row.append(label,revoke);
+        rows.append(row);
+      }
+    } catch { rows.textContent=errorText; }
+  }
+  form.onchange=updateSubmit;
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    event.stopPropagation();
+    if (submit.disabled) return;
+    const ids=new FormData(form).getAll('file');
+    form.setAttribute('aria-busy','true');
+    form.querySelector('fieldset').disabled=true;
+    updateSubmit();
+    status.textContent=L('جارٍ إنشاء الرابط…','Creating link…');
+    try {
+      const {path,id}=await request({action:'create',ids});
+      if (!dialog.open) return;
+      input.value=new URL(path,location.origin).href;
+      result.dataset.shareId=id;
+      result.hidden=false;
+      input.focus();
+      input.select();
+      status.textContent=L('تم إنشاء الرابط.','Link created.');
+      await refresh();
+    } catch { status.textContent=errorText; }
+    finally {
+      form.removeAttribute('aria-busy');
+      form.querySelector('fieldset').disabled=false;
+      updateSubmit();
+    }
+  };
+  result.querySelector('button').onclick=async()=>{
+    try {
+      await navigator.clipboard.writeText(input.value);
+      status.textContent=L('تم نسخ الرابط.','Link copied.');
+    } catch {
+      input.focus();
+      input.select();
+    }
+  };
+  dialog.showModal();
+  void refresh();
+}
 export async function renderDocumentWallet(dialog, endpoint, language, { manage: managementEntry = false } = {}) {
   const L = (ar,en) => employeeText(language, ar, en);
   const status = document.createElement('p');
@@ -347,23 +471,16 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage:
       const toolbar = document.createElement('div');
       toolbar.className = 'mobile-wallet-toolbar';
       const workspace = endpoint.slice(0,-'/api/documents'.length);
-      const shareUrl = new URL(workspace+'/access?view=documents',location.origin);
-      const copy = L('نسخ الرابط','Copy link');
-      toolbar.innerHTML = '<button type="button" class="button secondary employee-wallet-icon" aria-label="'+esc(copy)+'" title="'+esc(copy)+'">'+iconBox('<svg viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2m2 6a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l2-2"/></svg>')+'</button><a class="button primary" href="'+esc(workspace+'/?walletUpload=1#documents')+'">'+iconBox(cardIcons.share)+L('رفع مستند','Upload document')+'</a>';
-      const feedback = document.createElement('p');
+      const copy = L('مشاركة المستندات برابط','Share documents by link');
+      toolbar.innerHTML = (canView?'<button type="button" class="button secondary employee-wallet-icon" aria-label="'+esc(copy)+'" title="'+esc(copy)+'">'+iconBox('<svg viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2m2 6a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l2-2"/></svg>')+'</button>':'')+'<a class="button primary" href="'+esc(workspace+'/?walletUpload=1#documents')+'">'+iconBox(cardIcons.share)+L('رفع مستند','Upload document')+'</a>';
       const manageLink = document.createElement('a');
       manageLink.className = 'button secondary';
       manageLink.href = workspace + '/#documents';
       manageLink.textContent = L('إدارة المستندات','Manage documents');
       toolbar.append(manageLink);
-      feedback.setAttribute('role','status');
-      toolbar.querySelector('button').onclick = async () => {
-        try {
-          await navigator.clipboard.writeText(shareUrl.href);
-          feedback.textContent = L('تم نسخ الرابط','Link copied');
-        } catch { feedback.textContent = shareUrl.href; }
-      };
-      intro.append(toolbar,feedback);
+      const share=toolbar.querySelector('button');
+      if(share) share.onclick=()=>openDocumentShare(endpoint,documents,L);
+      intro.append(toolbar);
     }
     update();
     status.replaceWith(intro,panel);

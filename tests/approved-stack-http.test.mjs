@@ -1284,6 +1284,62 @@ test('HTTP documented administrator browser change requires password and explici
  const ordinary=await call('/api/employee/login',null,{email:'s@example.com',password:'FixtureOnly123!',requestChange:true});assert.notEqual(ordinary.status,200);
 },w=>{w.staff.find(p=>p.id==='hr').managerId=null;w.staff.find(p=>p.id==='s').managerId=null;w.rolePermissions.HR.values.anyBrowser=false;w.approvalChains['Device change']=['direct-manager'];}));
 
+test('HTTP wallet links open without login and grant access only to explicitly shared file versions',async()=>fixture(async({call,read,base})=>{
+ const route='/api/documents/shares';
+ const open=link=>fetch(link,{redirect:'manual'});
+ const make=(ids,who='owner')=>call(route,who,{action:'create',ids});
+ assert.equal((await make(['first'],null)).status,401);
+ assert.equal((await make(['first'],'m')).status,403);
+ assert.equal((await make(['first'],'hr')).status,403);
+ assert.equal((await make(['missing'])).status,400);
+ assert.equal((await make(['first','first'])).status,400);
+ const issuedAfter=Date.now();
+ const created=await make(['first']);
+ assert.equal(created.status,201);
+ const {id,path,expiresAt}=created.data;
+ const duration=90*86400000;
+ assert.ok(expiresAt>=issuedAfter+duration-5000&&expiresAt<=Date.now()+duration+5000,
+   'Expected a 90-day link, received '+(expiresAt-issuedAfter)/86400000+' days');
+ const link=new URL(path,base).href;
+ assert.match(path,/\/documents\/shared\/[0-9a-f]{64}$/);
+ const page=await open(link);
+ assert.equal(page.status,200);
+ assert.equal(page.headers.get('cache-control'),'no-store');
+ assert.equal(page.headers.get('referrer-policy'),'no-referrer');
+ const html=await page.text();
+ assert.match(html,/الترخيص التجريبي/);
+ assert.doesNotMatch(html,/PRIVATE-FIXTURE|company-auth/);
+ const file=await open(link+'?id=first&view=1');
+ assert.equal(file.status,200);
+ assert.match(file.headers.get('content-disposition'),/^inline;/);
+ assert.match(await file.text(),/^%PDF-1.4/);
+ assert.equal((await open(link+'?id=second')).status,404);
+ assert.equal((await open(base+'/api/documents?id=first')).status,401);
+ assert.equal((await open(link.slice(0,-1)+(link.endsWith('a')?'b':'a'))).status,404);
+ const otherCompany=path.replace(/\/company\/[^/]+/,'/company/22222222-2222-4222-8222-222222222222');
+ assert.equal((await open(new URL(otherCompany,base))).status,404);
+ assert.equal((await call('/api/state','owner')).data.documentShares,undefined);
+ assert.doesNotMatch(JSON.stringify(read().documentShares),new RegExp(path.split('/').at(-1)));
+ assert.deepEqual((await call(route,'owner')).data.shares.map(row=>row.id),[id]);
+ assert.equal((await call(route,'owner',{action:'revoke',id})).status,200);
+ assert.equal((await open(link)).status,404);
+ assert.equal((await open(link+'?id=first')).status,404);
+ const stale=await make(['first']);
+ assert.equal((await call('/api/documents','owner',{replaceId:'first',name:'الترخيص المجدد',mime:'application/pdf',
+   data:Buffer.from('%PDF-1.4 renewed').toString('base64'),expiresOn:''})).status,200);
+ assert.equal((await open(new URL(stale.data.path+'?id=first',base))).status,404);
+ assert.equal((await open(base+'/documents/shared/'+'a'.repeat(64))).status,404);
+},w=>{
+ Object.assign(w.rolePermissions.HR.values,{documents:true,documentsManage:false});
+ w.documentShares=[{id:'expired',tokenHash:createHash('sha256').update('a'.repeat(64)).digest('hex'),
+   issuerId:null,expiresAt:Date.now()-1000,files:[{id:'first',updatedAt:null}]}];
+ w.documents=[
+  {id:'first',name:'الترخيص التجريبي',mime:'application/pdf',data:Buffer.from('%PDF-1.4 fictional').toString('base64')},
+  {id:'second',name:'PRIVATE-FIXTURE',mime:'application/pdf',data:Buffer.from('%PDF-1.4 private').toString('base64')},
+ ];
+}));
+
+
 test('HTTP document wallet is explicitly granted, covers company files, and revocation blocks metadata, download and mutation immediately',async()=>fixture(async({call,read,base,tokens})=>{
  const walletLink=base+'/access?view=documents';
  const signedOut=await fetch(walletLink,{redirect:'manual'});

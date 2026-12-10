@@ -2300,6 +2300,7 @@ const publicState = workspace => ({
   teamBoardTemplates: undefined,
   personalWorkspaceTasks: undefined,
   walletAccounts: undefined,
+  documentShares: undefined,
   pendingApprovals: undefined,
   approvalQueueFailures: undefined,
   correctionReceipts: undefined,
@@ -2591,6 +2592,40 @@ if (storage && !initialSnapshot) {
   await storage.write({ state, partners, profile: platformProfile, demoCompanyStatus });
 }
 const escape = value => value.replace(/[&<>"']/g, char => '&#' + char.charCodeAt(0) + ';');
+
+const documentShareDuration=90*86400000;
+function sendWalletDocument(res, document, view) {
+  const extension = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' }[document.mime];
+  const name = document.name.replace(/\.(pdf|png|jpe?g)$/i, '') + '.' + extension;
+  const disposition = view && extension ? 'inline' : 'attachment';
+  res.writeHead(200, { 'Content-Type': document.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store',
+    'Referrer-Policy':'no-referrer',
+    'Content-Disposition': disposition + "; filename*=UTF-8''" + encodeURIComponent(name.toWellFormed()).replace(/['()]/g, character => '%' + character.charCodeAt(0).toString(16)) });
+  return res.end(Buffer.from(document.data, 'base64'));
+}
+function sharedDocumentPage(documents) {
+  const heading=documents?.length?'المستندات المشتركة':'الرابط غير متاح';
+  const content=documents?.length?'<ul class="wallet-public-files">'+documents.map(({id,name})=>{
+    const file='?id='+encodeURIComponent(id);
+    return '<li><bdi>'+escape(name)+'</bdi><div class="actions">'+
+      '<a class="button secondary compact" href="'+file+'&amp;view=1">عرض</a>'+
+      '<a class="button secondary compact" href="'+file+'">تحميل</a></div></li>';
+  }).join('')+'</ul>':'<p>انتهت صلاحية الرابط أو لم تعد المستندات المشتركة متاحة.</p>';
+  return '<!doctype html><html lang="ar" dir="rtl" class="employee-page" data-theme="dark"><head><meta charset="utf-8">'+
+    '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">'+
+    '<title>'+heading+' | دوامكم</title><script src="/theme.js"></script>'+
+    '<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/theme.css"></head>'+
+    '<body class="employee-portal shared-wallet-page"><main id="shared-document-wallet" class="employee-sheet employee-wallet">'+
+    '<header class="employee-section-heading"><h1>'+heading+'</h1></header>'+content+'</main></body></html>';
+}
+function sharedWalletDocuments(workspace, share) {
+  if (!share || share.expiresAt<=Date.now()) return [];
+  const issuer=share.issuerId && workspace.staff.find(person=>person.id===share.issuerId && person.status==='Active');
+  if (share.issuerId && !(issuer && hasRolePermission(workspace,issuer,'documents') &&
+    hasRolePermission(workspace,issuer,'documentsManage'))) return [];
+  const files=new Map(share.files.map(file=>[file.id,file.updatedAt]));
+  return (workspace.documents??[]).filter(file=>files.has(file.id) && files.get(file.id)===(file.updatedAt??null));
+}
 const companyPage = (name, email, activate, unified = false, logo = '') => {
   return '<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<meta name="theme-color" content="#103c45"><link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">' +
@@ -2745,6 +2780,19 @@ export async function handleRequest(req, res, punchBatch) {
     if (companyRoute) {
       if (!partner) return send(404, { error: 'الشركة غير موجودة.' });
       if (partner.suspended) return send(403, { error: 'تم إيقاف الوصول إلى حساب الشركة.' });
+
+      const documentShare=path.match(/^\/documents\/shared\/([^/]*)\/?$/);
+      if (req.method==='GET' && documentShare) {
+        const tokenHash=/^[a-f0-9]{64}$/.test(documentShare[1])?hash(documentShare[1]):null;
+        const share=tokenHash&&partner.workspace.documentShares?.find(item=>item.tokenHash===tokenHash);
+        const documents=sharedWalletDocuments(partner.workspace,share);
+        if (url.searchParams.has('id')) {
+          const document=documents.find(item=>item.id===url.searchParams.get('id'));
+          if (!document) return send(404,{error:'Document not found.'});
+          return sendWalletDocument(res,document,url.searchParams.get('view')==='1');
+        }
+        return send(documents.length?200:404,sharedDocumentPage(documents),'text/html');
+      }
       const applicationRoute = path.match(/^\/apply\/([a-f0-9-]{36})\/?$/i);
       if (req.method === 'GET' && applicationRoute) {
         const active = findApplicationForm(partner.workspace.recruitment, applicationRoute[1]);
@@ -3118,6 +3166,11 @@ export async function handleRequest(req, res, punchBatch) {
     const visibleWorkspace = source => ({...(branchManager ? branchWorkspace(source, branchManager) : source),branchAdministratorChoices:branchManager&&canDistributePermissions(source,employee)?source.staff.filter(p=>p.status==='Active'&&isAdministrator(p,source)).map(p=>({id:p.id,name:p.name,nameAr:p.nameAr,nameEn:p.nameEn,role:p.role,status:p.status,roleBranchIds:{[p.role]:roleBranches(p).filter(id=>managesBranch(branchManager,id))}})):undefined,canManageRolePermissions:Boolean(signedIntoCompany||canDistributePermissions(source,employee)),canEditApprovalChains:Boolean(signedIntoCompany||!partner||hasRolePermission(source,employee,'approvalChains')),canViewWalletAccounts:walletCanView,canManageWalletAccounts:walletCanManage});
     const walletOwner=Boolean(signedIntoCompany&&!companyView||demo);
     const walletAccess = key => walletOwner || Boolean(partner&&employee&&hasRolePermission(workspace,employee,key));
+
+    const canShareDocuments=Boolean(partner && !companyView && (signedIntoCompany || employee?.status==='Active' &&
+      hasRolePermission(workspace,employee,'documents') && hasRolePermission(workspace,employee,'documentsManage')));
+    const issuerId=signedIntoCompany?null:employee?.id;
+    const activeDocumentShares=()=> (workspace.documentShares??[]).filter(share=>share.expiresAt>Date.now());
     const walletCanView = walletAccess('walletAccountsView');
     const walletCanManage = walletAccess('walletAccountsManage');
     const walletScope = partner?.id ?? demoSessionId(req);
@@ -3457,6 +3510,16 @@ export async function handleRequest(req, res, punchBatch) {
       if(!workspace.staff.some(person=>person.id===staffId&&person.status!=='Removed'))return send(404,{error:'Employee not found.'});
       return send(200,{enabled:workspace.employmentMailSettings?.enabled===true,recipients:employmentMailRecipients(workspace,staffId)});
     }
+
+    if (req.method==='GET' && path==='/api/documents/shares') {
+      if (!canShareDocuments) return send(403,{error:'ليست لديك صلاحية مشاركة المستندات.'});
+      const shares=activeDocumentShares().filter(share=>signedIntoCompany||share.issuerId===issuerId)
+        .flatMap(share=>{
+          const documents=sharedWalletDocuments(workspace,share);
+          return documents.length?[{id:share.id,expiresAt:share.expiresAt,names:documents.map(document=>document.name)}]:[];
+        });
+      return send(200,{shares});
+    }
     if (req.method === 'GET' && path === '/api/documents/list') {
       if (!partner || (!signedIntoCompany && !hasDocumentWalletAccess(workspace, employee))) {
         return send(403, {error: 'ليست لديك صلاحية عرض ملفات محفظة المستندات.'});
@@ -3489,12 +3552,7 @@ export async function handleRequest(req, res, punchBatch) {
       if (partner && !signedIntoCompany && !hasRolePermission(workspace,employee,'documents')) return send(404, {error:'Document not found.'});
       const document = visibleWorkspace(demo?.state ?? workspace).documents?.find(item => item.id === url.searchParams.get('id'));
       if (!document) return send(404, { error: 'Document not found.' });
-      const extension = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' }[document.mime];
-      const name = document.name.replace(/\.(pdf|png|jpe?g)$/i, '') + '.' + extension;
-      const disposition = url.searchParams.get('view') === '1' && extension ? 'inline' : 'attachment';
-      res.writeHead(200, { 'Content-Type': document.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store',
-        'Content-Disposition': disposition + "; filename*=UTF-8''" + encodeURIComponent(name.toWellFormed()).replace(/['()]/g, character => '%' + character.charCodeAt(0).toString(16)) });
-      return res.end(Buffer.from(document.data, 'base64'));
+      return sendWalletDocument(res,document,url.searchParams.get('view')==='1');
     }
     if(req.method==='GET'&&['/api/follow-up/attachment','/api/employee/follow-up/attachment'].includes(path)){
       const own=path.startsWith('/api/employee/');
@@ -3887,6 +3945,30 @@ export async function handleRequest(req, res, punchBatch) {
       catch(error){return send(400,{error:error.message});}
       if(changed)await saveWorkspace({...workspace,recruitment});
       return send(200,{ok:true});
+    }
+
+    if (path==='/api/documents/shares') {
+      if (!canShareDocuments) return send(403,{error:'ليست لديك صلاحية مشاركة المستندات.'});
+      const shares=activeDocumentShares();
+      if (body.action==='revoke') {
+        if (!shares.some(share=>share.id===body.id && (signedIntoCompany||share.issuerId===issuerId)))
+          return send(404,{error:'الرابط غير متاح.'});
+        await saveWorkspace({...workspace,documentShares:shares.filter(share=>share.id!==body.id)});
+        return send(200,{revoked:true});
+      }
+      if (body.action!=='create' || !Array.isArray(body.ids) || !body.ids.length ||
+          body.ids.length>100 || new Set(body.ids).size!==body.ids.length)
+        return send(400,{error:'اختر المستندات التي تريد مشاركتها.'});
+      const documents=new Map((workspace.documents??[]).map(file=>[file.id,file]));
+      if (!body.ids.every(id=>typeof id==='string'&&documents.has(id)))
+        return send(400,{error:'بعض المستندات لم تعد متاحة. أعد فتح القائمة.'});
+      if (shares.length>=100) return send(409,{error:'ألغِ أحد روابط المشاركة الحالية ثم حاول مرة أخرى.'});
+      const token=secret();
+      const expiresAt=Date.now()+documentShareDuration;
+      const share={id:randomUUID(),tokenHash:hash(token),issuerId,expiresAt,
+        files:body.ids.map(id=>({id,updatedAt:documents.get(id).updatedAt??null}))};
+      await saveWorkspace({...workspace,documentShares:[share,...shares]});
+      return send(201,{id:share.id,path:companyPrefix+'/documents/shared/'+token,expiresAt});
     }
     if(path==='/api/wallet-accounts'){
       if (!walletCanManage) return send(403,{error:'ليست لديك صلاحية تعديل الحسابات.'});

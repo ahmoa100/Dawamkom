@@ -1437,6 +1437,13 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     },{capture:true,signal:events.signal});
     window.addEventListener('keydown',event=>{
       if(event.key!=='Escape')return;
+      const wheel=panel.querySelector('.value-wheel-dialog[open]');
+      if(wheel){
+        event.preventDefault();
+        wheel.close();
+        return;
+      }
+      if(panel.querySelector('[popover]:popover-open'))return;
       event.preventDefault();
       dismiss();
       anchor.focus({preventScroll:true});

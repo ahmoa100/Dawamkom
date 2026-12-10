@@ -41,11 +41,12 @@ const workspace = {company:'Fixture',staff,locations:[{id:'a',name:'Branch A'},{
   recruitment:{version:0,candidates:[...importMatches,...largeDirectory],campaigns:[{
     id:'candidate-review-fixture',title:'ترشيح تجريبي',job:'خدمة العملاء',branch:'all',source:'jadarat',deadline:'2026-12-31',
     stages:[{id:'hr',criteria:stageCriteria.map(id=>({id,maxPoints:10}))},
-      {id:'language',label:'رسالة الواتساب بموعد الزيارة',evaluatorId:'account-owner'},{id:'manager'},{id:'decision'}],
+      {id:'language',label:'رسالة الواتساب بموعد الزيارة',evaluatorId:'account-owner'},{id:'manager',label:'دعوة للزيارة',kind:'communication',channel:'whatsapp',evaluatorId:'account-owner'},{id:'decision'}],
     scorecard:stageCriteria.map(id=>({id})),
     members:[...importMatches.slice(0,13).map(({id},index)=>({candidateId:id,stage:'hr',priority:'medium',outcome:'active',reviews:index===0?[{
       stage:'hr',by:'مقيّم تجريبي',date:'2026-12-01',stageStars:4,criteriaScores:{english:8,attire:6,communication:9,availability:7},
-    }]:[]})),{candidateId:largeDirectory[0].id,stage:'language',priority:'medium',outcome:'active',reviews:[]}],
+    }]:[]})),{candidateId:largeDirectory[0].id,stage:'language',priority:'medium',outcome:'active',reviews:[]},
+      {candidateId:largeDirectory[1].id,stage:'manager',priority:'medium',outcome:'active',reviews:[]}],
   }]}};
 for (const file of readdirSync(root).filter(name=>name.endsWith('.mjs'))) cpSync(join(root,file),join(directory,file));
 cpSync(join(root,'public'),join(directory,'public'),{recursive:true});
@@ -304,6 +305,33 @@ try {
       assert.equal(await openCard.evaluate(element=>element.open),true);
       await openCard.getByText('تم إرسال موعد الزيارة.',{exact:true}).waitFor();
       assert.equal(await openCard.locator('.candidate-stage-score-row').count(),0);
+      const appointment=page.locator('[data-recruit=board-card][data-id="'+largeDirectory[1].id+'"]');
+      await appointment.click();
+      await popup.getByRole('button',{name:'تحديد موعد',exact:true}).click();
+      await popup.locator('.date-control-display').fill('13/12/2026');
+      const time=popup.locator('[name=visitTime]');
+      const wheel=page.getByRole('dialog',{name:'اختيار الوقت'});
+      await time.click();
+      const hours=wheel.getByRole('spinbutton',{name:'الساعة'});
+      await hours.press('Escape');
+      await wheel.waitFor({state:'hidden'});
+      assert.equal(await popup.locator('[name=visitDate]').inputValue(),'2026-12-13');
+      assert.equal(await time.inputValue(),'');
+      await time.click();
+      await hours.press('Home');
+      for(let i=0;i<3;i++)await hours.press('ArrowDown');
+      await wheel.getByRole('spinbutton',{name:'الدقائق'}).press('Home');
+      await wheel.getByRole('spinbutton',{name:'الفترة'}).press('End');
+      await wheel.getByRole('button',{name:'تم',exact:true}).click();
+      assert.equal(await time.inputValue(),'16:00');
+      await popup.getByRole('button',{name:'حفظ الموعد',exact:true}).click();
+      await popup.getByRole('button',{name:'تعديل',exact:true}).waitFor();
+      const confirmed=await context.request.get(base+'api/recruitment?view=workspace&campaign=candidate-review-fixture&contact='+largeDirectory[1].id);
+      const member=(await confirmed.json()).campaigns[0].members.find(item=>item.candidateId===largeDirectory[1].id);
+      assert.ok(member);
+      assert.equal(member.stageAppointments.manager.date,'2026-12-13');
+      assert.equal(member.stageAppointments.manager.time,'16:00');
+
     }
     await page.reload();
     await page.locator('[data-recruit=mode][data-id=pool]').click();

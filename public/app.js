@@ -14,6 +14,7 @@ import {ticketWorkflowActions} from './ticket-workflow.js';
 import {runTicketWorkflowAction,ticketStageLabel,ticketPhaseLabel,ticketTime,ticketWorkflowButtons,ticketWorkflowSummary,ticketEventLabel,ticketNoticeLabel,ticketInputIso} from './ticket-workflow-view.js';
 import {followUpItems,followUpReminderDeferred,activeFollowUpTicketCount,isArchivedFollowUpTicket as ticketIsArchived,eligibleFollowUpAssignees,canManageTicketClosure} from './follow-up.js';
 import {documentDisplayName,uploadDocuments} from './document-reader.js';
+import {openDocumentShare} from './document-wallet.js';
 import {officialHolidays,holidaySettings,holidayOccurrences,officialHolidaysOn,holidayDefaultDays} from './official-holidays.js';
 import { mountManagerUX, mountRequestFilters, mountAttendanceFilters, columnChooser, resetPageFilters, fieldError, actionError, icon } from './ux.js';
 import { approvedAttendanceLeaves, attendanceCardState, attendanceReader, compareAttendanceRows, normalizeSearch, homeReviewGroups } from './ux-model.js';
@@ -4305,7 +4306,7 @@ function documents() {
     L('ابحث باسم الموقع أو اسم المستخدم','Search by website or username')+'"></label><p role="status" class="hint"></p>'+
     '<div class="wallet-account-grid" data-wallet-list></div></section>':'';
   if(!canDocuments)return start+end+(accounts||'<section class="card"><p>'+L('ليست لديك صلاحية المحفظة.','You do not have wallet access.')+'</p></section>');
-  const walletUrl = companyPrefix && new URL(companyPrefix + '/access?view=documents', location.origin).href;
+  const canShare = companyPrefix && canView && canManage && !state.companyView;
   const arabic = language === 'ar';
   const expiryStatus = document => documentExpiryStatus(document.expiresOn,state.today,documentReminderDays(state.notificationSettings),document.reminderOn);
   const documentRow = document => {
@@ -4337,8 +4338,8 @@ function documents() {
     table(['Document name','Document expiry date','Reminder status','Actions'].map(t),files.map(documentRow),
       t('No documents uploaded yet.'),'document-wallet-table') + '</details>').join('');
   return start+'<div class="actions document-wallet-toolbar">' + (canManage ? '<button type="button" class="button primary" id="open-document-upload">' + t('Upload document') +
-    '</button>' : '') + (walletUrl ? '<button type="button" class="button secondary" id="copy-document-wallet" data-wallet-url="' + esc(walletUrl) + '">' +
-      (arabic ? 'نسخ الرابط' : 'Copy link') + '</button><span id="copy-document-wallet-status" role="status"></span>' : '') +
+    '</button>' : '') + (canShare ? '<button type="button" class="button secondary" id="copy-document-wallet">'+
+      L('مشاركة المستندات برابط','Share documents by link')+'</button>' : '') +
     '</div>'+end+'<section class="card document-wallet" data-can-view="' + canView + '" data-can-manage="' + canManage + '"><div class="document-wallet-controls"></div>' +
     (branchSections || '<p class="hint">' + t('No documents uploaded yet.') + '</p>') + '</section>' + accounts +
     (canManage ? '<dialog class="catalog-dialog" id="document-upload-dialog" aria-labelledby="document-upload-title">' +
@@ -5179,15 +5180,7 @@ function render() {
     }
     mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAccounts:!$('.document-wallet')});
     const copyWallet = $('#copy-document-wallet');
-    if (copyWallet) copyWallet.onclick = async () => {
-      const status = $('#copy-document-wallet-status');
-      try {
-        await navigator.clipboard.writeText(copyWallet.dataset.walletUrl);
-        status.textContent = language === 'ar' ? 'تم نسخ الرابط' : 'Link copied';
-      } catch {
-        status.textContent = language === 'ar' ? 'تعذّر نسخ الرابط' : 'Could not copy the link';
-      }
-    };
+    if (copyWallet) copyWallet.onclick=()=>openDocumentShare(companyPrefix+'/api/documents',state.documents??[],L);
     if (documentDialog) $('#close-document-upload').onclick = () => {if(!$('#document-upload-form').dataset.busy)documentDialog.close();};
     documentDialog?.addEventListener('cancel',e=>{if($('#document-upload-form').dataset.busy)e.preventDefault();});
   }

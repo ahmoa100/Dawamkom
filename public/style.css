@@ -267,6 +267,21 @@ html.employee-page {
 .employee-portal.shared-wallet-page { padding: max(16px, env(safe-area-inset-top)) 16px 24px; }
 #shared-document-wallet { margin:0 auto; max-height:none; }
 #shared-document-wallet h1 { margin:0; font-size:1.3rem; }
+
+.wallet-share-dialog fieldset { min-inline-size:0; margin-block:12px; border:1px solid var(--line); border-radius:10px; padding:8px 12px 12px; }
+.wallet-share-choices { display:grid; gap:8px; max-block-size: min(32vh, 250px); overflow-y:auto; }
+.wallet-share-choices label { display:flex; align-items:center; gap:8px; min-block-size:40px; cursor:pointer; }
+.wallet-share-choices input { flex:none; inline-size:18px; block-size:18px; margin:0; }
+.wallet-share-choices bdi, .wallet-share-active span, .wallet-public-files bdi { overflow-wrap:anywhere; }
+.wallet-share-dialog [data-share-result]:not([hidden]) { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin-block-start:12px; }
+.wallet-share-dialog [data-share-result] label { flex:1 1 200px; min-inline-size:0; }
+.wallet-share-dialog [data-share-result] input { inline-size:100%; }
+.wallet-share-dialog [role=status]:empty { display:none; }
+.wallet-share-active { margin-block-start:16px; border-block-start:1px solid var(--line); }
+.wallet-share-active h3 { margin-block:12px 6px; }
+.wallet-share-active > div > div, .wallet-public-files li { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 0; border-block-end:1px solid var(--line); }
+.wallet-share-active button, .wallet-public-files .actions { flex:none; }
+.wallet-public-files { list-style:none; padding-inline-start:0; margin-block-end:0; }
 .employee-wallet strong, .employee-wallet-preview h2 { overflow-wrap: anywhere; }
 .employee-wallet-expiry { display:grid; justify-items:center; gap:4px; }
 .employee-wallet-expiry-value { display:flex; align-items:center; gap:4px; white-space:nowrap; font-size:.875rem; }

@@ -164,7 +164,9 @@ function openWheel(original, trigger, commit) {
  actions.append(apply);
  dialog.append(title,wheels,status,actions);
  dialog.addEventListener('close',() => {dialog.remove(); trigger.focus();},{once:true});
- document.body.append(dialog);
+ // Keep the modal inside its popover so the editor stays open.
+ const container = trigger.closest('[popover]') ?? document.body;
+ container.append(dialog);
  dialog.showModal();
  columns.forEach(column => column.initialize());
  columns[0].column.focus({preventScroll:true});
