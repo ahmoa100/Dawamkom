@@ -236,7 +236,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     const response = await (body ? saveInBackground : fetch)(scopedEndpoint(candidate), body ? {
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
       ...(body.operation==='import'?{signal:AbortSignal.timeout(30000)}:{}),
-      ...(['move-candidates','reset-evaluations','save-stage-appointment','record-visit-invitation'].includes(body.operation)?{signal:AbortSignal.timeout(15000)}:{}),
+      ...(['move-candidates','reset-evaluations','save-stage-appointment','record-visit-attendance'].includes(body.operation)?{signal:AbortSignal.timeout(15000)}:{}),
       ...(['bulk-contacts','finalize-nomination','confirm-rejection-notice','resolve-contact-duplicate'].includes(body.operation)?{signal:AbortSignal.timeout(30000)}:{}),
       ...(body.stageStars!==undefined||body.stageCriterionStars!==undefined||body.evaluationStageId!==undefined?{signal:AbortSignal.timeout(15000)}:{}),
     } : {cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -1199,6 +1199,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     if (!item || !boardMatches(item)) return '';
     const index=current.stages.findIndex(stage=>stage.id===record.stage), stage=current.stages[index];
     const canContact=canContactInStage(stage,record,item);
+    const whatsapp=canContact&&stage.channel==='whatsapp';
+    const canRecordAttendance=whatsapp&&!item.removedFromContactsOn&&Boolean(current.stages[index+1]);
     const editable=data.access.edit&&!item.excluded;
     const decisionStage=isFinalDecisionStage(current.stages,stage);
     const canDecide=editable&&data.access.decide&&decisionStage&&record.outcome==='active'&&!record.pendingRejection;
@@ -1257,11 +1259,59 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       (record.pendingRejection?'<p class="hint">'+rejectionMarker+' '+rejectionLabel+'</p>':'')+activeStage+path+'</div>'+
       '<footer class="recruitment-inspector-actions">'+
       (canNotify?button('رسالة الاستبعاد عبر واتساب','board-rejection-message',true):canDecide?button('النتيجة','board-decision',true)+(evaluateCurrent?reviewButton(stage):''):
+        whatsapp?'<div class="recruitment-visit-controls">'+
+          '<button type="button" class="button secondary" data-recruit="board-contact">'+stageChannelIcon('whatsapp')+'واتساب</button>'+
+          (canRecordAttendance?button('حضر','board-attended',true):'')+'</div>':
         canContact?button('إعداد الإرسال','board-contact',true):
         evaluateCurrent?button(stage?.criteria?.length?'تسجيل تقييم':'إضافة ملاحظة','board-review',true):
         upcoming.length===1?reviewButton(upcoming[0],true):'')+
-      button('تفاصيل المرشح','board-details',!(canNotify||canDecide||canContact||evaluateCurrent||upcoming.length===1))+'</footer></aside>';
+      button('تفاصيل المرشح','board-details',!(canNotify||canDecide||canContact||evaluateCurrent||upcoming.length===1))+
+      (canRecordAttendance?'<p class="recruitment-move-feedback" data-visit-attendance-status role="status"></p>':'')+'</footer></aside>';
   };
+  async function recordBoardAttendance(control) {
+    const current=campaign(), item=person(boardId);
+    const member=item&&current?.members.find(row=>row.candidateId===item.id);
+    const index=current?.stages.findIndex(step=>step.id===member?.stage)??-1;
+    const stage=current?.stages[index], next=current?.stages[index+1];
+    if(!member||!next||stage?.channel!=='whatsapp'||item.removedFromContactsOn||!canContactInStage(stage,member,item))return;
+    const status=control.closest('footer').querySelector('[data-visit-attendance-status]');
+    if(writes||movePending||routinePending||bulkPending||reordering){
+      status.textContent='انتظر تأكيد التعديل الجاري ثم حاول مجددًا.';
+      return;
+    }
+    const finish=beginSaveControl(control);
+    if(!finish)return;
+    const id=control.dataset.attendanceId??=crypto.randomUUID();
+    status.textContent='جارٍ تسجيل الحضور…';
+    writes++;
+    try {
+      data=await api({operation:'record-visit-attendance',version:data.version,id,
+        campaignId:current.id,candidateId:item.id,stageId:stage.id,nextStageId:next.id});
+    } catch(error) {
+      const latest=await api(undefined,item.id).catch(()=>null);
+      const stored=latest?.campaigns.find(entry=>entry.id===current.id)?.members.find(entry=>entry.candidateId===item.id);
+      if(stored?.visitResponse?.id!==id){
+        if(latest)data=latest;
+        const message=latest
+          ? (error.status>=400&&error.status<500?error.message:'تعذّر تسجيل الحضور. حاول مرة أخرى.')
+          : 'تعذّر تأكيد تسجيل الحضور. تحقق من الاتصال ثم حاول مرة أخرى.';
+        if(stored&&stored.stage!==stage.id&&host.isConnected&&campaignId===current.id){
+          moveFeedback={campaignId:current.id,text:message,failed:true};
+          draw();
+        }else status.textContent=message;
+        return;
+      }
+      data=latest;
+    } finally {
+      writes--;
+      finish();
+    }
+    void refreshNotices?.();
+    if(host.isConnected&&campaignId===current.id){
+      moveFeedback={campaignId:current.id,text:'تم تسجيل الحضور. انتقل المرشح إلى '+stageName(next)+' وبدأت مهلة الرد.'};
+      draw();
+    }
+  }
   async function saveStageAppointment(item,current,stage,date,time) {
     if (!date || !time) throw Error('حدد تاريخ الزيارة ووقتها.');
     if (writes || movePending || routinePending || bulkPending || reordering)
@@ -1338,7 +1388,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       [['ar','الرسالة بالعربية'],['en','الرسالة بالإنجليزية']].map(([value,title])=>'<label>'+title+
         '<textarea name="message-'+value+'" lang="'+value+'" dir="'+(value==='ar'?'rtl':'ltr')+'" rows="4" maxlength="1300">'+
         esc(drafts[value])+'</textarea></label>').join('');
-    let opened=false, visitSubmission;
+    let opened=false;
     const dialog=drawer('إرسال عبر '+channel,'<form class="stage-message-form" data-ux-no-draft>'+
       '<div class="stage-message-body">'+nominationIdentity(item,stageName(stage))+
       '<dl class="nomination-data nomination-surface"><div><dt>'+(whatsapp?'رقم واتساب':'البريد الإلكتروني')+'</dt><dd><bdi dir="ltr">'+esc(recipient||'—')+'</bdi></dd></div>'+
@@ -1349,7 +1399,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       (whatsapp?whatsappDrafts:'<label>رسالة المرشح<textarea name="message" rows="5" maxlength="1000" required>'+esc(initial)+'</textarea></label>')+
       '<p class="hint">'+(!hasAddress?(whatsapp?'أضف رقم الجوال في بيانات المرشح.':'أضف البريد الإلكتروني في بيانات المرشح.'):
         (whatsapp?'أكمل الإرسال في '+(whatsappWeb?'واتساب ويب':'واتساب')+'.':'يفتح تطبيق البريد لإكمال الإرسال.')+
-        (next?' ينتقل المرشح إلى المرحلة التالية بعد فتح الرسالة.':''))+'</p></div>'+
+        (next?(whatsapp?' استخدم «حضر» في بطاقة المرشح عند حضوره.':' ينتقل المرشح إلى المرحلة التالية بعد فتح الرسالة.') :''))+'</p></div>'+
       '<footer class="stage-review-footer"><p role="alert"></p><div>'+
       '<button type="submit" class="button primary"'+(hasAddress?'':' disabled')+'>'+(whatsapp?'فتح واتساب':'إرسال عبر '+channel)+'</button></div></footer></form>',
       async(values,form)=>{
@@ -1362,7 +1412,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
           !canContactInStage(activeStage,member,candidate)||activeStage.channel!==stage.channel||
           live.stages[liveIndex+1]?.id!==next?.id||!opened&&(whatsapp?phoneKey(candidate.phone):candidate.email?.trim())!==destination)
           throw Error('تغيّرت بيانات المرشح. افتح الرسالة من المرحلة الحالية.');
-        if((next||appointment)&&(movePending||writes||routinePending||bulkPending||reordering))
+        if(!whatsapp&&next&&(movePending||writes||routinePending||bulkPending||reordering))
           throw Error('انتظر تأكيد التعديل الجاري ثم حاول مجددًا.');
         if(!opened){
           const language=whatsapp?values.get('messageLanguage'):null;
@@ -1383,30 +1433,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
           target.opener=null;
           target.location.replace(url);
           opened=true;
-          if(whatsapp&&appointment){
-            visitSubmission={operation:'record-visit-invitation',id:crypto.randomUUID(),
-              campaignId:current.id,candidateId:item.id,stageId:stage.id,nextStageId:next?.id,language,
-              date:appointment.date,time:appointment.time,phone:destination};
-            form.querySelectorAll('[name=messageLanguage]').forEach(input=>{input.disabled=true;});
-            form.querySelectorAll('textarea').forEach(input=>{input.readOnly=true;});
-          }
         }
-        if(visitSubmission){
-          try {
-            await update(visitSubmission);
-          } catch(error) {
-            const latest=await api(undefined,item.id).catch(()=>null);
-            const stored=latest?.campaigns.find(entry=>entry.id===current.id)?.members.find(entry=>entry.candidateId===item.id);
-            if(stored?.visitResponse?.id!==visitSubmission.id){
-              if(latest)data=latest;
-              form.querySelector('button[type=submit]').textContent='إعادة محاولة الحفظ';
-              throw Error('فُتح واتساب. تعذّر تأكيد حفظ مهلة الرد. حاول الحفظ مرة أخرى.');
-            }
-            data=latest;
-          }
-          moveFeedback={campaignId:current.id,text:'بدأت متابعة الرد على المرشح.'};
-          void refreshNotices?.();
-        } else if(next && !(await moveCandidates(live,[item.id],next.id,{contactStageId:stage.id}))){
+        if(!whatsapp&&next&&!(await moveCandidates(live,[item.id],next.id,{contactStageId:stage.id}))){
           form.querySelector('button[type=submit]').textContent='إعادة محاولة النقل';
           throw Error('فُتحت نافذة الإرسال. تعذّر تأكيد نقل المرشح.');
         }
@@ -3159,6 +3187,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       showBoardPopover(control,event.detail===0);
     }
     else if(action==='board-appointment') editBoardAppointment(control);
+    else if(action==='board-attended') void recordBoardAttendance(control);
     else if(action==='board-contact'){
       const item=person(id||boardId), current=campaign();
       const member=item&&current?.members.find(row=>row.candidateId===item.id);

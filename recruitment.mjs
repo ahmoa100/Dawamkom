@@ -80,7 +80,7 @@ export function recruitmentVisitResponseAlerts(data,viewer,{now=Date.now(),branc
       const due=Date.parse(response.dueAt);
       if(!Number.isFinite(due)||now<due-visitResponseReminderDays*visitResponseDay)continue;
       const evaluator=campaign.stages.find(stage=>stage.id===member.stage)?.evaluatorId;
-      if(viewer!=='account-owner'&&viewer!==rejectionActor(response.openedBy)&&viewer!==evaluator)continue;
+      if(viewer!=='account-owner'&&viewer!==rejectionActor(response.attendedBy??response.openedBy)&&viewer!==evaluator)continue;
       const pending=member.pendingRejection;
       if(pending?.reviewerIds?.includes(viewer)&&(!pending.dueAt||Date.parse(pending.dueAt)<=due))continue;
       const overdue=now>=due;
@@ -612,24 +612,22 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       member.stageAppointments={...member.stageAppointments,[stage.id]:{
         date,time,updatedAt:new Date().toISOString(),updatedBy:actorId,
       }};
-    } else if (body.operation === 'record-visit-invitation') {
+    } else if (body.operation === 'record-visit-attendance') {
       const stageIndex=campaign.stages.findIndex(step=>step.id===body.stageId);
       const stage=campaign.stages[stageIndex], next=campaign.stages[stageIndex+1];
-      const appointment=member?.stageAppointments?.[body.stageId];
       require(stage?.kind==='communication'&&stage.channel==='whatsapp'&&member?.stage===stage.id&&
-        member.outcome==='active'&&!member.pendingRejection&&!candidate.excluded&&!candidate.doNotContact&&
-        !candidate.removedFromContactsOn&&candidatePhone(candidate.phone)===body.phone&&/^[1-9]\d{7,14}$/.test(body.phone),
-        'تغيّرت مرحلة التواصل أو بيانات المرشح. افتح الرسالة من جديد.');
+        member.outcome==='active'&&!member.pendingRejection&&candidate&&!candidate.excluded&&!candidate.doNotContact&&
+        !candidate.removedFromContactsOn&&next&&next.id===body.nextStageId,
+        'تغيّرت مرحلة المرشح أو مسار الترشيح. حدّث البطاقة وحاول مرة أخرى.');
       require(!stage.evaluatorId||stage.evaluatorId===access.evaluatorId||access.contactAcrossStages,
-        'التواصل متاح لمسؤول المرحلة أو المدير العام المخوّل.');
-      require(appointment&&appointment.date===body.date&&appointment.time===body.time&&next?.id===body.nextStageId,
-        'تغيّر الموعد أو مسار الترشيح. افتح الرسالة من جديد.');
-      require(['ar','en'].includes(body.language)&&typeof body.id==='string'&&
+        'تسجيل الحضور متاح لمسؤول المرحلة أو المدير العام المخوّل.');
+      require(typeof body.id==='string'&&
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(body.id),
-        'تحقق من لغة الرسالة.');
-      member.visitResponse={id:body.id,dueAt:visitResponseDeadline(appointment),openedAt:new Date().toISOString(),
-        openedBy:actorId,language:body.language,stageId:stage.id};
-      if(next)member.stage=next.id;
+        'تعذّر التحقق من طلب تسجيل الحضور. حاول مرة أخرى.');
+      const attendedAt=Date.now();
+      member.visitResponse={id:body.id,dueAt:visitResponseDeadline(attendedAt),attendedAt:new Date(attendedAt).toISOString(),
+        attendedBy:actorId,stageId:stage.id};
+      member.stage=next.id;
     } else if (body.operation === 'advance-visible' || body.operation === 'move-candidates') {
       const advance=body.operation==='advance-visible';
       const stageIndex=campaign.stages.findIndex(stage=>stage.id===body.stage);
@@ -646,7 +644,7 @@ export function updateRecruitment(data, body, actor, today, branches, access, ac
       if(body.contactStageId!==undefined){
         const index=campaign.stages.findIndex(stage=>stage.id===body.contactStageId);
         const from=campaign.stages[index];
-        require(!advance && from?.kind==='communication' && campaign.stages[index+1]?.id===next.id &&
+        require(!advance && from?.kind==='communication' && from.channel==='email' && campaign.stages[index+1]?.id===next.id &&
           moving.length===1 && moving[0].stage===from.id && !contacts.get(moving[0].candidateId).doNotContact,
           'تغيّرت مرحلة التواصل أو حالة المرشح. افتح الرسالة من جديد.');
         require(!from.evaluatorId || from.evaluatorId===access.evaluatorId || access.contactAcrossStages,

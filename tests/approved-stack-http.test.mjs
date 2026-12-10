@@ -1370,13 +1370,33 @@ test('HTTP wallet links open without login and grant access only to explicitly s
    data:Buffer.from('%PDF-1.4 renewed').toString('base64'),expiresOn:''})).status,200);
  assert.equal((await open(new URL(stale.data.path+'?id=first',base))).status,404);
  assert.equal((await open(base+'/documents/shared/'+'a'.repeat(64))).status,404);
+ const copyBranches=(who,extra)=>call(route,who,{action:'create',scope:'branch-documents',...extra});
+ assert.equal((await copyBranches(null)).status,401);
+ assert.equal((await copyBranches('hr')).status,403);
+ assert.equal((await copyBranches('owner',{ids:['company-only']})).status,400);
+ const branches=await copyBranches('owner');
+ assert.equal(branches.status,201);
+ const branchLink=new URL(branches.data.path,base).href;
+ const branchPage=await open(branchLink);
+ assert.equal(branchPage.status,200);
+ const branchHtml=await branchPage.text();
+ assert.equal((branchHtml.match(/class="wallet-public-branch"/g)||[]).length,2);
+ assert.match(branchHtml,/الترخيص المجدد/);
+ assert.match(branchHtml,/PRIVATE-FIXTURE/);
+ assert.doesNotMatch(branchHtml,/مستند الإدارة|company-auth/);
+ assert.equal((await open(branchLink+'?id=first')).status,200);
+ assert.equal((await open(branchLink+'?id=second')).status,200);
+ assert.equal((await open(branchLink+'?id=company-only')).status,404);
+ assert.equal((await call(route,'owner',{action:'revoke',id:branches.data.id})).status,200);
+ assert.equal((await open(branchLink)).status,404);
 },w=>{
  Object.assign(w.rolePermissions.HR.values,{documents:true,documentsManage:false});
  w.documentShares=[{id:'expired',tokenHash:createHash('sha256').update('a'.repeat(64)).digest('hex'),
    issuerId:null,expiresAt:Date.now()-1000,files:[{id:'first',updatedAt:null}]}];
  w.documents=[
-  {id:'first',name:'الترخيص التجريبي',mime:'application/pdf',data:Buffer.from('%PDF-1.4 fictional').toString('base64')},
-  {id:'second',name:'PRIVATE-FIXTURE',mime:'application/pdf',data:Buffer.from('%PDF-1.4 private').toString('base64')},
+  {id:'first',name:'الترخيص التجريبي',branchId:'a',mime:'application/pdf',data:Buffer.from('%PDF-1.4 fictional').toString('base64')},
+  {id:'second',name:'PRIVATE-FIXTURE',branchId:'b',mime:'application/pdf',data:Buffer.from('%PDF-1.4 private').toString('base64')},
+  {id:'company-only',name:'مستند الإدارة',mime:'application/pdf',data:Buffer.from('%PDF-1.4 internal').toString('base64')},
  ];
 }));
 
@@ -2414,12 +2434,15 @@ test('HTTP recruitment records upcoming evaluations under their assigned stages 
  }]};
 }));
 
-test('HTTP recruitment lets the authorized general manager advance communication stages assigned to someone else',async()=>fixture(async({call,read})=>{
+test('HTTP recruitment lets the authorized general manager record visits for stages assigned to someone else',async()=>fixture(async({call,read})=>{
  const route='/api/recruitment';
  const state=async who=>(await call(route,who)).data;
  const before=read().recruitment.campaigns[0].stages;
  const move=(who,body)=>call(route,who,{operation:'move-candidates',version:read().recruitment.version,
   campaignId:'campaign',candidateIds:['candidate'],contactStageId:'wa',stage:'email',...body});
+ const attend=(who,body)=>call(route,who,{operation:'record-visit-attendance',version:read().recruitment.version,
+  campaignId:'campaign',candidateId:'candidate',stageId:'wa',nextStageId:'email',
+  id:'12345678-1234-4123-8123-123456789abc',...body});
  assert.equal((await state('m')).access.contactAcrossStages,true);
  assert.equal((await state('hr')).access.contactAcrossStages,false);
  assert.equal((await state('other')).access.contactAcrossStages,false);
@@ -2428,10 +2451,13 @@ test('HTTP recruitment lets the authorized general manager advance communication
  assert.equal((await move('other',{contactAcrossStages:true})).status,400);
  assert.equal((await move('m',{stage:'interview'})).status,400);
  assert.equal((await move('m',{candidateIds:['blocked']})).status,400);
- assert.equal((await move('m')).status,200);
  assert.equal((await move('m')).status,400);
+ assert.equal((await attend('s')).status,403);
+ assert.equal((await attend('other')).status,400);
+ assert.equal((await attend('m')).status,200);
+ assert.equal((await attend('m')).status,400);
  assert.equal((await move('m',{contactStageId:'email',stage:'interview'})).status,200);
- assert.equal((await move('hr',{candidateIds:['assigned']})).status,200);
+ assert.equal((await attend('hr',{candidateId:'assigned',id:'12345678-1234-4123-8123-123456789abd'})).status,200);
  const score=await call(route,'m',{operation:'review',version:read().recruitment.version,campaignId:'campaign',
   candidateId:'candidate',stage:'interview',priority:'medium',outcome:'active',rating:'',note:'',stageCriterionStars:{communication:8}});
  assert.equal(score.status,400);
@@ -3872,7 +3898,8 @@ test('during-work permission excuses an empty shift without recording attendance
   assert.deepEqual([...split.absent].map(shift=>shift.period.id),['pm']);
 });
 
-test('recruitment visit appointment is validated, scoped and retained after WhatsApp stage advancement',async()=>fixture(async({call,read})=>{
+const visitAttendanceTestTime=Date.now()-60_000;
+test('recruitment keeps scheduled visits in place until attendance starts the response deadline',async()=>fixture(async({call,read})=>{
  const route='/api/recruitment';
  const save={operation:'save-stage-appointment',version:0,campaignId:'visit',candidateId:'candidate',
    stageId:'invite',date:'2026-12-13',time:'16:00'};
@@ -3893,32 +3920,36 @@ test('recruitment visit appointment is validated, scoped and retained after What
  const stale=await call(route,'hr',{...save,time:'17:00'});
  assert.equal(stale.status,400);
  assert.match(stale.data.error,/تغيّرت بيانات التوظيف/);
- const open={operation:'record-visit-invitation',version:1,campaignId:'visit',candidateId:'candidate',
-   stageId:'invite',nextStageId:'hr',date:save.date,time:save.time,phone:'966500001230',language:'en',
+ const attend={operation:'record-visit-attendance',version:1,campaignId:'visit',candidateId:'candidate',
+   stageId:'invite',nextStageId:'hr',
    id:'12345678-1234-4123-8123-123456789abc'};
- for(const [actor,patch] of [['other',{}],['hr',{time:'15:00'}],['hr',{phone:'966500001239'}],['hr',{language:'th'}]]){
-   assert.equal((await call(route,actor,{...open,...patch})).status,400);
+ for(const [actor,patch] of [['other',{}],['hr',{nextStageId:'different'}],['hr',{candidateId:'blocked'}],
+   ['hr',{id:'invalid'}],['hr',{operation:'record-visit-invitation'}]]){
+   assert.equal((await call(route,actor,{...attend,...patch})).status,400);
  }
- assert.equal(read().recruitment.campaigns[0].members[0].visitResponse,undefined);
- assert.equal((await call(route,'hr',open)).status,200);
+ assert.deepEqual(read().recruitment.campaigns[0].members[0],saved);
+ assert.equal((await call(route,'hr',attend)).status,200);
  const after=read().recruitment.campaigns[0].members[0];
  assert.equal(after.stage,'hr');
  assert.deepEqual(after.stageAppointments,saved.stageAppointments);
- assert.equal(after.visitResponse.id,open.id);
- assert.equal(after.visitResponse.language,'en');
- assert.equal(after.visitResponse.dueAt,'2026-12-27T13:00:00.000Z');
- assert.equal((await call(route,'hr',{...open,version:2})).status,400);
+ assert.equal(after.visitResponse.id,attend.id);
+ assert.equal(after.visitResponse.attendedBy,'employee:hr');
+ const attendedAt=Date.parse(after.visitResponse.attendedAt);
+ const day=86_400_000, due=attendedAt+14*day;
+ assert.equal(attendedAt,visitAttendanceTestTime);
+ assert.equal(Date.parse(after.visitResponse.dueAt),due);
+ assert.equal((await call(route,'hr',{...attend,version:2})).status,400);
  assert.deepEqual(read().recruitment.campaigns[0].members[0].visitResponse,after.visitResponse);
  const alerts=(actor,at,branches)=>
-   recruitmentVisitResponseAlerts(read().recruitment,actor,{now:Date.parse(at),branches});
- assert.deepEqual(alerts('hr','2026-12-24T12:59:59Z',['a']),[]);
- assert.equal(alerts('hr','2026-12-24T13:00:00Z',['a'])[0].overdue,false);
- assert.equal(alerts('account-owner','2026-12-27T13:00:00Z')[0].overdue,true);
- assert.deepEqual(alerts('hr','2026-12-27T13:00:00Z',['b']),[]);
- assert.deepEqual(alerts('other','2026-12-27T13:00:00Z',['a','b']),[]);
+   recruitmentVisitResponseAlerts(read().recruitment,actor,{now:at,branches});
+ assert.deepEqual(alerts('hr',due-3*day-1,['a']),[]);
+ assert.equal(alerts('hr',due-3*day,['a'])[0].overdue,false);
+ assert.equal(alerts('account-owner',due)[0].overdue,true);
+ assert.deepEqual(alerts('hr',due,['b']),[]);
+ assert.deepEqual(alerts('other',due,['a','b']),[]);
  const decided=read().recruitment;
  decided.campaigns[0].members[0].outcome='hired';
- assert.deepEqual(recruitmentVisitResponseAlerts(decided,'account-owner',{now:Date.parse('2026-12-27T13:00:00Z')}),[]);
+ assert.deepEqual(recruitmentVisitResponseAlerts(decided,'account-owner',{now:due}),[]);
  assert.equal((await call(route,'hr',{...save,version:2,time:'17:00'})).status,400);
 },workspace=>{
  Object.assign(workspace.rolePermissions.HR.values,{recruitmentView:true,recruitmentEdit:true});
@@ -3929,7 +3960,7 @@ test('recruitment visit appointment is validated, scoped and retained after What
    stages:[{id:'invite',kind:'communication',channel:'whatsapp',evaluatorId:'hr'},{id:'hr'}],
    members:['candidate','blocked'].map(candidateId=>({candidateId,stage:'invite',outcome:'active',reviews:[]})),
  }]};
-}));
+},atTestTime(visitAttendanceTestTime)));
 
 
 

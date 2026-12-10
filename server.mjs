@@ -2607,14 +2607,22 @@ function sendWalletDocument(res, document, view) {
     'Content-Disposition': disposition + "; filename*=UTF-8''" + encodeURIComponent(name.toWellFormed()).replace(/['()]/g, character => '%' + character.charCodeAt(0).toString(16)) });
   return res.end(Buffer.from(document.data, 'base64'));
 }
-function sharedDocumentPage(documents) {
+function sharedDocumentPage(documents, branches) {
   const heading=documents?.length?'المستندات المشتركة':'الرابط غير متاح';
-  const content=documents?.length?'<ul class="wallet-public-files">'+documents.map(({id,name})=>{
+  const list=files=>'<ul class="wallet-public-files">'+files.map(({id,name})=>{
     const file='?id='+encodeURIComponent(id);
     return '<li><bdi>'+escape(name)+'</bdi><div class="actions">'+
       '<a class="button secondary compact" href="'+file+'&amp;view=1">عرض</a>'+
       '<a class="button secondary compact" href="'+file+'">تحميل</a></div></li>';
-  }).join('')+'</ul>':'<p>انتهت صلاحية الرابط أو لم تعد المستندات المشتركة متاحة.</p>';
+  }).join('')+'</ul>';
+  let content='<p>انتهت صلاحية الرابط أو لم تعد المستندات المشتركة متاحة.</p>';
+  if(documents.length){
+    if(branches){
+      const groups=Map.groupBy(documents,file=>file.branchId);
+      content=branches.filter(({id})=>groups.has(id)).map(({id,name})=>
+        '<section class="wallet-public-branch"><h2>'+escape(name)+'</h2>'+list(groups.get(id))+'</section>').join('');
+    }else content=list(documents);
+  }
   return '<!doctype html><html lang="ar" dir="rtl" class="employee-page" data-theme="dark"><head><meta charset="utf-8">'+
     '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">'+
     '<title>'+heading+' | دوامكم</title><script src="/theme.js"></script>'+
@@ -2627,8 +2635,13 @@ function sharedWalletDocuments(workspace, share) {
   const issuer=share.issuerId && workspace.staff.find(person=>person.id===share.issuerId && person.status==='Active');
   if (share.issuerId && !(issuer && hasRolePermission(workspace,issuer,'documents') &&
     hasRolePermission(workspace,issuer,'documentsManage'))) return [];
-  const files=new Map(share.files.map(file=>[file.id,file.updatedAt]));
-  return (workspace.documents??[]).filter(file=>files.has(file.id) && files.get(file.id)===(file.updatedAt??null));
+  const files=new Map(share.files.map(file=>[file.id,file]));
+  const branches=share.scope==='branch-documents'?new Set((workspace.locations??[]).map(branch=>branch.id)):null;
+  return (workspace.documents??[]).filter(file=>{
+    const shared=files.get(file.id);
+    return shared && shared.updatedAt===(file.updatedAt??null) &&
+      (!branches||(shared.branchId===file.branchId&&branches.has(file.branchId)));
+  });
 }
 const companyPage = (name, email, activate, unified = false, logo = '') => {
   return '<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
@@ -2795,7 +2808,8 @@ export async function handleRequest(req, res, punchBatch) {
           if (!document) return send(404,{error:'Document not found.'});
           return sendWalletDocument(res,document,url.searchParams.get('view')==='1');
         }
-        return send(documents.length?200:404,sharedDocumentPage(documents),'text/html');
+        return send(documents.length?200:404,sharedDocumentPage(documents,
+          share?.scope==='branch-documents'?(partner.workspace.locations??[]):null),'text/html');
       }
       const applicationRoute = path.match(/^\/apply\/([a-f0-9-]{36})\/?$/i);
       if (req.method === 'GET' && applicationRoute) {
@@ -3980,17 +3994,24 @@ export async function handleRequest(req, res, punchBatch) {
         await saveWorkspace({...workspace,documentShares:shares.filter(share=>share.id!==body.id)});
         return send(200,{revoked:true});
       }
-      if (body.action!=='create' || !Array.isArray(body.ids) || !body.ids.length ||
-          body.ids.length>100 || new Set(body.ids).size!==body.ids.length)
+      const wholeBranches=body.scope==='branch-documents';
+      if (body.action!=='create' || (wholeBranches?Object.hasOwn(body,'ids'):
+          (body.scope!==undefined || !Array.isArray(body.ids) || !body.ids.length ||
+          body.ids.length>100 || new Set(body.ids).size!==body.ids.length)))
         return send(400,{error:'اختر المستندات التي تريد مشاركتها.'});
-      const documents=new Map((workspace.documents??[]).map(file=>[file.id,file]));
-      if (!body.ids.every(id=>typeof id==='string'&&documents.has(id)))
+      const documents=workspace.documents??[];
+      const branches=new Set((workspace.locations??[]).map(branch=>branch.id));
+      const byId=new Map(documents.map(file=>[file.id,file]));
+      const selected=wholeBranches?documents.filter(file=>branches.has(file.branchId)):body.ids.map(id=>byId.get(id));
+      if(selected.some(file=>!file))
         return send(400,{error:'بعض المستندات لم تعد متاحة. أعد فتح القائمة.'});
+      if (!selected.length) return send(400,{error:'لا توجد مستندات في الفروع لنسخ رابطها.'});
       if (shares.length>=100) return send(409,{error:'ألغِ أحد روابط المشاركة الحالية ثم حاول مرة أخرى.'});
       const token=secret();
       const expiresAt=Date.now()+documentShareDuration;
       const share={id:randomUUID(),tokenHash:hash(token),issuerId,expiresAt,
-        files:body.ids.map(id=>({id,updatedAt:documents.get(id).updatedAt??null}))};
+        ...(wholeBranches?{scope:body.scope}:{}),
+        files:selected.map(file=>({id:file.id,updatedAt:file.updatedAt??null,...(wholeBranches?{branchId:file.branchId}:{})}))};
       await saveWorkspace({...workspace,documentShares:[share,...shares]});
       return send(201,{id:share.id,path:companyPrefix+'/documents/shared/'+token,expiresAt});
     }

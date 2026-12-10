@@ -14,7 +14,7 @@ import {ticketWorkflowActions} from './ticket-workflow.js';
 import {runTicketWorkflowAction,ticketStageLabel,ticketPhaseLabel,ticketTime,ticketWorkflowButtons,ticketWorkflowSummary,ticketEventLabel,ticketNoticeLabel,ticketInputIso} from './ticket-workflow-view.js';
 import {followUpItems,followUpReminderDeferred,activeFollowUpTicketCount,isArchivedFollowUpTicket as ticketIsArchived,eligibleFollowUpAssignees,canManageTicketClosure} from './follow-up.js';
 import {documentDisplayName,uploadDocuments} from './document-reader.js';
-import {openDocumentShare} from './document-wallet.js';
+import {bindDocumentLinkCopy,openDocumentShare} from './document-wallet.js';
 import {officialHolidays,holidaySettings,holidayOccurrences,officialHolidaysOn,holidayDefaultDays} from './official-holidays.js';
 import { mountManagerUX, mountRequestFilters, mountAttendanceFilters, columnChooser, resetPageFilters, fieldError, actionError, icon } from './ux.js';
 import { approvedAttendanceLeaves, attendanceCardState, attendanceReader, compareAttendanceRows, normalizeSearch, homeReviewGroups } from './ux-model.js';
@@ -4345,7 +4345,8 @@ function documents() {
       t('No documents uploaded yet.'),'document-wallet-table') + '</details>').join('');
   return start+'<div class="actions document-wallet-toolbar">' + (canManage ? '<button type="button" class="button primary" id="open-document-upload">' + t('Upload document') +
     '</button>' : '') + (canShare ? '<button type="button" class="button secondary" id="copy-document-wallet">'+
-      L('مشاركة المستندات برابط','Share documents by link')+'</button>' : '') +
+      L('نسخ الرابط','Copy link')+'</button><button type="button" class="button secondary compact" id="manage-document-links">'+
+      L('إدارة الروابط','Manage links')+'</button>' : '') +
     '</div>'+end+'<section class="card document-wallet" data-can-view="' + canView + '" data-can-manage="' + canManage + '"><div class="document-wallet-controls"></div>' +
     (branchSections || '<p class="hint">' + t('No documents uploaded yet.') + '</p>') + '</section>' + accounts +
     (canManage ? '<dialog class="catalog-dialog" id="document-upload-dialog" aria-labelledby="document-upload-title">' +
@@ -5186,7 +5187,9 @@ function render() {
     }
     mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAccounts:!$('.document-wallet')});
     const copyWallet = $('#copy-document-wallet');
-    if (copyWallet) copyWallet.onclick=()=>openDocumentShare(companyPrefix+'/api/documents',state.documents??[],L);
+    if (copyWallet) bindDocumentLinkCopy(copyWallet,companyPrefix+'/api/documents',L);
+    const manageLinks = $('#manage-document-links');
+    if (manageLinks) manageLinks.onclick=()=>openDocumentShare(companyPrefix+'/api/documents',state.documents??[],L);
     if (documentDialog) $('#close-document-upload').onclick = () => {if(!$('#document-upload-form').dataset.busy)documentDialog.close();};
     documentDialog?.addEventListener('cancel',e=>{if($('#document-upload-form').dataset.busy)e.preventDefault();});
   }

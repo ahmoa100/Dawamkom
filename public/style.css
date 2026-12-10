@@ -282,6 +282,8 @@ html.employee-page {
 .wallet-share-active > div > div, .wallet-public-files li { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 0; border-block-end:1px solid var(--line); }
 .wallet-share-active button, .wallet-public-files .actions { flex:none; }
 .wallet-public-files { list-style:none; padding-inline-start:0; margin-block-end:0; }
+.wallet-public-branch + .wallet-public-branch { margin-block-start:18px; }
+.wallet-public-branch h2 { font-size:1rem; margin-block:12px 0; }
 .employee-wallet strong, .employee-wallet-preview h2 { overflow-wrap: anywhere; }
 .employee-wallet-expiry { display:grid; justify-items:center; gap:4px; }
 .employee-wallet-expiry-value { display:flex; align-items:center; gap:4px; white-space:nowrap; font-size:.875rem; }
@@ -1668,6 +1670,9 @@ dialog#attendance-details-dialog {width:min(1050px,calc(100% - 32px));background
 .document-branch-group > summary {cursor:pointer;padding:12px 4px;font-weight:700;}
 .document-branch-group > summary small {margin-inline-start:6px;color:var(--muted);}
 .document-wallet-toolbar {flex-wrap:wrap;}
+.document-link-feedback { flex:1 0 100%; min-inline-size:0; font-size:.85rem; }
+.document-link-feedback:has([role=status]:empty) { display:none; }
+.document-link-feedback input:not([hidden]) { display:block; inline-size:100%; margin-block-start:6px; }
 .document-wallet-toolbar :is(#open-document-upload,#copy-document-wallet) {min-height:34px;padding-block:5px;align-self:center;}
 .management-alert-row {display:grid;justify-items:start;}
 .management-alert-row .management-alert {width:100%;}
@@ -2578,7 +2583,7 @@ html[data-theme=dark] .side-drawer:is(dialog,#period-dialog,#follow-up-workflow-
 .mobile-wallet-intro p { margin: 5px 0; overflow-wrap: anywhere; }
 .mobile-wallet-intro p:empty { display: none; }
 .mobile-wallet-intro p strong { color: var(--warning, #e9b65b); }
-.mobile-wallet-toolbar { display: flex; gap: 10px; margin-block: 16px; }
+.mobile-wallet-toolbar { display: flex; flex-wrap:wrap; gap: 10px; margin-block: 16px; }
 .mobile-wallet-toolbar a { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; }
 .mobile-wallet-toolbar a .employee-card-icon { width: 20px; height: 20px; background: none; }
 .mobile-wallet-panel { border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
@@ -4409,6 +4414,14 @@ html[data-theme="dark"] .candidate-stage-stars > span { color:#f5c16a; }
   border-block-start:1px solid var(--line);
 }
 .candidate-compact-review > footer > button { flex:1 0 auto; min-block-size:40px; margin:0; }
+.recruitment-visit-controls { display:flex; flex:2 0 auto; gap:8px; }
+.recruitment-visit-controls > button {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  flex:1 0 auto; min-block-size:40px; margin:0;
+}
+.recruitment-visit-controls svg { inline-size:16px; block-size:16px; color:var(--ui-positive); }
+.recruitment-inspector-actions [data-visit-attendance-status] { flex-basis:100%; margin:0; }
+.recruitment-inspector-actions [data-visit-attendance-status]:empty { display:none; }
 .candidate-compact-scorecard { border:1px solid var(--line); border-radius:9px; }
 .candidate-compact-scorecard > summary, .candidate-compact-score > summary { display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; }
 .candidate-compact-scorecard > summary { padding:10px; font-size:.86rem; }

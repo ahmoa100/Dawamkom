@@ -233,6 +233,68 @@ export async function showWalletPreview(file, url, L) {
 }
 
 
+export function bindDocumentLinkCopy(button, endpoint, L) {
+  const feedback=document.createElement('div');
+  feedback.className='document-link-feedback';
+  const status=document.createElement('span');
+  status.setAttribute('role','status');
+  const input=document.createElement('input');
+  input.type='url';
+  input.readOnly=true;
+  input.dir='ltr';
+  input.hidden=true;
+  input.setAttribute('aria-label',L('رابط المستندات','Document link'));
+  feedback.append(status,input);
+  button.parentElement.append(feedback);
+  button.onclick=async()=>{
+    if(button.disabled)return;
+    button.disabled=true;
+    button.setAttribute('aria-busy','true');
+    status.textContent=L('جارٍ تجهيز الرابط…','Preparing the link…');
+    const link=input.value&&!input.hidden?Promise.resolve(input.value):fetch(endpoint+'/shares',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'create',scope:'branch-documents'}),redirect:'error',signal:AbortSignal.timeout(12000),
+    }).then(async response=>{
+      const result=await response.json();
+      if(!response.ok)throw Error(result.error||L('تعذّر إنشاء الرابط.','Could not create the link.'));
+      return new URL(result.path,location.origin).href;
+    });
+    let copied;
+    if(navigator.clipboard?.write&&typeof ClipboardItem==='function'){
+      // Start the clipboard write in the click event so Safari can confirm user activation.
+      const content=link.then(url=>new Blob([url],{type:'text/plain'}));
+      void content.catch(()=>{});
+      try {
+        copied=navigator.clipboard.write([new ClipboardItem({'text/plain':content})]).then(()=>true,()=>false);
+      } catch { /* Fall back to writing plain text. */ }
+    }
+    try {
+      const url=await link;
+      if(!(await copied)){
+        try { await navigator.clipboard.writeText(url); }
+        catch {
+          input.value=url;
+          input.hidden=false;
+          input.focus();
+          input.select();
+          status.textContent=L('الرابط جاهز. انسخه من الحقل.','The link is ready. Copy it from the field.');
+          return;
+        }
+      }
+      input.hidden=true;
+      input.value='';
+      status.textContent=L('تم نسخ رابط مستندات الفروع.','Branch documents link copied.');
+    } catch(error){
+      status.textContent=error instanceof TypeError||error.name==='TimeoutError'
+        ? L('تعذّر تجهيز الرابط. تحقق من الاتصال وحاول مرة أخرى.','Could not prepare the link. Check your connection and try again.')
+        : error.message;
+    } finally {
+      button.disabled=false;
+      button.removeAttribute('aria-busy');
+    }
+  };
+}
+
 export function openDocumentShare(endpoint, documents, L) {
   const title=L('مشاركة المستندات برابط','Share documents by link');
   const dialog=employeeActionDialog(title,L('إغلاق','Close'),'wallet-share-dialog');
@@ -471,7 +533,7 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage:
       const toolbar = document.createElement('div');
       toolbar.className = 'mobile-wallet-toolbar';
       const workspace = endpoint.slice(0,-'/api/documents'.length);
-      const copy = L('مشاركة المستندات برابط','Share documents by link');
+      const copy = L('نسخ الرابط','Copy link');
       toolbar.innerHTML = (canView?'<button type="button" class="button secondary employee-wallet-icon" aria-label="'+esc(copy)+'" title="'+esc(copy)+'">'+iconBox('<svg viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2m2 6a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l2-2"/></svg>')+'</button>':'')+'<a class="button primary" href="'+esc(workspace+'/?walletUpload=1#documents')+'">'+iconBox(cardIcons.share)+L('رفع مستند','Upload document')+'</a>';
       const manageLink = document.createElement('a');
       manageLink.className = 'button secondary';
@@ -479,7 +541,7 @@ export async function renderDocumentWallet(dialog, endpoint, language, { manage:
       manageLink.textContent = L('إدارة المستندات','Manage documents');
       toolbar.append(manageLink);
       const share=toolbar.querySelector('button');
-      if(share) share.onclick=()=>openDocumentShare(endpoint,documents,L);
+      if(share) bindDocumentLinkCopy(share,endpoint,L);
       intro.append(toolbar);
     }
     update();
