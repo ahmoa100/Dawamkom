@@ -26,8 +26,8 @@ export function accountWallet(keyHex) {
       return rows.map(row=>{
         const {id,name,version}=row;
         if(!canView)return {id,name,version};
-        const {url,username}=unseal(workspaceId,row);
-        return {id,name,url,username,version};
+        const {url,username,password}=unseal(workspaceId,row);
+        return {id,name,url,username,version,hasPassword:Boolean(password)};
       });
     },
     password(workspaceId,row) { return unseal(workspaceId,row).password; },
@@ -39,15 +39,14 @@ export function accountWallet(keyHex) {
       if(body.operation!=='create'&&(body.operation!=='edit'||!previous||previous.version!==version))
         throw Object.assign(Error('تغيّر الحساب. افتحه من جديد قبل الحفظ.'),{status:409});
       const secret = previous?unseal(workspaceId,previous):{};
-      const name = readField('name',body.name);
+      const name = previous && !Object.hasOwn(body,'name') ? previous.name : readField('name',body.name);
       for(const field of fields){
         if(previous && !Object.hasOwn(body,field))continue;
         secret[field]=readField(field,body[field]);
       }
-      let url;
-      try{url=new URL(secret.url);}catch{throw Error('أدخل رابط موقع صالحًا يبدأ بـ https:// أو http://.');}
-      if(!['https:','http:'].includes(url.protocol)||url.username||url.password)
-        throw Error('أدخل رابط موقع صالحًا يبدأ بـ https:// أو http://.');
+      if(!name&&!fields.some(field=>secret[field]))
+        throw Error('أدخل معلومة واحدة على الأقل لحفظ الحساب.');
+      if(secret.url) validateUrl(secret.url);
       const row={id,name,version:(previous?.version??0)+1,sealed:seal(workspaceId,id,secret)};
       return previous?rows.map(value=>value.id===id?row:value):[...rows,row];
     }
@@ -55,7 +54,16 @@ export function accountWallet(keyHex) {
 }
 
 function readField(field,value) {
-  if(typeof value!=='string'||value.length>limits[field]||!value.trim())
+  if(value===undefined)return '';
+  if(typeof value!=='string'||value.length>limits[field])
     throw Error('تحقّق من اسم الموقع والرابط واسم المستخدم وكلمة المرور.');
+  if(!value.trim())return '';
   return field==='password'?value:value.trim();
+}
+
+function validateUrl(value) {
+  const invalid='أدخل رابط موقع صالحًا يبدأ بـ https:// أو http://.';
+  let url;
+  try{url=new URL(value);}catch{throw Error(invalid);}
+  if(!['https:','http:'].includes(url.protocol)||url.username||url.password)throw Error(invalid);
 }

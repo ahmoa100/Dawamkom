@@ -3194,7 +3194,8 @@ export async function handleRequest(req, res, punchBatch) {
     const walletScope = partner?.id ?? demoSessionId(req);
     const walletRows = workspace.walletAccounts ?? [];
     const walletList = rows => ({
-      accounts:credentialsVault.list(walletScope,rows,walletCanView),canView:walletCanView,canManage:walletCanManage
+      accounts:credentialsVault.list(walletScope,rows,walletCanView),canView:walletCanView,canManage:walletCanManage,
+      optionalFields:true
     });
     const indexedAttempts = Boolean(partner && storage?.getPunchAttempt);
     const getAttempt = async (staffId, attemptId) => {

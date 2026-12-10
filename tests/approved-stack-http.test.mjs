@@ -3828,7 +3828,7 @@ test('wallet accounts encrypt secrets and keep reading, copying, and management 
  assert.equal((await call('/api/employee/session','s')).data.walletAccounts,undefined);
  const view=(await call(route,'hr')).data;
  assert.equal(view.canManage,false);
- assert.deepEqual(view.accounts,[{id,name:values.name,url:values.url,username:values.username,version:1}]);
+ assert.deepEqual(view.accounts,[{id,name:values.name,url:values.url,username:values.username,version:1,hasPassword:true}]);
  assert.deepEqual((await call(secretRoute,'hr')).data,{password:values.password});
  assert.equal((await call(route,'hr',{operation:'edit',id,name:'Unauthorized',version:1})).status,403);
  const edit=(await call(route,'s')).data;
@@ -3843,6 +3843,33 @@ test('wallet accounts encrypt secrets and keep reading, copying, and management 
  workspace.rolePermissions.HR.values.walletAccountsView=true;
  workspace.rolePermissions.Employee={values:{walletAccountsManage:true}};
 },{DAWAMAK_WALLET_KEY:'34'.repeat(32)}));
+
+test('wallet account creation accepts any single field and preserves omitted fields on edit',async()=>fixture(async({call,read})=>{
+ const route='/api/wallet-accounts';
+ const values={name:'Portal',url:'https://wallet.example',username:'test@example.com',password:'Test-only password'};
+ const submitted=Object.entries(values);
+ for(const [index,[field,value]] of submitted.entries()){
+   const id=attemptId(350+index);
+   const created=await call(route,'owner',{operation:'create',id,[field]:value});
+   assert.equal(created.status,200);
+   const row=created.data.accounts.find(item=>item.id===id);
+   assert.equal(row.name,field==='name'?value:'');
+   assert.equal(row.url,field==='url'?value:'');
+   assert.equal(row.username,field==='username'?value:'');
+   assert.equal(row.hasPassword,field==='password');
+   const secret=await call(route+'?password=1&id='+id,'owner');
+   assert.equal(secret.data.password,field==='password'?value:'');
+ }
+ const id=attemptId(360);
+ assert.equal((await call(route,'owner',{operation:'create',id,name:'  ',url:'',username:'',password:''})).status,400);
+ assert.equal((await call(route,'owner',{operation:'create',id,username:17})).status,400);
+ assert.equal((await call(route,'owner',{operation:'create',id,url:'ftp://wallet.example',name:'Portal'})).status,400);
+ assert.equal(read().walletAccounts.length,submitted.length);
+ const changed=await call(route,'owner',{operation:'edit',id:attemptId(353),name:'Renamed portal',version:1});
+ assert.equal(changed.status,200);
+ assert.equal(changed.data.accounts.at(-1).hasPassword,true);
+ assert.equal((await call(route+'?password=1&id='+attemptId(353),'owner')).data.password,values.password);
+},undefined,{DAWAMAK_WALLET_KEY:'34'.repeat(32)}));
 
 
 test('during-work permission removes absence only after final approval and preserves the checkout',async()=>fixture(async({call,read,yesterday})=>{

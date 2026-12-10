@@ -20,6 +20,7 @@ export function mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAc
   const endpoint=companyPrefix+'/api/wallet-accounts';
   const labels={url:L('رابط الموقع','Website URL'),username:L('اسم المستخدم','Username'),password:L('كلمة المرور','Password')};
   const masked='••••••••••••';
+  const untitled=L('حساب بدون اسم','Unnamed account');
   let snapshot;
   let loaded;
   let active;
@@ -37,15 +38,17 @@ export function mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAc
 
   const action=(name,label,attrs)=>'<button class="button secondary compact wallet-account-icon" type="button" '+attrs+
     ' title="'+esc(label)+'" aria-label="'+esc(label)+'">'+icon(name)+'</button>';
-  const field=(key,value,extras='')=>'<div class="wallet-account-row'+(key==='url'?' wallet-account-site':'')+'"><div><dt>'+labels[key]+'</dt>'+
-    (value===undefined?'':'<dd><bdi data-account-value="'+key+'">'+esc(value)+'</bdi></dd>')+'</div><div class="wallet-account-tools">'+extras+
-    action('copy',L('نسخ ','Copy ')+labels[key],'data-account-copy="'+key+'"')+'</div></div>';
+  const field=(key,value,available,extras='')=>'<div class="wallet-account-row'+(key==='url'?' wallet-account-site':'')+'"><div><dt>'+labels[key]+'</dt>'+
+    (available&&key==='url'?'':'<dd><bdi data-account-value="'+key+'">'+esc(available?value:L('غير مضاف','Not set'))+'</bdi></dd>')+
+    '</div><div class="wallet-account-tools">'+(available?extras+
+    action('copy',L('نسخ ','Copy ')+labels[key],'data-account-copy="'+key+'"'):'')+'</div></div>';
   function card(account){
     return '<article class="wallet-account-card" data-wallet-id="'+esc(account.id)+'"><header><div><span class="wallet-account-mark">'+
-      icon('key')+'</span><h2>'+esc(account.name)+'</h2></div>'+
+      icon('key')+'</span><h2>'+esc(account.name||untitled)+'</h2></div>'+
       (snapshot.canManage?'<button type="button" class="button secondary compact" data-edit-account>'+icon('edit')+
         L('تعديل','Edit')+'</button>':'')+'</header>'+
-      (snapshot.canView?'<dl>'+field('url')+field('username',account.username)+field('password',masked,
+      (snapshot.canView?'<dl>'+field('url',null,Boolean(account.url))+field('username',account.username,Boolean(account.username))+
+        field('password',masked,account.hasPassword!==false,
         action('eye',L('إظهار كلمة المرور','Show password'),'data-account-reveal aria-pressed="false"'))+'</dl>':'')+'</article>';
   }
   function render(){
@@ -53,7 +56,7 @@ export function mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAc
     add.hidden=!snapshot?.canManage;
     if(!snapshot)return;
     const term=search.value.trim().toLocaleLowerCase();
-    const rows=snapshot.accounts.filter(item=>[item.name,item.url,item.username].some(value=>value?.toLocaleLowerCase().includes(term)));
+    const rows=snapshot.accounts.filter(item=>[item.name||untitled,item.url,item.username].some(value=>value?.toLocaleLowerCase().includes(term)));
     list.innerHTML=rows.length?rows.map(card).join(''):
       '<p class="hint">'+(term?L('لا توجد حسابات مطابقة.','No matching accounts.'):L('لا توجد حسابات بعد.','No accounts yet.'))+'</p>';
     for(const button of list.querySelectorAll('[data-account-copy]'))bindCopyIndicator(button);
@@ -97,11 +100,12 @@ export function mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAc
     dialog.className='catalog-dialog side-drawer wallet-account-editor';
     dialog.setAttribute('aria-label',title);
     const preserve=L('اتركه فارغًا للإبقاء على الحالي','Leave blank to keep the current value');
+    const optional=L('اختياري','Optional');
     dialog.innerHTML='<header><h2>'+title+'</h2>'+action('close',L('إغلاق','Close'),'data-close')+'</header><form>'+
-      '<label>'+L('اسم الموقع','Website name')+'<input name="name" required maxlength="160" value="'+esc(account?.name??'')+'"></label>'+
+      '<label>'+L('اسم الموقع','Website name')+'<input name="name" placeholder="'+esc(optional)+'" maxlength="160" value="'+esc(account?.name??'')+'"></label>'+
       ['url','username','password'].map(key=>'<label>'+labels[key]+'<input name="'+key+'" dir="ltr" autocomplete="off" '+
         (key==='url'?'type="url" maxlength="2048"':key==='password'?'type="password" maxlength="1024"':'maxlength="512"')+
-        (account?' placeholder="'+esc(preserve)+'"':' required')+
+        ' placeholder="'+esc(account?preserve:optional)+'"'+
         ' value="'+esc(key==='password'?'':account?.[key]??'')+'"></label>').join('')+
       '<p role="alert"></p><div class="actions"><button type="submit" class="button primary">'+L('حفظ الحساب','Save account')+
       '</button><button class="button secondary" type="button" data-close>'+L('إلغاء','Cancel')+'</button></div></form>';
@@ -119,6 +123,8 @@ export function mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAc
       message.textContent='';
       if(account)for(const key of Object.keys(labels))if(values[key]==='')delete values[key];
       try{
+        if(!account&&!Object.values(values).some(value=>value.trim()))
+          throw Error(L('أدخل معلومة واحدة على الأقل لحفظ الحساب.','Enter at least one detail to save the account.'));
         snapshot=await request('',{operation:account?'edit':'create',id,version:account?.version,...values});
         clearReveal();
         await close();
