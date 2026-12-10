@@ -19,8 +19,11 @@ export function createPickerWheel(fields,title,values,initial) {
   wheel.append(...options);
   fields.append(wheel);
   const rowHeight = () => options[0].offsetHeight;
-  const index = () => Math.max(0,Math.min(values.length-1,Math.round(wheel.scrollTop/rowHeight())));
   let active;
+  const index = () => {
+    const height = rowHeight();
+    return height ? Math.max(0,Math.min(values.length-1,Math.round(wheel.scrollTop/height))) : active ?? initial;
+  };
   const sync = () => {
     const selected = index();
     if (active===selected) return;
@@ -116,14 +119,18 @@ function openWheel(original, trigger, commit) {
   column.setAttribute('aria-valuemin',values[0]);
   column.setAttribute('aria-valuemax',values.at(-1));
   column.tabIndex = 0;
-  const index = () => Math.max(0, Math.min(values.length - 1, Math.round(column.scrollTop / column.firstElementChild.offsetHeight)));
+  const initialIndex = Math.max(0,values.indexOf(selected));
+  let highlighted;
+  const index = () => {
+   const height = column.firstElementChild.offsetHeight;
+   return height ? Math.max(0, Math.min(values.length - 1, Math.round(column.scrollTop / height))) : highlighted ?? initialIndex;
+  };
   const items = values.map((option, i) => {
    const item = button(format(option), () => move(i));
    item.tabIndex = -1;
    return item;
   });
   column.append(...items);
-  let highlighted;
   function paint() {
    const current = index();
    if (highlighted !== undefined) items[highlighted].classList.remove('is-current');
@@ -144,7 +151,7 @@ function openWheel(original, trigger, commit) {
    event.preventDefault();
    move(target);
   });
-  columns.push({column,values,index,initialize:() => move(Math.max(0,values.indexOf(selected)))});
+  columns.push({column,values,index,initialize:() => move(initialIndex)});
   wheels.append(column);
  }
  function finish(selected) {
