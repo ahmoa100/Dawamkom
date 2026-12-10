@@ -366,6 +366,10 @@ function requestStatus(request, now = Date.now()) {
   const pendingSince = requestTimestamp(request.approvalStepStartedAt ?? request.submittedAt, request.submittedOn);
   return request.status === 'Pending' && now - pendingSince >= 3 * dayMilliseconds ? 'Cancelled' : request.status;
 }
+function canReviewPendingTeamRequest(workspace, employee, request, directReport, now) {
+  return requestStatus(request, now) === 'Pending' &&
+    (request.approvalSteps ? eligibleApprover(employee,workspace) && approvalStepMembers(workspace,request).includes(employee.id) : directReport);
+}
 function employeeLeaveHistory(employee, ownRequests, leaveTypes, now) {
   const dated = item => validDate(item.date) && validDate(item.end ?? item.date);
   const row = (item, id, status) => ({
@@ -3599,10 +3603,25 @@ export async function handleRequest(req, res, punchBatch) {
         staff: current.staff.map(({ id, name, nameAr, nameEn, jobTitle, managerId }) => ({ id, name, nameAr, nameEn, jobTitle, managerId })) });
     }
     if (req.method === 'GET' && (path.startsWith('/api/request-attachment/') || path.startsWith('/api/employee/request-attachment/'))) {
-      const own=path.startsWith('/api/employee/');
-      const attachment = (own?workspace:visibleWorkspace(demo?.state ?? workspace)).requests.find(item => item.id === path.split('/').at(-1) && (!own || employee && item.staffId===employee.id))?.attachment;
+      const employeeRoute = path.startsWith('/api/employee/');
+      const requestId = path.split('/').at(-1);
+      let attachment;
+      if (employeeRoute) {
+        const request = employee && workspace.requests.find(item => item.id === requestId);
+        if (request?.attachment) {
+          const person = workspace.staff.find(item => item.id === request.staffId);
+          const inScope = !branchManager || (person && managesBranch(branchManager,person.branchId));
+          const directReport = canReviewTeam(employee,workspace) && isDirectReport(person,employee);
+          if (request.staffId === employee.id || (inScope && (directReport ||
+            canReviewPendingTeamRequest(workspace,employee,request,directReport,Date.now())))) {
+            attachment = request.attachment;
+          }
+        }
+      } else {
+        attachment = visibleWorkspace(demo?.state ?? workspace).requests.find(item => item.id === requestId)?.attachment;
+      }
       if (!attachment) return send(404, { error: 'Attachment not found.' });
-      const filename = encodeURIComponent(attachment.name).replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16));
+      const filename = encodeURIComponent(attachment.name.toWellFormed()).replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16));
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': "attachment; filename*=UTF-8''" + filename,
         'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       return res.end(Buffer.from(attachment.data, 'base64'));
@@ -3713,12 +3732,12 @@ export async function handleRequest(req, res, punchBatch) {
         const person = staffById.get(staffId);
         return {id,staffId,approvalIndex,type,date,end,status,submittedOn,submittedAt,note,loanAmount,repaymentInstallments,periodId,periodName,punchSiteName,proposedIn,proposedOut,periodCorrections,correctionReason,excuseType,excuseTime,
           autoApproved,decidedAt,rejectionNote,approvalSteps:approvalTrace(request),
+          ...(request.attachment?.name ? {attachmentName:request.attachment.name} : {}),
           leaveApproval:annualLeaveApprovalPreview(withPriorDocumentedLeave(team.get(staffId) ?? person),today,workspace.requests,{id,staffId,type,date,end,status}),
           employee:person?.nameAr || person?.name};
       };
       const teamRequests = scopedRequests.filter(request =>
-        (requestStatus(request, now) === 'Pending' &&
-          (request.approvalSteps ? eligibleApprover(employee,workspace) && approvalStepMembers(workspace,request).includes(employee.id) : team.has(request.staffId))) ||
+        canReviewPendingTeamRequest(workspace,employee,request,team.has(request.staffId),now) ||
         (request.status === 'Approved' && team.has(request.staffId) &&
           workspace.leaveTypes.includes(request.type) && (request.end ?? request.date) >= today))
         .reverse().map(teamRequestCard);

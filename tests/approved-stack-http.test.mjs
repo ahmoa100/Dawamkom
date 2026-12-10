@@ -35,6 +35,47 @@ async function fixture(run,configure,extraEnv={}){
  await run({call,read:()=>JSON.parse(fs.readFileSync(file)).partners[0].workspace,edit:fn=>{const state=JSON.parse(fs.readFileSync(file));fn(state.partners[0].workspace);fs.writeFileSync(file,JSON.stringify(state));},hash,tokens,today,yesterday,base,dir});
  }finally{child.kill();await new Promise(resolve=>child.once('close',resolve));assert.equal(path.dirname(path.resolve(dir)),path.resolve(os.tmpdir()));assert.match(path.basename(dir),/^dawamkom-approved-ux-/);fs.rmSync(dir,{recursive:true,force:true});}
 }
+test('employee request attachment metadata and bytes follow request ownership and team approval scope',async()=>fixture(async({base,call,read,tokens,today})=>{
+ const name='مرفق تجريبي.pdf', contents=Buffer.from('%PDF-1.4 test attachment');
+ const posted=await call('/api/employee/requests','s',{type:'Sick leave',date:today,end:today,attachment:{name,data:contents.toString('base64')}});
+ assert.equal(posted.status,200,JSON.stringify(posted.data));
+ const id=read().requests.at(-1).id;
+ const session=async who=>(await call('/api/employee/session',who)).data;
+ const own=(await session('s')).ownRequests.find(row=>row.id===id);
+ const review=(await session('hr')).teamRequests.find(row=>row.id===id);
+ const history=(await session('m')).teamRequestHistory.find(row=>row.id===id);
+ for(const row of [own,review,history]){
+  assert.equal(row.attachmentName,name);
+  assert.equal(row.attachment,undefined);
+ }
+ assert.equal((await session('m')).teamRequestHistory.find(row=>row.id==='no-file').attachmentName,undefined);
+ const download=(who, requestId=id, companyRoute=false)=>fetch(base+(companyRoute?'/api/request-attachment/':'/api/employee/request-attachment/')+requestId,
+  {headers:{Cookie:who==='owner'?'dawamkom_company='+tokens.owner:who?'dawamkom_employee='+tokens[who]+'; dawamkom_employee_session='+tokens[who]:''}});
+ for(const [who,companyRoute] of [['s',false],['m',false],['hr',false],['owner',true]]){
+  const response=await download(who,id,companyRoute);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  assert.match(response.headers.get('content-disposition'),/^attachment;/);
+  assert.ok(response.headers.get('content-disposition').includes(encodeURIComponent(name)));
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()),contents);
+ }
+ assert.equal((await download('other')).status,404);
+ assert.equal((await download(null)).status,404);
+ assert.equal((await download('m','no-file')).status,404);
+ assert.equal((await download('hr','not-current-approver')).status,404);
+ assert.equal((await download('hr','other-branch')).status,404);
+},(workspace,{yesterday})=>{
+ workspace.leaveTypes.push('Sick leave');
+ workspace.leaveSettings['Sick leave']={maxDays:10,active:true};
+ workspace.approvalChains['Sick leave']=['role:HR','m'];
+ const row={staffId:'s',type:'Sick leave',date:yesterday,status:'Pending',submittedAt:new Date().toISOString(),
+  approvalSteps:['m','hr'],approvalIndex:0};
+ const attachment={name:'fictional.pdf',data:Buffer.from('%PDF-1.4 fixture').toString('base64')};
+ workspace.requests.push({...row,id:'no-file',status:'Declined'},
+  {...row,id:'not-current-approver',attachment},
+  {...row,id:'other-branch',staffId:'other',approvalSteps:['hr'],attachment});
+}));
+
 test('punch audit separates device stages from the authoritative decision and updates attendance once across concurrent retries',async()=>fixture(async({call,read,today})=>{
  const id=attemptId(1),capturedAt=Date.now(),body={attemptId:id,kind:'in',staffId:'s',capturedAt};
  const observed={...body,stage:'blocked',reason:'GPS unavailable',latitude:24.7,longitude:46.2,accuracy:40,platform:'iOS · iPhone'};
