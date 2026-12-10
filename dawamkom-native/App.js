@@ -42,6 +42,7 @@ import {punchMessages, queuedPunchRejection} from './src/punch-feedback';
 
 const brandMark = require('./assets/brand-mark.png');
 const snapshots = homeSnapshots(AsyncStorage);
+const walletPositionKey = (prefix, staffId) => 'dawamkom-wallet-position:' + prefix + ':' + staffId;
 const emptyPunchJournal = {pending: [], receipts: []};
 // Tab order as it appears on the phone, right to left.
 const tabs = [
@@ -211,6 +212,7 @@ function EmployeeApp() {
     if (!account || currentAccount.current !== account) return Promise.resolve();
     account.invalid = true;
     account.pushRegistration?.cancel();
+    if (account.staffId) void AsyncStorage.removeItem(walletPositionKey(account.prefix, account.staffId)).catch(() => {});
     setSession(null); setWorkspace(null); setPunches(null); setTab('home'); setForm(null); setHomeTool(null);
     setDetail(null); setBell(false); setAttendanceShare(null);
     return snapshots.clear(account);
@@ -245,6 +247,14 @@ function EmployeeApp() {
     return next;
   }, [workspace, closeAccount]);
 
+  const rememberWalletAccount = id => {
+    const account = currentAccount.current;
+    if (!account?.staffId || account.invalid || account.signingOut) return;
+    const key = walletPositionKey(account.prefix, account.staffId);
+    setHomeTool(tool => tool?.kind === 'documents' ? {...tool, accountId:id} : tool);
+    void (id === null ? AsyncStorage.removeItem(key) : AsyncStorage.setItem(key, id)).catch(() => {});
+  };
+
   // Reopen the last account: its cookie session first, then the saved password if the person kept it.
   const [restoring, setRestoring] = useState(true);
   useEffect(() => {
@@ -261,8 +271,16 @@ function EmployeeApp() {
       if (!live || currentAccount.current !== account) return;
       account.staffId = cached?.staffId ?? null;
       const timer = cached ? setTimeout(() => controller.abort(), 5000) : null;
+      const restoreWallet = async (next, signedInAccount) => {
+        if (!next.canViewWalletAccounts && !next.canManageWalletAccounts) return;
+        const id = await AsyncStorage.getItem(walletPositionKey(signedInAccount.prefix, next.staffId));
+        if (live && currentAccount.current === signedInAccount && !signedInAccount.invalid && id !== null) {
+          setHomeTool({kind: 'documents', accountId: id});
+        }
+      };
       try {
-        await reload(saved.workspace, account, controller.signal);
+        const next = await reload(saved.workspace, account, controller.signal);
+        await restoreWallet(next, account);
       } catch (error) {
         if (!live || currentAccount.current !== account) return;
         if (error.networkUnavailable && !account.invalid) {
@@ -274,7 +292,8 @@ function EmployeeApp() {
             const renewed = homeAccount(origin, space, saved.email);
             renewed.staffId = account.staffId;
             currentAccount.current = renewed;
-            await reload(space, renewed);
+            const next = await reload(space, renewed);
+            await restoreWallet(next, renewed);
           }
         }
       } finally {
@@ -299,6 +318,7 @@ function EmployeeApp() {
     if (!notificationRoute || !session?.staffId || !workspace?.prefix) return;
     if (notificationRoute.prefix !== workspace.prefix) { setNotificationRoute(null); return; }
     const {tab: target, requestId} = notificationRoute;
+    if (homeTool?.kind === 'documents') rememberWalletAccount(null);
     setBell(false); setDetail(null); setForm(null); setHomeTool(null); setTab(target);
     if (target !== 'requests' || !requestId) { setNotificationRoute(null); return; }
     let live = true;
@@ -586,7 +606,9 @@ function EmployeeApp() {
     </View>
     <BottomNav tab={tab} onTab={openTab}/>
     {(homeTool?.kind === 'documents' && (visible.canViewDocuments || visible.canManageDocuments || visible.canViewWalletAccounts || visible.canManageWalletAccounts) || homeTool?.kind === 'follow-up' && visible.canManageFollowUp) &&
-      <WorkTools key={homeTool.kind} kind={homeTool.kind} initialTicketId={homeTool.itemId} workspace={workspace} staffId={visible.staffId} session={visible} onClose={() => setHomeTool(null)} onChange={() => reload().catch(() => {})}/>}
+      <WorkTools key={homeTool.kind} kind={homeTool.kind} initialTicketId={homeTool.itemId} initialAccountId={homeTool.accountId}
+        workspace={workspace} staffId={visible.staffId} session={visible} onWalletAccountChange={rememberWalletAccount}
+        onClose={() => { if (homeTool.kind === 'documents') rememberWalletAccount(null); setHomeTool(null); }} onChange={() => reload().catch(() => {})}/>}
     <RequestDetails workspace={workspace} request={detail?.request} onClose={() => setDetail(null)}>
       {detail?.approval ? <ApprovalActions request={detail.request} onDecide={(...args) => { setDetail(null); decide(...args); }}/> : null}
     </RequestDetails>

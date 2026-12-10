@@ -1,8 +1,9 @@
 import React from 'react';
-import {Linking, Pressable, ScrollView, Share, Text, TextInput, View} from 'react-native';
+import {Linking, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
 import {File} from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import {randomUUID} from 'expo-crypto';
+import {setStringAsync} from 'expo-clipboard';
 import {employeeRequest, origin, request} from '../api';
 import {Button} from './cards';
 import {BottomSheet, DateField, Field, Select, TextArea} from './fields';
@@ -16,10 +17,11 @@ import ShareButton from './ShareButton';
 import {downloadDocument, fileExtensions} from './downloaded-file';
 import FollowUpTicket from './FollowUpTicket';
 import WalletAccounts from './WalletAccounts';
+import {useCopyConfirmation} from './use-copy-confirmation';
 
 const errorLabel = 'Could not complete the action.';
 
-export default function WorkTools({kind, workspace, staffId, session, onChange, onClose, initialTicketId}) {
+export default function WorkTools({kind, workspace, staffId, session, onChange, onClose, initialTicketId, initialAccountId, onWalletAccountChange}) {
   const {c, mode} = useTheme();
   const styles = useStyles();
   const warning = mode === 'light' ? c.danger : '#edaba2';
@@ -28,7 +30,7 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
   const documents = kind === 'documents';
   const canOpenDocuments=session?.canViewDocuments||session?.canManageDocuments;
   const canOpenAccounts=session?.canViewWalletAccounts||session?.canManageWalletAccounts;
-  const [walletTab,setWalletTab]=React.useState('documents');
+  const [walletTab,setWalletTab]=React.useState(initialAccountId!=null?'accounts':'documents');
   const showingAccounts=documents&&canOpenAccounts&&(!canOpenDocuments||walletTab==='accounts');
   const statusLabels = {
     new: label('بانتظار الإجراء', 'Awaiting action'),
@@ -47,11 +49,7 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
   const canViewFiles = session?.canViewDocuments !== false && walletGrants?.canView === true;
   const canManageFiles = session?.canManageDocuments !== false && walletGrants?.canManage === true;
 
-  const [sharingLink, setSharingLink] = React.useState(false);
-  const [linkSelection, setLinkSelection] = React.useState(new Set());
-  const [activeLinks, setActiveLinks] = React.useState(null);
-  const [generatedLink, setGeneratedLink] = React.useState(null);
-  const shareEndpoint = workspace.prefix + '/api/documents/shares';
+  const {copied,confirmCopy,clearCopy}=useCopyConfirmation(label('تم النسخ.','Copied.'));
   const [ticketId, setTicketId] = React.useState(initialTicketId ?? null);
   const [missingTicket, setMissingTicket] = React.useState(false);
   const [search, setSearch] = React.useState('');
@@ -169,61 +167,22 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
     <Icon name={name} size={21} color={c.mint}/>
   </Pressable>;
 
-  const refreshLinks = async () => {
-    const result = await request(shareEndpoint);
-    if (!result.ok) throw Error(errorLabel);
-    if (active.current) setActiveLinks(result.shares);
-  };
-  const openShareLinks = () => {
-    setSharingLink(true);
-    setLinkSelection(new Set());
-    setGeneratedLink(null);
-    setActiveLinks(null);
-    void run(refreshLinks);
-  };
-  const createShareLink = () => run(async () => {
-    const result = await request(shareEndpoint, {action:'create', ids:[...linkSelection]});
-    if (!result.ok) throw Error(errorLabel);
-    if (active.current) setGeneratedLink({id:result.id, url:new URL(result.path, origin).href});
-    await refreshLinks();
+  const copyDocumentLink = () => run(async () => {
+    clearCopy();
+    const result = await request(workspace.prefix + '/api/documents/shares',
+      {action:'create', scope:'branch-documents'}, {signal:AbortSignal.timeout(12000)});
+    if (!result.ok || !result.path || !active.current) throw Error(errorLabel);
+    if (!await setStringAsync(new URL(result.path, origin).href)) throw Error(errorLabel);
+    if (active.current) confirmCopy('document-link');
   });
-  const revokeShareLink = id => run(async () => {
-    const result = await request(shareEndpoint, {action:'revoke', id});
-    if (!result.ok) throw Error(errorLabel);
-    if (active.current) setGeneratedLink(current=>current?.id===id?null:current);
-    await refreshLinks();
-  });
-  const showShareLinks = () => <View style={styles.list}>
-    <Text style={t(14, 400, c.muted)}>{label(
-      'أي شخص معه الرابط يمكنه عرض وتنزيل المستندات التي تختارها لمدة ٩٠ يومًا.',
-      'Anyone with the link can view and download the documents you select for 90 days.')}</Text>
-    <Text style={t(15, 700)}>{label('اختر المستندات', 'Select documents')}</Text>
-    {items.map(item => <Pressable key={item.id} accessibilityRole="checkbox" accessibilityLabel={item.name}
-      accessibilityState={{checked:linkSelection.has(item.id), disabled:busy}} disabled={busy}
-      onPress={() => toggle(setLinkSelection, item.id)}
-      style={[styles.document, row, linkSelection.has(item.id) && styles.selectedDocument]}>
-      <Text aria-hidden style={t(18, 700, c.mint)}>{linkSelection.has(item.id) ? '☑' : '☐'}</Text>
-      <Text style={[t(14, 650), {flex:1}]}>{item.name}</Text>
-    </Pressable>)}
-    {!items.length && <Text style={t(14, 400, c.muted)}>{label('لا توجد مستندات.', 'No documents.')}</Text>}
-    <Button tone="teal" label={label('إنشاء الرابط', 'Create link')} disabled={busy || !linkSelection.size} onPress={createShareLink}/>
-    {generatedLink && <Button label={label('مشاركة الرابط', 'Share link')} disabled={busy}
-      onPress={() => run(() => Share.share({message:generatedLink.url}))}/>}
-    <Text style={t(15, 700)}>{label('الروابط النشطة', 'Active links')}</Text>
-    {activeLinks?.map(link => <View key={link.id} style={[styles.document,row]}>
-      <Text style={[t(14, 400),{flex:1}]}>{link.names.join(label('، ', ', '))}</Text>
-      <Button label={label('إلغاء الرابط','Revoke link')} disabled={busy} onPress={() => revokeShareLink(link.id)}/>
-    </View>)}
-    {activeLinks?.length===0 && <Text style={t(14, 400, c.muted)}>{label('لا توجد روابط نشطة.', 'No active links.')}</Text>}
-    {activeLinks===null && !busy && <Button label={label('إعادة المحاولة', 'Retry')} onPress={() => run(refreshLinks)}/>}
-  </View>;
+
   const showWallet = () => <View style={styles.list}>
     <Text style={t(14, 400, c.muted)}>{(items?.length ?? 0) + ' ' + label('مستندًا', 'documents') + ' · ' +
       (items?.filter(item => matchDocument(item, 'soon')).length ?? 0) + ' ' + label('قريبة الانتهاء', 'expiring soon') + ' · ' +
       (items?.filter(item => matchDocument(item, 'undated')).length ?? 0) + ' ' + label('بدون تاريخ', 'undated')}</Text>
     <View style={[row, styles.actions]}>
-      {canViewFiles && canManageFiles && iconButton('link',
-        label('مشاركة المستندات برابط', 'Share documents by link'), openShareLinks)}
+      {canViewFiles && canManageFiles && iconButton(copied==='document-link'?'check':'copy',
+        label('نسخ الرابط', 'Copy link'), copyDocumentLink)}
       {canManageFiles && <Button label={label('رفع مستند', 'Upload document')} style={{flex: 1}} tone="teal" disabled={busy}
         onPress={() => run(() => Linking.openURL(new URL(workspace.prefix + '/?walletUpload=1#documents', origin).href))}/>}
     </View>
@@ -272,8 +231,7 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
   }, [ticketId, items, ticket]);
   const close = () => {
     if (busy) return;
-    if (sharingLink) { setSharingLink(false); setError(false); }
-    else if (ticketId) { setTicketId(null); run(load); }
+    if (ticketId) { setTicketId(null); run(load); }
     else if (draft) setDraft(null);
     else onClose();
   };
@@ -281,15 +239,15 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
     onChange();
     await load().catch(() => { if (active.current) setError(true); });
   };
-  return <BottomSheet visible expanded onClose={close} title={draft ? label('فتح تذكرة', 'Open ticket') : sharingLink ? label('مشاركة المستندات برابط','Share documents by link') : ticket?.name || title}>
+  return <BottomSheet visible expanded onClose={close} title={draft ? label('فتح تذكرة', 'Open ticket') : ticket?.name || title}>
     {ticket ? <FollowUpTicket key={ticket.id} workspace={workspace} ticket={ticket} staffId={staffId}
       branches={branches} statusLabels={statusLabels} onChange={updateList}/> : <>
     <ScrollView style={{flex: 1}} contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled">
-      {documents&&!sharingLink&&canOpenAccounts&&<View style={[styles.walletTabs,row]}>
+      {documents&&canOpenAccounts&&<View style={[styles.walletTabs,row]}>
           {canOpenDocuments&&<Button label={label('المستندات','Documents')} style={{flex:1}}
-            tone={!showingAccounts?'teal':'secondary'} onPress={()=>setWalletTab('documents')}/>}
+            tone={!showingAccounts?'teal':'secondary'} onPress={()=>{onWalletAccountChange(null);setWalletTab('documents');}}/>}
           <Button label={label('الحسابات','Accounts')} style={{flex:1}} tone={showingAccounts?'teal':'secondary'}
-            onPress={()=>setWalletTab('accounts')}/>
+            onPress={()=>{if(!showingAccounts){onWalletAccountChange('');setWalletTab('accounts');}}}/>
         </View>}
         {!showingAccounts&&<>
         {missingTicket && !draft && <Text accessibilityLiveRegion="polite" style={t(14, 500, c.muted)}>{label('لم تعد هذه التذكرة متاحة.', 'This ticket is no longer available.')}</Text>}
@@ -297,7 +255,7 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
       {error && !items && <Button label={label('إعادة المحاولة', 'Retry')} onPress={() => run(load)}/>}
       {!items && !error ? <Text style={t(14, 400)}>{label("جارٍ التحميل…", "Loading…", "加载中…")}</Text> : null}
       </>}
-        {showingAccounts?<WalletAccounts workspace={workspace}/>:documents ? items && (sharingLink && canViewFiles && canManageFiles ? showShareLinks() : showWallet()) : draft ? <View style={styles.list}>
+        {showingAccounts?<WalletAccounts workspace={workspace} initialAccountId={initialAccountId} onAccountChange={onWalletAccountChange}/>:documents ? items && showWallet() : draft ? <View style={styles.list}>
         <Field label={label('الموضوع', 'Subject')}><TextInput style={[styles.input, text]} keyboardAppearance={mode} value={draft.name} maxLength={180} onChangeText={name => setDraft({...draft, name})}/></Field>
         <Field label={label('الفرع', 'Branch')}><Select label={label('الفرع', 'Branch')} value={draft.branchId} options={options(eligibleBranches)}
           onChange={branchId => setDraft({...draft, branchId, assigneeId: ''})}/></Field>
@@ -332,7 +290,7 @@ export default function WorkTools({kind, workspace, staffId, session, onChange, 
         {shown?.length === 0 && <Text style={t(14, 400)}>{label('لا توجد تذاكر في هذه القائمة.', 'No tickets in this list.')}</Text>}
       </>}
     </ScrollView></>}
-    {documents && !sharingLink && canViewFiles && selected.size > 0 && <ShareButton onPress={shareSelected} busy={busy}
+    {documents && !showingAccounts && canViewFiles && selected.size > 0 && <ShareButton onPress={shareSelected} busy={busy}
       label={label('مشاركة المستندات المحددة', 'Share selected documents', '共享所选文档')}/>}
   </BottomSheet>;
 }

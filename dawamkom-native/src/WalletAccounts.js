@@ -9,7 +9,9 @@ import {Icon} from './icons';
 import {useLanguage} from './language';
 import {createThemedStyles, useLayout, useTheme} from './theme';
 
-export default function WalletAccounts({workspace}) {
+import {useCopyConfirmation} from './use-copy-confirmation';
+
+export default function WalletAccounts({workspace,initialAccountId,onAccountChange}) {
   const {c,mode}=useTheme();
   const {label}=useLanguage();
   const {type:t,row,text}=useLayout();
@@ -17,15 +19,18 @@ export default function WalletAccounts({workspace}) {
   const endpoint=workspace.prefix+'/api/wallet-accounts';
   const [snapshot,setSnapshot]=React.useState(null);
   const [query,setQuery]=React.useState('');
-  const [expanded,setExpanded]=React.useState('');
+  const [expanded,setExpanded]=React.useState(initialAccountId??'');
   const [revealed,setRevealed]=React.useState(null);
   const [message,setMessage]=React.useState('');
   const [loadError,setLoadError]=React.useState(false);
+  const [revalidating,setRevalidating]=React.useState(false);
+  const {copied,confirmCopy,clearCopy}=useCopyConfirmation(label('تم النسخ.','Copied.'));
   const [draft,setDraft]=React.useState(null);
   const [formError,setFormError]=React.useState('');
   const [busy,setBusy]=React.useState(false);
   const running=React.useRef(false);
   const generation=React.useRef(0);
+  const reads=React.useRef(0);
   const labels={name:label('اسم الموقع','Website name'),url:label('رابط الموقع','Website URL'),
     username:label('اسم المستخدم','Username'),password:label('كلمة المرور','Password')};
   const failure=label('تعذّر الوصول إلى الحسابات. حاول مرة أخرى.','Accounts are unavailable. Try again.');
@@ -36,14 +41,14 @@ export default function WalletAccounts({workspace}) {
   };
 
   const load=React.useCallback(async()=>{
-    const stamp=++generation.current;
-    setLoadError(false);setRevealed(null);
+    const stamp=++reads.current;
+    setLoadError(false);setRevalidating(true);setRevealed(null);
     try{
       const data=await request(endpoint,undefined,{signal:AbortSignal.timeout(12000)});
       if(!data.ok)throw Error();
-      if(generation.current===stamp)setSnapshot(data);
+      if(reads.current===stamp){setSnapshot(data);setRevalidating(false);}
     }catch{
-      if(generation.current===stamp){setSnapshot(null);setLoadError(true);}
+      if(reads.current===stamp)setLoadError(true);
     }
   },[endpoint]);
   React.useEffect(()=>{
@@ -51,18 +56,23 @@ export default function WalletAccounts({workspace}) {
     const sub=AppState.addEventListener('change',state=>{
       if(state==='active'){void load();return;}
       generation.current++;
-      setRevealed(null);setSnapshot(null);
+      reads.current++;
+      setRevealed(null);setRevalidating(true);
     });
-    return ()=>{generation.current++;sub.remove();};
+    return ()=>{generation.current++;reads.current++;sub.remove();};
   },[load]);
 
   function toggle(id){
     generation.current++;
     setRevealed(null);
-    setExpanded(expanded===id?'':id);
-    setMessage('');
+    const next=expanded===id?'':id;
+    setExpanded(next);
+    onAccountChange(next);
+    clearCopy();setMessage('');
   }
   async function useValue(account,key,show=false){
+    if(revalidating||AppState.currentState!=='active')return;
+    clearCopy();
     if(show&&revealed?.id===account.id){setRevealed(null);return;}
     const stamp=++generation.current;
     setMessage('');
@@ -72,7 +82,7 @@ export default function WalletAccounts({workspace}) {
       if(show)setRevealed({id:account.id,password:value});
       else {
         if(!await setStringAsync(value))throw Error(label('تعذّر النسخ.','Could not copy.'));
-        if(generation.current===stamp)setMessage(label('تم النسخ.','Copied.'));
+        if(generation.current===stamp)confirmCopy(account.id+':'+key);
       }
     }catch(error){
       if(generation.current===stamp)setMessage(error.message);
@@ -102,9 +112,9 @@ export default function WalletAccounts({workspace}) {
   const visible=(snapshot?.accounts??[]).filter(account=>[account.name,account.url,account.username]
     .some(value=>value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   return <View style={styles.list}>
-    {loadError?<><Text accessibilityRole="alert" style={t(14,400,c.muted)}>{failure}</Text>
-      <Button label={label('إعادة المحاولة','Retry')} onPress={load}/></>:!snapshot?
-      <Text style={t(14,400,c.muted)}>{label('جارٍ تحميل الحسابات…','Loading accounts…')}</Text>:<>
+    {!snapshot&&!loadError&&<Text style={t(14,400,c.muted)}>{label('جارٍ تحميل الحسابات…','Loading accounts…')}</Text>}
+    {snapshot&&<View style={[styles.list,revalidating&&{opacity:0}]} pointerEvents={revalidating?'none':'auto'}
+      accessibilityElementsHidden={revalidating} importantForAccessibility={revalidating?'no-hide-descendants':'auto'}>
       {snapshot.canManage&&<Button label={label('+ إضافة حساب','+ Add account')} tone="teal" onPress={()=>edit(null)}/>}
       <View style={styles.panel}>
         <TextInput style={[styles.input,text]} keyboardAppearance={mode} value={query}
@@ -117,19 +127,18 @@ export default function WalletAccounts({workspace}) {
             <Icon name="key" size={23} color={c.mint}/>
             <View style={{flex:1,minWidth:0}}>
               <Text style={t(16,700,expanded===account.id?c.mint:c.text)}>{account.name}</Text>
-              {account.url&&<Text numberOfLines={1} style={t(12,400,c.muted)}>{account.url.replace(/^https?:\/\//,'').replace(/\/$/,'')}</Text>}
             </View>
             <Text style={t(18,500)}>{expanded===account.id?'⌄':label('‹','›')}</Text>
           </Pressable>
           {expanded===account.id&&<View style={styles.detail}>
             {snapshot.canView&&['url','username','password'].map(key=><View key={key} style={[styles.line,row]}>
               <View style={{flex:1,minWidth:0}}><Text style={t(12,400,c.muted)}>{labels[key]}</Text>
-                <Text selectable={key!=='password'} style={t(14,500)}>{key!=='password'?account[key]:
-                  revealed?.id===account.id?revealed.password:'••••••••••••'}</Text></View>
+                {key!=='url'&&<Text selectable={key!=='password'} style={t(14,500)}>{key!=='password'?account[key]:
+                  revealed?.id===account.id?revealed.password:'••••••••••••'}</Text>}</View>
               <View style={[row,styles.actions]}>
                 {key==='password'&&copy('filePreview',revealed?.id===account.id?label('إخفاء كلمة المرور','Hide password'):
                   label('إظهار كلمة المرور','Show password'),()=>useValue(account,key,true),'reveal')}
-                {copy('copy',label('نسخ ','Copy ')+labels[key],()=>useValue(account,key),'copy')}
+                {copy(copied===account.id+':'+key?'check':'copy',label('نسخ ','Copy ')+labels[key],()=>useValue(account,key),'copy')}
               </View>
             </View>)}
             {snapshot.canManage&&<Button label={label('تعديل الحساب','Edit account')} onPress={()=>edit(account)}/>}
@@ -137,7 +146,11 @@ export default function WalletAccounts({workspace}) {
         </View>)}
         {!visible.length&&<Text style={t(14,400,c.muted)}>{query?label('لا توجد حسابات مطابقة.','No matching accounts.'):label('لا توجد حسابات بعد.','No accounts yet.')}</Text>}
       </View>
-    </>}
+    </View>}
+    {loadError&&<View style={snapshot?styles.refreshNotice:styles.list}>
+      <Text accessibilityRole="alert" style={t(14,400,c.muted)}>{failure}</Text>
+      <Button label={label('إعادة المحاولة','Retry')} onPress={load}/>
+    </View>}
     {message?<Text accessibilityLiveRegion="polite" style={t(13,500,c.muted)}>{message}</Text>:null}
     {draft&&<BottomSheet visible title={draft.version===undefined?label('إضافة حساب','Add account'):label('تعديل الحساب','Edit account')}
       onClose={()=>{if(!running.current)setDraft(null);}}>
@@ -160,6 +173,7 @@ export default function WalletAccounts({workspace}) {
 
 const useStyles=createThemedStyles(c=>({
   list:{gap:12},
+  refreshNotice:{position:'absolute',top:0,left:0,right:0,gap:8,backgroundColor:c.inset,padding:12,borderRadius:10},
   panel:{borderWidth:1,borderColor:c.line,borderRadius:14,padding:12,gap:8},
   input:{minHeight:44,color:c.text,borderWidth:1,borderColor:c.line,borderRadius:8,paddingHorizontal:12,
     fontFamily:'Tajawal_400Regular',fontSize:15},
