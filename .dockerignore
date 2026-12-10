@@ -25,6 +25,7 @@
 !ops/
 !ops/mysql-lightsail-bridge.mjs
 !recruitment.mjs
+!recruitment-contact-merge.mjs
 !recruitment-column-suggestions.mjs
 !recruitment-application-forms.mjs
 !account-wallet.mjs
