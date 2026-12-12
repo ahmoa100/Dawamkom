@@ -251,7 +251,11 @@ function EmployeeApp() {
       const id = await readWalletPosition(walletPositionKey(account.prefix, result.staffId));
       if (!valid() || sequence !== account.sequence) throw new Error('Session changed');
       account.walletRestored = true;
-      if (id !== null) setHomeTool(tool => tool ?? {kind: 'documents', accountId: id});
+      if (id !== null) {
+        // The wallet lives under المزيد: reopen it there, on the same account, after iOS restarts the app.
+        setHomeTool(tool => tool ?? {kind: 'documents', accountId: id});
+        setTab(current => current === 'home' ? 'more' : current);
+      }
     }
     const next = {...result, clockOffset: Number.isFinite(result.serverNow) ? result.serverNow - Date.now() : 0};
     setWorkspace(space);
