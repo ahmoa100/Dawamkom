@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {requestDayCount, dayWord, isLeaveRequest, periodRange, declineNote} from '../src/request-details.mjs';
+assert.equal(requestDayCount({date:'2026-12-10',end:'2026-12-12'}),3);
+assert.equal(requestDayCount({date:'2026-12-13'}),1);
+assert.equal(requestDayCount({date:'2026-12-13',end:'2026-12-01'}),1);
+assert.equal(requestDayCount({}),null);
+assert.equal(dayWord(1),'يوم');assert.equal(dayWord(2),'يومان');assert.equal(dayWord(5),'أيام');assert.equal(dayWord(11),'يوم');
+assert.ok(isLeaveRequest({type:'Sick leave'}));assert.ok(!isLeaveRequest({type:'Leave cancellation'}));assert.ok(!isLeaveRequest({type:'Shift change'}));
+assert.equal(periodRange('8:00','16:00'),'08:00 – 16:00');assert.equal(periodRange(480,960),'08:00 – 16:00');assert.equal(periodRange(null,'1'),'');
+assert.equal(declineNote(['a','b'],'  c '),'a — b — c');assert.equal(declineNote([],''),'');
+console.log('ok');

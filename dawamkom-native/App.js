@@ -21,7 +21,7 @@ import {Bell, Icon} from './src/icons';
 import Home from './src/Home';
 import PunchPilot from './src/PunchPilot';
 import Requests from './src/Requests';
-import {ApprovalActions, Button} from './src/cards';
+import {Button} from './src/cards';
 import {RequestDetails} from './src/RequestSheet';
 import RequestForm from './src/RequestForm';
 import Login, {autoLogin, forgetLogin, savedLogin} from './src/Login';
@@ -628,9 +628,8 @@ function EmployeeApp() {
       <WorkTools key={homeTool.kind} kind={homeTool.kind} initialTicketId={homeTool.itemId} initialAccountId={homeTool.accountId}
         workspace={workspace} staffId={visible.staffId} session={visible} onWalletAccountChange={rememberWalletAccount}
         onClose={() => { if (homeTool.kind === 'documents') rememberWalletAccount(null); setHomeTool(null); }} onChange={() => reload().catch(() => {})}/>}
-    <RequestDetails workspace={workspace} request={detail?.request} onClose={() => setDetail(null)}>
-      {detail?.approval ? <ApprovalActions request={detail.request} onDecide={(...args) => { setDetail(null); decide(...args); }}/> : null}
-    </RequestDetails>
+    <RequestDetails workspace={workspace} request={detail?.request} onClose={() => setDetail(null)} leaveTypes={session?.leaveTypes}
+      onDecide={detail?.approval ? (...args) => { setDetail(null); decide(...args); } : undefined}/>
     {queue.length ? <View pointerEvents="box-none" style={[st.queue, {bottom: 78 + insetsBottom}]}>
       {queue.map(item => <View key={item.id} style={st.countdown}>
         <Text accessibilityLiveRegion="polite" style={t(16, 400)}>{reviewMessage(item)}</Text>
