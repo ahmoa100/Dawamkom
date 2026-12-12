@@ -3,9 +3,10 @@ import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { formatRecruitmentPhone, recruitmentPhoneKey, recruitmentContactPhoneKeys } from './public/recruitment-phone.js';
 import { recruitmentLookup } from './public/recruitment-contacts.js';
 import { saudiCities } from './public/recruitment-saudi-cities.js';
-import { applicationFields, enabledApplicationFields, renderApplicationPage } from './public/recruitment-application-page.js';
+import { applicationFields, applicationQuestionLimit, enabledApplicationFields, renderApplicationPage } from './public/recruitment-application-page.js';
 
 const questionTypes = ['short', 'long', 'yesNo', 'choice', 'multiple'];
+const questionLimitLabel = new Intl.NumberFormat('ar-SA').format(applicationQuestionLimit);
 const cityNames = new Set(saudiCities);
 const uuid = /^[a-f0-9-]{36}$/i;
 const requireValue = (valid, message) => { if (!valid) throw new Error(message); };
@@ -25,7 +26,8 @@ const unnamedApplicant = 'متقدم بدون اسم';
 export function saveApplicationForm(campaign, values) {
   requireValue(campaign && values && typeof values.active === 'boolean', 'اختر الترشيح وحالة استقبال الطلبات.');
   const existing = campaign.applicationForm;
-  requireValue(Array.isArray(values.questions) && values.questions.length <= 15, 'يمكن إضافة ١٥ سؤالًا لكل نموذج.');
+  requireValue(Array.isArray(values.questions) && values.questions.length <= applicationQuestionLimit,
+    'يمكن إضافة '+questionLimitLabel+' سؤالًا لكل نموذج.');
   const requested = values.contactFields === undefined ? enabledApplicationFields(existing) : values.contactFields;
   requireValue(Array.isArray(requested) && requested.length<=Object.keys(applicationFields).length &&
     new Set(requested).size===requested.length && requested.every(key=>typeof key==='string'&&Object.hasOwn(applicationFields,key)), 'اختر الحقول الأساسية من القائمة.');

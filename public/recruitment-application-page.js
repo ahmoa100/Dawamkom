@@ -2,6 +2,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g,ch=>'&#'+ch.charCode
 const field = (label,name,type,attributes) =>
   '<label>'+label+'<input type="'+type+'" name="'+name+'" '+attributes+'></label>';
 
+export const applicationQuestionLimit = 30;
 export const applicationFields = Object.freeze({name:'الاسم الكامل',phone:'رقم الجوال',email:'البريد الإلكتروني',city:'المدينة'});
 export const enabledApplicationFields = form => Object.keys(applicationFields).filter(key=>form?.contactFields?.includes(key)??true);
 

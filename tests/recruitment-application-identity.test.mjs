@@ -18,6 +18,22 @@ function fixture(contacts=[saved]) {
   return {campaign,recruitment,submit};
 }
 
+test('an existing 15-question form can save and receive 30 answers and rejects 31 questions',()=>{
+  const {campaign,recruitment,submit}=fixture();
+  const questions=Array.from({length:31},(_,i)=>({label:'سؤال '+(i+1),type:'short',required:true}));
+  saveApplicationForm(campaign,{...campaign.applicationForm,questions:questions.slice(0,15)});
+  const original=campaign.applicationForm;
+  saveApplicationForm(campaign,{...original,questions:[...original.questions,...questions.slice(15,30)]});
+  const expanded=campaign.applicationForm;
+  assert.equal(expanded.questions.length,30);
+  assert.deepEqual(expanded.questions.slice(0,15),original.questions);
+  assert.throws(()=>saveApplicationForm(campaign,{...expanded,questions:[...expanded.questions,questions[30]]}),/٣٠ سؤالًا/);
+  assert.equal(campaign.applicationForm,expanded);
+  const answers=Object.fromEntries(expanded.questions.map(({id},i)=>[id,'إجابة '+(i+1)]));
+  assert.equal(submit({answers},[saved.email]),true);
+  assert.equal(recruitment.candidates[0].applications[0].answers.length,30);
+});
+
 test('editing preserves creation dates and deleting a form preserves its received applications',()=>{
   const {campaign,recruitment,submit}=fixture();
   const original=campaign.applicationForm;

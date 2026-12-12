@@ -1,5 +1,5 @@
 import { escapeHtml as esc } from './employee-experience.js';
-import { applicationFields, enabledApplicationFields, renderApplicationPage } from './recruitment-application-page.js';
+import { applicationFields, applicationQuestionLimit, enabledApplicationFields, renderApplicationPage } from './recruitment-application-page.js';
 import { beginSaveControl } from './background-save.js';
 import { icon } from './ux.js';
 
@@ -196,9 +196,9 @@ function initializeApplicationEditor(form, campaigns, selected, existing, loadFo
   for(const button of form.querySelectorAll('[data-add-base]'))button.onclick=()=>setBasic(button.dataset.addBase,true);
   let removed, copying=false, suggestedTitle='';
   const updateQuestionList=()=>{
-    const full=container.children.length>=15;
+    const full=container.children.length>=applicationQuestionLimit;
     add.disabled=full||copying;
-    add.title=full?'الحد الأقصى ١٥ سؤالًا':'';
+    add.title=full?'الحد الأقصى '+number.format(applicationQuestionLimit)+' سؤالًا':'';
     empty.hidden=container.children.length>0||Boolean(form.querySelector('[data-base-field]:not([hidden])'));
     const parents=[];
     for(const row of container.children) {
@@ -224,7 +224,7 @@ function initializeApplicationEditor(form, campaigns, selected, existing, loadFo
   };
   const append=(question={},before=null)=>{
     const row=createQuestion(question,{refresh:updateQuestionList,dirty,duplicate:source=>{
-      if(container.children.length>=15)return;
+      if(container.children.length>=applicationQuestionLimit)return;
       const {id,...copy}=readQuestion(source);
       const duplicateRow=append(copy,source.nextElementSibling);
       duplicateRow.open=true;
@@ -255,7 +255,7 @@ function initializeApplicationEditor(form, campaigns, selected, existing, loadFo
   undo.querySelector('button').onclick=()=>{
     if(!removed)return;
     const {source,next}=removed;
-    if(container.children.length>=15) {
+    if(container.children.length>=applicationQuestionLimit) {
       form.querySelector('[role=alert]').textContent='احذف سؤالًا أولًا لاسترجاع السؤال السابق.';
       return;
     }
