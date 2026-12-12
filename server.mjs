@@ -12,7 +12,8 @@ import { recruitmentSuggestionHeaders, suggestRecruitmentColumns } from './recru
 import {hasAdministration,hasRolePermission,hasDocumentWalletAccess,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
 import {enrichmentPatch} from './public/employee-enrichment.js';
 import {advanceTicketWorkflows,ticketOperations,ticketWorkflowActions,ticketNotices,ticketWorkflowView} from './public/ticket-workflow.js';
-import {followUpItems,followUpCommentAlerts,followUpReminderDeferred,eligibleFollowUpAssignees,followUpMentionChoices,assignFollowUp,assignFollowUpBatch,receiveFollowUp,updateFollowUp,publicFollowUpRecords,createFollowUpTicket,deleteFollowUpTicket,materializeRecurringFollowUps,canManageTicketClosure} from './public/follow-up.js';
+import {activeFollowUpTicketCount,followUpItems,followUpCommentAlerts,followUpReminderDeferred,eligibleFollowUpAssignees,followUpMentionChoices,assignFollowUp,assignFollowUpBatch,receiveFollowUp,updateFollowUp,publicFollowUpRecords,createFollowUpTicket,deleteFollowUpTicket,materializeRecurringFollowUps,canManageTicketClosure} from './public/follow-up.js';
+import {payrollMoney,payrollTotals} from './public/payroll-model.js';
 import {workspaceTaskPeople,workspaceTaskCanInvite,workspaceTaskParticipant} from './public/follow-up.js';
 import {claimAttendanceSummaryMessages,finishAttendanceSummaryMessage} from './attendance-summary-mail.mjs';
 import {residencyAlerts} from './public/residency-alerts.js';
@@ -35,7 +36,8 @@ import { mutatePayroll, syncDraftPayrollSalary, publicPayrollRuns, canApprovePay
 import { updatedCompanyCredentials } from './company-credentials.mjs';
 import { encouragementSettings, validateEncouragementPhrases, dailyGreetingDecision } from './public/employee-greetings.js';
 import { annualLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview, futureAnnualLeave, isAnnualLeaveType } from './public/leave-balance.js';
-import { attendanceCardState, attendanceReader } from './public/ux-model.js';
+import { attendanceCardState, attendanceReader, homeReviewGroups } from './public/ux-model.js';
+import { browserRequestRows, managerRequestPage, requestListRow } from './manager-request-page.mjs';
 import {validAttemptId, matchesAttemptActor, validateObservation, recordObservation, recordServerAttempt, noteRefusedReplay, listLocalPunchAttempts, visibleAttempt} from './attendance-attempts.mjs';
 import { createServer } from 'node:http';
 import { gzip, gzipSync } from 'node:zlib';
@@ -59,6 +61,8 @@ releaseDigest.update('recruitment-column-suggestions.mjs')
   .update(readFileSync(new URL('./recruitment-column-suggestions.mjs',import.meta.url)));
 releaseDigest.update('recruitment-application-forms.mjs')
   .update(readFileSync(new URL('./recruitment-application-forms.mjs',import.meta.url)));
+releaseDigest.update('manager-request-page.mjs')
+  .update(readFileSync(new URL('./manager-request-page.mjs',import.meta.url)));
 for (const file of ['attendance-attempts.mjs', 'attendance-summary-mail.mjs', 'document-suggestions.mjs', 'recruitment-contact-merge.mjs', 'recruitment.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'mysql-storage.mjs', 'company-credentials.mjs', ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
   releaseDigest.update(file).update(readFileSync(new URL(file, import.meta.url)));
 }
@@ -310,12 +314,28 @@ function recordCorrectionReceipt(workspace, job, state, error) {
   workspace.correctionReceipts = [...(workspace.correctionReceipts ?? []),
     {key:job.correctionKey, actor:job.actor, id:job.id, ...(job.intent ? {intent:job.intent} : {}), state, ...(error ? {error} : {})}];
 }
-function approvalQueueSnapshot(workspace, actor) {
+function approvalQueueSnapshot(workspace, actor, manager, observedIds = []) {
+  const observed = new Set(observedIds.slice(0,50));
+  const visible = manager && new Set(workspace.staff.filter(person =>
+    staffInManagerScope(person,manager)).map(person=>person.id));
   return {
-    jobs:(workspace.pendingApprovals ?? []).filter(job=>job.actor===actor).map(({id,runAt})=>({id,runAt})),
+    jobs:(workspace.pendingApprovals ?? []).filter(job=>job.actor===actor).map(({id,runAt,stage})=>({id,runAt,stage})),
     failure:(workspace.approvalQueueFailures ?? []).findLast(item=>item.actor===actor) ?? null,
+    completed: observed.size ? (workspace.managerApprovalOutcomes ?? []).filter(item=>observed.has(item.id) && item.actor===actor &&
+      (!visible || visible.has(item.row.staffId))).map(({actor,...result})=>result) : undefined,
     now:Date.now(),
   };
+}
+function managerDecisionResult(workspace, actor, body, browser) {
+  if (!actor || !validAttemptId(body.decisionKey)) return null;
+  const id = browser ? body.requestId : body.id;
+  const intent = hash(JSON.stringify([browser,id,body.staffId,body.status ?? body.decision,body.rejectionNote,body.expectedStage,
+    body.cancellationReason,body.clientCancellationId]));
+  const prior = (workspace.managerDecisionReceipts ?? []).find(item=>item.actor===actor && item.key===body.decisionKey);
+  return {prior, matches: !prior || prior.intent===intent, remember(next,result,staffId) {
+    next.managerDecisionReceipts = [...(next.managerDecisionReceipts ?? []).slice(-249),
+      {actor, key:body.decisionKey, intent, result, staffId}];
+  }};
 }
 const currentApprover = request => request.approvalSteps?.[request.approvalIndex];
 const systemApprovalActor = Object.freeze({id:'system'});
@@ -389,8 +409,8 @@ function employeeLeaveHistory(employee, ownRequests, leaveTypes, now) {
   }
   return rows;
 }
-const requestSummary = ({ attachment, clientCancellationId, ...item },workspace) => ({
-  ...item, status: requestStatus(item),
+const requestSummary = ({ attachment, clientCancellationId, ...item },workspace,now) => ({
+  ...item, status: requestStatus(item,now),
   approverId: item.status === 'Pending' ? currentApprover(item) : item.decidedBy,
   approverIds: item.status === 'Pending'&&workspace ? approvalStepMembers(workspace,item) : [],
   approverRole: approvalRole(currentApprover(item)),
@@ -2090,7 +2110,7 @@ function addManagerSession(account, sessionHash, age, replace) {
 const isGeneralManager = person => ['مدير عام', 'general manager'].includes(string(person.jobTitle).toLowerCase());
 const salaryFields = ['salary', 'allowances', 'otherAllowances', 'gosiBase', 'gosiScheme', 'gosiSaned', 'iban', 'bankPayment'];
 const canReviewTeam = (person,workspace) => workspace?hasRolePermission(workspace,person,'requests'):person.role==='Manager'||isGeneralManager(person);
-function deviceRequestInbox(workspace, approver, includeAll = false) {
+function deviceRequestInbox(workspace, approver, includeAll = false, includeHistory = true) {
   const permits = id => includeAll || Boolean(approver && id === approver.id);
   const deviceRequests = workspace.staff.flatMap(person => {
     if (person.status !== 'Active' || !person.account?.pendingBrowser ||
@@ -2101,18 +2121,18 @@ function deviceRequestInbox(workspace, approver, includeAll = false) {
     return [{ staffId: person.id, requestId: person.account.requestedAt, name: person.nameAr || person.name,
       submittedOn: person.account.requestedOn, approverId: manager?.id, approverIds:members, approvalIndex:person.account.pendingApprovalIndex??0, approvalCount:person.account.pendingApprovalSteps?.length??1 }];
   });
-  const deviceHistory = (workspace.browserRequestHistory ?? []).filter(item => permits(item.approverId) &&
+  const deviceHistory = !includeHistory ? [] : (workspace.browserRequestHistory ?? []).filter(item => permits(item.approverId) &&
     (includeAll || workspace.staff.some(person =>
       person.id === item.staffId && managesBranch(approver, person.branchId))));
   return { deviceRequests, deviceHistory };
 }
+const staffInManagerScope = (person,manager) => person.id===manager.id || managesBranch(manager,person.branchId);
 function branchWorkspace(workspace, manager) {
   const canViewSalary = hasRolePermission(workspace,manager,'staffSalary');
   const canViewPayroll = hasRolePermission(workspace,manager,'payrollView');
   const canManagePayrollNotices = canConfigurePayrollNotices(workspace, manager);
   const canViewTerminationDetails = hasRolePermission(workspace,manager,'staffRemove');
-  const staff = workspace.staff.filter(person => person.id === manager.id ||
-    managesBranch(manager, person.branchId)).map(person => {
+  const staff = workspace.staff.filter(person => staffInManagerScope(person,manager)).map(person => {
       if (canViewSalary && (canViewTerminationDetails || !person.termination)) return person;
       const visible = {...person};
       if (!canViewSalary) for (const field of salaryFields) delete visible[field];
@@ -2307,6 +2327,8 @@ const publicState = workspace => ({
   documentShares: undefined,
   pendingApprovals: undefined,
   approvalQueueFailures: undefined,
+  managerApprovalOutcomes: undefined,
+  managerDecisionReceipts: undefined,
   correctionReceipts: undefined,
   rejectedPunchAttempts: undefined,
   punchAttempts: undefined,
@@ -2330,6 +2352,43 @@ const publicState = workspace => ({
   })),
   today: date(),
 });
+const managerStateViews = ['home','requests','staff','attendance','documents','payroll','recruitment','account'];
+function managerWorkspaceView(workspace, view, viewer, owner, payrollMonth) {
+  if (view === 'home' || view === 'requests' || view === 'account' || view === 'recruitment') {
+    const {requests, punches, workAssignments, documents, payrollRuns, issuedReports, browserRequestHistory,
+      followUpAssignments, followUpDocuments, loanSchedules, staffDrafts, ...base} = workspace;
+    const today = date(), yesterday = shiftDayBy(today, -1), tomorrow = shiftDayBy(today, 1);
+    const earliestReviewDay=shiftDayBy(today,-31), earliestShift=Date.parse(earliestReviewDay+'T00:00:00+03:00');
+    const staff = workspace.staff.map(({id, name, nameAr, nameEn, role, roleBranchIds, status, branchId, managerId,
+      jobTitle, contractType, periodIds, periodId, joinDate, attendanceExempt, restDays, account}) =>
+      ({id, name, nameAr, nameEn, role, roleBranchIds, status, branchId, managerId, jobTitle, contractType,
+        periodIds, periodId, joinDate, attendanceExempt, restDays, account}));
+    return {...base, staff, requests: view === 'home' ? requests.filter(item => requestStatus(item) === 'Pending' ||
+      item.status==='Approved' && item.date<=today && (item.end??item.date)>=yesterday) : [],
+      punches: view === 'home' ? punches.filter(item => item.date >= yesterday && item.date <= today) : [],
+      workAssignments: view === 'home' ? workAssignments.filter(item => item.date >= yesterday && item.date <= tomorrow) : [],
+      managerHomeReview: view === 'home' ? homeReviewGroups({...workspace,today,punches:punches.filter(punch=>
+        punch.date>=earliestReviewDay || punch.shiftStart>=earliestShift)}, {viewer, owner}).map(group=>({...group,
+        items:group.items.map(({id,staffId,name,nameEn,href,status,date,first,last,type,expiresOn,dueOn,fields})=>
+          ({id,staffId,name,nameEn,href,status,date,first,last,type,expiresOn,dueOn,fields}))})) : undefined};
+  }
+  if (view === 'attendance') return {...workspace, payrollRuns: [], documents: [], issuedReports: [], browserRequestHistory: undefined};
+  if (view === 'staff') return {...workspace, payrollRuns: [], documents: [], issuedReports: [], browserRequestHistory: undefined,
+    requests: [], punches: []};
+  if (view === 'documents') return {...workspace, payrollRuns: [], issuedReports: [], browserRequestHistory: undefined, punches: [], requests: [], workAssignments: []};
+  if (view === 'payroll') {
+    const runs = workspace.payrollRuns ?? [];
+    const draft = payrollMonth && runs.some(run=>run.month===payrollMonth && run.status!=='Approved');
+    return {...workspace, documents:[],browserRequestHistory:undefined, issuedReports:[],
+      requests:draft ? workspace.requests : [],punches:draft ? workspace.punches : [],
+      workAssignments:draft ? workspace.workAssignments : [],
+      payrollRuns:runs.map(run=>run.month===payrollMonth ? run : {
+        id:run.id,month:run.month,status:run.status,approvedAt:run.approvedAt,approvedBy:run.approvedBy,
+        deductionDate:run.deductionDate,entries:[],managerListNet:payrollMoney(run.entries.reduce((sum,entry)=>sum+payrollTotals(entry).net,0)),
+      })};
+  }
+  return workspace;
+}
 const invalidInvitation = 'رابط التفعيل غير صالح أو منتهي.';
 function invitedEmployee(workspace, token) {
   if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return;
@@ -2741,8 +2800,19 @@ export async function handleRequest(req, res, punchBatch) {
       payload = acceptsGzip(req) && cached.gzip ? cached.gzip : cached.raw;
       if (payload === cached.gzip) headers['Content-Encoding']='gzip';
     }
-    if (req.method === 'GET' && ['/api/state','/api/recruitment'].includes(path) && code === 200 && type === 'application/json') {
-      headers.Vary = 'Accept-Encoding';
+    const conditionalRequests = req.method === 'GET' && path === '/api/requests' && code === 200 &&
+      ['summary', 'page'].includes(url.searchParams.get('view'));
+    if (conditionalRequests) {
+      const etag = 'W/"' + hash(payload) + '"';
+      headers.ETag = etag;
+      headers.Vary = 'Cookie, Accept-Encoding';
+      if (req.headers['if-none-match']?.split(',').some(tag => tag.trim() === etag)) {
+        res.writeHead(304, headers);
+        return res.end();
+      }
+    }
+    if (req.method === 'GET' && (conditionalRequests || ['/api/state','/api/recruitment'].includes(path)) && code === 200 && type === 'application/json') {
+      headers.Vary ??= 'Accept-Encoding';
       if (payload.length >= 1024 && acceptsGzip(req)) {
         return gzip(payload, (error, compressed) => {
           if (res.destroyed) return;
@@ -3422,7 +3492,7 @@ export async function handleRequest(req, res, punchBatch) {
     }
     if (req.method === 'GET' && path === '/api/approval-queue') {
       if (!partner || !approvalActor) return send(403,{error:'Administrator access required.'});
-      return send(200,approvalQueueSnapshot(workspace,approvalActor));
+      return send(200,approvalQueueSnapshot(workspace,approvalActor,branchManager,url.searchParams.getAll('observed')));
     }
     if (req.method === 'GET' && path === '/api/recruitment') {
       if (!demo && (!partner || (!canManageCompany && !signedIntoCompany) || !recruitmentAccess.view)) return send(403,{error:'لا تملك صلاحية الاطلاع على التوظيف.'});
@@ -3465,11 +3535,19 @@ export async function handleRequest(req, res, punchBatch) {
       return send(200,recruitmentPayload(workspace));
     }
     if (req.method === 'GET' && path === '/api/state') {
-      const visible = publicState(visibleWorkspace(demo?.state ?? workspace));
+      const view = url.searchParams.get('view');
+      const month = url.searchParams.get('month');
+      const payrollMonth = view==='payroll' && /^\d{4}-(0[1-9]|1[0-2])$/.test(month ?? '') ? month : undefined;
+      const scoped = visibleWorkspace(demo?.state ?? workspace);
+      const visible = publicState(managerWorkspaceView(scoped, view, employee, signedIntoCompany || Boolean(demo) || !partner,payrollMonth));
       if (partner?.id === '7387c1fa-9b73-4e33-b39e-135b0ee306de') {
         visible.staff = visible.staff.map(withPriorDocumentedLeave);
       }
-      return send(200, { ...visible, admin, isCompanyOwner: Boolean(signedIntoCompany), canManageCompany });
+      const today = visible.today;
+      const managerView = managerStateViews.includes(view) ? payrollMonth ? 'payroll:'+payrollMonth : view : undefined;
+      return send(200, { ...visible, admin, isCompanyOwner: Boolean(signedIntoCompany), canManageCompany, managerView,
+        managerNav: managerView ? {openTickets:activeFollowUpTicketCount(followUpItems(scoped,today)),
+          expiredDocuments:(scoped.documents??[]).filter(document=>document.expiresOn && document.expiresOn<today).length} : undefined });
     }
     if (req.method === 'GET' && path === '/api/leave-cancellation/payroll-impact') {
       if (!signedIntoCompany && !hasRolePermission(workspace, employee, 'requests'))
@@ -3607,20 +3685,59 @@ export async function handleRequest(req, res, punchBatch) {
     }
     if (req.method === 'GET' && path === '/api/requests') {
       const source = demo?.state ?? workspace;
-      const current = visibleWorkspace(source);
+      const view = url.searchParams.get('view');
+      const now = Date.now();
+      const listing = view === 'page' || view === 'detail';
+      const staff = listing && branchManager ? source.staff.filter(person => staffInManagerScope(person,branchManager)) : source.staff;
+      const staffIds = listing && branchManager ? new Set(staff.map(person => person.id)) : null;
+      const current = listing ? {...source, staff,
+        requests: staffIds ? source.requests.filter(item => staffIds.has(item.staffId)) : source.requests}
+        : visibleWorkspace(source);
+      const devices = deviceRequestInbox(current, employee, signedIntoCompany,view!=='summary');
       const reviewer = signedIntoCompany
         ? source.staff.find(person => person.email?.toLowerCase() === partner?.email?.toLowerCase() && person.email && eligibleApprover(person,source))
         : employee;
+      const requestReview={deviceReviewerId:employee?.id,reviewerId:eligibleApprover(reviewer,source)?reviewer.id:undefined,
+        companyReviewer:signedIntoCompany};
+      if (view === 'detail') {
+        const id = url.searchParams.get('id');
+        const browser = url.searchParams.get('browser') === '1';
+        const item = browser ? browserRequestRows(devices).find(item => item.id === id)
+          : current.requests.find(item => item.id === id);
+        if (!item) return send(404, {error:'Request not found.'});
+        const person = current.staff.find(person => person.id === item.staffId);
+        const leaveApproval = !browser && person ? annualLeaveApprovalPreview(
+          partner?.id === '7387c1fa-9b73-4e33-b39e-135b0ee306de' ? withPriorDocumentedLeave(person) : person,
+          date(now), source.requests.filter(request => request.staffId === item.staffId).map(request => ({...request,status:requestStatus(request,now)})),
+          {...item,status:requestStatus(item,now)}) : undefined;
+        return send(200, {item: browser ? item : requestSummary(item, source, now), leaveApproval});
+      }
+      if (view === 'page') {
+        const rows = current.requests.map(item => ({...item, status: requestStatus(item,now),
+          approverId: item.status === 'Pending' ? currentApprover(item) : item.decidedBy,
+          approverRole: approvalRole(currentApprover(item)), attachmentName: item.attachment?.name}));
+        const page = managerRequestPage(rows.concat(browserRequestRows(devices)), current.staff, source.leaveTypes, url.searchParams);
+        if (!page) return send(400, {error:'Invalid requests page.'});
+        const requests = new Map(current.requests.map(item => [item.id, item]));
+        page.rows = page.rows.map(row => {
+          const request = !row.browser && requests.get(row.id);
+          return request ? requestListRow(requestSummary(request, source, now)) : row;
+        });
+        return send(200, {...page,review:requestReview});
+      }
       return send(200, { recruitmentRejections:rejectionAlerts(source,signedIntoCompany||demo?'account-owner':employee?.id),
         recruitmentVisitResponses:visitResponseAlerts(source),
-        teamBoardInvites:boardNotices(signedIntoCompany?'account-owner':employee?.id), payrollAlerts:payrollAlerts(source,employee), documentAlerts:documentAlerts(demo?.state??workspace,date(),signedIntoCompany?null:employee),requests: current.requests.map(item=>requestSummary(item,source)), leaveTypes: current.leaveTypes,
+        teamBoardInvites:boardNotices(signedIntoCompany?'account-owner':employee?.id), payrollAlerts:payrollAlerts(source,employee), documentAlerts:documentAlerts(demo?.state??workspace,date(),signedIntoCompany?null:employee),requests: view === 'summary' ?
+          current.requests.filter(item => requestStatus(item,now) === 'Pending').map(item => {
+            const {id, staffId, type, excuseType, status, submittedAt, submittedOn, approverId, approverIds, approvalSteps} = requestSummary(item, source, now);
+            return {id, staffId, type, excuseType, status, submittedAt, submittedOn, approverId, approverIds, approvalSteps: approvalSteps ? [] : undefined};
+          }) : current.requests.map(item=>requestSummary(item,source)), leaveTypes: current.leaveTypes,
         residencyAlerts: residencyAlerts(current,date(),signedIntoCompany?null:employee),
         followUpCommentAlerts:followUpCommentAlerts(source,date(),employee,signedIntoCompany).filter(item=>!item.workspaceTask),
         ticketWorkflowNotices:visibleTicketNotices(source,date(),signedIntoCompany?null:employee),
         followUpAlerts:followUpItems(current,date()).filter(i=>i.status!=='completed'&&(signedIntoCompany?i.overdue&&!followUpReminderDeferred(i)||i.assignment?.closureRequest:i.assignment?.assigneeId===employee?.id&&!followUpReminderDeferred(i)||i.assignment?.mentionIds?.includes(employee?.id)||(canManageTicketClosure(i.assignment,employee?.id)&&i.assignment?.closureRequest))).map(i=>({id:i.id,name:i.name,overdue:i.overdue,dueOn:i.dueOn,at:i.assignment?.closureRequest?.at??i.assignment?.assignedAt,version:i.assignment?.version??0,mentioned:!signedIntoCompany&&i.assignment?.mentionIds?.includes(employee?.id),closureRequested:Boolean(i.assignment?.closureRequest&&(signedIntoCompany||canManageTicketClosure(i.assignment,employee?.id))),receivable:!signedIntoCompany&&hasRolePermission(workspace,employee,'tasks')&&i.assignment?.assigneeId===employee?.id&&i.status==='new'})),
-        ...deviceRequestInbox(current, employee, signedIntoCompany), deviceReviewerId: employee?.id,
-        reviewerId: eligibleApprover(reviewer,source) ? reviewer.id : undefined, companyReviewer: signedIntoCompany,
-        staff: current.staff.map(({ id, name, nameAr, nameEn, jobTitle, managerId }) => ({ id, name, nameAr, nameEn, jobTitle, managerId })) });
+        deviceRequests: devices.deviceRequests, deviceHistory: view === 'summary' ? undefined : devices.deviceHistory, ...requestReview,
+        staff: current.staff.map(({ id, name, nameAr, nameEn, jobTitle, managerId, branchId }) => ({ id, name, nameAr, nameEn, jobTitle, managerId, branchId })) });
     }
     if (req.method === 'GET' && (path.startsWith('/api/request-attachment/') || path.startsWith('/api/employee/request-attachment/'))) {
       const employeeRoute = path.startsWith('/api/employee/');
@@ -4424,7 +4541,7 @@ export async function handleRequest(req, res, punchBatch) {
         } catch (error) { return send(400,{error:error.message}); }
       } else return send(400,{error:'Invalid request.'});
       await saveWorkspace(next);
-      return send(200,approvalQueueSnapshot(next,approvalActor));
+      return send(200,approvalQueueSnapshot(next,approvalActor,branchManager,url.searchParams.getAll('observed')));
     }
     if (path === '/api/documents/suggest') {
       if (!partner || (!signedIntoCompany && !hasRolePermission(workspace,employee,'documentsManage'))) {
@@ -4716,9 +4833,20 @@ export async function handleRequest(req, res, punchBatch) {
       }
       if (path === '/api/employee/device-approval') {
         if (!employee && !signedIntoCompany) return send(401, { error: 'سجّل الدخول للموافقة على الطلب.' });
+        const submitted = body.decisionKey === undefined ? null : managerDecisionResult(workspace, approvalActor, body, true);
+        if (body.decisionKey !== undefined && !submitted?.matches)
+          return send(400,{error:'Invalid request.'});
+        if (submitted?.prior) {
+          const person = workspace.staff.find(item=>item.id===submitted.prior.staffId);
+          if (body.staffId!==person?.id || branchManager && !managesBranch(branchManager, person.branchId))
+            return send(403,{error:'This action is outside your branch permissions.'});
+          return send(200,submitted.prior.result);
+        }
         const person = next.staff.find(item => item.id === body.staffId && item.account?.pendingBrowser &&
           item.account.requestedAt === body.requestId);
         if (!person || !['approve', 'reject'].includes(body.decision)) return send(400, { error: 'الطلب غير متاح.' });
+        if (submitted && body.expectedStage !== undefined && body.expectedStage !== (person.account.pendingApprovalIndex??0))
+          return send(409,{error:'This request cannot be updated.'});
         let browserDecision;
         try{browserDecision=decideBrowserApproval(next,person,employee,body.decision,signedIntoCompany);}
         catch(error){return send(403,{error:error.message});}
@@ -4727,15 +4855,20 @@ export async function handleRequest(req, res, punchBatch) {
         if (body.rejectionNote !== undefined && (typeof body.rejectionNote !== 'string' || body.rejectionNote.length > 2000))
           return send(400, { error: 'Enter notes up to 2000 characters.' });
         if(browserDecision.forwarded){
+          const result = {saved:true,forwarded:true,...(submitted ? {row:null} : {})};
+          submitted?.remember(next,result,person.id);
           await saveWorkspace(next);
           notifyBrowserReviewers(next, person, companyPrefix);
-          return send(200,{saved:true,forwarded:true});
+          return send(200,result);
         }
         const previousAccount = workspace.staff.find(item => item.id === person.id).account;
         finishBrowserDecision(next,person,browserDecision,{id:body.requestId,status:body.decision === 'approve' ? 'Approved' : 'Declined',rejectionNote:body.rejectionNote},signedIntoCompany);
+        const result = {saved:true,...(submitted ? {row:requestListRow({...next.browserRequestHistory.at(-1),id:body.requestId,
+          type:'Browser change',browser:true})} : {})};
+        submitted?.remember(next,result,person.id);
         await saveWorkspace(next);
         void notifyRequestDecision(previousAccount, companyPrefix, body.requestId, body.decision === 'approve' ? 'Approved' : 'Declined');
-        return send(200, { saved: true });
+        return send(200, result);
       }
       if (path === '/api/employee/punch-area') {
         if (!employee) return send(401, { error: 'سجّل الدخول أولًا.' });
@@ -4867,7 +5000,8 @@ export async function handleRequest(req, res, punchBatch) {
         await saveWorkspace(next);
         const submitted = next.requests.at(-1);
         if (submitted?.autoApproved) void notifyRequestDecision(applicant.account, companyPrefix, submitted.id, submitted.status);
-        return send(200, { saved:true });
+        const row = hasCompanyAccess && url.searchParams.get('reply')==='row' ? requestListRow(requestSummary(submitted,next)) : undefined;
+        return send(200, { saved:true, row });
       }
       return await finishPunch(200, { saved:true, punchTime:next.punches.at(-1).time, showEncouragement,
         ...(queuedPunch ? {receipt:{id:queuedPunch.id,status:'accepted',receivedAt:queuedPunch.receivedAt}} : {}) },'accepted','',true,next.punches.at(-1));
@@ -4901,6 +5035,14 @@ export async function handleRequest(req, res, punchBatch) {
       try { authorizeBranchAction(workspace, branchManager, staffDraft?'/api/staff':path, body); }
       catch (error) { return send(403, { error: error.message }); }
     }
+    const submittedDecision = path === '/api/decision' && body.decisionKey !== undefined ?
+      managerDecisionResult(source, approvalActor, body, false) : null;
+    if (path === '/api/decision' && body.decisionKey !== undefined && !submittedDecision?.matches)
+      return send(400,{error:'Invalid request.'});
+    if (submittedDecision?.prior) return send(200,submittedDecision.prior.result);
+    if (submittedDecision && body.expectedStage!==undefined &&
+        body.expectedStage!==(source.requests.find(item=>item.id===body.id)?.approvalIndex??0))
+      return send(409,{error:'This request cannot be updated.'});
     let exportReceipt;
     const issuingReport=path==='/api/issued-reports'||(path==='/api/payroll'&&body.operation==='export');
     if(issuingReport&&Object.hasOwn(body,'clientExportId')){
@@ -5141,6 +5283,12 @@ export async function handleRequest(req, res, punchBatch) {
       issuedReport=next.issuedReports[0];
       next.issuedReports[0]={...issuedReport,exportReceipt};
     }
+    let decisionResult;
+    if (submittedDecision) {
+      const request = next.requests.find(item=>item.id===body.id);
+      decisionResult = {saved:true,row:requestListRow(requestSummary(request,next))};
+      submittedDecision.remember(next,decisionResult,request.staffId);
+    }
     if (demo) {
       demo.state = next;
     } else {
@@ -5155,6 +5303,7 @@ export async function handleRequest(req, res, punchBatch) {
         void notifyRequestDecision(recipient?.account, companyPrefix, request.id, request.status);
       }
     }
+    if (decisionResult) return send(200,decisionResult);
     return send(200, { ...publicState(visibleWorkspace(next)), admin, isCompanyOwner: Boolean(signedIntoCompany), canManageCompany, issuedReport });
   } catch (error) {
     if (storageConflict(error)) return send(409, { error: 'تغيّرت البيانات أثناء الحفظ. أعد المحاولة.' });
@@ -5355,6 +5504,10 @@ function runApprovalQueue() {
           if (state !== 'forwarded') account = workspace.staff.find(person=>person.id===subject.staffId && person.status==='Active')?.account;
         }
         recordCorrectionReceipt(workspace,job,state);
+        if (!job.browser && !job.correctionKey && !job.intent) {
+          workspace.managerApprovalOutcomes = [...(workspace.managerApprovalOutcomes ?? []).slice(-149),
+            {id:job.id,actor:job.actor,stage:job.stage,at:Date.now(),row:requestListRow(requestSummary(subject,workspace))}];
+        }
         if (job.browser && state === 'forwarded') browserForwards.push({workspace, person:subject, prefix:'/company/'+company.id});
         if (account) notifications.push({account,prefix:'/company/'+company.id,id:job.id,status});
       } catch (error) {

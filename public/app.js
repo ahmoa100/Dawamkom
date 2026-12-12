@@ -165,7 +165,13 @@ function requestTable(items, decisions = false) {
   return table([t('Staff member'), t('Request'), t('Date'), t('Status'), ...(decisions ? [t('Action')] : [])], requestRows(items, decisions), t('No requests to show.'));
 }
 const localPreview = localDesign && location.pathname === '/demo';
-const currentHomeReviewGroups=()=>homeReviewGroups(state,{owner:Boolean(state.isCompanyOwner || localPreview),viewer:state.staff.find(p=>p.id===accountIdentity?.id),requestContext:requestManagerSession});
+const currentHomeReviewGroups=()=>{
+ const context={owner:Boolean(state.isCompanyOwner || localPreview),viewer:state.staff.find(p=>p.id===accountIdentity?.id),requestContext:requestManagerSession};
+ if(!state.managerHomeReview)return homeReviewGroups(state,context);
+ if(!requestManagerSession)return state.managerHomeReview;
+ const requests=homeReviewGroups({...state,staff:state.staff.map(person=>({...person,attendanceExempt:true}))},context).find(group=>group.id==='requests');
+ return state.managerHomeReview.map(group=>group.id==='requests'?requests:group);
+};
 function homeReviewCards(){
  if(!state.isCompanyOwner&&!accountIdentity&&!localPreview)return '<p class="hint">'+t('Loading…')+'</p>';
  const groups=currentHomeReviewGroups().filter(g=>g.items.length);
@@ -255,7 +261,7 @@ function openHomeReview(id){
    check.setAttribute('aria-label',L('تحديد ','Select ')+name.textContent);
    row.append(check);
  }
- detail.textContent=[item.fields?.length?followUpFields(item):'',item.type?t(item.type):'',item.date?dateText(item.date):'',item.expiresOn?L('تاريخ الانتهاء: ','Expiry: ')+dateText(item.expiresOn):'',item.dueOn?L('موعد الإنجاز: ','Due: ')+dateText(item.dueOn):'',item.first?dateText(item.first)+' — '+dateText(item.last):''].filter(Boolean).join(' · ');copy.append(name,detail);action.type='button';action.className='button secondary compact';action.textContent=L('فتح','Open');action.onclick=()=>{dialog.close();if(['documents','overdue'].includes(id)){openFollowUp(item.id);return;}if(id==='punches'){attendanceDate=item.date;attendanceSearch=staffName(state.staff.find(p=>p.id===item.staffId)??item);attendanceJobTitle='';attendanceListBranch='';attendanceSelectedEmployees=null;}if(id==='requests')requestStatus='Pending';if(location.hash===item.href)render();else location.hash=item.href;};row.append(copy,action);list.append(row);}
+ detail.textContent=[item.fields?.length?followUpFields(item):'',item.type?t(item.type):'',item.date?dateText(item.date):'',item.expiresOn?L('تاريخ الانتهاء: ','Expiry: ')+dateText(item.expiresOn):'',item.dueOn?L('موعد الإنجاز: ','Due: ')+dateText(item.dueOn):'',item.first?dateText(item.first)+' — '+dateText(item.last):''].filter(Boolean).join(' · ');copy.append(name,detail);action.type='button';action.className='button secondary compact';action.textContent=L('فتح','Open');action.onclick=async()=>{if(['documents','overdue'].includes(id)&&state.managerHomeReview){try{await loadWorkspaceData('full');}catch{say(L('تعذّر فتح الحالة. حاول مجددًا.','Could not open the case. Try again.'),true);return;}if(!dialog.open||route()!=='home')return;}dialog.close();if(['documents','overdue'].includes(id)){openFollowUp(item.id);return;}if(id==='punches'){attendanceDate=item.date;attendanceSearch=staffName(state.staff.find(p=>p.id===item.staffId)??item);attendanceJobTitle='';attendanceListBranch='';attendanceSelectedEmployees=null;}if(id==='requests')requestStatus='Pending';if(location.hash===item.href)render();else location.hash=item.href;};row.append(copy,action);list.append(row);}
  if(!group.items.length){const empty=document.createElement('p');empty.className='empty';empty.textContent=L('لا توجد حالات هنا.','No cases here.');dialog.append(empty);}
  if(canAssign&&group.items.length)mountDirectManagerAssignment(dialog,list,L);else dialog.append(list);
  dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();
@@ -393,7 +399,7 @@ function home() {
   return overview + card(language==='ar'?'تحتاج انتباهك':'Needs your attention', '<div id="home-review-cards">'+homeReviewCards()+'</div>') + card(t('Awaiting approval'), requestTable(pending, true));
 }
 function requests() {
-  return '<div class="payroll-heading">' + (stitchManager ? stitchHeading(t('Requests'), L('راجع طلبات الفريق وتابع مسار الموافقة.','Review team requests and track approvals.')) : '<h1>' + t('Requests') + '</h1>') + '<button type="button" class="button primary" data-new-desktop-request>' + t('New request') + '</button></div><section id="manager-device-requests" class="card">' + requestInbox(requestManagerSession) + '</section>';
+  return '<div class="payroll-heading">' + (stitchManager ? stitchHeading(t('Requests'), L('راجع طلبات الفريق وتابع مسار الموافقة.','Review team requests and track approvals.')) : '<h1>' + t('Requests') + '</h1>') + '<button type="button" class="button primary" data-new-desktop-request>' + t('New request') + '</button></div><section id="manager-device-requests" class="card">' + requestInbox(requestManagerSession,requestPage) + '</section>';
 }
 async function openDesktopRequest(profilePerson) {
   const L=(ar,en)=>language==='ar'?ar:en;
@@ -533,9 +539,13 @@ async function openDesktopRequest(profilePerson) {
         const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});
         body.attachment={name:file.name,data:data.split(',')[1]};
       }
-      await api('requests',body);
+      const result=await api('requests?reply=row',body);
       dialog.close();say('Request submitted.');
-      const panel=$('#manager-device-requests');if(panel)await refreshRequestInbox(panel);
+      if(result.row)applyConfirmedRequest(result.row.id,false,result.row,true);
+      else{
+        const panel=$('#manager-device-requests');
+        if(panel)void refreshRequestInbox(panel);
+      }
     }catch(error){status.textContent=t(error.message);}
     finally{submitting=false;updateSubmit();}
   };
@@ -549,7 +559,7 @@ function canDecideInboxRequest(request, session, employee) {
   if (!request.approvalSteps) return employee?.managerId === reviewerId;
   return (request.approverIds ?? [request.approverId]).includes(reviewerId);
 }
-function requestDetailTemplate(item, employee, approver, attachment) {
+function requestDetailTemplate(item, employee, approver, attachment, leave) {
   const date = item.date ? [item.date, ...(item.end && item.end !== item.date ? [item.end] : [])].map(dateText).join(' – ') : '';
   const noCheckout = L('لم يُطلب تعديل الانصراف','No check-out change requested');
   const periods = item.periodCorrections?.length ? item.periodCorrections : [item];
@@ -560,7 +570,6 @@ function requestDetailTemplate(item, employee, approver, attachment) {
       [L('وقت الانصراف المطلوب','Requested check-out time') + shift, period.proposedOut || (item.type === 'Missed punch' ? noCheckout : '')],
     ];
   });
-  const leave = annualLeaveApprovalPreview(employee, state.today, state.requests, item);
   const leaveDays = new Intl.NumberFormat(language,{maximumFractionDigits:2});
   const rows = [
     [t('Request number'), item.id],
@@ -585,6 +594,8 @@ function requestDetailTemplate(item, employee, approver, attachment) {
     rows.filter(([,value]) => value).map(([label,value]) => '<div><dt>' + esc(label) + '</dt><dd>' + esc(value) + '</dd></div>').join('') +
     '</dl>' + attachment + '</template>';
 }
+const requestAttachment = item => item.attachmentName ? '<a class="request-attachment" href="' + companyPrefix +
+  '/api/request-attachment/' + encodeURIComponent(item.id) + '">' + esc(item.attachmentName) + '</a>' : '';
 document.addEventListener('click', event => {
   const target = event.target;
   const row = target.closest('#manager-device-requests .requests-overview tbody tr');
@@ -592,28 +603,65 @@ document.addEventListener('click', event => {
   if (!trigger || target.closest('a, button, input, select, textarea, label') && !target.closest('[data-open-request-detail]')) return;
   const dialog = document.createElement('dialog');
   dialog.className = 'catalog-dialog';
-  dialog.append(row.querySelector('[data-request-detail]').content.cloneNode(true));
-  dialog.querySelector('h2').id = 'request-detail-title';
+  const template = row.querySelector('[data-request-detail]');
+  const show = content => {
+    dialog.replaceChildren(content);
+    dialog.querySelector('h2').id = 'request-detail-title';
+    dialog.querySelector('[data-close-request-detail]').onclick = close;
+  };
   dialog.setAttribute('aria-labelledby', 'request-detail-title');
   document.body.append(dialog);
   const close = bindSideDrawer(dialog, () => { dialog.remove(); if (trigger.isConnected) trigger.focus(); });
-  dialog.querySelector('[data-close-request-detail]').onclick = close;
+  const body = text => {
+    const content = document.createElement('template');
+    content.innerHTML = '<header><h2>' + L('تفاصيل الطلب','Request details') + '</h2><button type="button" class="button secondary compact" data-close-request-detail aria-label="' +
+      esc(t('Close')) + '">×</button></header><p role="status">' + esc(text) + '</p>';
+    return content.content;
+  };
+  const load = async () => {
+    show(body(t('Loading…')));
+    try {
+      const query = new URLSearchParams({view:'detail',id:trigger.dataset.openRequestDetail,browser:trigger.dataset.requestBrowser});
+      const response = await fetch(companyPrefix+'/api/requests?'+query,{cache:'no-store',signal:AbortSignal.timeout(10000)});
+      if (!response.ok) throw Error();
+      const {item,leaveApproval} = await response.json();
+      if (!dialog.open) return;
+      const directory = requestDirectory ?? state;
+      const employee = directory.staff.find(person=>person.id===item.staffId);
+      const manager = directory.staff.find(person=>person.id===(item.approverId??employee?.managerId));
+      const content = document.createElement('template');
+      content.innerHTML = requestDetailTemplate(item, employee, item.approverRole ? t(item.approverRole) : manager ? staffName(manager) : '',
+        requestAttachment(item), leaveApproval);
+      show(content.content.firstElementChild.content.cloneNode(true));
+    } catch {
+      if (!dialog.open) return;
+      show(body(L('تعذّر تحميل تفاصيل الطلب.','Could not load request details.')));
+      const retry = document.createElement('button');
+      retry.type='button'; retry.className='button secondary compact';
+      retry.textContent=L('إعادة المحاولة','Retry'); retry.onclick=load; dialog.append(retry);
+    }
+  };
+  show(template ? template.content.cloneNode(true) : body(t('Loading…')));
   dialog.showModal();
+  if (!template) void load();
 });
-function requestInbox(session) {
+function requestInbox(session, page) {
+  session=page?.review??session;
   const browser = [...(session?.deviceHistory ?? []),
     ...(session?.deviceRequests ?? []).map(item => ({ ...item, status: 'Pending' }))].map(item => ({
       ...item, id: item.requestId, type: 'Browser change', browser: true,
     }));
-  const items = [...state.requests, ...browser].reverse().sort((a, b) => (b.submittedOn ?? '').localeCompare(a.submittedOn ?? ''));
+  const items = page ? page.rows : companyPrefix ? [] :
+    [...state.requests, ...browser].reverse().sort((a, b) => (b.submittedOn ?? '').localeCompare(a.submittedOn ?? ''));
   const statuses = [['Pending', 'Awaiting approval'], ['Approved', 'Approved'], ['Declined', 'Declined'], ['Expired', 'Expired'], ['Cancelled', 'Cancelled'], ['All', 'All requests']];
   const filters = '<div class="request-filters" aria-label="' + t('Status') + '">' + statuses.map(([status, label]) =>
-    '<button type="button" data-request-filter="' + status + '" aria-pressed="' + (requestStatus === status) + '">' + t(label) + ' <span class="ux-tab-count">' + items.filter(item=>status==='All'?item.status!=='Pending':item.status===status).length + '</span></button>').join('') + '</div>';
+    '<button type="button" data-request-filter="' + status + '" aria-pressed="' + (requestStatus === status) + '">' + t(label) + ' <span class="ux-tab-count">' + (requestCounts?.[status] ??
+      (companyPrefix ? '—' : items.filter(item=>status==='All'?item.status!=='Pending':item.status===status).length)) + '</span></button>').join('') + '</div>';
   const rows = items.filter(item => requestStatus === 'All' ? item.status !== 'Pending' : item.status === requestStatus).map(item => {
     const directory = requestDirectory ?? state;
     const employee = directory.staff.find(member => member.id === item.staffId);
     const manager = directory.staff.find(member => member.id === (item.approverId ?? employee?.managerId));
-    const approvalTotal = item.approvalSteps?.length ?? 0;
+    const approvalTotal = item.approvalSteps?.length ?? item.approvalCount ?? 0;
     const approvedSteps = new Set((item.approvalHistory ?? []).filter(step => step.status === 'Approved')
       .map(step => step.stepIndex ?? step.approverId));
     const approvalCompleted = item.status === 'Approved' ? approvalTotal :
@@ -628,8 +676,7 @@ function requestInbox(session) {
     if (item.correctionReason) tags.push(item.correctionReason);
     if (item.proposedIn) tags.push(t('Check in') + ' ' + item.proposedIn);
     if (item.proposedOut) tags.push(t('Check out') + ' ' + item.proposedOut);
-    const attachment = item.attachmentName ? '<a class="request-attachment" href="' + companyPrefix + '/api/request-attachment/' +
-      encodeURIComponent(item.id) + '">' + esc(item.attachmentName) + '</a>' : '';
+    const attachment = requestAttachment(item);
     const canDecide = item.browser
       ? item.status === 'Pending' && canReviewBrowserRequest(item, session?.reviewerId)
       : canDecideInboxRequest(item, session, employee);
@@ -648,12 +695,13 @@ function requestInbox(session) {
       const label = t(decision === 'approve' ? 'Approve' : 'Decline');
       return '<button type="button" class="button secondary compact" aria-label="' + esc(label) + '" title="' + esc(label) + '" ' + (item.browser ? 'data-device-decision="' + decision +
         '" data-device-staff="' + esc(item.staffId) + '" data-device-request="' + esc(item.id) : 'data-decision="' +
-        (decision === 'approve' ? 'Approved' : 'Declined') + '" data-id="' + esc(item.id)) + '">' +
+        (decision === 'approve' ? 'Approved' : 'Declined') + '" data-id="' + esc(item.id)) + '" data-approval-index="' + esc(item.approvalIndex??0) + '">' +
         (decision === 'approve' ? '✓ ' : '× ') + label + '</button>';
     }).join('') + '</div>';
-    return ['<button type="button" class="request-detail-trigger" data-open-request-detail aria-haspopup="dialog" aria-label="' +
+    return ['<button type="button" class="request-detail-trigger" data-open-request-detail="' + esc(item.id) + '" data-request-browser="' + (item.browser ? '1' : '0') + '" aria-haspopup="dialog" aria-label="' +
       esc(L('عرض تفاصيل الطلب','View request details') + ' ' + item.id.slice(0, 8)) + '"><bdi>' + esc(item.id.slice(0, 8)) +
-      '</bdi></button>' + requestDetailTemplate(item, employee, nextApprover, attachment), '<div class="request-chips">' + tags.map(tag =>
+      '</bdi></button>' + (companyPrefix ? '' : requestDetailTemplate(item, employee, nextApprover, attachment,
+        annualLeaveApprovalPreview(employee, state.today, state.requests, item))), '<div class="request-chips">' + tags.map(tag =>
       '<span>' + esc(t(tag)) + '</span>').join('') + '</div><small>' + esc(employee ? staffName(employee) : (item.name ?? '')) +
       (item.note ? ' · ' + esc(item.note) : '') + '</small>' +
       (item.rejectionNote ? '<small>' + t('Rejection notes') + ' · ' + esc(item.rejectionNote) + '</small>' : '') + attachment,
@@ -662,17 +710,68 @@ function requestInbox(session) {
         (item.cancellationReason ? '<small>' + t('Cancellation reason') + ' · ' + esc(item.cancellationReason) + '</small>' : ''),
       '<bdi>' + esc(dateText(item.submittedOn) || '—') + '</bdi><span hidden data-request-date="' + esc(item.submittedOn ?? '') + '" data-request-staff="' + esc(item.staffId ?? '') + '"></span>'];
   });
-  return filters + (requestStatus === 'Pending' && rows.some(row => row[3].includes('data-decision="Approved"')) ?
+  const pagination=companyPrefix && page && (requestPageCursors.length || page.next) ?
+    '<button type="button" class="button secondary compact" data-request-page="previous"' +
+    (requestPageCursors.length ? '' : ' disabled') + '>' + L('السابق','Previous') + '</button><span>' + L('صفحة ','Page ') +
+    (requestPageCursors.length + 1) + '</span><button type="button" class="button secondary compact" data-request-page="next"' +
+    (page.next ? '' : ' disabled') + '>' + L('التالي','Next') + '</button>' : '';
+  return filters + (companyPrefix ? '<div class="request-page-controls" data-request-pagination>' + pagination +
+    '</div><div data-request-sync role="status" class="hint"></div><div data-request-results>' : '') +
+    (requestStatus === 'Pending' && rows.some(row => row[3].includes('data-decision="Approved"')) ?
     '<div class="actions"><button type="button" class="button secondary compact" data-queue-visible-approvals>' +
     t('Approve all visible requests') + '</button></div>' : '') +
-    (requestStatus==='All'?'<p class="hint">'+t('Processed requests only. Pending requests stay in Awaiting approval until all steps finish.')+'</p>':'') + table(['Request number', 'Request', 'Approver', 'Status', 'Request day'].map(t), rows,
-    t('No requests to show.'), 'requests-overview');
+    (requestStatus==='All'?'<p class="hint">'+t('Processed requests only. Pending requests stay in Awaiting approval until all steps finish.')+'</p>':'') +
+    (companyPrefix && !page ? '' : table(['Request number', 'Request', 'Approver', 'Status', 'Request day'].map(t), rows,
+    t('No requests to show.'), 'requests-overview')) +
+    (companyPrefix ? '</div>' : '');
 }
 let requestManagerSession;
+let requestCounts;
+let requestPage;
+let requestPageCursors = [];
+let requestSearchFilters = {};
+let requestSearchTimer;
+const requestFeedCache = new Map();
+const requestFeedReads = new Map();
+let requestFeedGeneration=0;
+const requestPageQuery = () => {
+  const {search, type, from, to, branch, title, employees} = requestSearchFilters;
+  const query = new URLSearchParams({view:'page',status:requestStatus});
+  for (const [key,value] of Object.entries({q:search,type,from,to,branch,title,cursor:requestPageCursors.at(-1)}))
+    if (value) query.set(key,value);
+  if (employees) query.set('employees',employees.join(','));
+  return '?' + query;
+};
+function getRequestFeed(query) {
+  if (requestFeedReads.has(query)) return requestFeedReads.get(query);
+  const cached = requestFeedCache.get(query);
+  const generation=requestFeedGeneration;
+  const read = (async () => {
+    const response = await fetch(companyPrefix + '/api/requests' + query, {
+      cache:'no-store', signal:AbortSignal.timeout(8000), headers:cached?.etag ? {'If-None-Match':cached.etag} : {},
+    });
+    if (response.status === 304 && cached) return cached.data;
+    if (!response.ok || response.redirected) {
+      const error=Error('Could not sync requests.');
+      error.accessDenied=[401,403].includes(response.status) || response.redirected;
+      throw error;
+    }
+    const data = await response.json();
+    if(generation===requestFeedGeneration){
+      if (requestFeedCache.size >= 12 && !requestFeedCache.has(query))
+        requestFeedCache.delete(requestFeedCache.keys().next().value);
+      requestFeedCache.set(query,{etag:response.headers.get('etag'),data});
+    }
+    return data;
+  })().finally(()=>{if(requestFeedReads.get(query)===read)requestFeedReads.delete(query);});
+  requestFeedReads.set(query,read);
+  return read;
+}
 const approvalQueue = new Set();
 let sendingApprovalId = null;
 let nextApprovalAt = 0;
 const serverApprovalTimes = new Map();
+const serverApprovalStages = new Map();
 let approvalQueueCommand = Promise.resolve();
 let approvalQueueBusy = 0;
 const pendingApprovalClicks = new Set();
@@ -832,7 +931,7 @@ function visibleApprovalIds(panel) {
 }
 function queueApprovals(ids) {
   if (companyPrefix) {
-    const additions = [...new Set(ids)].filter(id=>id&&!approvalQueue.has(id));
+    const additions = [...new Set(ids)].filter(id=>id&&!approvalQueue.has(id)&&!managerDecisions.has('request:'+id));
     if (!additions.length) return;
     const idle = !approvalQueue.size && !approvalQueueBusy;
     for (const id of additions) {
@@ -861,7 +960,9 @@ function flushApprovalClicks() {
 }
 window.addEventListener('pagehide', flushApprovalClicks);
 async function fetchApprovalQueue(body) {
-  const response = await (body ? saveInBackground : fetch)(companyPrefix+'/api/approval-queue', body ? {
+  const query=new URLSearchParams();
+  for(const id of [...serverApprovalStages.keys()].slice(0,50))query.append('observed',id);
+  const response = await (body ? saveInBackground : fetch)(companyPrefix+'/api/approval-queue?'+query, body ? {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), keepalive:true, signal:AbortSignal.timeout(15000),
   } : {cache:'no-store',signal:AbortSignal.timeout(6000)});
   const isJson = response.headers.get('content-type')?.includes('application/json');
@@ -874,11 +975,15 @@ async function fetchApprovalQueue(body) {
   return result;
 }
 function applyApprovalQueueSnapshot(snapshot) {
-  const removed = [...approvalQueue].some(id=>!pendingApprovalClicks.has(id)&&!snapshot.jobs.some(job=>job.id===id));
+  const removed = [...approvalQueue].filter(id=>!pendingApprovalClicks.has(id)&&!snapshot.jobs.some(job=>job.id===id));
+  const confirmed = removed.flatMap(id=>(snapshot.completed ?? []).filter(outcome=>
+    outcome.id===id && serverApprovalStages.has(id) && outcome.stage===serverApprovalStages.get(id)));
   approvalQueue.clear();
   serverApprovalTimes.clear();
-  for (const {id,runAt} of snapshot.jobs) {
+  serverApprovalStages.clear();
+  for (const {id,runAt,stage} of snapshot.jobs) {
     approvalQueue.add(id);
+    serverApprovalStages.set(id,stage);
     if (runAt !== null) serverApprovalTimes.set(id,Date.now()+runAt-snapshot.now);
   }
   for (const id of pendingApprovalClicks) approvalQueue.add(id);
@@ -889,7 +994,10 @@ function applyApprovalQueueSnapshot(snapshot) {
   }
   approvalQueueChecked = true;
   const panel = $('#manager-device-requests');
-  if (removed && panel) void refreshRequestInbox(panel, true);
+  if (confirmed.length) {
+    for(const {row} of confirmed) applyConfirmedRequest(row.id,false,row);
+    say('Decision saved.');
+  } else if (removed.length && panel) void refreshRequestInbox(panel, true);
 }
 function changeServerApprovalQueue(body) {
   approvalQueueBusy++;
@@ -969,8 +1077,9 @@ function openApprovedLeaveCancellation(id) {
     const savingLabel = submit.textContent;
     submit.textContent = L('جارٍ إلغاء الإجازة…','Cancelling leave…');
     try {
-      await save('decision', { id, status: 'Cancelled', cancellationReason: reason, clientCancellationId },
-        {signal:AbortSignal.timeout(20000)});
+      const body={id,status:'Cancelled',cancellationReason:reason,clientCancellationId};
+      if(companyPrefix && route()==='requests') await submitManagerDecision('decision',body);
+      else await save('decision',body,{signal:AbortSignal.timeout(20000)});
       dialog.close();
       say(L('تم إلغاء الإجازة.','Leave cancelled.'));
     } catch (error) {
@@ -1013,13 +1122,19 @@ document.addEventListener('click', event => {
   if (button) openApprovedLeaveCancellation(button.dataset.cancelApprovedLeave);
 });
 function openRequestRejection(target) {
+  const dialog=$('#request-rejection-dialog');
+  if(!dialog || $('#confirm-request-rejection')?.disabled || pendingSaveDrawers.has(dialog))return;
   rejectionTarget = { ...target.dataset };
   $('#request-rejection-form').reset();
+  const id = target.dataset.deviceRequest ?? target.dataset.id;
+  const pending = managerDecisions.get((target.dataset.deviceRequest?'browser:':'request:')+id);
+  if (pending?.body.rejectionNote) $('#request-rejection-form textarea').value=pending.body.rejectionNote;
   $('#request-rejection-error').textContent = '';
   $('#request-rejection-title').textContent = t('Rejection notes');
   $('#request-rejection-label').firstChild.textContent = t('Rejection notes');
   $('#confirm-request-rejection').textContent = t('Decline');
-  $('#request-rejection-dialog').showModal();
+  if(companyPrefix)bindSideDrawer(dialog);
+  dialog.showModal();
   $('#request-rejection-form textarea').focus();
 }
 let managementAlerts = [];
@@ -1063,38 +1178,49 @@ function closeManagementPopup() {
 }
 function showManagementPopup(alerts = managementAlerts, manual = false) {
   const {read} = managementReadStore();
-  if (!alerts.some(alert => !read.has(alert.id)) || document.querySelector('dialog[open]')) return;
+  if ((!manual && !alerts.some(alert => !read.has(alert.id))) || document.querySelector('dialog[open]')) return;
   const panel = $('#management-notification-dialog');
   if(!manual&&!panel.hidden&&panel.dataset.manual==='true'){drawManagementAlerts();return;}
   panel.hidden = false;
-  $('#management-notifications').setAttribute('aria-expanded', 'true');
-  $('#management-notification-list').innerHTML = managementAlertMarkup(alerts,manual);
-  clearTimeout(managementPopupTimer);
   panel.dataset.manual = String(manual);
+  $('#management-notifications').setAttribute('aria-expanded', 'true');
+  if(manual)drawManagementAlerts();
+  else $('#management-notification-list').innerHTML = managementAlertMarkup(alerts,false);
+  clearTimeout(managementPopupTimer);
   if (!manual) managementPopupTimer = setTimeout(closeManagementPopup, notificationDisplay(state.notificationSettings?.display).seconds * 1000);
 }
 let refreshingManagementAlerts = false;
+let lastManagementAlertSync=0;
 function drawManagementAlerts() {
   const count = $('#management-notification-count');
   const {read} = managementReadStore();
   const unread = managementAlerts.filter(alert => !read.has(alert.id)).length;
   count.hidden = !unread;
   count.textContent = new Intl.NumberFormat(language).format(unread);
-  if (!unread && !$('#management-notification-dialog').hidden) closeManagementPopup();
+  if (!unread && !$('#management-notification-dialog').hidden && $('#management-notification-dialog').dataset.manual!=='true')
+    closeManagementPopup();
   $('#management-notifications').setAttribute('aria-label', t('Notifications') + (unread ? ' (' + unread + ')' : ''));
   $('#management-notification-title').textContent = t('Notifications');
   $('#close-management-notifications').setAttribute('aria-label', t('Close'));
-  $('#management-notification-list').innerHTML = managementAlertMarkup(managementAlerts,true);
+  $('#management-notification-list').innerHTML =
+    ($('#management-notification-dialog').hasAttribute('data-sync-failed') ?
+      '<p class="hint" role="status">'+L('تعذّرت مزامنة التنبيهات.','Could not sync notifications.')+
+      ' <button type="button" class="button secondary compact" data-retry-management-alerts>'+L('إعادة المحاولة','Retry')+'</button></p>' : '')+
+    managementAlertMarkup(managementAlerts,true);
 }
 const documentNotices=documentAlertPresenter(()=>language);
 async function refreshManagementAlerts() {
   if (!state || superAdmin || document.hidden || refreshingManagementAlerts) return;
   refreshingManagementAlerts = true;
+  const generation=requestFeedGeneration;
   try {
-    const response = await fetch(companyPrefix + '/api/requests', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
-    if (!response.ok) return;
-    const snapshot = await response.json();
+    const snapshot = await getRequestFeed(companyPrefix ? '?view=summary' : '');
+    if(generation!==requestFeedGeneration)return;
+    lastManagementAlertSync=Date.now();
+    const changed = requestManagerSession !== snapshot;
+    if (companyPrefix) requestDirectory = snapshot;
     requestManagerSession=snapshot;refreshHomeReviewCards();
+    if (changed && companyPrefix && $('#manager-device-requests')) updateRequestInbox($('#manager-device-requests'));
     managementDocumentAlerts = snapshot.documentAlerts ?? [];
     managementDocumentIdentity = companyPrefix+'|'+(snapshot.deviceReviewerId??'owner');
     documentNotices.update(unreadManagementDocuments(),managementDocumentIdentity);
@@ -1134,26 +1260,127 @@ async function refreshManagementAlerts() {
     managementAlerts.push(...(snapshot.payrollAlerts ?? []).map(item=>({
       id:'payroll-'+item.id,page:item.canOpen?'payroll/'+item.month:null,label:t('Payroll approved'),detail:item.month,at:item.approvedAt,
     })));
+    $('#management-notification-dialog').removeAttribute('data-sync-failed');
     drawManagementAlerts();
     const fresh = newNotificationIds(managementAlerts, seenManagementAlerts);
     const {read} = managementReadStore();
     const transient=fresh.filter(alert=>!alert.id.startsWith('document-')&&!read.has(alert.id));
     if (transient.length && notificationDisplay(state.notificationSettings?.display).mode === 'popup') showManagementPopup(transient);
-  } catch { /* Retry when the bell is opened or at the next refresh. */ }
-  finally { refreshingManagementAlerts = false; }
+  } catch (error) {
+    if(error.accessDenied){
+      requestFeedCache.clear();
+      requestManagerSession=requestDirectory=undefined;
+      managementAlerts=managementDocumentAlerts=[];
+      documentNotices.update([],managementDocumentIdentity);
+      refreshHomeReviewCards();
+    }
+    $('#management-notification-dialog').setAttribute('data-sync-failed','');
+    drawManagementAlerts();
+  }
+  finally {
+    refreshingManagementAlerts = false;
+    if(generation!==requestFeedGeneration)void refreshManagementAlerts();
+  }
 }
 function updateRequestInbox(panel) {
-  const markup = requestInbox(requestManagerSession);
+  const markup = requestInbox(requestManagerSession, requestPage);
   if (panel.requestMarkup === markup) return;
   const focused = panel.contains(document.activeElement) && document.activeElement;
   const focusData = focused && Object.entries(focused.dataset);
-  panel.innerHTML = panel.requestMarkup = markup;
+  panel.requestMarkup = markup;
+  const results=panel.querySelector('[data-request-results]');
+  if (results) {
+    const template=document.createElement('template');
+    template.innerHTML=markup;
+    const view=template.content;
+    const current=panel.querySelector('.request-filters');
+    for(const button of current.querySelectorAll('[data-request-filter]')){
+      const next=view.querySelector('[data-request-filter="'+button.dataset.requestFilter+'"]');
+      button.setAttribute('aria-pressed',next.getAttribute('aria-pressed'));
+      button.querySelector('.ux-tab-count').textContent=next.querySelector('.ux-tab-count').textContent;
+    }
+    panel.querySelector('[data-request-pagination]').replaceChildren(...view.querySelector('[data-request-pagination]').childNodes);
+    results.replaceWith(view.querySelector('[data-request-results]'));
+    panel.querySelector('.ux-list-toolbar [data-request-total]')?.replaceChildren(requestPage ?
+      L(requestPage.total+' طلب',requestPage.total+' requests') : '');
+  } else panel.innerHTML = markup;
   updateApprovalRowFeedback();
-  mountRequestFilters({ state, language, companyPrefix, t, staffName, bindSideDrawer });
+  updateManagerDecisionControls(panel);
+  mountInboxFilters(panel);
   if (focusData?.length) [...panel.querySelectorAll('button')].find(button =>
     focusData.every(([key, value]) => button.dataset[key] === value))?.focus();
 }
+function mountInboxFilters(panel) {
+  mountRequestFilters({state,language,companyPrefix,t,staffName,bindSideDrawer,...(companyPrefix ? {remote:{
+    total:requestPage?.total,
+    onChange(filters, initial) {
+      requestSearchFilters=filters;
+      if (initial) return;
+      requestPageCursors=[];
+      clearTimeout(requestSearchTimer);
+      requestSearchTimer=setTimeout(()=>{
+        if(panel.isConnected) void refreshRequestInbox(panel);
+      },250);
+    },
+  }} : {})});
+}
+function requestSyncStatus(panel, message, retry=false) {
+  const status=panel.querySelector('[data-request-sync]');
+  if (!status) return;
+  status.replaceChildren(message);
+  if(retry){
+    const button=document.createElement('button');
+    button.type='button';button.className='button secondary compact';
+    button.textContent=L('إعادة المحاولة','Retry');
+    button.onclick=()=>{void refreshRequestInbox(panel);void refreshManagementAlerts();};
+    status.append(' ',button);
+  }
+}
+let displayedRequestQuery;
 async function refreshRequestInbox(panel, refreshQueued = false) {
+  if (companyPrefix) {
+    if (document.hidden || !panel.isConnected) return;
+    const query=requestPageQuery();
+    if(panel.requestRead?.query===query) return;
+    const read={query};
+    panel.requestRead=read;
+    if (displayedRequestQuery!==query || !requestPage) {
+      requestPage=requestFeedCache.get(query)?.data;
+      displayedRequestQuery=query;
+      updateRequestInbox(panel);
+      panel.setAttribute('aria-busy','true');
+      requestSyncStatus(panel,t('Loading…'));
+    }
+    try {
+      const page=await getRequestFeed(query);
+      if(!panel.isConnected || requestPageQuery()!==query || panel.requestRead!==read) return;
+      if(!page.rows.length && page.total && requestPageCursors.length){
+        requestPageCursors.pop();
+        return void refreshRequestInbox(panel);
+      }
+      const changed=requestPage!==page;
+      requestPage=page;requestCounts=page.counts;displayedRequestQuery=query;
+      if(changed)updateRequestInbox(panel);
+      requestSyncStatus(panel,'');
+    } catch (error) {
+      if(panel.isConnected && requestPageQuery()===query && panel.requestRead===read){
+        if(error.accessDenied){
+          requestFeedCache.clear();
+          requestPage=requestCounts=undefined;
+          updateRequestInbox(panel);
+        }
+        requestSyncStatus(panel,requestPage ?
+          L('تعذّرت المزامنة. النتائج المعروضة من آخر تحديث.','Sync failed. Showing the last results.') :
+          L('تعذّر تحميل الطلبات.','Could not load requests.'),true);
+      }
+    } finally {
+      if (panel.requestRead===read) {
+        panel.requestRead=undefined;
+        panel.setAttribute('aria-busy','false');
+      }
+    }
+    return;
+  }
   if (panel.getAttribute('aria-busy') === 'true') return;
   panel.setAttribute('aria-busy', 'true');
   const current = state;
@@ -1169,6 +1396,77 @@ async function refreshRequestInbox(panel, refreshQueued = false) {
   } catch { /* The next refresh retries transient failures. */ }
   finally {
     panel.setAttribute('aria-busy', 'false');
+  }
+}
+const managerDecisions=new Map();
+function updateManagerDecisionControls(panel=$('#manager-device-requests')) {
+  for(const control of panel?.querySelectorAll('[data-device-decision],[data-decision]') ?? []){
+    const {deviceRequest,id,deviceDecision,decision}=control.dataset;
+    const pending=managerDecisions.get(deviceRequest?'browser:'+deviceRequest:'request:'+id);
+    const locked=pending && (pending.sending || (deviceRequest ? pending.body.decision!==deviceDecision : pending.body.status!==decision));
+    if(locked && !control.disabled){control.disabled=true;control.dataset.decisionLocked='';}
+    else if(!locked && Object.hasOwn(control.dataset,'decisionLocked')){
+      delete control.dataset.decisionLocked;
+      control.disabled=Object.hasOwn(control.dataset,'approvalQueueLocked')||Object.hasOwn(control.dataset,'savePending');
+    }
+  }
+}
+function applyConfirmedRequest(id,browser,row,insert=false) {
+  const panel=$('#manager-device-requests');
+  if (requestPage) {
+    const visible = row && (requestStatus==='All' ? row.status!=='Pending' : row.status===requestStatus);
+    let found=false;
+    const rows=requestPage.rows.flatMap(previous=>{
+      if(previous.id!==id || Boolean(previous.browser)!==browser)return [previous];
+      found=true;
+      return visible?[row]:[];
+    });
+    const unfiltered=Object.values(requestSearchFilters).every(value=>!value);
+    if(insert && !found && visible && unfiltered && !requestPageCursors.length)rows.unshift(row);
+    requestPage={...requestPage,rows:rows.slice(0,25)};
+  }
+  if(!browser && row && state?.requests?.some(item=>item.id===id)){
+    const {status,approverId,approverIds,approverRole,approvalIndex,rejectionNote,cancellationReason}=row;
+    state.requests=state.requests.map(item=>item.id===id?
+      {...item,status,approverId,approverIds,approverRole,approvalIndex,rejectionNote,cancellationReason}:item);
+  }
+  requestFeedGeneration++;
+  requestFeedCache.clear();
+  requestFeedReads.clear();
+  if(panel){
+    panel.requestRead=undefined;
+    updateRequestInbox(panel);
+    void refreshRequestInbox(panel,true);
+  }else if(route()==='home' && !document.querySelector('dialog[open]'))render();
+  void refreshManagementAlerts();
+}
+async function submitManagerDecision(action,body,browser=false) {
+  const id=browser?body.requestId:body.id, key=(browser?'browser:':'request:')+id;
+  const intent=JSON.stringify(body);
+  let attempt=managerDecisions.get(key);
+  if(attempt?.sending)throw Error(L('يجري تأكيد القرار بالفعل.','This decision is already being confirmed.'));
+  if(attempt && attempt.intent!==intent)throw Error(L('لم يُؤكّد القرار السابق. أعد المحاولة بالملاحظة الأصلية للتحقق منه.','The prior decision was not confirmed. Retry with its original note to verify it.'));
+  if(!attempt){
+    attempt={intent,body:{...body,decisionKey:crypto.randomUUID()}};
+    managerDecisions.set(key,attempt);
+  }
+  const uncertain=()=>Error(L('لم نتمكن من تأكيد القرار. تحقق من حالة الطلب أو أعد المحاولة بالقرار نفسه.','The decision could not be confirmed. Check the request or retry the same decision.'));
+  attempt.sending=true;
+  updateManagerDecisionControls();
+  try {
+    let response;
+    try {
+      response=await saveInBackground(companyPrefix+'/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(attempt.body),signal:AbortSignal.timeout(15000)});
+    } catch { throw uncertain(); }
+    const result=await response.json().catch(()=>null);
+    if (!result || response.status>=500 || response.ok && (!result.saved || !Object.hasOwn(result,'row')))throw uncertain();
+    managerDecisions.delete(key);
+    if(!response.ok)throw Error(result.error || t('This request cannot be updated.'));
+    applyConfirmedRequest(id,browser,result.row);
+  } finally {
+    attempt.sending=false;
+    updateManagerDecisionControls();
   }
 }
 let addingStaff = false;
@@ -5057,6 +5355,11 @@ function render() {
     location.replace(workspaceUrl(page));
     return;
   }
+  if (state.managerView && state.managerView!==workspaceDataView(page) &&
+      !(state.managerView==='home' && page==='requests')) {
+    void loadMainWorkspace();
+    return;
+  }
   clearTimeout(activationExpiryTimer);
   staffActivationObserver?.disconnect();
   locationMap?.remove();
@@ -5073,7 +5376,7 @@ function render() {
   $('#management-notifications').hidden = superAdmin;
   if (!superAdmin) {
     drawManagementAlerts();
-    void refreshManagementAlerts();
+    if(Date.now()-lastManagementAlertSync>5000)void refreshManagementAlerts();
   }
   $('#logout-button').textContent = t('Sign out');
   $('#account-profile-link').textContent = t('View personal profile') + ' ♙';
@@ -5121,11 +5424,11 @@ function render() {
   const companyNames=[language==='en' ? state.organization?.nameEn : null,state.organization?.name,state.company];
   $('#company').textContent = companyNames.find(n=>typeof n==='string'&&n.trim()&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(n.trim()))||(language==='ar'?'المنشأة':'Company');
   $('#crumb').textContent = t((section ?? reportSection ?? (page === 'account' ? ['Personal profile'] : pages[page === 'staff-profile' ? 'staff' : page]))[0]);
-  const expired = expiredDocumentCount();
+  const expired = state.managerNav?.expiredDocuments ?? expiredDocumentCount();
   const expiredLabel = new Intl.NumberFormat(language).format(expired);
   const documentAlert = expired ? '<span class="nav-document-alert" role="img" aria-label="' +
     esc(t('Expired documents') + ': ' + expiredLabel) + '">' + expiredLabel + '</span>' : '';
-  const ticketBadge=followUpBadge(activeFollowUpTicketCount(manualTickets()));
+  const ticketBadge=followUpBadge(state.managerNav?.openTickets ?? activeFollowUpTicketCount(manualTickets()));
   const navigation = stitchManager ? stitchNavigation : sidebarGroups.map((keys,index) => [...workspaceNavigation[index],keys]);
   $('#main').dataset.managerPage = page;
   $('#nav').innerHTML = navigation.map(([en, ar, group]) => {
@@ -5184,8 +5487,8 @@ function render() {
   if (absenceReport) mountAbsenceReport(absenceReport);
   if (page === 'requests') {
     const panel = $('#manager-device-requests');
-    panel.requestMarkup = requestInbox(requestManagerSession);
-    if (stitchManager) mountRequestFilters({ state, language, companyPrefix, t, staffName, bindSideDrawer });
+    panel.requestMarkup = requestInbox(requestManagerSession, requestPage);
+    if (stitchManager || companyPrefix) mountInboxFilters(panel);
     refreshRequestInbox(panel);
   }
   const branchDrawer = $('#branch-edit-drawer');
@@ -5484,6 +5787,13 @@ function parkSaveDrawer(control) {
   const inline = $('#main').contains(drawer);
   const originalHash = location.hash;
   const snapshot = {
+    'request-rejection-dialog': () => {
+      const target=rejectionTarget,note=drawer.querySelector('textarea').value;
+      return {restore:()=>{
+        rejectionTarget=target;
+        drawer.querySelector('textarea').value=note;
+      }};
+    },
     'branch-edit-drawer': () => { const branch = editingBranch; return {restore: () => { editingBranch = branch; }, clear: () => { if (editingBranch === branch) editingBranch = undefined; }}; },
     'location-edit-drawer': () => {
       const branch = editingLocationId, site = additionalLocationId;
@@ -5602,7 +5912,7 @@ async function refreshDraftPayroll() {
   const run = current?.payrollRuns?.find(item => item.month === month);
   if (run?.status !== 'Draft' || $('#main dialog[open]')) return;
   try {
-    const response = await fetch(companyPrefix + '/api/state', {cache:'no-store'});
+    const response = await fetch(workspaceDataPath(workspaceDataView('payroll')), {cache:'no-store'});
     if (!response.ok) return;
     const updated = await response.json();
     if (state !== current || location.hash !== hash || $('#main dialog[open]')) return;
@@ -5626,7 +5936,7 @@ $('#nav').addEventListener('click', event => {
   }
 });
 window.addEventListener('hashchange', event => {
-  if (!state) return;
+  if (!state) { void loadMainWorkspace(); return; }
   const previous = new URL(event.oldURL).hash.slice(1).split('?')[0];
   const [next, source] = new URL(event.newURL).hash.slice(1).split('?');
   if (previous !== next) {
@@ -5639,7 +5949,13 @@ window.addEventListener('hashchange', event => {
       scheduleWeek = 0;
       selectedScheduleCell = undefined;
     }
-    if (previous === 'requests') requestStatus = 'Pending';
+    if (previous === 'requests') {
+      requestStatus = 'Pending';
+      requestPageCursors=[];
+      requestPage=undefined;
+      displayedRequestQuery=undefined;
+      clearTimeout(requestSearchTimer);
+    }
     if (previous === 'leaves' && !(next.startsWith('staff/') && source === 'from=leaves')) leaveBalanceSearch = leaveBalanceBranch = '';
     if (previous === 'followup' || previous === 'tasks') {
       followUpFilter = 'new';
@@ -5663,7 +5979,7 @@ window.addEventListener('hashchange', event => {
 });
 function refreshVisibleRequests() {
   const panel = $('#manager-device-requests');
-  if (panel && !document.hidden && !panel.querySelector('.request-row-actions button:disabled')) refreshRequestInbox(panel);
+  if (panel && !document.hidden && (companyPrefix || !panel.querySelector('.request-row-actions button:disabled'))) refreshRequestInbox(panel);
 }
 window.setInterval(refreshVisibleRequests, 5000);
 window.setInterval(()=>{if(!document.hidden && route()==='followup' && !document.querySelector('dialog[open]') && lastFollowUpRenderDate!==followUpDate.format(Date.now())) render();},30000);
@@ -5688,24 +6004,21 @@ $('#request-rejection-form').onsubmit = event => {
   event.preventDefault();
   const target = rejectionTarget;
   if (!target) return;
+  if(target.id && approvalQueue.has(target.id))return;
+  $('#request-rejection-error').textContent='';
   const rejectionNote = new FormData(event.target).get('rejectionNote');
   run(event.submitter, async () => {
-    if (target.deviceStaff) {
-      const response = await saveInBackground(companyPrefix + '/api/employee/device-approval', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ staffId: target.deviceStaff, requestId: target.deviceRequest, decision: 'reject', rejectionNote }),
-      });
-      if (!response.ok) throw new Error((await response.json()).error);
-      const panel = $('#manager-device-requests');
-      if (panel) await refreshRequestInbox(panel);
-    } else {
-      await save('decision', { id: target.id, status: 'Declined', rejectionNote });
-    }
-    $('#request-rejection-dialog').close();
+    if (target.deviceStaff) await submitManagerDecision('employee/device-approval',
+      {staffId:target.deviceStaff,requestId:target.deviceRequest,decision:'reject',rejectionNote,expectedStage:Number(target.approvalIndex??0)},true);
+    else if (companyPrefix) await submitManagerDecision('decision',{id:target.id,status:'Declined',rejectionNote,expectedStage:Number(target.approvalIndex??0)});
+    else await save('decision', { id: target.id, status: 'Declined', rejectionNote });
+    event.target.closest('dialog').close();
+    say('Decision saved.');
     void refreshManagementAlerts();
-  }, 'Decision saved.', error => { $('#request-rejection-error').textContent = t(error.message); });
+  }, null, error => { $('#request-rejection-error').textContent = t(error.message); });
 };
 $('#management-notification-list').onclick = async event => {
+  if(event.target.closest('[data-retry-management-alerts]')){void refreshManagementAlerts();return;}
   const control = event.target.closest('[data-management-read-all], [data-management-read], [data-management-alert]');
   if (!control) return;
   const store = managementReadStore();
@@ -5743,7 +6056,11 @@ $('#management-notification-list').onclick = async event => {
   closeManagementPopup();
   render();
 };
-document.addEventListener('visibilitychange', refreshVisibleRequests);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)return;
+  refreshVisibleRequests();
+  void refreshManagementAlerts();
+});
 window.addEventListener('focus', async () => {
   const page = route();
   if (page === 'payroll') { await refreshDraftPayroll(); return; }
@@ -5753,7 +6070,7 @@ window.addEventListener('focus', async () => {
       !state[collection].some(person => superAdmin ? !person.active : person.canCopyActivation)) return;
   const current = state;
   try {
-    const response = await fetch(companyPrefix + (superAdmin ? '/api/partners' : '/api/state'), { cache: 'no-store' });
+    const response = await fetch(workspaceDataPath(workspaceDataView(page)), { cache: 'no-store' });
     if (!response.ok) return;
     const updated = await response.json();
     if (state !== current || route() !== page || $('#create-partner')?.open || $('#staff-dialog')?.open) return;
@@ -6081,10 +6398,19 @@ $('#main').addEventListener('click', (event) => {
     return;
   }
   if (target.dataset.requestFilter) {
+    if (requestStatus===target.dataset.requestFilter) return;
     requestStatus = target.dataset.requestFilter;
     const panel = $('#manager-device-requests');
-    updateRequestInbox(panel);
-    panel.querySelector('[data-request-filter="' + CSS.escape(requestStatus) + '"]')?.focus();
+    requestPageCursors=[];
+    if (companyPrefix) void refreshRequestInbox(panel);
+    else updateRequestInbox(panel);
+    return;
+  }
+  if (target.dataset.requestPage) {
+    if(target.dataset.requestPage==='next' && requestPage?.next)requestPageCursors.push(requestPage.next);
+    else if (target.dataset.requestPage==='previous' && requestPageCursors.length)requestPageCursors.pop();
+    else return;
+    void refreshRequestInbox($('#manager-device-requests'));
     return;
   }
   if (target.dataset.editPartner) {
@@ -6112,15 +6438,7 @@ $('#main').addEventListener('click', (event) => {
     if (target.dataset.deviceDecision === 'reject') { openRequestRejection(target); return; }
     run(target, async () => {
       const { deviceStaff: staffId, deviceRequest: requestId, deviceDecision: decision } = target.dataset;
-      const response = await saveInBackground(companyPrefix + '/api/employee/device-approval', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId, requestId, decision }),
-      });
-      if (!response.ok) throw new Error((await response.json()).error);
-      const panel = $('#manager-device-requests');
-      if (panel) {
-        target.disabled = false;
-        await refreshRequestInbox(panel);
-      }
+      await submitManagerDecision('employee/device-approval',{staffId,requestId,decision,expectedStage:Number(target.dataset.approvalIndex??0)},true);
     }, 'Request decision saved.');
     return;
   }
@@ -6901,23 +7219,50 @@ function renderWorkspaceStartup() {
   main.replaceChildren(panel);
 }
 
+const workspaceDataView = page => {
+  if (!companyPrefix || superAdmin) return 'full';
+  if (page==='payroll' && location.hash.startsWith('#payroll/'))return 'payroll:'+location.hash.slice(9);
+  return ['home','requests','staff','attendance','documents','payroll','recruitment','account'].includes(page) ? page : 'full';
+};
+const workspaceDataPath = view => {
+  if(superAdmin)return '/api/partners';
+  const [name,month]=view.split(':');
+  return companyPrefix+'/api/state'+(name==='full'?'':'?view='+name+(month?'&month='+month:''));
+};
+const workspaceReads = new Map();
+async function loadWorkspaceData(view) {
+  if(!workspaceReads.has(view)){
+    const load=(async()=>{
+      const response=await fetch(workspaceDataPath(view),{cache:'no-store',signal:AbortSignal.timeout(15000)});
+      if(!response.ok)throw Error('Could not load the workspace.');
+      return response.json();
+    })().finally(()=>workspaceReads.delete(view));
+    workspaceReads.set(view,load);
+  }
+  const current=state, hash=location.hash;
+  const loaded=await workspaceReads.get(view);
+  if(current===state && hash===location.hash)state=loaded;
+  return loaded;
+}
+let workspaceStartupLoad;
 async function loadMainWorkspace() {
   const main = $('#main');
+  const page=route(),hash=location.hash;
+  if(workspaceStartupLoad?.hash===hash)return;
+  const load={hash};
+  workspaceStartupLoad=load;
   main.setAttribute('aria-busy', 'true');
   renderWorkspaceStartup();
   try {
-    const response = await fetch(companyPrefix + (superAdmin ? '/api/partners' : '/api/state'), {
-      cache: 'no-store', signal: AbortSignal.timeout(15000),
-    });
-    if (!response.ok) throw new Error('Could not load the workspace.');
-    state = await response.json();
+    await loadWorkspaceData(workspaceDataView(page));
+    if(workspaceStartupLoad!==load||location.hash!==hash)return;
     render();
   } catch {
-    state = null;
+    if(workspaceStartupLoad!==load||location.hash!==hash)return;
     main.setAttribute('aria-busy', 'false');
     renderWorkspaceStartup();
   } finally {
-    main.setAttribute('aria-busy', 'false');
+    if(workspaceStartupLoad===load){workspaceStartupLoad=undefined;main.setAttribute('aria-busy', 'false');}
   }
 }
 
@@ -6940,7 +7285,7 @@ async function refreshVisibleAttendance(){
   refreshingAttendanceTable=true;
   let updated;
   try {
-    const response=await fetch(companyPrefix+'/api/state',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    const response=await fetch(workspaceDataPath(workspaceDataView('attendance')),{cache:'no-store',signal:AbortSignal.timeout(10000)});
     if(response.ok)updated=await response.json();
   } catch { /* Recalculate from the last available punches if the network drops. */ }
   finally { refreshingAttendanceTable=false; }

@@ -294,6 +294,7 @@ export function mountRequestFilters(options = latest) {
   if (!options) return;
   latest=options;
   const panel=q('#manager-device-requests');if(!panel||q('.ux-list-toolbar',panel))return;
+  const remote=options.remote;
   const rows=all('tbody tr',panel),key=options.companyPrefix+':requests';
   const defaults={search:'',type:'',from:'',to:'',branch:'',title:'',employees:null};
   let filters={...defaults,...readPageFilter(key,{})};
@@ -309,17 +310,19 @@ export function mountRequestFilters(options = latest) {
   const reset=el('button',words('Reset filters','مسح المرشحات'),'button secondary compact');
   reset.type='button';
   const count=el('output');
+  if(remote)count.dataset.requestTotal='';
   count.setAttribute('aria-live','polite');
   toolbar.append(search,select,reset,count);
+  if(remote)toolbar.append(q('[data-request-pagination]',panel));
   const bulk=q('[data-queue-visible-approvals]',panel);
   if(bulk){const wrapper=bulk.parentElement;toolbar.append(bulk);wrapper.remove();}
   q('.request-filters',panel)?.after(toolbar);
   const people=new Map(options.state.staff.map(person=>[person.id,person]));
-  const update=()=>{
+  const update=(initial=false)=>{
     let visible=0;
     const selected=filters.employees===null?null:new Set(filters.employees);
     const query=normalizeSearch(filters.search);
-    for(const row of rows){
+    for(const row of remote ? [] : rows){
       const meta=q('[data-request-date]',row);
       const date=meta?.dataset.requestDate??'',id=meta?.dataset.requestStaff;
       const person=people.get(id);
@@ -334,7 +337,10 @@ export function mountRequestFilters(options = latest) {
     select.classList.toggle('primary',scoped);
     select.classList.toggle('secondary',!scoped);
     reset.hidden=!scoped&&!filters.search;
-    count.textContent=words(visible+' requests',visible+' طلب');
+    if(remote){
+      if(initial&&remote.total!=null)count.textContent=words(remote.total+' requests',remote.total+' طلب');
+      remote.onChange({...filters},initial);
+    }else count.textContent=words(visible+' requests',visible+' طلب');
     writePageFilter(key,filters);
   };
   search.oninput=()=>{filters.search=search.value;update();};
@@ -354,7 +360,7 @@ export function mountRequestFilters(options = latest) {
     const titles=[...new Set([...people.values()].map(person=>person.jobTitle).filter(Boolean))];
     const title=choices(words('All job titles','كل المسميات الوظيفية'),titles.map(name=>[name,options.t(name)]),filters.title);
     const types=[...new Set([...(options.state.leaveTypes??[]),'Missed punch','Attendance excuse','Loan request','Shift change','Punch location change','Leave cancellation','Browser change'])];
-    const type=choices(words('All request types','كل أنواع الطلبات'),types.map(value=>[options.t(value),options.t(value)]),filters.type);
+    const type=choices(words('All request types','كل أنواع الطلبات'),types.map(value=>[remote?value:options.t(value),options.t(value)]),filters.type);
     const from=el('input'),to=el('input');
     from.type=to.type='date';from.value=filters.from;to.value=filters.to;
     const dates=el('div',null,'request-selection-dates');
@@ -365,7 +371,7 @@ export function mountRequestFilters(options = latest) {
     const list=el('div',null,'attendance-method-members');
     const chosen=new Set(filters.employees??people.keys());
     const eligible=()=>{
-      const dated = from.value || to.value ? new Set(rows.map(row=>q('[data-request-date]',row)?.dataset).filter(meta=>
+      const dated = !remote && (from.value || to.value) ? new Set(rows.map(row=>q('[data-request-date]',row)?.dataset).filter(meta=>
         meta?.requestDate && (!from.value||meta.requestDate>=from.value) && (!to.value||meta.requestDate<=to.value)).map(meta=>meta.requestStaff)) : null;
       return [...people.values()].filter(person=>(!branch.value||person.branchId===branch.value)&&
         (!title.value||person.jobTitle===title.value)&&(!dated||dated.has(person.id)));
@@ -403,7 +409,7 @@ export function mountRequestFilters(options = latest) {
     };
     showPeople();dialog.showModal();
   };
-  update();
+  update(true);
 }
 
 export function columnChooser(options,root=document) {

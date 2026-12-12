@@ -33,7 +33,7 @@ export function payrollMarkup({state,language,esc}) {
   const rows=payrollMonths(state).map(value=>{
    const run=state.payrollRuns?.find(item=>item.month===value), status=run?.status??'NotPrepared';
    const bounds=payrollMonthBounds(value);
-   const total=run?payrollMoney(run.entries.reduce((sum,entry)=>sum+payrollTotals(entry).net,0)):null;
+   const total=run?run.managerListNet??payrollMoney(run.entries.reduce((sum,entry)=>sum+payrollTotals(entry).net,0)):null;
    const label=L(status==='Approved'?'معتمد':status==='Draft'?'تحت الإنشاء':'غير مُعد',status==='Approved'?'Approved':status==='Draft'?'Draft':'Not prepared');
    return '<tr tabindex="0" aria-label="'+esc(L('فتح مسير ','Open payroll for ')+monthLabel(value,language))+'" data-payroll-month-status="'+status+'"'+(monthStatusFilter!=='all'&&monthStatusFilter!==status?' hidden':'')+'><td><button type="button" class="period-name" data-open-payroll="'+value+'">'+esc(monthLabel(value,language))+'</button><small class="hint payroll-month-range"><bdi>'+esc(dateLabel(bounds.start))+'</bdi> — <bdi>'+esc(dateLabel(bounds.end))+'</bdi></small></td><td><span class="badge '+(status==='Approved'?'green':status==='Draft'?'amber':'')+'">'+label+'</span>'+(run?.approvedAt?'<small class="hint">'+(run.approvedBy==='account-administrator'?L('بواسطة مسؤول الحساب','By the account administrator'):L('بواسطة معتمد المسير','By the payroll approver'))+'</small>':'')+'</td><td>'+esc(run?.deductionDate?dateLabel(run.deductionDate):'—')+'</td><td><bdi>'+(total===null?'—':number(total))+'</bdi></td></tr>';
   }).join('');
