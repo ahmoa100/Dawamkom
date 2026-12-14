@@ -1404,13 +1404,15 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     const templateLanguage=/[\u0600-\u06ff]/u.test(template.replace(/\{\{[^}]+\}\}/g,''))?'ar':'en';
     const initial=template.replaceAll(stageMessageTokens.name,()=>item.name);
     let appointment=whatsapp?current.members.find(member=>member.candidateId===item.id)?.stageAppointments?.[stage.id]:undefined;
-    const defaultDrafts={
-      ar:'مرحبًا '+item.name+'،\nيسرّنا دعوتك لزيارة المركز لاستكمال التقديم.',
-      en:'Hello '+item.name+',\nWe would like to invite you to visit our center to complete your application.',
-    };
     const links=template.match(/https?:\/\/[^\s]+/g)??[];
+    const defaultDrafts={
+      ar:['مرحبًا '+item.name+'،\nنرجو زيارة المركز يوم '+stageMessageTokens.date+' الساعة '+stageMessageTokens.time+
+        ' لعمل مقابلة عمل أولية.',links.join('\n'),'نرجو إحضار نسخة من السيرة الذاتية.',
+        'ملاحظة:\n«في حالة كنت/ي خارج مدينة تبوك حاليًا يرجى إبلاغنا»'].filter(Boolean).join('\n\n'),
+      en:['Hello '+item.name+',\nWe would like to invite you to visit our center to complete your application.',links.join('\n')].filter(Boolean).join('\n\n'),
+    };
     const drafts=Object.fromEntries(['ar','en'].map(language=>{
-      const draft=language===templateLanguage&&template?initial:[defaultDrafts[language],links.join('\n')].filter(Boolean).join('\n\n');
+      const draft=language===templateLanguage&&template?initial:defaultDrafts[language];
       return [language,appointment?includeVisitAppointment(draft,appointment,language):draft];
     }));
     const selected=template?templateLanguage:'ar';
