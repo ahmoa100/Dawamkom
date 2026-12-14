@@ -1,5 +1,6 @@
 import { applicationComparison, applicationFormCards, applicationResponses, openApplicationEditor } from './recruitment-application-builder.js';
 import {beginSaveControl, saveInBackground} from './background-save.js';
+import { applicationShortPath } from './recruitment-application-page.js';
 import {contactChannelIcon as stageChannelIcon} from './ux.js';
 import {xlsxRows, delimitedRows} from './employee-import.js';
 import { dateText, notificationDateText } from './date-format.js';
@@ -3446,7 +3447,7 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     else if(action==='copy-application-link') {
       const item=data.campaigns.find(entry=>entry.id===(id||campaignId));
       if(!item?.applicationForm?.active)return;
-      const url=new URL(companyPrefix+'/apply/'+item.applicationForm.id,location.origin).href;
+      const url=new URL(applicationShortPath(item.applicationForm.id),location.origin).href;
       const status=control.closest('.job-form-card')?.querySelector('[data-job-form-status]')??host.querySelector('[data-recruit-error]');
       status.hidden=false;
       try{await navigator.clipboard.writeText(url);status.textContent='تم نسخ الرابط.';}

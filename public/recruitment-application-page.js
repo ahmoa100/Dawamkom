@@ -4,6 +4,8 @@ const field = (label,name,type,attributes) =>
 
 export const applicationQuestionLimit = 30;
 export const applicationFields = Object.freeze({name:'الاسم الكامل',phone:'رقم الجوال',email:'البريد الإلكتروني',city:'المدينة'});
+export const applicationShortCode = id => String(id??'').replace(/-/g,'').slice(0,8).toLowerCase();
+export const applicationShortPath = id => '/a/'+applicationShortCode(id);
 export const enabledApplicationFields = form => Object.keys(applicationFields).filter(key=>form?.contactFields?.includes(key)??true);
 
 const cityPicker = '<div class="job-city"><span id="job-city-label">المدينة <small>اختياري</small></span>'+

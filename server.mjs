@@ -21,7 +21,7 @@ import {officialHolidays,holidaySettings,officialHolidaysOn,holidayCalendarSnaps
 import {runtime, assertRuntimeWrite} from './runtime-mode.mjs';
 import {effectiveNotificationPreferences,effectiveNotificationSettings,documentReminderDays,documentExpiryStatus} from './public/notification-preferences.js';
 import {applyPunchCorrection, correctionPeriods, periodPunches} from './public/punch-correction.js';
-import { applicantCodeMinutes, ApplicantIdentityVerification, maskedEmail, maskedPhone, applicationContactFields, applicationFormPage, applicationPreviousAnswers, applicationReviewPage, returningApplicant, WindowThrottle, deleteApplicationForm, findApplicationForm, resolveApplicationReview, saveApplicationForm, submitApplication, validApplicationEmail } from './recruitment-application-forms.mjs';
+import { applicantCodeMinutes, ApplicantIdentityVerification, maskedEmail, maskedPhone, applicationContactFields, applicationFormPage, applicationPreviousAnswers, applicationReviewPage, returningApplicant, WindowThrottle, deleteApplicationForm, findApplicationForm, findApplicationShortLink, resolveApplicationReview, saveApplicationForm, submitApplication, validApplicationEmail } from './recruitment-application-forms.mjs';
 import { enabledApplicationFields } from './public/recruitment-application-page.js';
 import {requestRecovery,consumeRecovery,RecoveryThrottle,recoveryMessage} from './password-recovery.mjs';
 import {accountEmail,invitationEmail,payrollApprovedEmail,followUpAssignmentEmail,followUpMentionEmail,newEmploymentEmail,endedEmploymentEmail,activationEmailSent,recordActivationEmail} from './public/account-email.js';
@@ -2795,6 +2795,13 @@ export async function handleRequest(req, res, punchBatch) {
   const companyEmployee = partner && signedInEmployee(partner.workspace, browser, sessionHash);
   const canManageCompany = hasAdministration(partner?.workspace??{},companyEmployee);
   const hasCompanyAccess = signedIntoCompany || canManageCompany;
+  const applicationShortRoute = !companyRoute && req.method === 'GET' && path.match(/^\/a\/([a-f0-9]{8})\/?$/i);
+  if (applicationShortRoute) {
+    const target = findApplicationShortLink(requestPartners, applicationShortRoute[1]);
+    res.writeHead(target ? 302 : 404, target ? { Location: target, 'Cache-Control': 'no-store' } :
+      { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(target ? '' : 'رابط التقديم غير متاح.');
+  }
   if (!companyRoute && req.method === 'GET' && path === '/health') {
     res.writeHead(200, { 'Cache-Control': 'no-store' });
     return res.end('OK');

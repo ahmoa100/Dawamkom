@@ -1,5 +1,5 @@
 import { escapeHtml as esc } from './employee-experience.js';
-import { applicationFields, applicationQuestionLimit, enabledApplicationFields, renderApplicationPage } from './recruitment-application-page.js';
+import { applicationFields, applicationQuestionLimit, applicationShortPath, enabledApplicationFields, renderApplicationPage } from './recruitment-application-page.js';
 import { beginSaveControl } from './background-save.js';
 import { icon } from './ux.js';
 
@@ -13,7 +13,7 @@ export function applicationFormCards(campaigns, canEdit, companyPrefix, feedback
   const cards = campaigns.filter(item => item.applicationForm).map(item => {
     const form = item.applicationForm;
     const id = esc(item.id);
-    const url = form.active ? new URL(companyPrefix+'/apply/'+form.id,location.origin).href : '';
+    const url = form.active ? new URL(applicationShortPath(form.id),location.origin).href : '';
     const dateLabel = form.createdAt && Number.isFinite(Date.parse(form.createdAt))
       ? '<time datetime="'+esc(form.createdAt)+'">'+esc(creationDate.format(new Date(form.createdAt)))+'</time>'
       : '<span class="hint">غير مسجّل</span>';

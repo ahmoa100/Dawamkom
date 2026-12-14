@@ -3,7 +3,7 @@ import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import { formatRecruitmentPhone, recruitmentPhoneKey, recruitmentContactPhoneKeys } from './public/recruitment-phone.js';
 import { recruitmentLookup } from './public/recruitment-contacts.js';
 import { saudiCities } from './public/recruitment-saudi-cities.js';
-import { applicationFields, applicationQuestionLimit, enabledApplicationFields, renderApplicationPage } from './public/recruitment-application-page.js';
+import { applicationFields, applicationQuestionLimit, applicationShortCode, enabledApplicationFields, renderApplicationPage } from './public/recruitment-application-page.js';
 
 const questionTypes = ['short', 'long', 'yesNo', 'choice', 'multiple'];
 const questionLimitLabel = new Intl.NumberFormat('ar-SA').format(applicationQuestionLimit);
@@ -67,6 +67,15 @@ export function deleteApplicationForm(campaign,formId,formVersion) {
   if (!form || form.id!==formId || form.version!==formVersion) return false;
   delete campaign.applicationForm;
   return true;
+}
+
+export function findApplicationShortLink(partners, code) {
+  if (!/^[a-f0-9]{8}$/i.test(code??'')) return;
+  const key = code.toLowerCase();
+  const matches = (partners??[]).flatMap(partner => partner.suspended ? [] :
+    (partner.workspace?.recruitment?.campaigns??[]).filter(item => item.applicationForm?.active &&
+      applicationShortCode(item.applicationForm.id) === key).map(item => ({partner, form:item.applicationForm})));
+  if (matches.length === 1) return '/company/'+matches[0].partner.id+'/apply/'+matches[0].form.id;
 }
 
 export function findApplicationForm(recruitment, id) {
