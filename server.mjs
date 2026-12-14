@@ -21,7 +21,7 @@ import {officialHolidays,holidaySettings,officialHolidaysOn,holidayCalendarSnaps
 import {runtime, assertRuntimeWrite} from './runtime-mode.mjs';
 import {effectiveNotificationPreferences,effectiveNotificationSettings,documentReminderDays,documentExpiryStatus} from './public/notification-preferences.js';
 import {applyPunchCorrection, correctionPeriods, periodPunches} from './public/punch-correction.js';
-import { applicantCodeMinutes, ApplicantIdentityVerification, applicationContactFields, applicationFormPage, applicationPreviousAnswers, applicationReviewPage, returningApplicant, WindowThrottle, deleteApplicationForm, findApplicationForm, resolveApplicationReview, saveApplicationForm, submitApplication, validApplicationEmail } from './recruitment-application-forms.mjs';
+import { applicantCodeMinutes, ApplicantIdentityVerification, maskedEmail, maskedPhone, applicationContactFields, applicationFormPage, applicationPreviousAnswers, applicationReviewPage, returningApplicant, WindowThrottle, deleteApplicationForm, findApplicationForm, resolveApplicationReview, saveApplicationForm, submitApplication, validApplicationEmail } from './recruitment-application-forms.mjs';
 import { enabledApplicationFields } from './public/recruitment-application-page.js';
 import {requestRecovery,consumeRecovery,RecoveryThrottle,recoveryMessage} from './password-recovery.mjs';
 import {accountEmail,invitationEmail,payrollApprovedEmail,followUpAssignmentEmail,followUpMentionEmail,newEmploymentEmail,endedEmploymentEmail,activationEmailSent,recordActivationEmail} from './public/account-email.js';
@@ -2489,10 +2489,12 @@ async function deliverWhatsAppCode(to,code) {
     return true;
   } catch(error) {console.error('WhatsApp code unavailable:',error.name);return false;}
 }
-const applicantCodeChannel=contact=>{
-  const phone=recruitmentPhoneKey(contact.phone||contact.number);
-  if (applicationWhatsAppAvailable && /^\d{8,15}$/.test(phone)) return 'whatsapp';
-  if (applicationMailAvailable && validApplicationEmail(String(contact.email??'').trim().toLowerCase())) return 'email';
+const applicantCodeChannels=contact=>{
+  const phone=recruitmentPhoneKey(contact.phone||contact.number), email=String(contact.email??'').trim().toLowerCase();
+  return [
+    ...(applicationWhatsAppAvailable && /^\d{8,15}$/.test(phone) && maskedPhone(phone) ? [{channel:'whatsapp',hint:maskedPhone(phone)}] : []),
+    ...(applicationMailAvailable && validApplicationEmail(email) && maskedEmail(email) ? [{channel:'email',hint:maskedEmail(email)}] : []),
+  ];
 };
 const applicationVerifyRoute = /^\/api\/job-application\/([a-f0-9-]{36})\/verification$/i;
 
@@ -2946,14 +2948,15 @@ export async function handleRequest(req, res, punchBatch) {
           if (!applicationLookupThrottle.allow(partner.id+'|'+source) || !applicationLookupDailyThrottle.allow(partner.id+'|'+source))
             return send(200,{found:false});
           const contact=returningApplicant(recruitment,usable);
-          const channel=contact&&applicantCodeChannel(contact);
-          if (!channel) return send(200,{found:false});
-          return send(200,{found:true,lookup:applicationVerification.lookup(scope,contact.id,channel)});
+          const options=contact?applicantCodeChannels(contact):[];
+          if (!options.length) return send(200,{found:false});
+          return send(200,{found:true,options,
+            lookup:applicationVerification.lookup(scope,contact.id,options.map(item=>item.channel))});
         }
         if (input?.action==='send') {
           if (!applicationCodeThrottle.allow(partner.id+'|'+source)) return send(429,{error:'محاولات كثيرة. حاول لاحقًا أو أكمل النموذج يدويًا.'});
           let issued;
-          try { issued=applicationVerification.issue(scope,input.lookup); }
+          try { issued=applicationVerification.issue(scope,input.lookup,input.channel); }
           catch(error) {return send(429,{error:error.message});}
           const contact=recruitment.candidates.find(item=>item.id===issued.contactId);
           let sent=false;

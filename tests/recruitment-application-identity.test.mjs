@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applicationContactFields, applicationContactForEmail, ApplicantIdentityVerification, applicationPreviousAnswers, applicationReviewPage, returningApplicant,
+import { applicationContactFields, applicationContactForEmail, ApplicantIdentityVerification, applicationPreviousAnswers, applicationReviewPage, maskedEmail, maskedPhone, returningApplicant,
   deleteApplicationForm, findApplicationForm, resolveApplicationReview, saveApplicationForm, submitApplication } from '../recruitment-application-forms.mjs';
 
 const today='2026-12-08';
@@ -60,40 +60,41 @@ test('editing preserves creation dates and deleting a form preserves its receive
 
 test('applicant codes are hashed, last ten minutes, allow five tries, limit resends and cannot move forms',()=>{
   const verification=new ApplicantIdentityVerification({dailyLimit:100});
-  const lookup=verification.lookup('company|first-form','old','whatsapp',0);
-  assert.throws(()=>verification.issue('company|another-form',lookup,0),/انتهت/);
-  const original=verification.issue('company|first-form',lookup,0);
+  const lookup=verification.lookup('company|first-form','old',['whatsapp','email'],0);
+  assert.throws(()=>verification.issue('company|another-form',lookup,'whatsapp',0),/انتهت/);
+  assert.throws(()=>verification.issue('company|first-form',lookup,'sms',0),/اختر/);
+  const original=verification.issue('company|first-form',lookup,'whatsapp',0);
   assert.equal(original.channel,'whatsapp');
   const stored=[...verification.challenges.values()][0];
   assert.equal(stored.code,undefined);
   assert.ok(!JSON.stringify(stored).includes(original.code));
-  assert.throws(()=>verification.issue('company|first-form',lookup,59000),/دقيقة/);
+  assert.throws(()=>verification.issue('company|first-form',lookup,'whatsapp',59000),/دقيقة/);
   assert.throws(()=>verification.verify('company|another-form',original.id,original.code,1000),/انتهت/);
   const wrong=original.code==='123456'?'234567':'123456';
   for(let attempt=0;attempt<4;attempt++)
     assert.throws(()=>verification.verify('company|first-form',original.id,wrong,1000),/غير صحيح/);
   assert.throws(()=>verification.verify('company|first-form',original.id,wrong,1000),/انتهت محاولات/);
   assert.throws(()=>verification.verify('company|first-form',original.id,original.code,1000),/انتهت/);
-  const lookup2=verification.lookup('company|first-form','old','whatsapp',61000);
-  const late=verification.issue('company|first-form',lookup2,61000);
+  const lookup2=verification.lookup('company|first-form','old',['whatsapp','email'],61000);
+  const late=verification.issue('company|first-form',lookup2,'whatsapp',61000);
   assert.throws(()=>verification.verify('company|first-form',late.id,late.code,61000+600000),/انتهت/);
-  const lookup3=verification.lookup('company|first-form','old','whatsapp',130000);
-  const next=verification.issue('company|first-form',lookup3,130000);
+  const lookup3=verification.lookup('company|first-form','old',['whatsapp','email'],130000);
+  const next=verification.issue('company|first-form',lookup3,'whatsapp',130000);
   const result=verification.verify('company|first-form',next.id,next.code,131000);
   assert.equal(result.contactId,'old');
   assert.throws(()=>verification.verify('company|first-form',next.id,next.code,131000),/انتهت/);
   assert.throws(()=>verification.people('another-company|first-form',[result.proof],131000),/انتهت/);
   assert.deepEqual(verification.people('company|first-form',[result.proof],131000),verifiedOld);
   assert.throws(()=>verification.people('company|first-form',[result.proof],131000+1800001),/انتهت/);
-  const lookup4=verification.lookup('company|first-form','old','whatsapp',200000);
-  assert.throws(()=>verification.issue('company|first-form',lookup4,200000),/رموزًا كثيرة/);
+  const lookup4=verification.lookup('company|first-form','old',['whatsapp','email'],200000);
+  assert.throws(()=>verification.issue('company|first-form',lookup4,'email',200000),/رموزًا كثيرة/);
 });
 
 test('the site-wide daily cap stops codes for everyone',()=>{
   const verification=new ApplicantIdentityVerification({dailyLimit:1});
-  verification.issue('c|f',verification.lookup('c|f','a','email',0),0);
-  assert.throws(()=>verification.issue('c|f',verification.lookup('c|f','b','email',0),0),/غير متاح/);
-  verification.issue('c|f',verification.lookup('c|f','b','email',86400000),86400000);
+  verification.issue('c|f',verification.lookup('c|f','a',['email'],0),'email',0);
+  assert.throws(()=>verification.issue('c|f',verification.lookup('c|f','b',['email'],0),'email',0),/غير متاح/);
+  verification.issue('c|f',verification.lookup('c|f','b',['email'],86400000),'email',86400000);
 });
 
 test('returning applicant lookup only answers for one clear person with an earlier application',()=>{
@@ -252,4 +253,13 @@ test('applications without identity fields support safe retries and never match 
   assert.equal(recruitment.candidates[1].email,'');
   assert.equal(recruitment.applicationReviews,undefined);
   assert.deepEqual(applicationContactFields(saved,{contactFields:['email']}),{email:saved.email});
+});
+
+test('saved phone and email are shown only masked',()=>{
+  assert.equal(maskedPhone('966555010344'),'05xxxxx344');
+  assert.equal(maskedPhone('+971501234567'),'97xxxxx567');
+  assert.equal(maskedPhone('123'),'');
+  assert.equal(maskedEmail('Abdulkarimali@gmail.com'),'abxxxxxali@gmail.com');
+  assert.equal(maskedEmail('ali@x.sa'),'axxxxx@x.sa');
+  assert.equal(maskedEmail('bad'),'');
 });

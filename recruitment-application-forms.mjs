@@ -115,6 +115,18 @@ export function returningApplicant(recruitment,{email='',phone=''}={}) {
   return found.size === 1 && !contact.removedFromContactsOn && contact.applications?.length ? contact : null;
 }
 
+// Masked hints so the applicant can pick where the code goes without seeing the saved details.
+export function maskedPhone(value) {
+  const key = recruitmentPhoneKey(value);
+  const local = /^9665\d{8}$/.test(key) ? '0'+key.slice(3) : key;
+  return local.length>=8 ? local.slice(0,2)+'xxxxx'+local.slice(-3) : '';
+}
+export function maskedEmail(value) {
+  const [name,domain] = emailText(value).split('@');
+  if (!name || !domain) return '';
+  return (name.length>5 ? name.slice(0,2)+'xxxxx'+name.slice(-3) : name.slice(0,1)+'xxxxx')+'@'+domain;
+}
+
 const fitsQuestion = (question,value) => {
   if (question.type === 'multiple') {
     const picked = Array.isArray(value) ? [...new Set(value.filter(item=>question.options.includes(item)))] : [];
@@ -361,17 +373,19 @@ export class ApplicantIdentityVerification {
       if (recent.length) this.sent.set(id,recent); else this.sent.delete(id);
     }
   }
-  lookup(scope,contactId,channel,now=Date.now()) {
+  lookup(scope,contactId,channels,now=Date.now()) {
     this.prune(now);
     requireValue(this.lookups.size<10000,'محاولات كثيرة. حاول مجددًا بعد قليل.');
     const id = randomUUID();
-    this.lookups.set(id,{scope,contactId,channel,expires:now+applicantCodeMinutes*minute});
+    this.lookups.set(id,{scope,contactId,channels:[...channels],expires:now+applicantCodeMinutes*minute});
     return id;
   }
-  issue(scope,lookupId,now=Date.now()) {
+  issue(scope,lookupId,channel,now=Date.now()) {
     this.prune(now);
-    const found = typeof lookupId==='string' && this.lookups.get(lookupId);
-    requireValue(found?.scope===scope,'انتهت المهلة. أعد إدخال بريدك أو رقم جوالك.');
+    const lookup = typeof lookupId==='string' && this.lookups.get(lookupId);
+    requireValue(lookup?.scope===scope,'انتهت المهلة. أعد إدخال بريدك أو رقم جوالك.');
+    requireValue(lookup.channels.includes(channel),'اختر طريقة استلام الرمز.');
+    const found = {contactId:lookup.contactId,channel};
     const times = this.sent.get(found.contactId) ?? [];
     requireValue(!times.some(time=>now-time<minute),'يمكن طلب رمز جديد بعد مرور دقيقة.');
     requireValue(times.filter(time=>now-time<hour).length<3 && times.length<5,'طلبت رموزًا كثيرة. حاول لاحقًا أو أكمل النموذج يدويًا.');

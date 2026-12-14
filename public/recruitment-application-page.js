@@ -19,6 +19,7 @@ const contactInputs = {
 
 const verificationFields = '<aside class="job-identity" data-identity hidden>'+
   '<p data-identity-message>لدينا معلوماتك من طلب توظيف سابق. اضغط موافق للتحقق وتعبئة بياناتك تلقائياً.</p>'+
+  '<fieldset class="job-identity-channels" data-identity-channels><legend>أرسل رمز التحقق إلى</legend></fieldset>'+
   '<div class="job-identity-actions" data-identity-actions><button class="button primary" type="button" data-identity-accept>موافق</button>'+
   '<button class="button secondary" type="button" data-identity-dismiss>لا، أكمل بنفسي</button></div>'+
   '<div data-code-fields hidden>'+field('رمز التحقق','verifyCode','text','maxlength="6" inputmode="numeric" autocomplete="one-time-code" dir="ltr" disabled')+

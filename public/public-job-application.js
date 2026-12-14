@@ -135,6 +135,7 @@ function bindIdentity(form,setCity) {
   if (!panel) return {proofs:()=>[],clear:()=>{}};
   const message=panel.querySelector('[data-identity-message]');
   const actions=panel.querySelector('[data-identity-actions]');
+  const channels=panel.querySelector('[data-identity-channels]');
   const accept=panel.querySelector('[data-identity-accept]');
   const dismiss=panel.querySelector('[data-identity-dismiss]');
   const codeFields=panel.querySelector('[data-code-fields]');
@@ -191,8 +192,20 @@ function bindIdentity(form,setCity) {
         const result=await applicationRequest(form.dataset.endpoint+'/verification',{action:'lookup',email,phone});
         if (!result.found || closed || proof) return;
         lookup=result.lookup;
+        const labels={whatsapp:'واتساب',email:'البريد الإلكتروني'};
+        channels.replaceChildren(channels.querySelector('legend'),...result.options.map((option,index)=>{
+          const label=document.createElement('label');
+          label.className='job-application-choice';
+          const input=document.createElement('input');
+          Object.assign(input,{type:'radio',name:'verifyChannel',value:option.channel,checked:index===0});
+          const hint=document.createElement('bdi');
+          hint.dir='ltr';
+          hint.textContent=option.hint;
+          label.append(input,labels[option.channel]+' ',hint);
+          return label;
+        }));
         panel.hidden=false;
-        message.hidden=actions.hidden=false;
+        message.hidden=actions.hidden=channels.hidden=false;
       } catch { /* lookup is optional: the applicant simply fills the form. */ }
     })();
   };
@@ -201,17 +214,18 @@ function bindIdentity(form,setCity) {
   dismiss.onclick=close;
   const sendCode=()=>perform(async()=>{
     status.textContent='جارٍ إرسال رمز التحقق…';
-    const result=await applicationRequest(form.dataset.endpoint+'/verification',{action:'send',lookup});
+    const channel=form.querySelector('[name=verifyChannel]:checked')?.value;
+    const result=await applicationRequest(form.dataset.endpoint+'/verification',{action:'send',lookup,channel});
     challenge=result.challenge;
     cooldown=Date.now()+60000;
-    message.hidden=actions.hidden=true;
+    message.hidden=actions.hidden=channels.hidden=true;
     codeFields.hidden=false;
     code.disabled=false;
     code.value='';
     const minutes=Number(result.minutes||10).toLocaleString('ar-SA');
     status.textContent=(result.channel==='whatsapp'
-      ? 'أرسلنا رمز التحقق إلى رقم الجوال المسجّل لدينا عبر واتساب.'
-      : 'أرسلنا رمز التحقق إلى البريد الإلكتروني المسجّل لدينا.')+' صلاحية الرمز '+minutes+' دقائق.';
+      ? 'أرسلنا رمز التحقق عبر واتساب إلى رقم الجوال الذي اخترته.'
+      : 'أرسلنا رمز التحقق إلى البريد الإلكتروني الذي اخترته.')+' صلاحية الرمز '+minutes+' دقائق.';
     code.focus();
   });
   accept.onclick=()=>void sendCode();
