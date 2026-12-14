@@ -102,7 +102,6 @@ function bindCityPicker(form) {
     search.value='';
     render();
     dialog.showModal();
-    search.focus();
     if (cities) return;
     try {
       ({saudiCities:cities}=await import('./recruitment-saudi-cities.js'));
