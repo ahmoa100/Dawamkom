@@ -6,7 +6,7 @@ import {documentMaxBytes,documentDisplayName} from './public/document-reader.js'
 import {documentSuggestionTextLimit,suggestDocument} from './document-suggestions.mjs';
 import {accountWallet} from './account-wallet.mjs';
 import { recruitmentCriteria, recruitmentEnglishAssessments, recruitmentRejectionAlerts, recruitmentVisitResponseAlerts, recruitmentState, updateRecruitment, recruitmentSources, normalizeRecruitmentPhones, recruitmentContactPage, recruitmentSuggestions } from './recruitment.mjs';
-import { recruitmentContactPhoneKeys } from './public/recruitment-phone.js';
+import { recruitmentContactPhoneKeys, recruitmentPhoneKey } from './public/recruitment-phone.js';
 import { contactDuplicateCounts, contactDuplicatePage, resolveContactDuplicate } from './recruitment-contact-merge.mjs';
 import { recruitmentSuggestionHeaders, suggestRecruitmentColumns } from './recruitment-column-suggestions.mjs';
 import {hasAdministration,hasRolePermission,hasDocumentWalletAccess,eligibleRequestApprover,canDistributePermissions,authorizeRoleAction,updateRolePermissions,permissionsFor,payrollNoticeEligible,approvalRole,approvalStepMembers,eligibleApprovalRoles} from './public/role-permissions.js';
@@ -21,7 +21,7 @@ import {officialHolidays,holidaySettings,officialHolidaysOn,holidayCalendarSnaps
 import {runtime, assertRuntimeWrite} from './runtime-mode.mjs';
 import {effectiveNotificationPreferences,effectiveNotificationSettings,documentReminderDays,documentExpiryStatus} from './public/notification-preferences.js';
 import {applyPunchCorrection, correctionPeriods, periodPunches} from './public/punch-correction.js';
-import { applicationContactFields, applicationContactForEmail, applicationFormPage, ApplicationEmailVerification, applicationReviewPage, deleteApplicationForm, findApplicationForm, resolveApplicationReview, saveApplicationForm, submitApplication, validApplicationEmail } from './recruitment-application-forms.mjs';
+import { applicantCodeMinutes, ApplicantIdentityVerification, applicationContactFields, applicationFormPage, applicationPreviousAnswers, applicationReviewPage, returningApplicant, WindowThrottle, deleteApplicationForm, findApplicationForm, resolveApplicationReview, saveApplicationForm, submitApplication, validApplicationEmail } from './recruitment-application-forms.mjs';
 import { enabledApplicationFields } from './public/recruitment-application-page.js';
 import {requestRecovery,consumeRecovery,RecoveryThrottle,recoveryMessage} from './password-recovery.mjs';
 import {accountEmail,invitationEmail,payrollApprovedEmail,followUpAssignmentEmail,followUpMentionEmail,newEmploymentEmail,endedEmploymentEmail,activationEmailSent,recordActivationEmail} from './public/account-email.js';
@@ -2461,9 +2461,39 @@ async function deliverRecoveryMail(job, changed=false) {
 }
 const recoveryThrottle=new RecoveryThrottle();
 const applicationThrottle=new RecoveryThrottle();
-const applicationMailThrottle=new RecoveryThrottle();
-const applicationVerification=new ApplicationEmailVerification();
-const applicationVerificationAvailable=Boolean(runtime.delivery && (process.env.DAWAMAK_SES_FROM || process.env.DAWAMAK_MAIL_WEBHOOK));
+const applicationMailAvailable=Boolean(runtime.delivery && (process.env.DAWAMAK_SES_FROM || process.env.DAWAMAK_MAIL_WEBHOOK));
+const applicationWhatsAppAvailable=Boolean(runtime.delivery && process.env.DAWAMAK_WHATSAPP_TOKEN && process.env.DAWAMAK_WHATSAPP_PHONE_ID);
+const applicationVerificationAvailable=applicationMailAvailable||applicationWhatsAppAvailable;
+const applicationVerification=new ApplicantIdentityVerification({dailyLimit:Number(process.env.DAWAMAK_APPLICANT_CODES_PER_DAY)||300});
+const applicationLookupThrottle=new WindowThrottle(10,15*60000);
+const applicationLookupDailyThrottle=new WindowThrottle(30,24*3600000);
+const applicationCodeThrottle=new WindowThrottle(5,3600000);
+// WhatsApp Cloud API authentication template (copy-code button). The code goes in the body and in the button.
+async function deliverWhatsAppCode(to,code) {
+  const version=process.env.DAWAMAK_WHATSAPP_API_VERSION||'v23.0';
+  const url='https://graph.facebook.com/'+encodeURIComponent(version)+'/'+encodeURIComponent(process.env.DAWAMAK_WHATSAPP_PHONE_ID)+'/messages';
+  try {
+    const response=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+process.env.DAWAMAK_WHATSAPP_TOKEN},
+      body:JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to,type:'template',template:{
+        name:process.env.DAWAMAK_WHATSAPP_TEMPLATE||'otp_code_ar',
+        language:{code:process.env.DAWAMAK_WHATSAPP_TEMPLATE_LANGUAGE||'ar'},
+        components:[{type:'body',parameters:[{type:'text',text:code}]},
+          {type:'button',sub_type:'url',index:'0',parameters:[{type:'text',text:code}]}],
+      }})});
+    if (!response.ok) {
+      const detail=await response.json().catch(()=>null);
+      console.error('WhatsApp code unavailable:',response.status,detail?.error?.code??'',detail?.error?.error_subcode??'');
+      return false;
+    }
+    return true;
+  } catch(error) {console.error('WhatsApp code unavailable:',error.name);return false;}
+}
+const applicantCodeChannel=contact=>{
+  const phone=recruitmentPhoneKey(contact.phone||contact.number);
+  if (applicationWhatsAppAvailable && /^\d{8,15}$/.test(phone)) return 'whatsapp';
+  if (applicationMailAvailable && validApplicationEmail(String(contact.email??'').trim().toLowerCase())) return 'email';
+};
 const applicationVerifyRoute = /^\/api\/job-application\/([a-f0-9-]{36})\/verification$/i;
 
 function employmentMailRecipients(workspace, endingStaffId) {
@@ -2891,8 +2921,8 @@ export async function handleRequest(req, res, punchBatch) {
       if (req.method==='POST' && verifyRoute) {
         const recruitment=partner.workspace.recruitment;
         const application=findApplicationForm(recruitment,verifyRoute[1]);
-        if (!application || !enabledApplicationFields(application.form).includes('email'))
-          return send(404,{error:'التحقق بالإيميل غير متاح لهذا النموذج.'});
+        const identityFields=application?enabledApplicationFields(application.form).filter(key=>key==='email'||key==='phone'):[];
+        if (!identityFields.length) return send(404,{error:'التحقق غير متاح لهذا النموذج.'});
         if (!applicationVerificationAvailable) return send(503,{error:'التحقق غير متاح الآن. يمكنك متابعة التقديم يدويًا.'});
         if (!req.headers['content-type']?.startsWith('application/json')) return send(415,{error:'الطلب غير صالح.'});
         let size=0;
@@ -2906,28 +2936,43 @@ export async function handleRequest(req, res, punchBatch) {
         try {input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}
         catch {return send(400,{error:'الطلب غير صالح.'});}
         const scope=partner.id+'|'+verifyRoute[1];
+        const source=hash(String(req.headers['x-forwarded-for']??req.socket.remoteAddress??'').split(',').at(-1).trim());
+        if (input?.action==='lookup') {
+          const email=identityFields.includes('email')&&typeof input.email==='string'?input.email.trim().toLowerCase():'';
+          const phone=identityFields.includes('phone')&&typeof input.phone==='string'?input.phone.trim().slice(0,40):'';
+          const phoneKey=phone?recruitmentPhoneKey(phone):'';
+          const usable={email:validApplicationEmail(email)?email:'',phone:/^\d{8,15}$/.test(phoneKey)?phone:''};
+          if (!usable.email && !usable.phone) return send(400,{error:'أدخل بريدًا إلكترونيًا أو رقم جوال صحيحًا.'});
+          if (!applicationLookupThrottle.allow(partner.id+'|'+source) || !applicationLookupDailyThrottle.allow(partner.id+'|'+source))
+            return send(200,{found:false});
+          const contact=returningApplicant(recruitment,usable);
+          const channel=contact&&applicantCodeChannel(contact);
+          if (!channel) return send(200,{found:false});
+          return send(200,{found:true,lookup:applicationVerification.lookup(scope,contact.id,channel)});
+        }
         if (input?.action==='send') {
-          const email=typeof input.email==='string'?input.email.trim().toLowerCase():'';
-          if (!validApplicationEmail(email)) return send(400,{error:'أدخل بريدًا إلكترونيًا صحيحًا.'});
-          const source=hash(String(req.headers['x-forwarded-for']??req.socket.remoteAddress??'').split(',').at(-1).trim());
-          if (!applicationMailThrottle.allow(source)) return send(429,{error:'محاولات كثيرة. حاول لاحقًا.'});
+          if (!applicationCodeThrottle.allow(partner.id+'|'+source)) return send(429,{error:'محاولات كثيرة. حاول لاحقًا أو أكمل النموذج يدويًا.'});
           let issued;
-          try { issued=applicationVerification.issue(scope,email); }
+          try { issued=applicationVerification.issue(scope,input.lookup); }
           catch(error) {return send(429,{error:error.message});}
-          const result=await deliverMonthlyEmployeeMail({to:email,subject:'رمز التحقق لنموذج التقديم | دوامكم',
-            text:'رمز التحقق هو '+issued.code+'\nصالح لمدة ٥ دقائق. إذا لم تطلب الرمز، تجاهل هذه الرسالة.'});
-          if (!result.sent) return send(503,{error:'تعذّر إرسال الرمز. حاول بعد دقيقة أو تابع التقديم يدويًا.'});
-          return send(200,{challenge:issued.id});
+          const contact=recruitment.candidates.find(item=>item.id===issued.contactId);
+          let sent=false;
+          if (contact && issued.channel==='whatsapp') sent=await deliverWhatsAppCode(recruitmentPhoneKey(contact.phone||contact.number),issued.code);
+          else if (contact && issued.channel==='email') sent=(await deliverMonthlyEmployeeMail({to:String(contact.email).trim().toLowerCase(),
+            subject:'رمز التحقق لنموذج التقديم | دوامكم',
+            text:'رمز التحقق هو '+issued.code+'\nصالح لمدة '+applicantCodeMinutes+' دقائق. لا تشاركه مع أحد. إذا لم تطلب الرمز، تجاهل هذه الرسالة.'})).sent;
+          if (!sent) return send(503,{error:'تعذّر إرسال الرمز. حاول بعد دقيقة أو أكمل النموذج يدويًا.'});
+          return send(200,{challenge:issued.id,channel:issued.channel,minutes:applicantCodeMinutes});
         }
         if (input?.action==='confirm') {
           try {
             const verified=applicationVerification.verify(scope,input.challenge,input.code);
             const current=partners.find(item=>item.id===partner.id);
             const published=current&&!current.suspended&&findApplicationForm(current.workspace.recruitment,verifyRoute[1]);
-            if (!published || !enabledApplicationFields(published.form).includes('email'))
-              return send(404,{error:'التحقق بالإيميل غير متاح لهذا النموذج.'});
-            const saved=applicationContactForEmail(current.workspace.recruitment,verified.email);
-            return send(200,{...verified,contact:applicationContactFields(saved,published.form)});
+            if (!published) return send(404,{error:'رابط التقديم غير متاح.'});
+            const saved=current.workspace.recruitment.candidates.find(item=>item.id===verified.contactId&&!item.removedFromContactsOn);
+            return send(200,{proof:verified.proof,contact:applicationContactFields(saved,published.form),
+              answers:applicationPreviousAnswers(saved,published.form,published.campaign.id)});
           } catch (error) {return send(400,{error:error.message});}
         }
         return send(400,{error:'الطلب غير صالح.'});
@@ -4095,8 +4140,7 @@ export async function handleRequest(req, res, punchBatch) {
       const recruitment=structuredClone(current);
       let changed;
       try {
-        const verified=enabledApplicationFields(application.form).includes('email')
-          ? applicationVerification.emails(partner.id+'|'+token,body.verification??[]) : [];
+        const verified=applicationVerification.people(partner.id+'|'+token,body.verification??[]);
         changed=submitApplication(recruitment,token,body,date(),verified);
       }
       catch(error){return send(400,{error:error.message});}

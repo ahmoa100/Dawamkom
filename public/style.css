@@ -4826,7 +4826,9 @@ html[data-appearance=medium] #recruitment-application-editor { --job-builder-pag
 .public-job-application .job-form-intro { white-space:pre-wrap; }
 .public-job-application [hidden], .job-review-drawer [hidden], .job-duplicate-alert[hidden] { display:none !important; }
 .public-job-application .job-identity { padding:.75rem; border-radius:.45rem; background:#e6f2ee; }
-.job-identity [data-identity-controls] { margin-block-start:.65rem; }
+.job-identity [data-identity-message] { margin:0 0 .65rem; font-weight:600; }
+.job-identity .job-identity-actions { display:flex; flex-wrap:wrap; gap:.5rem; margin-block-start:.5rem; }
+.job-identity [data-code-fields] { margin-block-start:.25rem; }
 .job-identity [role=status] { margin-block:.6rem; }
 .job-identity [role=status]:empty { display:none; }
 .job-city { display:grid; gap:.35rem; margin-block:.8rem; font-weight:650; }

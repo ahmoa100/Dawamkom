@@ -116,129 +116,136 @@ function bindCityPicker(form) {
   return set;
 }
 
+const westernDigits = value => String(value ?? '').trim().replace(/[٠-٩۰-۹]/g,digit=>String(digit.charCodeAt(0)%16));
+
+function fillAnswers(form,answers) {
+  for (const question of form.querySelectorAll('[data-job-question]')) {
+    const value = answers?.[question.dataset.jobQuestion];
+    if (value===undefined) continue;
+    const controls = [...question.querySelectorAll('input,textarea,select')];
+    if (question.hasAttribute('data-multiple')) {
+      if (controls.some(control=>control.checked)) continue;
+      for (const control of controls) control.checked = value.includes(control.value);
+    } else if (!controls[0].value) controls[0].value = value;
+  }
+}
+
 function bindIdentity(form,setCity) {
   const panel=form.querySelector('[data-identity]');
   if (!panel) return {proofs:()=>[],clear:()=>{}};
-  const open=panel.querySelector('[data-identity-open]');
-  const hint=panel.querySelector('[data-identity-hint]');
-  const controls=panel.querySelector('[data-identity-controls]');
-  const send=panel.querySelector('[data-send-code]');
-  const confirm=panel.querySelector('[data-verify-code]');
-  const manual=panel.querySelector('[data-manual-application]');
-  const restore=panel.querySelector('[data-restore-contact]');
+  const message=panel.querySelector('[data-identity-message]');
+  const actions=panel.querySelector('[data-identity-actions]');
+  const accept=panel.querySelector('[data-identity-accept]');
+  const dismiss=panel.querySelector('[data-identity-dismiss]');
   const codeFields=panel.querySelector('[data-code-fields]');
-  const email=form.elements.verifyEmail;
+  const confirm=panel.querySelector('[data-verify-code]');
+  const resend=panel.querySelector('[data-resend-code]');
   const code=form.elements.verifyCode;
   const status=panel.querySelector('[data-identity-status]');
-  const verified=new Map();
-  const lower=value=>value.trim().toLowerCase();
-  let challenge='';
-  let matchedEmail='', contact=null, pending=false;
-  const notify = () => {
-    const draftEmail=form.elements.email;
-    panel.hidden=!(draftEmail.value && draftEmail.validity.valid ||
-      recruitmentPhoneKey(form.elements.phone?.value).length>=8 || verified.size);
-    if (panel.hidden) return;
-    hint.hidden=Boolean(verified.size);
-    open.hidden=verified.has(lower(draftEmail.value));
-    open.textContent=matchedEmail&&!verified.has(lower(draftEmail.value))&&draftEmail.value
-      ? 'تحقق من البريد الجديد' : 'استرجاع بياناتي';
+  const emailField=form.elements.email, phoneField=form.elements.phone;
+  const checked=new Set();
+  let lookup='', challenge='', proof='', pending=false, closed=false, cooldown=0, timer=0;
+  const buttons=[accept,dismiss,confirm,resend];
+  const identity=()=>{
+    const email=emailField&&emailField.value.trim()&&emailField.validity.valid?emailField.value.trim().toLowerCase():'';
+    const phone=phoneField&&recruitmentPhoneKey(phoneField.value).length>=9?phoneField.value.trim():'';
+    return {email,phone};
   };
-  const collapse=()=>{
-    controls.hidden=true;
-    codeFields.hidden=true;
-    email.disabled=code.disabled=true;
-  };
-  const clear=()=>{
-    verified.clear();
-    matchedEmail='';
-    contact=null;
-    restore.hidden=true;
-    status.textContent='';
-    collapse();
-    notify();
-  };
-  form.elements.email.addEventListener('input',notify);
-  form.elements.phone?.addEventListener('input',notify);
-  open.onclick=()=>{
-    controls.hidden=false;
-    email.disabled=false;
-    email.value=form.elements.email.value.trim();
-    email.focus();
-  };
-  manual.onclick=()=>{
-    clear();
-    form.elements.email.focus();
-  };
-  restore.onclick=()=>{
-    if (!contact) return;
-    if(form.elements.name)form.elements.name.value=contact.name;
-    if(form.elements.phone)form.elements.phone.value=contact.phone;
-    if (!form.elements.email.value || lower(form.elements.email.value)===matchedEmail) form.elements.email.value=contact.email;
-    if (contact.city) setCity(contact.city);
-    restore.hidden=true;
-    collapse();
-    status.textContent='تمت تعبئة بياناتك. راجعها قبل الإرسال.';
-    notify();
+  const tick=()=>{
+    clearInterval(timer);
+    const update=()=>{
+      const left=Math.max(0,Math.ceil((cooldown-Date.now())/1000));
+      resend.disabled=pending||left>0;
+      resend.textContent=left?'إعادة الإرسال بعد '+left.toLocaleString('ar-SA')+' ث':'إعادة إرسال الرمز';
+      if (!left) clearInterval(timer);
+    };
+    update();
+    timer=setInterval(update,1000);
   };
   const perform=async callback=>{
     if (pending) return;
     pending=true;
-    send.disabled=confirm.disabled=manual.disabled=open.disabled=true;
+    buttons.forEach(button=>button.disabled=true);
     try { await callback(); }
-    catch(error) { status.textContent=readableError(error,'تعذّر التحقق. حاول مجددًا أو أكمل يدويًا.'); }
+    catch(error) { status.textContent=readableError(error,'تعذّر التحقق. حاول مجددًا أو أكمل النموذج يدويًا.'); }
     finally {
       pending=false;
-      send.disabled=confirm.disabled=manual.disabled=open.disabled=false;
+      buttons.forEach(button=>button.disabled=false);
+      if (challenge) tick();
     }
   };
-  send.onclick=()=>{
-    email.required=true;
-    const valid=email.reportValidity();
-    email.required=false;
-    if (!valid) return;
-    void perform(async()=>{
-      status.textContent='جارٍ إرسال رمز التحقق…';
-      const result=await applicationRequest(form.dataset.endpoint+'/verification',{action:'send',email:email.value.trim()});
-      challenge=result.challenge;
-      codeFields.hidden=false;
-      code.disabled=false;
-      code.value='';
-      status.textContent='أرسلنا رمزًا إلى البريد الذي أدخلته. صلاحية الرمز ٥ دقائق.';
-      code.focus();
-    });
+  const close=()=>{
+    closed=true;
+    panel.hidden=true;
+    clearInterval(timer);
   };
-  email.oninput=()=>{ challenge='';codeFields.hidden=true;code.disabled=true; };
+  const clear=()=>{ proof=''; };
+  const check=()=>{
+    if (closed||pending||proof||lookup) return;
+    const {email,phone}=identity();
+    const key=email+'|'+recruitmentPhoneKey(phone);
+    if ((!email&&!phone)||checked.has(key)) return;
+    checked.add(key);
+    void (async()=>{
+      try {
+        const result=await applicationRequest(form.dataset.endpoint+'/verification',{action:'lookup',email,phone});
+        if (!result.found || closed || proof) return;
+        lookup=result.lookup;
+        panel.hidden=false;
+        message.hidden=actions.hidden=false;
+      } catch { /* lookup is optional: the applicant simply fills the form. */ }
+    })();
+  };
+  emailField?.addEventListener('change',check);
+  phoneField?.addEventListener('change',check);
+  dismiss.onclick=close;
+  const sendCode=()=>perform(async()=>{
+    status.textContent='جارٍ إرسال رمز التحقق…';
+    const result=await applicationRequest(form.dataset.endpoint+'/verification',{action:'send',lookup});
+    challenge=result.challenge;
+    cooldown=Date.now()+60000;
+    message.hidden=actions.hidden=true;
+    codeFields.hidden=false;
+    code.disabled=false;
+    code.value='';
+    const minutes=Number(result.minutes||10).toLocaleString('ar-SA');
+    status.textContent=(result.channel==='whatsapp'
+      ? 'أرسلنا رمز التحقق إلى رقم الجوال المسجّل لدينا عبر واتساب.'
+      : 'أرسلنا رمز التحقق إلى البريد الإلكتروني المسجّل لدينا.')+' صلاحية الرمز '+minutes+' دقائق.';
+    code.focus();
+  });
+  accept.onclick=()=>void sendCode();
+  resend.onclick=()=>void sendCode();
   confirm.onclick=()=>{
-    const digits=code.value.trim().replace(/[٠-٩۰-۹]/g,digit=>String(digit.charCodeAt(0)%16));
+    const digits=westernDigits(code.value);
     if (!/^\d{6}$/.test(digits)) { status.textContent='أدخل رمز التحقق المكوّن من ٦ أرقام.';code.focus();return; }
     void perform(async()=>{
       status.textContent='جارٍ التحقق…';
-      const result=await applicationRequest(form.dataset.endpoint+'/verification',{action:'confirm',challenge,code:digits});
-      if (verified.size>=2 && !verified.has(result.email)) {
-        const replace=[...verified.keys()].find(address=>address!==matchedEmail);
-        verified.delete(replace);
+      let result;
+      try { result=await applicationRequest(form.dataset.endpoint+'/verification',{action:'confirm',challenge,code:digits}); }
+      catch(error) {
+        if (/انتهت/.test(error.message)) { code.value=''; }
+        throw error;
       }
-      verified.set(result.email,result.proof);
+      proof=result.proof;
+      challenge='';
+      const saved=result.contact??{};
+      for (const key of ['name','phone','email']) {
+        const input=form.elements[key];
+        if (input && !input.value.trim() && saved[key]) input.value=saved[key];
+      }
+      if (saved.city && form.elements.city && !form.elements.city.value) setCity(saved.city);
+      fillAnswers(form,result.answers);
+      form.dispatchEvent(new Event('input',{bubbles:true}));
       codeFields.hidden=true;
       code.disabled=true;
-      if (result.contact && (!matchedEmail || matchedEmail===result.email)) {
-        contact=result.contact;
-        matchedEmail=result.email;
-        restore.hidden=false;
-        status.textContent='وجدنا بياناتك المسجّلة. اضغط «تعبئة البيانات المحفوظة» لاسترجاعها.';
-        restore.focus();
-      } else {
-        collapse();
-        status.textContent='تم تأكيد البريد الإلكتروني. تقدر تكمل التقديم.';
-        form.elements.email.focus();
-      }
-      notify();
+      clearInterval(timer);
+      status.textContent='تمت تعبئة بياناتك من طلبك السابق. راجعها وعدّل ما تريد، ثم أكمل الحقول الناقصة.';
+      (form.elements.name??form.querySelector('[data-job-question]:not([hidden]) input, [data-job-question]:not([hidden]) select, [data-job-question]:not([hidden]) textarea'))?.focus();
     });
   };
-  for (const [field,button] of [[email,send],[code,confirm]]) field.addEventListener('keydown',event=>{
-    if (event.key==='Enter') { event.preventDefault();button.click(); }
+  code.addEventListener('keydown',event=>{
+    if (event.key==='Enter') { event.preventDefault();confirm.click(); }
   });
-  notify();
-  return {proofs:()=>[...verified.values()],clear};
+  return {proofs:()=>proof?[proof]:[],clear};
 }

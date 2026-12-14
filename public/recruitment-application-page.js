@@ -18,17 +18,14 @@ const contactInputs = {
 };
 
 const verificationFields = '<aside class="job-identity" data-identity hidden>'+
-  '<p data-identity-hint>قد تكون بياناتك مسجّلة عندنا. تقدر تسترجعها بتأكيد بريدك الإلكتروني.</p>'+
-  '<button class="button secondary" type="button" data-identity-open>استرجاع بياناتي</button>'+
-  '<p data-identity-status role="status"></p>'+
-  '<div data-identity-controls hidden>'+
-  field('البريد الإلكتروني للتحقق','verifyEmail','email','maxlength="254" dir="ltr" disabled')+
-  '<button class="button secondary" type="button" data-send-code>إرسال رمز التحقق</button>'+
+  '<p data-identity-message>لدينا معلوماتك من طلب توظيف سابق. اضغط موافق للتحقق وتعبئة بياناتك تلقائياً.</p>'+
+  '<div class="job-identity-actions" data-identity-actions><button class="button primary" type="button" data-identity-accept>موافق</button>'+
+  '<button class="button secondary" type="button" data-identity-dismiss>لا، أكمل بنفسي</button></div>'+
   '<div data-code-fields hidden>'+field('رمز التحقق','verifyCode','text','maxlength="6" inputmode="numeric" autocomplete="one-time-code" dir="ltr" disabled')+
-  '<button class="button primary" type="button" data-verify-code>تأكيد الرمز</button></div>'+
-  '<button class="button secondary" type="button" data-restore-contact hidden>تعبئة البيانات المحفوظة</button>'+
-  '<button class="button secondary" type="button" data-manual-application>متابعة يدويًا</button>'+
-  '</div></aside>';
+  '<div class="job-identity-actions"><button class="button primary" type="button" data-verify-code>تأكيد الرمز</button>'+
+  '<button class="button secondary" type="button" data-resend-code>إعادة إرسال الرمز</button></div></div>'+
+  '<p data-identity-status role="status"></p>'+
+  '</aside>';
 
 function questionMarkup({id,label,type,required,options,condition}) {
   const name = 'answer-'+esc(id);
@@ -49,7 +46,7 @@ function questionMarkup({id,label,type,required,options,condition}) {
 export function renderApplicationPage({company,job,form,endpoint='',verification=false,preview=false}) {
   const title = form?.title || 'رابط التقديم غير متاح';
   const contactFields = enabledApplicationFields(form);
-  const verify = verification && !preview && contactFields.includes('email');
+  const verify = verification && !preview && (contactFields.includes('email') || contactFields.includes('phone'));
   return '<!doctype html><html lang="ar" dir="rtl" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
     '<meta name="robots" content="noindex,nofollow"><title>'+esc(title)+'</title>'+
     '<link rel="stylesheet" href="/style.css"><script type="module" src="/public-job-application.js"></script></head>'+
@@ -58,8 +55,8 @@ export function renderApplicationPage({company,job,form,endpoint='',verification
       (preview?'<p class="job-form-intro">معاينة فقط. لن يُحفظ أي طلب.</p>':'')+
       (form.introduction?'<p class="job-form-intro">'+esc(form.introduction)+'</p>':'')+
       '<form method="post" action="'+esc(endpoint)+'" data-job-application data-endpoint="'+esc(endpoint)+'" data-version="'+esc(form.version)+'"'+(preview?' data-preview':'')+'>'+
-      (contactFields.length?'<section><h2>بيانات التواصل</h2>'+contactFields.map(key=>
-        contactInputs[key]+(key==='email'&&verify?verificationFields:'')).join('')+'</section>':'')+
+      (contactFields.length?'<section><h2>بيانات التواصل</h2>'+contactFields.map(key=>contactInputs[key]).join('')+
+        (verify?verificationFields:'')+'</section>':'')+
       (form.questions.length?'<section><h2>أسئلة التقديم</h2>'+form.questions.map(questionMarkup).join('')+'</section>':'')+
       '<label hidden aria-hidden="true">اترك هذا الحقل فارغًا<input type="text" name="website" autocomplete="off" tabindex="-1"></label>'+
       '<p data-application-alert role="alert"></p><button class="button primary" type="submit">إرسال طلب التقديم</button></form>'+

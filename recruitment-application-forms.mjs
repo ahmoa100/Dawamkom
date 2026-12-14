@@ -1,5 +1,5 @@
 
-import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { formatRecruitmentPhone, recruitmentPhoneKey, recruitmentContactPhoneKeys } from './public/recruitment-phone.js';
 import { recruitmentLookup } from './public/recruitment-contacts.js';
 import { saudiCities } from './public/recruitment-saudi-cities.js';
@@ -93,13 +93,51 @@ function submittedAnswers(form, input) {
         'اختر إجابة من الخيارات المعروضة.');
     }
     values.set(question.id,value);
-    return [{label:question.label,value}];
+    return [{questionId:question.id,label:question.label,value}];
   });
 }
 
 export function applicationContactForEmail(recruitment,email) {
   const matches = recruitment.candidates.filter(contact => emailText(contact.email) === email);
   return matches.length === 1 && !matches[0].removedFromContactsOn ? matches[0] : null;
+}
+
+// Returning applicant lookup: one clear, active person with an earlier application, or nothing.
+export function returningApplicant(recruitment,{email='',phone=''}={}) {
+  const address = emailText(email), key = phone ? recruitmentPhoneKey(phone) : '';
+  if (!address && !key) return null;
+  const found = new Map();
+  for (const contact of recruitment?.candidates ?? []) {
+    if ((address && emailText(contact.email) === address) ||
+      (key && recruitmentContactPhoneKeys(contact).includes(key))) found.set(contact.id,contact);
+  }
+  const [contact] = found.values();
+  return found.size === 1 && !contact.removedFromContactsOn && contact.applications?.length ? contact : null;
+}
+
+const fitsQuestion = (question,value) => {
+  if (question.type === 'multiple') {
+    const picked = Array.isArray(value) ? [...new Set(value.filter(item=>question.options.includes(item)))] : [];
+    return picked.length ? picked : undefined;
+  }
+  if (typeof value !== 'string' || !value) return;
+  if (conditionalTypes.has(question.type)) return choices(question).includes(value) ? value : undefined;
+  return value.length <= (question.type === 'long' ? 1000 : 200) ? value : undefined;
+};
+
+// Earlier answers that still fit this form: by question id, then by the same question text.
+export function applicationPreviousAnswers(contact,form,campaignId) {
+  const history = contact?.applications ?? [];
+  if (!history.length || !form) return {};
+  const source = history.find(item=>item.campaignId===campaignId) ??
+    history.reduce((latest,item)=>String(item.date??'')>=String(latest.date??'')?item:latest);
+  const answers = Array.isArray(source.answers) ? source.answers : [];
+  const byId = new Map(answers.filter(item=>item.questionId).map(item=>[item.questionId,item.value]));
+  const byLabel = new Map(answers.map(item=>[String(item.label??'').trim(),item.value]));
+  return Object.fromEntries(form.questions.flatMap(question=>{
+    const value = fitsQuestion(question,byId.has(question.id)?byId.get(question.id):byLabel.get(question.label.trim()));
+    return value === undefined ? [] : [[question.id,value]];
+  }));
 }
 
 export function applicationContactFields(contact,form) {
@@ -186,7 +224,7 @@ function attachApplication(recruitment,contact,application,updateFields) {
   return {changed:changed||contactChanged,added:!previous};
 }
 
-export function submitApplication(recruitment, id, body, today, verifiedEmails = []) {
+export function submitApplication(recruitment, id, body, today, verifiedPeople = []) {
   const {campaign, form} = findApplicationForm(recruitment,id) ?? {};
   requireValue(form && body.version === form.version, 'تغيّر نموذج التقديم. أعد فتح الرابط للمحاولة.');
   const fields = new Set(enabledApplicationFields(form));
@@ -211,11 +249,14 @@ export function submitApplication(recruitment, id, body, today, verifiedEmails =
     ...(submissionKey?{submissionKey}:{}),
     title:form.title,date:today,name,phone:formatRecruitmentPhone(rawPhone),email,city,answers:submittedAnswers(form,body.answers)};
   const matches = contactMatches(recruitment,application);
-  const confirmed = fields.has('email')?verifiedEmails.map(address=>applicationContactForEmail(recruitment,address)).filter(Boolean):[];
+  const confirmed = verifiedPeople.map(({contactId})=>recruitment.candidates.find(item=>
+    item.id===contactId && !item.removedFromContactsOn)).filter(Boolean);
   const contact = confirmed[0];
+  const verifiedBy = verifiedPeople.find(item=>item.contactId===contact?.id)?.channel;
   if (contact && !matches.some(match=>match.id!==contact.id &&
       match.reasons.some(reason=>reason==='رقم الجوال مطابق'||reason==='البريد الإلكتروني مطابق')) &&
-      confirmed.every(item=>item.id===contact.id) && verifiedEmails.includes(email)) {
+      confirmed.every(item=>item.id===contact.id)) {
+    if (verifiedBy) application.verifiedBy = verifiedBy;
     const pending = recruitment.applicationReviews ?? [];
     const resolved = pending.filter(item=>sameApplication(item.application,application));
     if (resolved.length) recruitment.applicationReviews=pending.filter(item=>!resolved.includes(item));
@@ -229,7 +270,7 @@ export function submitApplication(recruitment, id, body, today, verifiedEmails =
     const pending = recruitment.applicationReviews ??= [];
     if (pending.some(item=>sameApplication(item.application,application))) return false;
     for (const known of confirmed) if (!matches.some(item=>item.id===known.id))
-      matches.unshift({id:known.id,reasons:['البريد السابق متحقق منه']});
+      matches.unshift({id:known.id,reasons:['هوية المتقدم متحقق منها']});
     pending.push({id:application.id,application,matches:matches.sort((a,b)=>
       Number(b.reasons.some(reason=>reason.endsWith('مطابق')&&reason!=='الاسم الكامل مطابق'))-
       Number(a.reasons.some(reason=>reason.endsWith('مطابق')&&reason!=='الاسم الكامل مطابق'))).slice(0,25)});
@@ -286,44 +327,84 @@ export function resolveApplicationReview(data,{reviewId,candidateId,decision,ver
   data.version++;
 }
 
-export class ApplicationEmailVerification {
-  challenges = new Map();
-  proofs = new Map();
-  lastSent = new Map();
+export class WindowThrottle {
+  constructor(limit,windowMs){ this.limit=limit; this.windowMs=windowMs; this.buckets=new Map(); }
+  allow(key,now=Date.now()) {
+    for (const [id,bucket] of this.buckets) if (now-bucket.start>=this.windowMs) this.buckets.delete(id);
+    let bucket=this.buckets.get(key);
+    if (!bucket) { if (this.buckets.size>=10000) return false; bucket={start:now,count:0}; this.buckets.set(key,bucket); }
+    return ++bucket.count<=this.limit;
+  }
+}
+
+const minute = 60000, hour = 60*minute, day = 24*hour;
+export const applicantCodeMinutes = 10;
+
+// Codes for returning applicants. Kept in memory only and stored as a keyed hash, never as the code itself.
+export class ApplicantIdentityVerification {
+  constructor({dailyLimit=300,secret=randomBytes(32)}={}) {
+    this.secret = secret;
+    this.dailyLimit = dailyLimit;
+    this.lookups = new Map();
+    this.challenges = new Map();
+    this.proofs = new Map();
+    this.sent = new Map();
+    this.today = {start:0,count:0};
+  }
+  digest(id,code) { return createHmac('sha256',this.secret).update(id+':'+code).digest(); }
   prune(now) {
-    for (const entries of [this.challenges,this.proofs,this.lastSent]) {
+    for (const entries of [this.lookups,this.challenges,this.proofs]) {
       for (const [id,entry] of entries) if (entry.expires<=now) entries.delete(id);
     }
+    for (const [id,times] of this.sent) {
+      const recent = times.filter(time=>now-time<day);
+      if (recent.length) this.sent.set(id,recent); else this.sent.delete(id);
+    }
   }
-  issue(scope,email,now=Date.now()) {
+  lookup(scope,contactId,channel,now=Date.now()) {
     this.prune(now);
-    requireValue(this.challenges.size<10000 && this.lastSent.size<10000,'محاولات كثيرة. حاول مجددًا بعد قليل.');
-    requireValue(!this.lastSent.has(email),'يمكن طلب رمز جديد بعد مرور دقيقة.');
+    requireValue(this.lookups.size<10000,'محاولات كثيرة. حاول مجددًا بعد قليل.');
+    const id = randomUUID();
+    this.lookups.set(id,{scope,contactId,channel,expires:now+applicantCodeMinutes*minute});
+    return id;
+  }
+  issue(scope,lookupId,now=Date.now()) {
+    this.prune(now);
+    const found = typeof lookupId==='string' && this.lookups.get(lookupId);
+    requireValue(found?.scope===scope,'انتهت المهلة. أعد إدخال بريدك أو رقم جوالك.');
+    const times = this.sent.get(found.contactId) ?? [];
+    requireValue(!times.some(time=>now-time<minute),'يمكن طلب رمز جديد بعد مرور دقيقة.');
+    requireValue(times.filter(time=>now-time<hour).length<3 && times.length<5,'طلبت رموزًا كثيرة. حاول لاحقًا أو أكمل النموذج يدويًا.');
+    if (now-this.today.start>=day) this.today={start:now,count:0};
+    requireValue(this.today.count<this.dailyLimit && this.challenges.size<10000,'التحقق غير متاح الآن. أكمل النموذج يدويًا.');
+    this.today.count++;
+    this.sent.set(found.contactId,[...times,now]);
+    for (const [id,entry] of this.challenges) if (entry.contactId===found.contactId && entry.scope===scope) this.challenges.delete(id);
     const id = randomUUID(), code = String(randomInt(0,1000000)).padStart(6,'0');
-    this.lastSent.set(email,{expires:now+60000});
-    this.challenges.set(id,{scope,email,code,expires:now+300000,attempts:0});
-    return {id,code};
+    this.challenges.set(id,{scope,contactId:found.contactId,channel:found.channel,hash:this.digest(id,code),
+      expires:now+applicantCodeMinutes*minute,attempts:0});
+    return {id,code,contactId:found.contactId,channel:found.channel};
   }
   verify(scope,id,code,now=Date.now()) {
     this.prune(now);
-    const entry = this.challenges.get(id);
+    const entry = typeof id==='string' && this.challenges.get(id);
     requireValue(entry?.scope===scope,'انتهت صلاحية الرمز. اطلب رمزًا جديدًا.');
     if (++entry.attempts>=5) this.challenges.delete(id);
-    requireValue(typeof code==='string' && /^\d{6}$/.test(code) &&
-      timingSafeEqual(Buffer.from(code),Buffer.from(entry.code)),'رمز التحقق غير صحيح.');
+    requireValue(typeof code==='string' && /^\d{6}$/.test(code) && timingSafeEqual(this.digest(id,code),entry.hash),
+      entry.attempts>=5?'انتهت محاولات هذا الرمز. اطلب رمزًا جديدًا.':'رمز التحقق غير صحيح.');
     this.challenges.delete(id);
     requireValue(this.proofs.size<10000,'تعذّر إكمال التحقق الآن. حاول مجددًا بعد قليل.');
     const proof = randomUUID();
-    this.proofs.set(proof,{scope,email:entry.email,expires:now+1800000});
-    return {proof,email:entry.email};
+    this.proofs.set(proof,{scope,contactId:entry.contactId,channel:entry.channel,expires:now+30*minute});
+    return {proof,contactId:entry.contactId};
   }
-  emails(scope,tokens,now=Date.now()) {
+  people(scope,tokens,now=Date.now()) {
     this.prune(now);
     requireValue(Array.isArray(tokens) && tokens.length<=2,'بيانات التحقق غير صالحة.');
     return tokens.map(token=>{
-      const entry=this.proofs.get(token);
-      requireValue(entry?.scope===scope,'انتهت صلاحية التحقق. أعد التحقق أو أرسل الطلب للمراجعة.');
-      return entry.email;
+      const entry=typeof token==='string' && this.proofs.get(token);
+      requireValue(entry?.scope===scope,'انتهت صلاحية التحقق. أعد التحقق أو أرسل الطلب كما هو.');
+      return {contactId:entry.contactId,channel:entry.channel};
     });
   }
 }
