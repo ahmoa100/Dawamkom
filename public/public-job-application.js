@@ -6,8 +6,8 @@ if (form) bindApplication(form);
 
 function bindApplication(form) {
   const submissionKey = crypto.randomUUID();
-  const city = bindCityPicker(form);
-  const identity = bindIdentity(form,city);
+  const cityPicker = bindCityPicker(form);
+  const identity = bindIdentity(form,cityPicker);
   const questions = [...form.querySelectorAll('[data-job-question]')];
   const answersFrom = () => {
     const answers = {};
@@ -33,7 +33,7 @@ function bindApplication(form) {
     const submit = event.submitter;
     if (submit.disabled) return;
     const answers = answersFrom();
-    if (!form.reportValidity()) return;
+    if (!form.reportValidity() || !cityPicker.check()) return;
     submit.disabled = true;
     submit.textContent = 'جارٍ الإرسال…';
     const alert = form.querySelector('[data-application-alert]');
@@ -69,7 +69,7 @@ async function applicationRequest(endpoint,body) {
 
 function bindCityPicker(form) {
   const field = form.elements.city;
-  if (!field) return ()=>{};
+  if (!field) return Object.assign(()=>{},{check:()=>true});
   const dialog = document.querySelector('.job-city-dialog');
   const open = form.querySelector('[data-city-picker]');
   const search = dialog.querySelector('[data-city-search]');
@@ -77,9 +77,16 @@ function bindCityPicker(form) {
   const status = dialog.querySelector('[data-city-status]');
   const popular = ['تبوك','الرياض','جدة','مكة المكرمة','المدينة المنورة','الدمام','الخبر','أبها'];
   let cities;
+  const missing = document.createElement('p');
+  missing.className = 'job-city-missing';
+  missing.setAttribute('role','alert');
+  missing.textContent = 'اختر المدينة.';
+  missing.hidden = true;
+  open.after(missing);
   const set = value => {
     field.value = value;
     open.querySelector('#job-city-value').textContent = value || 'اختر المدينة';
+    if (value) { missing.hidden = true; open.removeAttribute('aria-invalid'); }
   };
   const option = (name,label=name) => {
     const button = document.createElement('button');
@@ -94,7 +101,7 @@ function bindCityPicker(form) {
     const query=recruitmentLookup(search.value);
     const matches=query?(cities??popular).filter(name=>recruitmentLookup(name).includes(query)):popular;
     const limit=30;
-    options.replaceChildren(...(!query?[option('','بدون تحديد')]:[]),...matches.slice(0,limit).map(name=>option(name)));
+    options.replaceChildren(...matches.slice(0,limit).map(name=>option(name)));
     status.textContent=!cities?'جارٍ تحميل المدن…':!matches.length?'لا توجد مدينة مطابقة.':
       matches.length>limit?'ضيّق البحث لعرض مدينتك.':'';
   };
@@ -112,6 +119,14 @@ function bindCityPicker(form) {
   };
   search.oninput=render;
   dialog.querySelector('[data-city-close]').onclick=()=>dialog.close();
+  set.check = () => {
+    if (field.value) return true;
+    missing.hidden = false;
+    open.setAttribute('aria-invalid','true');
+    open.focus();
+    open.scrollIntoView({block:'center'});
+    return false;
+  };
   return set;
 }
 

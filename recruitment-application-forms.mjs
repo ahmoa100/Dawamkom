@@ -256,7 +256,7 @@ export function submitApplication(recruitment, id, body, today, verifiedPeople =
     'أدخل رقم جوال صالحًا.');
   requireValue(!email||validApplicationEmail(email), 'أدخل بريدًا إلكترونيًا صالحًا.');
   const city = fields.has('city')?text(body.city ?? '',120):'';
-  requireValue(!city || cityNames.has(city), 'اختر مدينة من القائمة أو اترك الحقل فارغًا.');
+  requireValue(!fields.has('city') || cityNames.has(city), 'اختر المدينة من القائمة.');
   requireValue(body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers), 'تحقق من إجابات النموذج.');
   const submissionKey = body.submissionKey;
   requireValue(submissionKey===undefined||typeof submissionKey==='string'&&uuid.test(submissionKey), 'أعد فتح نموذج التقديم وحاول مرة أخرى.');

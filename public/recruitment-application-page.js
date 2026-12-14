@@ -8,7 +8,7 @@ export const applicationShortCode = id => String(id??'').replace(/-/g,'').slice(
 export const applicationShortPath = id => '/a/'+applicationShortCode(id);
 export const enabledApplicationFields = form => Object.keys(applicationFields).filter(key=>form?.contactFields?.includes(key)??true);
 
-const cityPicker = '<div class="job-city"><span id="job-city-label">المدينة <small>اختياري</small></span>'+
+const cityPicker = '<div class="job-city"><span id="job-city-label">المدينة</span>'+
   '<input type="hidden" name="city"><button class="button secondary" type="button" data-city-picker aria-haspopup="dialog" aria-labelledby="job-city-label job-city-value"><span id="job-city-value">اختر المدينة</span><span aria-hidden="true">⌄</span></button></div>';
 const cityDialog = '<dialog class="job-city-dialog" aria-labelledby="job-city-title"><div><h2 id="job-city-title">اختر المدينة</h2><button type="button" class="button secondary compact" data-city-close aria-label="إغلاق">×</button></div>'+
   '<label>ابحث عن مدينة<input type="search" data-city-search autocomplete="off"></label><p role="status" data-city-status></p><div data-city-options></div></dialog>';

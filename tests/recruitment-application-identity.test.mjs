@@ -149,7 +149,7 @@ test('verified identity updates existing fields and preserves contact restrictio
   saveApplicationForm(second,{title:'التقديم على كاشير',introduction:'',active:true,questions:[]});
   recruitment.campaigns.push(second);
   assert.equal(submitApplication(recruitment,second.applicationForm.id,{name:saved.name,phone:saved.phone,email:'new@example.test',
-    city:'',answers:{},version:second.applicationForm.version},today,verifiedOld),true);
+    city:'تبوك',answers:{},version:second.applicationForm.version},today,verifiedOld),true);
   assert.equal(recruitment.candidates.length,1);
   assert.equal(contact.applications.length,2);
 });
@@ -200,7 +200,8 @@ test('copied questions get new identifiers, hidden follow-ups are ignored, and c
   assert.notEqual(duplicate.applicationForm.questions[0].id,experience.id);
   assert.equal(duplicate.applicationForm.questions[1].condition.questionId,duplicate.applicationForm.questions[0].id);
   const answers={[experience.id]:'لا',[years.id]:'مخفي',[days.id]:['الأحد','الاثنين']};
-  assert.throws(()=>submit({city:'مدينة خارج القائمة',answers}),/اختر مدينة/);
+  assert.throws(()=>submit({city:'مدينة خارج القائمة',answers}),/اختر المدينة/);
+  assert.throws(()=>submit({city:'',answers}),/اختر المدينة/);
   assert.throws(()=>submit({answers:{...answers,[experience.id]:'نعم',[years.id]:''}}),/الحقول المطلوبة/);
   assert.throws(()=>submit({answers:{...answers,[days.id]:['الأحد','الأحد']}}),/اختر الإجابات/);
   assert.equal(submit({answers}),true);

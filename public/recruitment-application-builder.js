@@ -40,7 +40,7 @@ function basicFieldsMarkup(existing) {
   const current=new Set(enabledApplicationFields(existing));
   const fields=Object.entries(applicationFields);
   return '<div class="job-builder-basics">'+fields.map(([key,label])=>'<article data-base-field="'+key+'"'+
-    (current.has(key)?'':' hidden')+'><div><strong>'+label+'</strong><small>'+(key==='city'?'اختياري':'مطلوب')+'</small></div>'+
+    (current.has(key)?'':' hidden')+'><div><strong>'+label+'</strong><small>'+'مطلوب'+'</small></div>'+
     '<button class="button secondary compact job-builder-remove" type="button" data-remove-base="'+key+'" aria-label="حذف '+label+'">حذف</button></article>').join('')+'</div>'+
     '<details class="job-builder-disclosure job-builder-base-restore" data-restore-basics'+(current.size===fields.length?' hidden':'')+
     '><summary>إضافة حقل أساسي</summary><div class="job-form-actions">'+fields.map(([key,label])=>

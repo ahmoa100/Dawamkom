@@ -4835,6 +4835,8 @@ html[data-appearance=medium] #recruitment-application-editor { --job-builder-pag
 .job-identity [role=status]:empty { display:none; }
 .job-city { display:grid; gap:.35rem; margin-block:.8rem; font-weight:650; }
 .job-city [data-city-picker] { display:flex; justify-content:space-between; align-items:center; min-height:44px; }
+.job-city-missing { margin:0; color:#d23f3f; font-size:.9rem; font-weight:600; }
+.job-city [data-city-picker][aria-invalid=true] { border-color:#d23f3f; }
 .job-city-dialog { width:min(26rem,calc(100% - 2rem)); max-height:82dvh; color:inherit; background:white; border:1px solid #8baaa5; border-radius:.8rem; padding:1rem; }
 .job-city-dialog::backdrop { background:#132a30a8; }
 .job-city-dialog > div:first-child { display:flex; justify-content:space-between; align-items:center; }
