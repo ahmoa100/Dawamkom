@@ -304,8 +304,8 @@ export function submitApplication(recruitment, id, body, today, verifiedPeople =
   return true;
 }
 
-export const applicationFormPage = (company,campaign,form,endpoint,verification) =>
-  renderApplicationPage({company,job:campaign?.job||campaign?.title,form,endpoint,verification});
+export const applicationFormPage = (company,campaign,form,endpoint,verification,logo='') =>
+  renderApplicationPage({company,job:campaign?.job||campaign?.title,form,endpoint,verification,logo});
 
 export function applicationReviewPage(data,params) {
   const reviews = data.applicationReviews ?? [];

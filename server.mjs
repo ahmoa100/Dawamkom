@@ -2931,11 +2931,18 @@ export async function handleRequest(req, res, punchBatch) {
         return send(documents.length?200:404,sharedDocumentPage(documents,
           share?.scope==='branch-documents'?(partner.workspace.locations??[]):null),'text/html');
       }
+      const organizationLogo=/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(partner.workspace.organization?.logo??'');
+      if (req.method === 'GET' && path === '/organization-logo') {
+        if (!organizationLogo) return send(404,{error:'Logo not found.'});
+        res.writeHead(200,{'Content-Type':organizationLogo[1],'X-Content-Type-Options':'nosniff','Cache-Control':'public, max-age=86400'});
+        return res.end(Buffer.from(organizationLogo[2],'base64'));
+      }
       const applicationRoute = path.match(/^\/apply\/([a-f0-9-]{36})\/?$/i);
       if (req.method === 'GET' && applicationRoute) {
         const active = findApplicationForm(partner.workspace.recruitment, applicationRoute[1]);
         return send(active ? 200 : 404, applicationFormPage(partner.name,active?.campaign,active?.form,
-          companyPrefix+'/api/job-application/'+applicationRoute[1],applicationVerificationAvailable),'text/html');
+          companyPrefix+'/api/job-application/'+applicationRoute[1],applicationVerificationAvailable,
+          organizationLogo?companyPrefix+'/organization-logo?v='+hash(organizationLogo[2]).slice(0,12):''),'text/html');
       }
       const verifyRoute=path.match(applicationVerifyRoute);
       if (req.method==='POST' && verifyRoute) {

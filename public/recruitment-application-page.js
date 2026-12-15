@@ -46,14 +46,14 @@ function questionMarkup({id,label,type,required,options,condition}) {
   return '<label'+attributes+'>'+heading+control+'</label>';
 }
 
-export function renderApplicationPage({company,job,form,endpoint='',verification=false,preview=false}) {
+export function renderApplicationPage({company,job,form,endpoint='',verification=false,preview=false,logo=''}) {
   const title = form?.title || 'رابط التقديم غير متاح';
   const contactFields = enabledApplicationFields(form);
   const verify = verification && !preview && (contactFields.includes('email') || contactFields.includes('phone'));
   return '<!doctype html><html lang="ar" dir="rtl" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
     '<meta name="robots" content="noindex,nofollow"><title>'+esc(title)+'</title>'+
     '<link rel="stylesheet" href="/style.css"><script type="module" src="/public-job-application.js"></script></head>'+
-    '<body class="public-job-application"><main><header><p>'+esc(company)+'</p><h1>'+esc(title)+'</h1>'+
+    '<body class="public-job-application"><main><header>'+(logo?'<img class="job-application-logo" src="'+esc(logo)+'" alt="'+esc(company)+'">':'<p>'+esc(company)+'</p>')+'<h1>'+esc(title)+'</h1>'+
     (form ? '<p>'+esc(job)+'</p></header>'+
       (preview?'<p class="job-form-intro">معاينة فقط. لن يُحفظ أي طلب.</p>':'')+
       (form.introduction?'<p class="job-form-intro">'+esc(form.introduction)+'</p>':'')+
