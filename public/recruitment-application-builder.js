@@ -79,6 +79,10 @@ function editorMarkup(campaigns, selected, existing, title) {
     '<label class="job-builder-switch"><span>استقبال الطلبات</span><input type="checkbox" role="switch" name="active" '+
     (existing?.active??true?'checked':'')+'><span class="job-builder-switch-track" aria-hidden="true"></span></label>'+
     '<p data-publish-hint></p></section>'+
+    '<section class="job-builder-card job-builder-info"><h2>معلومات عامة</h2>'+
+    '<p>تظهر للمتقدم عند الضغط على زر «يرجى القراءة أولاً» في صفحة التقديم.</p>'+
+    '<textarea name="generalInfo" aria-label="معلومات عامة" rows="8" maxlength="3000" placeholder="مثل ساعات العمل، الراتب، المزايا، أو شروط التقديم">'+
+    esc(existing?.generalInfo??'')+'</textarea></section>'+
     (previous.length?'<details class="job-builder-card job-builder-copy"><summary>نسخ من نموذج سابق</summary><label>'+
       '<span class="visually-hidden">نموذج سابق</span><select data-copy-application><option value="">اختر نموذجًا</option>'+
       previous.map(item=>'<option value="'+esc(item.id)+'">'+esc(item.applicationForm.title)+'</option>').join('')+
@@ -428,7 +432,7 @@ function readQuestion(row) {
 
 function applicationEditorValues(form,selected) {
   return {operation:'save-application-form',campaignId:selected||form.elements.campaignId.value,
-    form:{title:form.elements.title.value,introduction:form.elements.introduction.value,
+    form:{title:form.elements.title.value,introduction:form.elements.introduction.value,generalInfo:form.elements.generalInfo.value,
       active:form.elements.active.checked,contactFields:[...form.querySelectorAll('[data-base-field]:not([hidden])')].map(row=>row.dataset.baseField),
       questions:[...form.querySelectorAll('.job-form-question')].map(readQuestion)}};
 }

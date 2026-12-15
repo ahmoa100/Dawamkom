@@ -46,6 +46,17 @@ function questionMarkup({id,label,type,required,options,condition}) {
   return '<label'+attributes+'>'+heading+control+'</label>';
 }
 
+function generalInfoMarkup(form) {
+  const info = String(form.generalInfo ?? '').trim();
+  if (!info) return form.introduction ? '<p class="job-form-intro">'+esc(form.introduction)+'</p>' : '';
+  return '<div class="job-form-intro job-form-intro-row">'+(form.introduction?'<p>'+esc(form.introduction)+'</p>':'<p>قبل التقديم، اطّلع على المعلومات العامة.</p>')+
+    '<button class="button secondary job-info-open" type="button" popovertarget="job-general-info">يرجى القراءة أولاً</button></div>'+
+    '<div class="job-info-sheet" id="job-general-info" popover role="dialog" aria-labelledby="job-general-info-title"><div class="job-info-head"><h2 id="job-general-info-title">معلومات عامة</h2>'+
+    '<button class="button secondary compact" type="button" popovertarget="job-general-info" popovertargetaction="hide" aria-label="إغلاق">×</button></div>'+
+    '<p class="job-info-text">'+esc(info)+'</p>'+
+    '<button class="button primary job-info-done" type="button" popovertarget="job-general-info" popovertargetaction="hide">قرأت المعلومات</button></div>';
+}
+
 export function renderApplicationPage({company,job,form,endpoint='',verification=false,preview=false,logo=''}) {
   const title = form?.title || 'رابط التقديم غير متاح';
   const contactFields = enabledApplicationFields(form);
@@ -56,7 +67,7 @@ export function renderApplicationPage({company,job,form,endpoint='',verification
     '<body class="public-job-application"><main><header>'+(logo?'<img class="job-application-logo" src="'+esc(logo)+'" alt="'+esc(company)+'">':'<p>'+esc(company)+'</p>')+'<h1>'+esc(title)+'</h1>'+
     (form ? '</header>'+
       (preview?'<p class="job-form-intro">معاينة فقط. لن يُحفظ أي طلب.</p>':'')+
-      (form.introduction?'<p class="job-form-intro">'+esc(form.introduction)+'</p>':'')+
+      generalInfoMarkup(form)+
       '<form method="post" action="'+esc(endpoint)+'" data-job-application data-endpoint="'+esc(endpoint)+'" data-version="'+esc(form.version)+'"'+(preview?' data-preview':'')+'>'+
       (contactFields.length?'<section><h2>بيانات التواصل</h2>'+contactFields.map(key=>contactInputs[key]).join('')+
         (verify?verificationFields:'')+'</section>':'')+

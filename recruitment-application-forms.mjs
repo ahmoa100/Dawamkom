@@ -57,7 +57,7 @@ export function saveApplicationForm(campaign, values) {
   campaign.applicationForm = {
     id:existing?.id ?? randomUUID(), version:(existing?.version ?? 0)+1,
     createdAt:existing ? existing.createdAt : new Date().toISOString(),
-    active:values.active, title:text(values.title,120,true), introduction:text(values.introduction,600),
+    active:values.active, title:text(values.title,120,true), introduction:text(values.introduction,600), generalInfo:text(values.generalInfo??'',3000),
     contactFields, questions, submissionCount:existing?.submissionCount ?? 0,
   };
 }
