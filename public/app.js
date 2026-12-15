@@ -4012,61 +4012,28 @@ function reportExportToolbar(periodButtonId, start, end) {
     '<button type="button" data-report-format="xlsx"><strong>Excel</strong><bdi>.xlsx</bdi></button>' +
     '<button type="button" data-report-format="pdf"><strong>PDF</strong><bdi>.pdf</bdi></button></div></details></div>';
 }
-function mountReportPeople(result, onChange, searchable = false) {
+function mountReportPeople(result, onChange) {
   const filters = document.createElement('div');
   filters.className = 'actions report-people-toolbar';
   const branches = branchFilter('report-branch', '', 1);
   const branchField = branches ? '<label class="report-toolbar-field"><span>' + t('Branch') + '</span>' + branches + '</label>' : '';
   const employees = L('الموظفون','Employees');
-  filters.innerHTML = searchable ?
-    '<label class="report-toolbar-field report-staff-search"><span>' + employees + '</span>' +
-    '<input type="search" id="report-staff-query" autocomplete="off" placeholder="' + t('Search by employee name') + '"></label>' + branchField :
-    branchField + '<div class="report-toolbar-field"><span>' + employees + '</span><details class="report-employee-picker"><summary>' + t('Everyone') +
-    '</summary><div class="report-employee-options"></div></details></div>';
+  filters.innerHTML = '<label class="report-toolbar-field report-staff-search"><span>' + employees + '</span>' +
+    '<input type="search" id="report-staff-query" autocomplete="off" placeholder="' + t('Search by employee name') + '"></label>' + branchField;
   result.before(filters);
   const branch = filters.querySelector('select');
   const people = state.staff.filter(person => person.status !== 'Removed');
-  if (searchable) {
-    const input = filters.querySelector('input');
-    const index = people.map(person => ({id:person.id, branchId:person.branchId,
-      name:normalizeSearch([person.name,person.nameAr,person.nameEn].filter(Boolean).join(' '))}));
-    input.oninput = onChange;
-    if (branch) branch.onchange = onChange;
-    return () => {
-      const query = normalizeSearch(input.value);
-      return new Set(index.filter(person => (!branch?.value || person.branchId === branch.value) &&
-        person.name.includes(query)).map(person => person.id));
-    };
-  }
-  const options = filters.querySelector('.report-employee-options');
-  const summary = filters.querySelector('summary');
-  const selectedIds = () => new Set([...options.querySelectorAll('[name="report-staff"]:checked')].map(input => input.value));
-  function update() {
-    const count = selectedIds().size;
-    const everyone = options.querySelector('[name="report-everyone"]');
-    const total = options.querySelectorAll('[name="report-staff"]').length;
-    everyone.checked = count > 0 && count === total;
-    everyone.indeterminate = count > 0 && count < total;
-    summary.textContent = everyone.checked ? t('Everyone') : t('{count} employees selected').replace('{count}', new Intl.NumberFormat(language).format(count));
-  }
-  function populate() {
-    const visible = people.filter(person => !branch?.value || person.branchId === branch.value);
-    options.innerHTML = '<label class="role-member"><input type="checkbox" name="report-everyone"' +
-      (visible.length ? ' checked' : ' disabled') + '>' + t('Everyone') + '</label>' +
-      visible.map(person => '<label class="role-member"><input type="checkbox" name="report-staff" checked value="' +
-        esc(person.id) + '">' + esc(staffName(person)) + '</label>').join('');
-    update();
-  }
-  if (branch) branch.onchange = () => { populate(); onChange(); };
-  options.onchange = event => {
-    if (event.target.name === 'report-everyone') {
-      for (const employee of options.querySelectorAll('[name="report-staff"]')) employee.checked = event.target.checked;
-    }
-    update();
-    onChange();
+  const input = filters.querySelector('input');
+  const index = people.map(person => ({id:person.id, branchId:person.branchId,
+    name:normalizeSearch([person.name,person.nameAr,person.nameEn].filter(Boolean).join(' '))}));
+  let typing;
+  input.oninput = () => { clearTimeout(typing); typing = setTimeout(onChange, 150); };
+  if (branch) branch.onchange = onChange;
+  return () => {
+    const query = normalizeSearch(input.value);
+    return new Set(index.filter(person => (!branch?.value || person.branchId === branch.value) &&
+      person.name.includes(query)).map(person => person.id));
   };
-  populate();
-  return selectedIds;
 }
 function attendanceFollowUp(daily = false) {
   const start = daily ? state.today : state.today.slice(0, 7) + '-01';
@@ -4159,7 +4126,7 @@ function mountAttendanceFollowUp(panel, reportType) {
   const { start, end } = form.elements;
   const daily = reportType === 'attendance-records';
   let filterRecords;
-  const selectedIds = mountReportPeople(panel, () => daily ? filterRecords() : showReport(), daily);
+  const selectedIds = mountReportPeople(panel, () => daily ? filterRecords() : showReport());
   const reportStaffIds = daily ? new Set(state.staff.filter(person => person.status !== 'Removed').map(person => person.id)) : null;
   function showReport() {
     const staffIds = reportStaffIds ?? selectedIds();
