@@ -2462,7 +2462,8 @@ async function deliverRecoveryMail(job, changed=false) {
 const recoveryThrottle=new RecoveryThrottle();
 const applicationThrottle=new RecoveryThrottle();
 const applicationMailAvailable=Boolean(runtime.delivery && (process.env.DAWAMAK_SES_FROM || process.env.DAWAMAK_MAIL_WEBHOOK));
-const applicationWhatsAppAvailable=Boolean(runtime.delivery && process.env.DAWAMAK_WHATSAPP_TOKEN && process.env.DAWAMAK_WHATSAPP_PHONE_ID);
+const applicationWhatsAppAvailable=Boolean(runtime.delivery && (process.env.TEEMI_OTP_KEY ||
+  (process.env.DAWAMAK_WHATSAPP_TOKEN && process.env.DAWAMAK_WHATSAPP_PHONE_ID)));
 const applicationVerificationAvailable=applicationMailAvailable||applicationWhatsAppAvailable;
 const applicationVerification=new ApplicantIdentityVerification({dailyLimit:Number(process.env.DAWAMAK_APPLICANT_CODES_PER_DAY)||300});
 const applicationLookupThrottle=new WindowThrottle(10,15*60000);
@@ -2470,6 +2471,16 @@ const applicationLookupDailyThrottle=new WindowThrottle(30,24*3600000);
 const applicationCodeThrottle=new WindowThrottle(5,3600000);
 // WhatsApp Cloud API authentication template (copy-code button). The code goes in the body and in the button.
 async function deliverWhatsAppCode(to,code) {
+  // Teemi (WhatsApp provider) sends the code with the approved authentication template.
+  if (process.env.TEEMI_OTP_KEY) {
+    try {
+      const response=await fetch(process.env.TEEMI_OTP_URL||'https://teemi.net/api/otp/send',{method:'POST',redirect:'error',
+        signal:AbortSignal.timeout(10000),headers:{'Content-Type':'application/json',Authorization:'Bearer '+process.env.TEEMI_OTP_KEY},
+        body:JSON.stringify({phone:to,code})});
+      if (!response.ok) console.error('Teemi code unavailable:',response.status,(await response.text().catch(()=>'')).slice(0,120));
+      return response.ok;
+    } catch(error) {console.error('Teemi code unavailable:',error.name);return false;}
+  }
   const version=process.env.DAWAMAK_WHATSAPP_API_VERSION||'v23.0';
   const url='https://graph.facebook.com/'+encodeURIComponent(version)+'/'+encodeURIComponent(process.env.DAWAMAK_WHATSAPP_PHONE_ID)+'/messages';
   try {
