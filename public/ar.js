@@ -731,7 +731,7 @@ export default {
   "No punches": "لا توجد تسجيلات",
   "Annual leave": "إجازة سنوية",
   "Annual leave from future balance": "إجازة سنوية من رصيد مستقبلي",
-  "The employee must have an annual leave entitlement to borrow from.": "يجب أن يكون للموظف استحقاق إجازة سنوية للخصم من رصيده المستقبلي.",
+  "The employee must have an annual leave entitlement to borrow from.": "لا يوجد رصيد إجازة سنوية لهذا الموظف. أضف له استحقاقًا سنويًا أو أيامًا يدوية في ملفه أولًا.",
   "Sick leave": "إجازة مرضية",
   "Missed punch": "تصحيح تسجيل مفقود",
   "Attendance excuse": "استئذان",
