@@ -206,16 +206,22 @@ function bindIdentity(form,setCity) {
         const result=await applicationRequest(form.dataset.endpoint+'/verification',{action:'lookup',email,phone});
         if (!result.found || closed || proof) return;
         lookup=result.lookup;
-        const labels={whatsapp:'واتساب',email:'البريد الإلكتروني'};
-        channels.replaceChildren(channels.querySelector('legend'),...result.options.map((option,index)=>{
+        const labels={whatsapp:'واتساب',email:'الإيميل'};
+        channels.replaceChildren(channels.querySelector('legend'),...[...result.options].sort((a,b)=>(a.channel==='whatsapp'?0:1)-(b.channel==='whatsapp'?0:1)).map((option,index)=>{
           const label=document.createElement('label');
-          label.className='job-application-choice';
+          label.className='job-application-choice job-identity-channel';
           const input=document.createElement('input');
           Object.assign(input,{type:'radio',name:'verifyChannel',value:option.channel,checked:index===0});
           const hint=document.createElement('bdi');
           hint.dir='ltr';
-          hint.textContent=option.hint;
-          label.append(input,labels[option.channel]+' ',hint);
+          const at=option.hint.indexOf('@');
+          if (at>0) hint.append(option.hint.slice(0,at),document.createElement('wbr'),option.hint.slice(at));
+          else hint.textContent=option.hint;
+          const text=document.createElement('span');
+          const name=document.createElement('strong');
+          name.textContent=labels[option.channel];
+          text.append(name,hint);
+          label.append(input,text);
           return label;
         }));
         panel.hidden=false;

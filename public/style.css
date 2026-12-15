@@ -4829,7 +4829,14 @@ html[data-appearance=medium] #recruitment-application-editor { --job-builder-pag
 .job-identity [data-identity-message] { margin:0 0 .65rem; font-weight:600; }
 .job-identity .job-identity-actions { display:flex; flex-wrap:wrap; gap:.5rem; margin-block-start:.5rem; }
 .job-identity [data-code-fields] { margin-block-start:.25rem; }
-.job-identity .job-identity-channels { border:0; padding:0; margin:0 0 .5rem; display:grid; gap:.35rem; }
+.job-identity .job-identity-channels { border:0; padding:0; margin:0 0 .5rem; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; }
+.job-identity .job-identity-channels legend { grid-column:1 / -1; }
+.public-job-application .job-identity .job-identity-channel { align-items:flex-start; padding:.6rem; border:1px solid #c9ddd6; border-radius:.45rem; background:#fff; cursor:pointer; }
+.job-identity .job-identity-channel:has(input:checked) { border-color:#18594d; box-shadow:0 0 0 1px #18594d; }
+.job-identity .job-identity-channel input { margin-block-start:.2rem; }
+.job-identity .job-identity-channel span { display:grid; gap:.15rem; min-width:0; }
+.job-identity .job-identity-channel bdi { display:block; text-align:right; font-size:.85rem; color:#4b5d58; overflow-wrap:anywhere; }
+.job-identity .job-identity-channel:only-of-type { grid-column:1 / -1; }
 .job-identity .job-identity-channels legend { font-size:.9rem; margin-block-end:.35rem; }
 .job-identity [role=status] { margin-block:.6rem; }
 .job-identity [role=status]:empty { display:none; }
