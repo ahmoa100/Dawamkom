@@ -3630,8 +3630,19 @@ function openLeaveBalanceAdjustment(staffId) {
         esc(settlement.actor ?? L('مسؤول الحساب', 'Account owner')) + ' · ' + esc(settlement.note) + '</p>' : '') +
         (adjustments.length ? '<ul>' + adjustments.map(entry => '<li>' +
         esc(dateText(entry.at.slice(0,10))) + ' · <bdi>' + esc((entry.days > 0 ? '+' : '') + entry.days) +
-        '</bdi> · ' + esc(entry.actor ?? L('مسؤول الحساب', 'Account owner')) + ' · ' + esc(entry.note) + '</li>').join('') + '</ul>' :
+        '</bdi> · ' + esc(entry.actor ?? L('مسؤول الحساب', 'Account owner')) + ' · ' + esc(entry.note) +
+        (entry.id ? ' <button type="button" class="button secondary" data-remove-adjustment="' + esc(entry.id) + '">' + L('حذف', 'Delete') + '</button>' : '') +
+        '</li>').join('') + '</ul>' :
         esc(L('لا توجد تعديلات يدوية.', 'No manual adjustments.')));
+      for (const button of history.querySelectorAll('[data-remove-adjustment]')) button.onclick = async () => {
+        if (!button.dataset.armed) { button.dataset.armed = '1'; button.textContent = L('تأكيد الحذف', 'Confirm delete'); return; }
+        button.disabled = true;
+        try {
+          await save('leave-balances/adjust', {staffId, operation:'remove', adjustmentId:button.dataset.removeAdjustment});
+          await close();
+          say(L('تم حذف التعديل اليدوي.', 'Manual adjustment deleted.'));
+        } catch (error) { button.disabled = false; status.textContent = t(error.message); }
+      };
     } catch { history.textContent = L('تعذّر تحميل التعديلات.', 'Could not load adjustments.'); }
   });
 }

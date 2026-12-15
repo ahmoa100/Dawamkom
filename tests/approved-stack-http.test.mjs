@@ -706,6 +706,13 @@ test('HTTP adjusts annual leave once per request and keeps audit notes within th
  assert.ok(saved.data.staff.find(person=>person.id==='s').leaveBalanceAdjustments.every(entry=>!Object.hasOwn(entry,'note')));
  assert.equal((await call(history,'m')).data.adjustments.length,2);
  assert.equal((await call(history,'hr')).status,403);
+ const remove={staffId:'s',operation:'remove',adjustmentId:deduct.requestId};
+ assert.equal((await call(route,'hr',remove)).status,403);
+ assert.equal((await call(route,'m',remove)).status,200);
+ assert.equal((await call(route,'m',remove)).status,200);
+ assert.equal((await call(route,'m',{...remove,adjustmentId:'missing'})).status,404);
+ assert.deepEqual(read().staff[0].leaveBalanceAdjustments.map(({days})=>days),[2.5]);
+ assert.deepEqual(read().staff[0].removedLeaveBalanceAdjustments.map(({days,removedBy})=>({days,removedBy})),[{days:-1,removedBy:'m'}]);
 },workspace=>{
  workspace.staff[1].roleBranchIds={Manager:['a']};
  workspace.rolePermissions.HR.values.staffEdit=false;

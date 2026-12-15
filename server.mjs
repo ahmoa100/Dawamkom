@@ -3652,8 +3652,8 @@ export async function handleRequest(req, res, punchBatch) {
       const person = visibleWorkspace(workspace).staff.find(item => item.id === url.searchParams.get('staffId'));
       if (!person) return send(404, {error:'Employee not found.'});
       const names = new Map(workspace.staff.map(item => [item.id, item.nameAr || item.name]));
-      const adjustments = (person.leaveBalanceAdjustments ?? []).slice(-30).reverse().map(({at, days, note, actor}) =>
-        ({at, days, note, actor: actor === 'account-owner' ? null : names.get(actor) ?? ''}));
+      const adjustments = (person.leaveBalanceAdjustments ?? []).slice(-30).reverse().map(({id, at, days, note, actor}) =>
+        ({id, at, days, note, actor: actor === 'account-owner' ? null : names.get(actor) ?? ''}));
       const settlement = person.leaveSettlement;
       return send(200, {adjustments, settlement: settlement && {date:settlement.date, balance:settlement.balance,
         at:settlement.at, note:settlement.note, actor:settlement.actor === 'account-owner' ? null : names.get(settlement.actor) ?? ''}});
@@ -5184,6 +5184,19 @@ export async function handleRequest(req, res, punchBatch) {
       }
       if (balance.endDate)
         return send(409, {error:'Update the final leave settlement for this employee.'});
+      if (operation === 'remove') {
+        const entries = person.leaveBalanceAdjustments ?? [];
+        const index = entries.findIndex(entry => entry.id && entry.id === body.adjustmentId);
+        if (index < 0) {
+          if ((person.removedLeaveBalanceAdjustments ?? []).some(entry => entry.id === body.adjustmentId))
+            return send(200, {...publicState(visibleWorkspace(next)), admin, isCompanyOwner:Boolean(signedIntoCompany), canManageCompany});
+          return send(404, {error:'This adjustment no longer exists. Reload and try again.'});
+        }
+        const [removed] = entries.splice(index, 1);
+        (person.removedLeaveBalanceAdjustments ??= []).push({...removed, removedAt:new Date().toISOString(), removedBy:actor});
+        await saveWorkspace(next);
+        return send(200, {...publicState(visibleWorkspace(next)), admin, isCompanyOwner:Boolean(signedIntoCompany), canManageCompany});
+      }
       if (!['add', 'deduct'].includes(operation) || !Number.isFinite(days) || days <= 0 || days > 99999 ||
           Math.abs(days * 100 - Math.round(days * 100)) > 1e-7 || !note || note.length > 1000 ||
           typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId))
