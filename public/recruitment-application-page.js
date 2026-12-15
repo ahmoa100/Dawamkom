@@ -54,7 +54,7 @@ export function renderApplicationPage({company,job,form,endpoint='',verification
     '<meta name="robots" content="noindex,nofollow"><title>'+esc(title)+'</title>'+
     '<link rel="stylesheet" href="/style.css"><script type="module" src="/public-job-application.js"></script></head>'+
     '<body class="public-job-application"><main><header>'+(logo?'<img class="job-application-logo" src="'+esc(logo)+'" alt="'+esc(company)+'">':'<p>'+esc(company)+'</p>')+'<h1>'+esc(title)+'</h1>'+
-    (form ? '<p>'+esc(job)+'</p></header>'+
+    (form ? '</header>'+
       (preview?'<p class="job-form-intro">معاينة فقط. لن يُحفظ أي طلب.</p>':'')+
       (form.introduction?'<p class="job-form-intro">'+esc(form.introduction)+'</p>':'')+
       '<form method="post" action="'+esc(endpoint)+'" data-job-application data-endpoint="'+esc(endpoint)+'" data-version="'+esc(form.version)+'"'+(preview?' data-preview':'')+'>'+
