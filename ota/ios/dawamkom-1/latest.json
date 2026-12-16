@@ -1,0 +1,134 @@
+{
+ "id": "861b32a1-c9f4-4531-b7d8-691c4778fd28",
+ "createdAt": "2026-12-16T19:12:20.121Z",
+ "runtimeVersion": "dawamkom-1",
+ "launchAsset": {
+  "hash": "MoQYcoWPzUnJvuc5pikaqtnXcAyIrjqHe-hTgzkJtRY",
+  "key": "13b7d107bca3dc05789c0f1dbe613f92",
+  "contentType": "application/javascript",
+  "fileExtension": ".bundle",
+  "path": "_expo/static/js/ios/index-e6c6eeda25932ed254f717120affbe32.hbc"
+ },
+ "assets": [
+  {
+   "hash": "OGmX_PzSICC0cmX5wCWHeRhn5N9fdKNr42rWJkpQ0yE",
+   "key": "435d5fcde3884b45f82a2bfa34617aea",
+   "contentType": "font/ttf",
+   "fileExtension": ".ttf",
+   "path": "assets\\435d5fcde3884b45f82a2bfa34617aea.ttf"
+  },
+  {
+   "hash": "ZFoqaGhcNvsiq2vnMPwUpzMRHcAv7tYZHuLCDz9Op98",
+   "key": "1c1dfd3fc098b10bc00b79fdbe319d83",
+   "contentType": "font/ttf",
+   "fileExtension": ".ttf",
+   "path": "assets\\1c1dfd3fc098b10bc00b79fdbe319d83.ttf"
+  },
+  {
+   "hash": "yiyMoEC2cltrBYyEcP5bv1xMK3c1b-jDjEFxbeyyBr0",
+   "key": "eab7ea352053b0c99755933b0e7ede70",
+   "contentType": "font/ttf",
+   "fileExtension": ".ttf",
+   "path": "assets\\eab7ea352053b0c99755933b0e7ede70.ttf"
+  },
+  {
+   "hash": "H_wqq8MvQrsgiQM36TLay4l5ZrDaDUawjJ9q3F0mhUQ",
+   "key": "12c3a2c95c31d3612fe7ed6aca7d8143",
+   "contentType": "font/ttf",
+   "fileExtension": ".ttf",
+   "path": "assets\\12c3a2c95c31d3612fe7ed6aca7d8143.ttf"
+  },
+  {
+   "hash": "--gly_x0kxf1ehQz05BaqdPziHMv0puOijbzSEXjvD4",
+   "key": "6e237de4f1f413afa2fcc45c77ac343a",
+   "contentType": "font/ttf",
+   "fileExtension": ".ttf",
+   "path": "assets\\6e237de4f1f413afa2fcc45c77ac343a.ttf"
+  },
+  {
+   "hash": "M8doIvadi4ge4OTX3aNkukJe-tVjaUOZAO0sQItDvVY",
+   "key": "c8bc27b2b35ce18eef90cc2091a076e3",
+   "contentType": "image/png",
+   "fileExtension": ".png",
+   "path": "assets\\c8bc27b2b35ce18eef90cc2091a076e3.png"
+  },
+  {
+   "hash": "nclhWz1A8OEal_eHqfMkI2pwVmLGzYjyz2mxoZuPexI",
+   "key": "f7e32ef1ec98dfbb2b1acbca562c8fd0",
+   "contentType": "image/png",
+   "fileExtension": ".png",
+   "path": "assets\\f7e32ef1ec98dfbb2b1acbca562c8fd0.png"
+  }
+ ],
+ "metadata": {},
+ "extra": {
+  "expoClient": {
+   "name": "دوامكم",
+   "slug": "dawamkom",
+   "version": "1.1.8",
+   "orientation": "portrait",
+   "userInterfaceStyle": "automatic",
+   "icon": "./assets/icon.png",
+   "ios": {
+    "bundleIdentifier": "net.dawamkom.app",
+    "supportsTablet": false,
+    "infoPlist": {
+     "ITSAppUsesNonExemptEncryption": false,
+     "NSCameraUsageDescription": "يستخدم دوامكم الكاميرا لالتقاط الصور التي تختار إرفاقها.",
+     "NSPhotoLibraryUsageDescription": "يستخدم دوامكم الصور التي تختارها لإرفاقها بطلباتك."
+    }
+   },
+   "android": {
+    "package": "net.dawamkom.app",
+    "blockedPermissions": [
+     "android.permission.ACCESS_BACKGROUND_LOCATION"
+    ],
+    "permissions": [
+     "android.permission.ACCESS_COARSE_LOCATION",
+     "android.permission.ACCESS_FINE_LOCATION",
+     "android.permission.USE_BIOMETRIC",
+     "android.permission.USE_FINGERPRINT"
+    ]
+   },
+   "plugins": [
+    [
+     "expo-location",
+     {
+      "locationWhenInUsePermission": "يستخدم دوامكم موقعك للتحقق من موقع العمل عند تسجيل الحضور أو الانصراف."
+     }
+    ],
+    [
+     "expo-local-authentication",
+     {
+      "faceIDPermission": "يستخدم دوامكم بصمة الوجه لفتح حسابك بدل كتابة كلمة المرور."
+     }
+    ],
+    [
+     "expo-notifications",
+     {
+      "defaultChannel": "attendance"
+     }
+    ]
+   ],
+   "extra": {
+    "eas": {
+     "projectId": "49a54c35-dba7-4b2f-a185-326bb8a5a08e"
+    }
+   },
+   "owner": "ahmoa100",
+   "sdkVersion": "58.0.0",
+   "platforms": [
+    "ios",
+    "android",
+    "web"
+   ],
+   "runtimeVersion": "dawamkom-1",
+   "updates": {
+    "url": "https://www.dawamkom.net/api/ota/manifest",
+    "enabled": true,
+    "checkAutomatically": "ON_LOAD",
+    "fallbackToCacheTimeout": 0
+   }
+  }
+ }
+}
