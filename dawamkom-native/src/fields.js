@@ -1,6 +1,6 @@
 import {useLanguage} from './language';
 import React from 'react';
-import {Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
+import {InputAccessoryView, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Circle, Path, Rect} from 'react-native-svg';
 import {Picker} from '@react-native-picker/picker';
@@ -119,21 +119,40 @@ export function DateField({value, onChange, min, max, label, disabled, invalid})
   </>;
 }
 
+// iPhone: a bar above the keyboard with «تم» that closes it. Multi-line and number keyboards have no key that does.
+export function KeyboardDoneBar({id}) {
+  const {c} = useTheme();
+  const st = useStyles();
+  const {type: t} = useLayout();
+  const {label: translate} = useLanguage();
+  if (Platform.OS !== 'ios') return null;
+  return <InputAccessoryView nativeID={id}>
+    <View style={st.doneBar}>
+      <Pressable accessibilityRole="button" onPress={Keyboard.dismiss} hitSlop={10}>
+        <Text style={t(16, 800, c.mint)}>{translate('تم', 'Done', '完成')}</Text>
+      </Pressable>
+    </View>
+  </InputAccessoryView>;
+}
+const doneId = name => 'keyboard-done-' + name;
+
 export function TextArea({value, onChangeText, placeholder, invalid}) {
   const {c, mode} = useTheme();
   const st = useStyles();
   const {text} = useLayout();
-  return <TextInput multiline value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={mode === 'light' ? c.muted : '#a9c2c9'} keyboardAppearance={mode} maxLength={1000}
+  const id = doneId('text-' + React.useId());
+  return <><TextInput inputAccessoryViewID={Platform.OS === 'ios' ? id : undefined} multiline value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={mode === 'light' ? c.muted : '#a9c2c9'} keyboardAppearance={mode} maxLength={1000}
     style={[st.box, {height: 92, paddingVertical: 9, paddingHorizontal: 10, color: c.text, fontFamily: face(650), fontSize: 16,
-      textAlignVertical: 'top'}, text, invalid && st.invalid]}/>;
+      textAlignVertical: 'top'}, text, invalid && st.invalid]}/><KeyboardDoneBar id={id}/></>;
 }
 
 export function NumberInput({value, onChangeText, invalid}) {
   const {c, mode} = useTheme();
   const st = useStyles();
   const {text} = useLayout();
-  return <TextInput value={value} onChangeText={onChangeText} keyboardType="decimal-pad" keyboardAppearance={mode}
-    style={[st.box, {height: 44, paddingHorizontal: 10, color: c.text, fontFamily: face(650), fontSize: 16}, text, invalid && st.invalid]}/>;
+  const id = doneId('number-' + React.useId());
+  return <><TextInput inputAccessoryViewID={Platform.OS === 'ios' ? id : undefined} value={value} onChangeText={onChangeText} keyboardType="decimal-pad" keyboardAppearance={mode}
+    style={[st.box, {height: 44, paddingHorizontal: 10, color: c.text, fontFamily: face(650), fontSize: 16}, text, invalid && st.invalid]}/><KeyboardDoneBar id={id}/></>;
 }
 
 export function Checkbox({checked, onChange, label}) {
@@ -152,17 +171,18 @@ export function BottomSheet({visible, onClose, title, children, centered = false
   const {type: t, row} = useLayout();
   const insets = useSafeAreaInsets();
   return <Modal visible={visible} transparent animationType={centered ? 'fade' : 'slide'} onRequestClose={onClose} statusBarTranslucent>
-    <View style={[st.overlay, centered && st.centeredOverlay]}>
-      <Pressable style={st.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel={translate('إغلاق', 'Close')}/>
-      <View accessibilityViewIsModal style={[st.sheet, centered ? st.centeredSheet : {paddingBottom: Math.max(18, insets.bottom)},
+    {/* The keyboard pushes the sheet up instead of covering it. A tap outside a field, on the sheet or the dim area, closes the keyboard first. */}
+    <KeyboardAvoidingView style={[st.overlay, centered && st.centeredOverlay]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+      <Pressable style={st.backdrop} onPress={() => Keyboard.isVisible() ? Keyboard.dismiss() : onClose()} accessibilityRole="button" accessibilityLabel={translate('إغلاق', 'Close')}/>
+      <Pressable accessible={false} onPress={Keyboard.dismiss} accessibilityViewIsModal style={[st.sheet, centered ? st.centeredSheet : {paddingBottom: Math.max(18, insets.bottom)},
         expanded && {flex: 1, marginTop: insets.top, marginBottom: insets.bottom, paddingBottom: 12, borderRadius: 16}]}>
         {title ? <View style={[st.sheetHead, row]}>
           <Text accessibilityRole="header" style={[t(18, 700, c.text, {lineHeight: 26}), {flex: 1}]}>{title}</Text>
-          <Button label="×" onPress={onClose} style={{width: 44, paddingHorizontal: 0, borderRadius: 8}} textStyle={t(12, 400, c.text, {textAlign: 'center'})}/>
+          <Button label="×" onPress={() => { Keyboard.dismiss(); onClose(); }} style={{width: 44, paddingHorizontal: 0, borderRadius: 8}} textStyle={t(12, 400, c.text, {textAlign: 'center'})}/>
         </View> : null}
         {children}
-      </View>
-    </View>
+      </Pressable>
+    </KeyboardAvoidingView>
   </Modal>;
 }
 
@@ -247,6 +267,7 @@ const useStyles = createThemedStyles((c, mode) => ({
   check: {width: 19, height: 19, borderRadius: 3, borderWidth: 1, borderColor: mode === 'light' ? c.muted : '#8a8f93', backgroundColor: mode === 'light' ? c.panel : '#3b3b3b', alignItems: 'center', justifyContent: 'center'},
   checked: {backgroundColor: mode === 'light' ? c.mint : '#a8c7fa', borderColor: mode === 'light' ? c.mint : '#a8c7fa'},
   overlay: {flex: 1, justifyContent: 'flex-end'},
+  doneBar: {alignItems: 'flex-end', paddingHorizontal: 16, paddingVertical: 10, backgroundColor: c.panel, borderTopWidth: 1, borderTopColor: c.line},
   centeredOverlay: {justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12},
   centeredSheet: {width: '100%', maxWidth: 380, borderRadius: 20, paddingBottom: 18},
   backdrop: {...StyleSheet.absoluteFill, backgroundColor: mode === 'light' ? 'rgba(23,47,50,0.36)' : 'rgba(8,18,22,0.72)'},
