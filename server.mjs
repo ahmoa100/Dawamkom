@@ -38,6 +38,7 @@ import { encouragementSettings, validateEncouragementPhrases, dailyGreetingDecis
 import { annualLeaveBalance, availableAnnualLeaveSinceHire, annualLeaveApprovalPreview, futureAnnualLeave, isAnnualLeaveType } from './public/leave-balance.js';
 import { attendanceCardState, attendanceReader, homeReviewGroups } from './public/ux-model.js';
 import { browserRequestRows, managerRequestPage, requestListRow } from './manager-request-page.mjs';
+import { handleOta, otaReleaseFiles } from './ota.mjs';
 import {validAttemptId, matchesAttemptActor, validateObservation, recordObservation, recordServerAttempt, noteRefusedReplay, listLocalPunchAttempts, visibleAttempt} from './attendance-attempts.mjs';
 import { createServer } from 'node:http';
 import { brotliCompress, constants as zlibConstants, gzip, gzipSync } from 'node:zlib';
@@ -63,7 +64,7 @@ releaseDigest.update('recruitment-application-forms.mjs')
   .update(readFileSync(new URL('./recruitment-application-forms.mjs',import.meta.url)));
 releaseDigest.update('manager-request-page.mjs')
   .update(readFileSync(new URL('./manager-request-page.mjs',import.meta.url)));
-for (const file of ['attendance-attempts.mjs', 'attendance-summary-mail.mjs', 'document-suggestions.mjs', 'recruitment-contact-merge.mjs', 'recruitment.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'mysql-storage.mjs', 'company-credentials.mjs', ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
+for (const file of ['attendance-attempts.mjs', 'attendance-summary-mail.mjs', 'document-suggestions.mjs', 'recruitment-contact-merge.mjs', 'recruitment.mjs', 'server.mjs', 'password-recovery.mjs', 'runtime-mode.mjs', 'monthly-employee-mail.mjs', 'employee-page.mjs', 'attendance-reminders.mjs', 'push.mjs', 'loans.mjs', 'payroll.mjs', 'admin-auth.mjs', 'storage.mjs', 'mysql-storage.mjs', 'company-credentials.mjs', 'ota.mjs', ...otaReleaseFiles(), ...readdirSync(new URL('./public/', import.meta.url), {withFileTypes:true}).filter(entry => entry.isFile()).map(entry => 'public/' + entry.name)].sort()) {
   releaseDigest.update(file).update(readFileSync(new URL(file, import.meta.url)));
 }
 const releaseVersion = releaseDigest.digest('hex').slice(0,16);
@@ -5587,6 +5588,8 @@ const server = createServer((req, res) => {
     return res.end(path.startsWith('/api/') ? JSON.stringify({error:'الخدمة متوقفة مؤقتًا للتحديث. حاول لاحقًا.'}) :
       '<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>دوامكم</title><main style="font:20px system-ui;max-width:600px;margin:15vh auto;padding:24px"><h1>دوامكم</h1><p>يجري تحديث الخدمة. سنعود قريبًا، شكرًا لتفهمك.</p></main></html>');
   }
+  // Phone app updates: public files, answered before the workspace queue.
+  if (handleOta(req, res, path)) return;
   if (path === '/health' || path === '/api/version' || files.has(path) && !['/', '/demo', '/super-admin'].includes(path)) {
     return handleRequest(req, res);
   }

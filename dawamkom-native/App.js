@@ -29,6 +29,7 @@ import Attendance from './src/Attendance';
 import {AttendanceCaptureHost} from './src/AttendanceCaptureHost';
 import ShareButton from './src/ShareButton';
 import {startAndroidShareCleanup} from './src/native-share';
+import {startOtaUpdates} from './src/ota-updates';
 import More from './src/More';
 import WorkTools from './src/WorkTools';
 import {LanguageProvider, useLanguage} from './src/language';
@@ -76,6 +77,7 @@ function AppEntry(){
 
 export default function App() {
   useEffect(startAndroidShareCleanup, []);
+  useEffect(startOtaUpdates, []);
   return <SafeAreaProvider><ThemeProvider><AppContent/></ThemeProvider></SafeAreaProvider>;
 }
 

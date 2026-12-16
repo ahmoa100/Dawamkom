@@ -8,6 +8,14 @@ See the [product rulebook | سجل قواعد دوامكم](docs/product-rules.m
 
 With Node.js 24 installed, run `node server.mjs`, then open [the app](http://127.0.0.1:4173) or [Super Admin → Partners](http://127.0.0.1:4173/super-admin#partners).
 
+## Over-the-air app updates
+
+The iPhone and Android app (from version 1.1.8) downloads JavaScript and image updates from this site, using the expo-updates protocol 1 and no Expo services. The app checks about 4 seconds after it opens and each time it returns to the front, at most once a minute. It downloads quietly and switches to the new code the next time it goes to the background. With no network, or nothing new on the server, it opens with what it already has.
+
+- Publish: run `node scripts/publish-ota.mjs ios` (or `android`), commit the new files under `ota/`, and release the site as usual. The script uses the same environment as the store build (the `production` profile in `dawamkom-native/eas.json`). It keeps only the current update and the one before it.
+- Server: `GET /api/ota/manifest` answers with the latest update for the phone's `expo-platform` and `expo-runtime-version`, or `204` when there is none or the phone already has it. `GET /ota/...` serves the files, cached for a year. Both are public, so never put secrets in the app code.
+- OTA covers JavaScript and asset changes only. A native change (new native library, permission, icon, plugin, Expo SDK upgrade) needs a new store build **and** a new `runtimeVersion` in `dawamkom-native/app.config.js` (for example `dawamkom-2`), so phones on the old build never receive code they can't run.
+
 ## Latest changes
 
 - The partners table shows active companies in light green. The access switch suspends or restores company access, while the delete action asks for confirmation.

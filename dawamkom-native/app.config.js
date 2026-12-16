@@ -7,7 +7,16 @@ module.exports = ({ config }) => {
     ...config,
     name: 'دوامكم',
     slug: 'dawamkom',
-    version: '1.1.7',
+    version: '1.1.8',
+    // Over-the-air updates from our own server. A fixed runtimeVersion: change it (e.g. 'dawamkom-2') with any native
+    // change (new native library, permission, icon, plugin or SDK upgrade), so old builds never get code they can't run.
+    runtimeVersion: 'dawamkom-1',
+    updates: {
+      url: 'https://www.dawamkom.net/api/ota/manifest',
+      enabled: true,
+      checkAutomatically: 'ON_LOAD',
+      fallbackToCacheTimeout: 0,
+    },
     ios: {
       ...config.ios,
       bundleIdentifier: 'net.dawamkom.app',

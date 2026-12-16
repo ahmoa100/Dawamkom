@@ -30,3 +30,6 @@
 !recruitment-application-forms.mjs
 !manager-request-page.mjs
 !account-wallet.mjs
+!ota.mjs
+!ota/
+!ota/**
