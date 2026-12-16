@@ -1,5 +1,5 @@
 import React from 'react';
-import {Modal, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
+import {InputAccessoryView, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
 import Svg, {Path} from 'react-native-svg';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {createThemedStyles, useLayout, useTheme} from './theme';
@@ -401,6 +401,8 @@ function DecisionBar({onApprove, onDecline}) {
   </View>;
 }
 
+const DECLINE_DONE = 'decline-note-done';
+
 // Declining asks for a reason first; the reason goes to the employee with the decision.
 function DeclineSheet({request, leaveTypes, onCancel, onConfirm}) {
   const {c, badge, mode} = useTheme();
@@ -417,9 +419,11 @@ function DeclineSheet({request, leaveTypes, onCancel, onConfirm}) {
   ];
   const toggle = reason => setChosen(list => list.includes(reason) ? list.filter(item => item !== reason) : [...list, reason]);
   const ready = chosen.length > 0 || note.trim().length > 0;
-  return <View style={st.dim}>
-    <Pressable style={{flex: 1}} onPress={onCancel} accessibilityLabel={label('تراجع', 'Back', '返回')}/>
-    <View style={[st.sheet, {paddingBottom: Math.max(18, insets.bottom)}]}>
+  // The keyboard pushes the sheet up instead of covering it. Tapping outside the note, or «تم» above the keyboard, closes the keyboard first.
+  const outside = () => Keyboard.isVisible() ? Keyboard.dismiss() : onCancel();
+  return <KeyboardAvoidingView style={st.dim} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+    <Pressable style={{flex: 1}} onPress={outside} accessibilityLabel={label('تراجع', 'Back', '返回')}/>
+    <Pressable accessible={false} onPress={Keyboard.dismiss} style={[st.sheet, {paddingBottom: Math.max(18, insets.bottom)}]}>
       <View style={st.grab}/>
       <Text accessibilityRole="header" style={t(19, 800)}>{label('سبب الرفض', 'Decline reason', '拒绝原因')}</Text>
       <Text style={[t(14, 400, c.muted), {marginTop: 2, marginBottom: 12}]}>{label('يوصل السبب للموظف مع الإشعار', 'The employee sees this reason with the decision', '员工会在通知中看到该原因')}</Text>
@@ -433,14 +437,22 @@ function DeclineSheet({request, leaveTypes, onCancel, onConfirm}) {
         })}
       </View>
       <TextInput multiline maxLength={1500} value={note} onChangeText={setNote} placeholder={label('أضف ملاحظة (اختياري)…', 'Add a note (optional)…', '添加备注（可选）…')}
-        placeholderTextColor={mode === 'light' ? c.muted : '#8fa8ad'} style={[st.textarea, text]}/>
+        placeholderTextColor={mode === 'light' ? c.muted : '#8fa8ad'} style={[st.textarea, text]}
+        inputAccessoryViewID={Platform.OS === 'ios' ? DECLINE_DONE : undefined}/>
+      {Platform.OS === 'ios' && <InputAccessoryView nativeID={DECLINE_DONE}>
+        <View style={st.doneBar}>
+          <Pressable accessibilityRole="button" onPress={Keyboard.dismiss} hitSlop={10}>
+            <Text style={t(16, 800, c.mint)}>{label('تم', 'Done', '完成')}</Text>
+          </Pressable>
+        </View>
+      </InputAccessoryView>}
       <View style={[row, {gap: 10, marginTop: 14}]}>
-        <Button label={label('تأكيد الرفض', 'Confirm decline', '确认拒绝')} disabled={!ready} onPress={() => onConfirm(declineNote(chosen, note))}
+        <Button label={label('تأكيد الرفض', 'Confirm decline', '确认拒绝')} disabled={!ready} onPress={() => { Keyboard.dismiss(); onConfirm(declineNote(chosen, note)); }}
           style={[st.bigButton, {backgroundColor: c.danger, borderColor: c.danger, opacity: ready ? 1 : 0.5}]} textStyle={[st.bigText, {color: '#ffffff'}]}/>
-        <Button label={label('تراجع', 'Back', '返回')} onPress={onCancel} style={[st.bigButton, {flex: 0.65}]} textStyle={st.bigText}/>
+        <Button label={label('تراجع', 'Back', '返回')} onPress={() => { Keyboard.dismiss(); onCancel(); }} style={[st.bigButton, {flex: 0.65}]} textStyle={st.bigText}/>
       </View>
-    </View>
-  </View>;
+    </Pressable>
+  </KeyboardAvoidingView>;
 }
 
 const useStyles = createThemedStyles((c) => ({
@@ -470,6 +482,7 @@ const useStyles = createThemedStyles((c) => ({
   bigText: {fontSize: 17, lineHeight: 24, fontFamily: 'Tajawal_800ExtraBold'},
   dim: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(5,12,15,0.62)'},
   sheet: {backgroundColor: c.panel, borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: 1, borderColor: c.line, paddingHorizontal: 16, paddingTop: 10},
+  doneBar: {alignItems: 'flex-end', paddingHorizontal: 16, paddingVertical: 10, backgroundColor: c.panel, borderTopWidth: 1, borderTopColor: c.line},
   grab: {alignSelf: 'center', width: 40, height: 5, borderRadius: 9, backgroundColor: c.line, marginBottom: 12},
   chip: {borderWidth: 1, borderColor: c.line, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 7},
   textarea: {minHeight: 76, borderWidth: 1, borderColor: c.line, borderRadius: 12, backgroundColor: c.inset, color: c.text, padding: 10,
