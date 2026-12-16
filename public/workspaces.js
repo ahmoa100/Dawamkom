@@ -1,4 +1,5 @@
 import {attachTicketMentions} from './ticket-mentions.js';
+import {sendWithRetry, optimisticAction} from './optimistic-save.js';
 import {readFiles} from './employee-follow-up.js';
 import {runTicketWorkflowAction,ticketStageLabel,ticketTime,ticketWorkflowButtons} from './ticket-workflow-view.js';
 
@@ -189,11 +190,15 @@ function mountTasks() {
     const searchParams = new URLSearchParams({ space: 'tasks', view, page: String(page), q: query });
     if (employee) searchParams.set('audience', 'employee');
     for(const [key,value] of Object.entries(extra))searchParams.set(key,String(value));
-    const response = await fetch(prefix + '/api/team-boards?' + searchParams, {
-      cache: 'no-store',
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(15000),
-      ...(payload ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : {}),
-    });
+    // Saves are retried quietly; reads keep their single short attempt.
+    const response = payload
+      ? await sendWithRetry(prefix + '/api/team-boards?' + searchParams, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), ...(signal ? {signal} : {}),
+      }, {timeout: 15000})
+      : await fetch(prefix + '/api/team-boards?' + searchParams, {
+        cache: 'no-store',
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(15000),
+      });
     const data = await response.json();
     if (!response.ok) throw Object.assign(Error(data.error),{status:response.status});
     return data;
@@ -264,21 +269,32 @@ function mountTasks() {
       if (task.stage) meta.append(make('span', '', task.stage));
       row.append(make('span', 'workspace-task-project-marker'));
     } else {
-      const complete = button(task.completedAt ? '↶' : '✓', async () => {
+      // The tick changes at once; the save follows quietly in the background.
+      const complete = button(task.completedAt ? '↶' : '✓', () => {
         if (pending.has(task.id)) return;
         pending.add(task.id);
-        complete.disabled = true;
-        try {
-          await request({ operation: 'set-personal-completed', id: task.id, completed: !task.completedAt });
-          pending.delete(task.id);
-          status.textContent = task.completedAt ? label('أُعيد فتح المهمة.', 'Task reopened.') : label('أُنجزت المهمة.', 'Task completed.');
-          await load();
-        } catch (failure) {
-          status.textContent = failure.message || label('تعذّر تحديث المهمة. حاول مرة أخرى.', 'Could not update the task. Try again.');
-        } finally {
-          pending.delete(task.id);
-          if (complete.isConnected) complete.disabled = false;
-        }
+        const completing = !task.completedAt;
+        optimisticAction({
+          apply: () => {
+            complete.textContent = completing ? '↶' : '✓';
+            complete.classList.toggle('workspace-task-open', !completing);
+            row.toggleAttribute('data-completed', completing);
+            return () => {
+              complete.textContent = completing ? '✓' : '↶';
+              complete.classList.toggle('workspace-task-open', completing);
+              row.toggleAttribute('data-completed', !completing);
+            };
+          },
+          send: async () => {
+            try { return await request({ operation: 'set-personal-completed', id: task.id, completed: completing }); }
+            catch (failure) { throw Object.assign(failure, {retryable: !failure.status || failure.status >= 500}); }
+          },
+          onSaved: () => {
+            status.textContent = completing ? label('أُنجزت المهمة.', 'Task completed.') : label('أُعيد فتح المهمة.', 'Task reopened.');
+            void load();
+          },
+          failureMessage: failure => failure.message || label('تعذّر تحديث المهمة.', 'Could not update the task.'),
+        }).catch(() => {}).finally(() => pending.delete(task.id));
       }, 'workspace-task-complete');
       if (!task.completedAt) complete.classList.add('workspace-task-open');
       complete.disabled = pending.has(task.id);

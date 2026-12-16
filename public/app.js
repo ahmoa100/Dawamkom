@@ -2,6 +2,7 @@ import {attachTicketMentions} from './ticket-mentions.js';
 import {punchMessages} from './punch-feedback.js';
 import {enableCommentDismiss} from './employee-experience.js';
 import {beginSaveControl, saveInBackground, ticketClosureDialog} from './background-save.js';
+import {sendWithRetry, showSaveFailure, isRetryable} from './optimistic-save.js';
 import {approvalRequestTypes,canReviewBrowserRequest,browserRequestAlerts} from './browser-approval.js';
 import {documentReminderDays, documentExpiryStatus} from './notification-preferences.js';
 import {documentAlertPresenter} from './document-alert-popup.js';
@@ -119,22 +120,43 @@ function say(message, error = false) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { toast.hidden = true; }, 6000);
 }
+// Small pure helpers that describe a change on a copy of the workspace.
+const withItems=(workspace,key,update)=>({...workspace,[key]:update(workspace[key]??[])});
+const withSetting=(workspace,key,patch)=>({...workspace,[key]:{...workspace[key],...patch}});
 const activationLinks=new Map();
 let activationExpiryTimer;
 const recentInvitations = new Map();
-async function save(action, body, { refreshView = true, signal } = {}) {
-  const originalHash = location.hash;
-  const openDialogs = new Set(document.querySelectorAll('dialog[open]'));
-  const response = await saveInBackground(companyPrefix + '/api/' + action, {
+// Changes waiting for the server. While any exist, every server reply is
+// treated as the confirmed base and the waiting changes are drawn on top.
+const pendingChanges = [];
+let confirmedState = null;
+let optimisticQueue = Promise.resolve();
+function withPendingChanges(base) {
+  return pendingChanges.reduce((current, change) => {
+    try { return change.apply(current) ?? current; } catch { return current; }
+  }, base);
+}
+function acceptServerState(next) {
+  if (!pendingChanges.length) { confirmedState = null; state = next; return; }
+  confirmedState = next;
+  state = withPendingChanges(next);
+}
+async function sendSave(action, body, signal) {
+  const response = await sendWithRetry(companyPrefix + '/api/' + action, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
   });
   const result = await response.json().catch(() => null);
   if (!result) {
     const error = new Error('The server did not confirm the change. Refresh and check before retrying.');
     error.unconfirmedSave = true;
+    error.retryable = response.status >= 500;
     throw error;
   }
-  if (!response.ok) throw new Error(result.error || 'The server did not confirm the change. Refresh and check before retrying.');
+  if (!response.ok) throw Object.assign(new Error(result.error || 'The server did not confirm the change. Refresh and check before retrying.'),
+    {retryable: response.status >= 500 || response.status === 429});
+  return result;
+}
+function adoptSaveResult(result) {
   const invitation=result.invitation;
   if(invitation?.url){
     const person=invitation.staffId?result.staff?.find(item=>item.id===invitation.staffId):result.partners?.find(item=>invitation.url.includes('/company/'+item.id+'/activate'));
@@ -145,9 +167,48 @@ async function save(action, body, { refreshView = true, signal } = {}) {
     const report = result.issuedReports.find(item=>item.id===result.issuedReport.id);
     if (report) state = {...state,issuedReports:[report,...(state.issuedReports??[]).filter(item=>item.id!==report.id)]
       .sort((first,second)=>second.createdAt.localeCompare(first.createdAt))};
-  } else state = result;
-  if (refreshView && location.hash === originalHash &&
-      [...document.querySelectorAll('dialog[open]')].every(dialog => openDialogs.has(dialog))) render();
+  } else acceptServerState(result);
+}
+// optimistic: (state) => next state drawn immediately. The call then returns
+// at once; the save continues in the background with quiet retries, and the
+// screen goes back to the confirmed data (plus a retry notice) only if every
+// retry fails. "confirmed" is a message shown once the server has confirmed.
+async function save(action, body, { refreshView = true, signal, optimistic, confirmed } = {}) {
+  const originalHash = location.hash;
+  const openDialogs = new Set(document.querySelectorAll('dialog[open]'));
+  const redraw = () => {
+    if (refreshView && location.hash === originalHash &&
+        [...document.querySelectorAll('dialog[open]')].every(dialog => openDialogs.has(dialog))) render();
+  };
+  if (optimistic) {
+    let next;
+    try { next = optimistic(state); } catch { next = undefined; }
+    if (next) {
+      const change = {apply: optimistic};
+      if (!pendingChanges.length) confirmedState = state;
+      pendingChanges.push(change);
+      state = next;
+      if (refreshView) render();
+      const settle = () => { pendingChanges.splice(pendingChanges.indexOf(change), 1); };
+      const job = optimisticQueue.then(() => sendSave(action, body, signal)).then(result => {
+        settle();
+        adoptSaveResult(result);
+        redraw();
+        if (confirmed) say(confirmed);
+      }, error => {
+        settle();
+        acceptServerState(confirmedState ?? state);
+        if (location.hash === originalHash) render();
+        showSaveFailure(t(error.message), isRetryable(error) ? () => { void save(action, body, { refreshView, optimistic, confirmed }); } : null);
+      });
+      optimisticQueue = job;
+      return {optimistic: true};
+    }
+  }
+  const result = await sendSave(action, body, signal);
+  adoptSaveResult(result);
+  redraw();
+  if (confirmed) say(confirmed);
   return result;
 }
 function requestRows(items, decisions = false) {
@@ -307,7 +368,8 @@ function mountDirectManagerAssignment(dialog,list,L){
    if(!staffIds.length||!manager||submit.disabled)return;
    for(const control of [all,managerId,submit,...checks])control.disabled=true;
    try{
-     await save('staff/assign-direct-manager',{staffIds,managerId:manager});
+     const chosen=new Set(staffIds);
+     await save('staff/assign-direct-manager',{staffIds,managerId:manager},{optimistic:workspace=>withItems(workspace,'staff',staff=>staff.map(person=>chosen.has(person.id)?{...person,managerId:manager}:person))});
      dialog.close();
      say(L('تم إسناد المدير المباشر','Direct manager assigned'));
    }catch(error){
@@ -1544,7 +1606,7 @@ async function openStaffDraft(id){
   if(response?.ok){
     const latest=await response.json().catch(()=>null);
     if(latest?.staffDrafts?.some(person=>person.id===id)||latest?.staff?.some(person=>person.id===id)){
-      state=latest;
+      acceptServerState(latest);
       location.hash=route;
       return;
     }
@@ -2464,39 +2526,45 @@ const approvalTypeLabels = { 'Device change':'Browser change request',
 };
 let requestSettingsTab = 'requests';
 const pendingRequestPreferences = new Map();
+const requestPreferenceQueues = new Map();
 function requestPreferenceSwitch(type, enabled) {
   const pending = pendingRequestPreferences.has(type);
   return '<button type="button" role="switch" class="leave-switch" aria-label="'+esc(t(type))+
     '" aria-checked="'+(pendingRequestPreferences.get(type) ?? enabled)+'" data-request-preference="'+esc(type)+'"'+
-    (pending ? ' aria-busy="true" disabled' : '')+'><span></span></button>';
+    (pending ? ' data-save-queued' : '')+'><span></span></button>';
 }
-async function toggleRequestPreference(type, enabled) {
-  if (pendingRequestPreferences.has(type)) return;
-  const updateSwitches = (checked, pending) => {
-    for (const control of document.querySelectorAll('[data-request-preference="'+CSS.escape(type)+'"]')) {
-      control.setAttribute('aria-checked',String(checked));
-      control.disabled = pending;
-      if (pending) control.setAttribute('aria-busy','true');
-      else control.removeAttribute('aria-busy');
-    }
+// The switch moves at once and stays usable; saves for the same request type
+// go out one after another so the last tap always wins on the server too.
+function toggleRequestPreference(type, enabled) {
+  const confirmed = effectiveRequestPreferences(state)[type];
+  const updateSwitches = checked => {
+    for (const control of document.querySelectorAll('[data-request-preference="'+CSS.escape(type)+'"]')) control.setAttribute('aria-checked',String(checked));
   };
+  const ticket = Symbol();
   pendingRequestPreferences.set(type,enabled);
-  updateSwitches(enabled,true);
-  try {
-    const response = await saveInBackground(companyPrefix+'/api/request-preferences',{
+  requestPreferenceQueues.set(type+':latest',ticket);
+  updateSwitches(enabled);
+  const previous = requestPreferenceQueues.get(type) ?? Promise.resolve();
+  const job = previous.then(async () => {
+    const response = await sendWithRetry(companyPrefix+'/api/request-preferences',{
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,enabled,compact:true}),
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error);
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw Object.assign(new Error(result.error || 'The server did not confirm the change. Refresh and check before retrying.'),{retryable:response.status>=500});
     const checked = result.preference?.enabled ?? effectiveRequestPreferences(result)[type];
     state.requestPreferences = {...state.requestPreferences,[type]:checked};
     if (checked !== enabled) say(language === 'ar' ? 'هذا الطلب معطّل في إعدادات المنشأة.' : 'This request is disabled in company settings.',true);
-  } catch (error) {
-    say(error.message,true);
-  } finally {
+  }).catch(error => {
+    if (requestPreferenceQueues.get(type+':latest') !== ticket) return;
+    state.requestPreferences = {...state.requestPreferences,[type]:confirmed};
+    showSaveFailure(t(error.message), isRetryable(error) ? () => toggleRequestPreference(type, enabled) : null);
+  }).finally(() => {
+    if (requestPreferenceQueues.get(type+':latest') !== ticket) return;
     pendingRequestPreferences.delete(type);
-    updateSwitches(effectiveRequestPreferences(state)[type],false);
-  }
+    requestPreferenceQueues.delete(type);
+    updateSwitches(effectiveRequestPreferences(state)[type]);
+  });
+  requestPreferenceQueues.set(type, job);
 }
 function requestAndLeaveSettings() {
   const tabs = '<div class="schedule-tabs" role="group" aria-label="' + esc(t('Request and leave settings')) + '">' +
@@ -2548,7 +2616,7 @@ document.addEventListener('click',event=>{
        const submit=e.submitter;
        if(submit)submit.textContent=L('جارٍ الحفظ…','Saving…');
        try {
-         const response=await saveInBackground(companyPrefix+'/api/request-preferences',{
+         const response=await sendWithRetry(companyPrefix+'/api/request-preferences',{
            method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
          });
          const result=await response.json();
@@ -3735,7 +3803,8 @@ document.addEventListener('click',event=>{
   const toggle=event.target.closest('[data-holiday-toggle]');
   if(toggle){const id=toggle.dataset.holidayToggle,current={...holidaySettings(state)[id],days:holidaySettings(state)[id].days??holidayDefaultDays[id]};
     if(!current.enabled&&current.days===null){editOfficialHoliday(id);return;}
-    run(toggle,()=>save('official-holidays',{id,days:current.days,enabled:!current.enabled}));
+    run(toggle,()=>save('official-holidays',{id,days:current.days,enabled:!current.enabled},{optimistic:workspace=>({...workspace,
+      officialHolidaySettings:{...workspace.officialHolidaySettings,[id]:{...workspace.officialHolidaySettings?.[id],days:current.days,enabled:!current.enabled}}})}));
   }
 });
 let editingLocationId, additionalLocationId;
@@ -5085,7 +5154,7 @@ function renderBulkFollowUp(entries,options){
  const dialog=document.createElement('dialog');dialog.className='catalog-dialog';
  dialog.innerHTML='<header><h2>'+L('إسناد الكل','Assign all')+'</h2><button type="button" class="button secondary compact" data-close aria-label="'+t('Close')+'">×</button></header><p>'+L('إسناد المهام المعروضة غير المكتملة: ','Assign displayed incomplete tasks: ')+'<bdi>'+entries.length+'</bdi></p><p class="hint">'+L('سيتم تغيير المسؤول للمهام المعروضة فقط، مع الاحتفاظ بمواعيدها وحالاتها.','Only displayed tasks will be reassigned. Deadlines and statuses are preserved.')+'</p>'+(people.length?'<form><label>'+L('إسناد إلى','Assign to')+'<select name="assigneeId" required><option value="">'+L('اختر الإداري','Choose administrator')+'</option>'+people.map(p=>'<option value="'+esc(p.id)+'">'+esc(staffName(p))+'</option>').join('')+'</select></label><button type="submit" class="button primary">'+L('إسناد الكل','Assign all')+'</button><p role="status"></p></form>':'<p>'+L('لا يوجد إداري لديه صلاحية على جميع المهام المعروضة. اعرض مجموعة أصغر من المهام.','No administrator is authorized for every displayed task. Filter to a smaller group.')+'</p>');
  document.body.append(dialog);dialog.querySelector('[data-close]').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
- const form=dialog.querySelector('form');if(form)form.onsubmit=e=>{e.preventDefault();e.stopPropagation();const finish=beginSaveControl(e.submitter);if(!finish)return;void(async()=>{try{await save('follow-up/assign-bulk',{items:entries,assigneeId:form.elements.assigneeId.value});dialog.close();}catch(error){form.querySelector('[role=status]').textContent=t(error.message);}finally{finish();}})();};
+ const form=dialog.querySelector('form');if(form)form.onsubmit=e=>{e.preventDefault();e.stopPropagation();const finish=beginSaveControl(e.submitter);if(!finish)return;void(async()=>{try{const assigneeId=form.elements.assigneeId.value,chosen=new Set(entries.map(entry=>entry.itemId));await save('follow-up/assign-bulk',{items:entries,assigneeId},{optimistic:workspace=>withItems(workspace,'followUpAssignments',records=>records.map(record=>chosen.has(record.itemId)?{...record,assigneeId,receivedAt:null,receivedBy:null}:record))});dialog.close();}catch(error){form.querySelector('[role=status]').textContent=t(error.message);}finally{finish();}})();};
  dialog.showModal();
 }
 function followUpConversation(id, item, record) {
@@ -5225,9 +5294,10 @@ document.addEventListener('click',event=>{
   dialog.querySelector('[data-confirm]').onclick=event=>{
    cancel.disabled=true;
    void run(event.currentTarget,async()=>{
-    await save('follow-up/delete',{itemId:item.id,expectedVersion:item.assignment.version});
+    await save('follow-up/delete',{itemId:item.id,expectedVersion:item.assignment.version},{confirmed:L('تم حذف التذكرة.','Ticket deleted.'),
+     optimistic:workspace=>withItems(workspace,'followUpAssignments',records=>records.filter(record=>record.itemId!==item.id))});
     dialog.close();
-   },L('تم حذف التذكرة.','Ticket deleted.'),error=>{dialog.querySelector('[role=status]').textContent=t(error.message);}).finally(()=>{cancel.disabled=false;});
+   },undefined,error=>{dialog.querySelector('[role=status]').textContent=t(error.message);}).finally(()=>{cancel.disabled=false;});
   };
   document.body.append(dialog);dialog.showModal();return;
  }
@@ -5248,7 +5318,7 @@ document.addEventListener('click',event=>{
    if(workflowAction.closest('[data-ticket-detail]')){submitWorkflowAction(workflowAction);return;}
  }
  if(event.target.closest('[data-create-follow-up]')){openFollowUpTicket();return;}
- const receive=event.target.closest('[data-follow-up-receive]');if(receive){void run(receive,async()=>{await save('follow-up/receive',{itemId:receive.dataset.followUpReceive,expectedVersion:Number(receive.dataset.version)});await refreshManagementAlerts();});return;}
+ const receive=event.target.closest('[data-follow-up-receive]');if(receive){void run(receive,async()=>{const itemId=receive.dataset.followUpReceive,receivedAt=new Date().toISOString();await save('follow-up/receive',{itemId,expectedVersion:Number(receive.dataset.version)},{optimistic:workspace=>withItems(workspace,'followUpAssignments',records=>records.map(record=>record.itemId===itemId?{...record,status:'in-progress',receivedAt,receivedBy:accountIdentity?.id??record.assigneeId}:record))});void refreshManagementAlerts();});return;}
  const bulk=event.target.closest('[data-follow-up-bulk]');if(bulk){openBulkFollowUp(JSON.parse(bulk.dataset.followUpBulk));return;}
  const assignee=event.target.closest('[data-follow-up-assignee]');if(assignee){followUpAssignee=assignee.dataset.followUpAssignee;followUpKind='all';render();return;}
  const filter=event.target.closest('[data-follow-up-filter]');if(filter){followUpFilter=filter.dataset.followUpFilter;render();return;}
@@ -5894,7 +5964,7 @@ async function refreshDraftPayroll() {
     if (!response.ok) return;
     const updated = await response.json();
     if (state !== current || location.hash !== hash || $('#main dialog[open]')) return;
-    state = updated;
+    acceptServerState(updated);
     render();
   } catch { /* Keep the current view until the workspace is reachable. */ }
 }
@@ -6053,7 +6123,7 @@ window.addEventListener('focus', async () => {
     const updated = await response.json();
     if (state !== current || route() !== page || $('#create-partner')?.open || $('#staff-dialog')?.open) return;
     if (JSON.stringify(updated[collection]) === JSON.stringify(current[collection])) return;
-    state = updated;
+    acceptServerState(updated);
     render();
   } catch { /* The displayed list is still available when refresh fails. */ }
 });
@@ -6085,22 +6155,31 @@ $('#main').addEventListener('click', (event) => {
     if (key==='employment-mail') {
       const enabled=preference.getAttribute('aria-checked')!=='true';
       if (enabled&&!state.employmentMailSettings?.recipientIds?.length) openNotificationSettings(key);
-      else run(preference,()=>save('employment-mail-settings',{enabled}),'Notification preference saved.');
+      else run(preference,()=>save('employment-mail-settings',{enabled},{optimistic:workspace=>withSetting(workspace,'employmentMailSettings',{enabled}),confirmed:'Notification preference saved.'}));
       return;
     }
     if (key === 'payroll') {
       if (preference.getAttribute('aria-checked') !== 'true' && !state.payrollNotificationSettings?.recipientIds?.length)
         openNotificationSettings(key);
-      else run(preference,()=>save('payroll-notification-settings',{enabled:preference.getAttribute('aria-checked')!=='true'}),'Notification preference saved.');
+      else {
+        const enabled=preference.getAttribute('aria-checked')!=='true';
+        run(preference,()=>save('payroll-notification-settings',{enabled},{optimistic:workspace=>withSetting(workspace,'payrollNotificationSettings',{enabled}),confirmed:'Notification preference saved.'}));
+      }
       return;
     }
     if (key==='attendance-report'||key==='follow-up-mail') {
-      run(preference,()=>save(key+'-settings',{enabled:preference.getAttribute('aria-checked')!=='true'}),'Notification preference saved.');
+      const enabled=preference.getAttribute('aria-checked')!=='true';
+      run(preference,()=>save(key+'-settings',{enabled},{optimistic:workspace=>withSetting(workspace,key==='attendance-report'?'attendanceReportSettings':'followUpMailSettings',{enabled}),confirmed:'Notification preference saved.'}));
       return;
     }
-    run(preference, () => save(preference.dataset.notificationPreference === 'encouragement' ? 'encouragement-settings' : 'notification-preferences', {
-      key: preference.dataset.notificationPreference, enabled: preference.getAttribute('aria-checked') !== 'true',
-    }), 'Notification preference saved.');
+    const enabled = preference.getAttribute('aria-checked') !== 'true';
+    run(preference, () => save(key === 'encouragement' ? 'encouragement-settings' : 'notification-preferences', {key, enabled}, {
+      optimistic: workspace => {
+        const next = key === 'encouragement' ? withSetting(workspace, 'encouragementSettings', {enabled}) : workspace;
+        return key !== 'encouragement' || Object.hasOwn(workspace.notificationPreferences ?? {}, key) ? withSetting(next, 'notificationPreferences', {[key]: enabled}) : next;
+      },
+      confirmed: 'Notification preference saved.',
+    }));
     return;
   }
   const removeLogo = event.target.closest('[data-remove-organization-logo]');
@@ -6192,7 +6271,7 @@ $('#main').addEventListener('click', (event) => {
     if(!state.isCompanyOwner)return;
     const expectedName=state.company,L=(ar,en)=>language==='ar'?ar:en,dialog=document.createElement('dialog');dialog.className='catalog-dialog';
     dialog.innerHTML='<header><h2>'+L('تعديل اسم الشركة','Edit company name')+'</h2><button type="button" class="button secondary compact" data-close aria-label="'+t('Close')+'">×</button></header><form><label>'+t('Company name')+'<input name="name" maxlength="120" required value="'+esc(expectedName)+'"></label>'+button(t('Save'))+'</form>';
-    document.body.append(dialog);const closeDrawer=bindSideDrawer(dialog);dialog.querySelector('[data-close]').onclick=closeDrawer;dialog.onclose=()=>dialog.remove();dialog.querySelector('form').onsubmit=e=>{e.preventDefault();e.stopPropagation();run(e.submitter,async()=>{await save('organization/name',{name:new FormData(e.currentTarget).get('name'),expectedName});await closeDrawer();});};dialog.showModal();return;
+    document.body.append(dialog);const closeDrawer=bindSideDrawer(dialog);dialog.querySelector('[data-close]').onclick=closeDrawer;dialog.onclose=()=>dialog.remove();dialog.querySelector('form').onsubmit=e=>{e.preventDefault();e.stopPropagation();run(e.submitter,async()=>{const name=new FormData(e.currentTarget).get('name');await save('organization/name',{name,expectedName},{optimistic:workspace=>({...workspace,company:name,organization:{...workspace.organization,name}})});await closeDrawer();});};dialog.showModal();return;
   }
   const permissionButton=event.target.closest('[data-role-permissions]');
   if(permissionButton){
@@ -6259,10 +6338,14 @@ $('#main').addEventListener('click', (event) => {
         const branchId = form.elements.branchId.value;
         const expiresOn = noExpiry.checked ? '' : expiryField.value;
         const reminderOn = expiresOn ? reminderField.value : '';
+        const name = form.elements.documentName.value.trim();
         await save('documents/rename', {id:item.id, name:form.elements.documentName.value, expectedName:item.name,
           ...(expiresOn !== (item.expiresOn || '') || (noExpiry.checked && !explicitlyUndated) ? {expiresOn,expectedExpiresOn:item.expiresOn || ''} : {}),
           ...(reminderOn !== (item.reminderOn || '') ? {reminderOn,expectedReminderOn:item.reminderOn || '',expectedExpiresOn:item.expiresOn || ''} : {}),
-          ...(branchId === (item.branchId || '') ? {} : {branchId,expectedBranchId:item.branchId || ''})});
+          ...(branchId === (item.branchId || '') ? {} : {branchId,expectedBranchId:item.branchId || ''})}, {
+          optimistic: workspace => withItems(workspace, 'documents', items => items.map(entry => entry.id !== item.id ? entry :
+            {...entry, ...(name ? {name} : {}), expiresOn, ...(reminderOn ? {reminderOn} : {reminderOn: undefined}), branchId})),
+        });
         await closeDrawer();
       }, 'Document saved.', error => { form.querySelector('[role="status"]').textContent = t(error.message); });
     };
@@ -6275,7 +6358,7 @@ $('#main').addEventListener('click', (event) => {
     const dialog=document.createElement('dialog');dialog.className='catalog-dialog';
     dialog.innerHTML='<header><h2>'+t('Delete')+'</h2><button type="button" class="button secondary compact" data-cancel aria-label="'+t('Close')+'">×</button></header><p>'+(language==='ar'?'هل تريد حذف هذا المستند؟ سيتوقف التنبيه الخاص به.':'Delete this document? Its expiry alert will stop.')+'</p><div class="actions"><button type="button" class="button primary" data-confirm>'+t('Delete')+'</button><button type="button" class="button secondary" data-cancel>'+t('Cancel')+'</button></div>';
     document.body.append(dialog);dialog.querySelectorAll('[data-cancel]').forEach(b=>b.onclick=()=>dialog.close());dialog.onclose=()=>dialog.remove();
-    dialog.querySelector('[data-confirm]').onclick=e=>run(e.currentTarget,async()=>{await save('documents/remove',{id:deleteDocument.dataset.deleteDocument});dialog.close();});dialog.showModal();return;
+    dialog.querySelector('[data-confirm]').onclick=e=>run(e.currentTarget,async()=>{const id=deleteDocument.dataset.deleteDocument;await save('documents/remove',{id},{optimistic:workspace=>withItems(workspace,'documents',items=>items.filter(item=>item.id!==id))});dialog.close();});dialog.showModal();return;
   }
   const removeRole = event.target.closest('[data-remove-role]');
   const removeTitle = event.target.closest('[data-remove-job-title]');
@@ -6283,8 +6366,14 @@ $('#main').addEventListener('click', (event) => {
     const value = removeRole?.dataset.removeRole ?? removeTitle.dataset.removeJobTitle;
     const prompt = removeRole ? 'Delete this role and clear its employee assignments?' : 'Delete this job title and clear it from assigned employees?';
     if (window.confirm(t(prompt) + '\n' + t(value))) {
-      if (removeRole) run(removeRole, () => save('staff/roles/remove', { role: value }), 'Role deleted.');
-      else run(removeTitle, () => save('job-titles/remove', { name: value }), 'Job title deleted.');
+      if (removeRole) run(removeRole, () => save('staff/roles/remove', { role: value }, {confirmed: 'Role deleted.', optimistic: workspace => ({
+        ...withItems(workspace, 'staffRoles', roles => roles.filter(role => role !== value)),
+        staff: workspace.staff.map(person => person.role === value ? {...person, role: null} : person),
+      })}));
+      else run(removeTitle, () => save('job-titles/remove', { name: value }, {confirmed: 'Job title deleted.', optimistic: workspace => ({
+        ...withItems(workspace, 'jobTitles', titles => titles.filter(title => title !== value)),
+        staff: workspace.staff.map(person => person.jobTitle === value ? {...person, jobTitle: null} : person),
+      })}));
     }
     return;
   }
@@ -6363,9 +6452,13 @@ $('#main').addEventListener('click', (event) => {
       const lastOverride = overrides.length === 1 && overrides[0].periodId === removeAssignment;
       if (lastOverride && !window.confirm(t('Dawamkom will use the default period in the employee profile for this date.'))) return;
       run(target, async () => {
-        await save('work-assignments', { staffId, date, removePeriodId: removeAssignment }, { refreshView: false });
+        const manual = (state.workAssignments ?? []).some(entry => entry.staffId === staffId && entry.date === date && entry.periodId === removeAssignment);
+        await save('work-assignments', { staffId, date, removePeriodId: removeAssignment }, { refreshView: false, confirmed: 'Schedule updated.',
+          // Only a manual entry can simply disappear; other removals are recalculated by the server.
+          optimistic: manual ? workspace => withItems(workspace, 'workAssignments', entries => entries.filter(entry =>
+            !(entry.staffId === staffId && entry.date === date && entry.periodId === removeAssignment))) : null });
         refreshScheduleCell({ staffId, date });
-      }, 'Schedule updated.');
+      });
     } else {
       const scroll = $('.weekly-schedule .table-wrap');
       const position = scroll && { top: scroll.scrollTop, left: scroll.scrollLeft };
@@ -6479,10 +6572,10 @@ $('#main').addEventListener('click', (event) => {
     const person = state.staff.find(item => item.id === target.dataset.removeStaff);
     if (person && window.confirm(t('Delete this employee and revoke access?') + '\n' + staffName(person))) {
       run(target, async () => {
-        await save('staff/remove', { staffId: person.id });
-        render();
+        await save('staff/remove', { staffId: person.id }, {confirmed: 'Employee deleted.',
+          optimistic: workspace => withItems(workspace, 'staff', staff => staff.map(item => item.id === person.id ? {...item, status: 'Removed'} : item))});
         $('#add-staff')?.focus();
-      }, 'Employee deleted.');
+      });
     }
   }
   if (target.dataset.editStaff) {
@@ -6559,9 +6652,10 @@ $('#main').addEventListener('click', (event) => {
     const period = state.workPeriods.find(item => item.id === target.dataset.deletePeriod);
     if (!period || !window.confirm(t('Delete this period and remove it from employee schedules?') + '\n' + period.name)) return;
     run(target, async () => {
-      await save('work-periods/remove', { id: period.id });
+      await save('work-periods/remove', { id: period.id }, {confirmed: 'Period deleted.',
+        optimistic: workspace => withItems(workspace, 'workPeriods', periods => periods.filter(item => item.id !== period.id))});
       $('#add-period')?.focus();
-    }, 'Period deleted.');
+    });
   }
   if (target.dataset.duplicatePeriod) {
     run(target, async () => {
@@ -6577,25 +6671,34 @@ $('#main').addEventListener('click', (event) => {
     const site = additionalId ? branch?.additionalLocations?.find(location => location.id === additionalId) : branch;
     if (!site || !window.confirm(L('حذف موقع التحضير؟','Delete this attendance location?') + '\n' + site.name)) return;
     run(target, async () => {
-      await save('locations/remove-geofence', {id,additionalId});
+      await save('locations/remove-geofence', {id,additionalId}, {confirmed: 'Location removed.', optimistic: workspace =>
+        withItems(workspace, 'locations', sites => sites.map(branch => {
+          if (branch.id !== id) return branch;
+          if (additionalId) return {...branch, additionalLocations: (branch.additionalLocations ?? []).filter(item => item.id !== additionalId)};
+          const {latitude, longitude, radius, attendanceStaffOverrides, ...rest} = branch;
+          return rest;
+        }))});
       $('[data-edit-location="' + CSS.escape(id) + '"]')?.focus();
-    }, 'Location removed.');
+    });
     return;
   }
   if (target.dataset.removeLocation) {
     const branch = state.locations.find(site => site.id === target.dataset.removeLocation);
     if (!branch || !window.confirm(t('Delete this branch and clear its attendance location and employee assignments?') + '\n' + branch.name)) return;
     run(target, async () => {
-      await save('locations/remove', { id: branch.id });
       editingBranch = undefined;
-      render();
+      await save('locations/remove', { id: branch.id }, {confirmed: 'Location removed.', optimistic: workspace => ({
+        ...withItems(workspace, 'locations', sites => sites.filter(site => site.id !== branch.id)),
+        staff: workspace.staff.map(person => person.branchId === branch.id ? {...person, branchId: null} : person),
+      })});
       $('#add-branch')?.focus();
-    }, 'Location removed.');
+    });
   }
   if (target.id === 'punch-from-anywhere') run(target, async () => {
-    await save('locations/anywhere', { enabled: !state.punchFromAnywhere });
+    const enabled = !state.punchFromAnywhere;
+    await save('locations/anywhere', { enabled }, {optimistic: workspace => ({...workspace, punchFromAnywhere: enabled}), confirmed: 'Settings saved.'});
     $('#punch-from-anywhere')?.focus();
-  }, 'Settings saved.');
+  });
   if (target.id === 'punch') run(target, async () => save('punch', {
     ...(state.punchFromAnywhere ? {} : await locate()), kind: target.dataset.kind,
   }), 'Punch recorded.');
@@ -6747,7 +6850,9 @@ $('#main').addEventListener('change', (event) => {
   }
   if (event.target.matches('[data-period-branch]')) {
     const input=event.target, enabled=input.checked;
-    run(input,async()=>{try {await save('work-periods/branch',{id:input.dataset.periodBranch,branchId:input.dataset.branch,enabled});render();}catch(error){input.checked=!enabled;throw error;}},'Settings saved.');
+    const id=input.dataset.periodBranch,branchId=input.dataset.branch;
+    run(input,async()=>{try {await save('work-periods/branch',{id,branchId,enabled},{confirmed:'Settings saved.',optimistic:workspace=>withItems(workspace,'workPeriods',periods=>periods.map(period=>period.id!==id?period:
+      {...period,disabledBranchIds:enabled?(period.disabledBranchIds??[]).filter(item=>item!==branchId):[...new Set([...(period.disabledBranchIds??[]),branchId])]}))});}catch(error){input.checked=!enabled;throw error;}});
     return;
   }
   if (event.target.matches('#staff-form [name="branchId"]')) {
@@ -6911,7 +7016,7 @@ $('#main').addEventListener('submit', async (event) => {
         let result;try{result=await response.json();}catch{throw Error(language==='ar'?'لم يصل تأكيد الحفظ من الخادم. راجع القائمة قبل إعادة الرفع.':'No save confirmation was received. Check the list before uploading again.');}if(!response.ok)throw Error(response.status===403?(language==='ar'?'لا يملك الحساب صلاحية رفع مستندات الشركة.':'This account cannot upload company documents.'):result.error||('HTTP '+response.status));latest=result;
       },message=>{status.textContent=message;},language,undefined,
       (file,local)=>reviewDocument(file,local,useAi,status));}finally{delete form.dataset.busy;}
-      if(latest){state=latest;render();}
+      if(latest){acceptServerState(latest);render();}
       const failed=results.filter(item=>item.error);
       status.textContent=results.map(item=>item.name+' — '+(item.error?(language==='ar'?'تعذر الرفع: ':'Upload failed: ')+item.error:
         item.skipped?(language==='ar'?'تم التخطي':'Skipped'):(language==='ar'?'تم الرفع':'Uploaded'))).join('\n');
@@ -6924,7 +7029,9 @@ $('#main').addEventListener('submit', async (event) => {
     const document = state.documents.find(item => item.id === form.dataset.documentId);
     if (!document) return;
     run(event.submitter, () => save('documents/expiry', { id: document.id, expiresOn: values.expiresOn,
-      expectedExpiresOn:'', expectedSuggestedExpiresOn:document.suggestedExpiresOn }), 'Expiry date saved.');
+      expectedExpiresOn:'', expectedSuggestedExpiresOn:document.suggestedExpiresOn }, {confirmed: 'Expiry date saved.',
+      optimistic: workspace => withItems(workspace, 'documents', items => items.map(item => item.id === document.id ?
+        {...item, expiresOn: values.expiresOn, expiryConfirmedAt: new Date().toISOString()} : item))}));
     return;
   }
   if (form.id === 'schedule-assignment-form') {
@@ -6952,7 +7059,7 @@ $('#main').addEventListener('submit', async (event) => {
         const current = check?.ok ? await check.json().catch(() => null) : null;
         const entries = current?.workAssignments?.filter(entry => entry.staffId === cell.staffId && entry.date === cell.date);
         if (entries?.length !== 1 || entries[0].periodId !== null || entries[0].restDay === false) throw error;
-        state = current;
+        acceptServerState(current);
       }
       if (selectedScheduleCell === cell) {
         const dialog = form.closest('dialog');
@@ -6981,7 +7088,7 @@ $('#main').addEventListener('submit', async (event) => {
     }
     return;
   }
-  if (form.id === 'time-format-form') run(event.submitter, () => save('time-format', values), 'Settings saved.');
+  if (form.id === 'time-format-form') run(event.submitter, () => save('time-format', values, {confirmed: 'Settings saved.', optimistic: workspace => ({...workspace, timeFormat: values.format})}));
   if (form.id === 'organization-form') {
     run(event.submitter, async () => {
       const file = values.logo;
@@ -7021,7 +7128,12 @@ $('#main').addEventListener('submit', async (event) => {
       $('[data-create-catalog="' + kind + '"]')?.focus();
     }, role ? 'Role created.' : 'Job title added.');
   }
-  if(form.id==='role-form')run(event.submitter,async()=>{await save('job-titles/assign',{jobTitle:selectedJobTitle,staffIds:fields.getAll('member')});closeRoleDialog();},'Job title assignments saved.');
+  if(form.id==='role-form')run(event.submitter,async()=>{
+    const jobTitle=selectedJobTitle,chosen=new Set(fields.getAll('member'));
+    await save('job-titles/assign',{jobTitle,staffIds:[...chosen]},{confirmed:'Job title assignments saved.',optimistic:workspace=>withItems(workspace,'staff',staff=>staff.map(person=>
+      person.status==='Removed'?person:chosen.has(person.id)?{...person,jobTitle}:person.jobTitle===jobTitle?{...person,jobTitle:null}:person))});
+    closeRoleDialog();
+  });
   if (form.id === 'period-form') {
     const periodId = editingPeriod?.id;
     const window = (key) => Object.fromEntries(['before', 'grace', 'after'].map(field => [field, Number(values[key + '-' + field])]));
@@ -7110,7 +7222,7 @@ $('#main').addEventListener('submit', async (event) => {
         const response=await fetch(companyPrefix+'/api/state',{cache:'no-store',signal:AbortSignal.timeout(8000)}).catch(()=>null);
         const latest=response?.ok?await response.json().catch(()=>null):null;
         if(!latest?.staff?.some(person=>person.id===staffId))throw error;
-        state=latest;
+        acceptServerState(latest);
       }
     } else if (editingStaff) {
       const staffId = editingStaff.id;
@@ -7219,7 +7331,7 @@ async function loadWorkspaceData(view) {
   }
   const current=state, hash=location.hash;
   const loaded=await workspaceReads.get(view);
-  if(current===state && hash===location.hash)state=loaded;
+  if(current===state && hash===location.hash)acceptServerState(loaded);
   return loaded;
 }
 let workspaceStartupLoad;
@@ -7268,7 +7380,7 @@ async function refreshVisibleAttendance(){
   } catch { /* Recalculate from the last available punches if the network drops. */ }
   finally { refreshingAttendanceTable=false; }
   if(state!==snapshot||!panel.isConnected||document.hidden||document.querySelector('dialog[open]'))return;
-  if(updated)state=updated;
+  if(updated)acceptServerState(updated);
   if(!attendanceDate&&snapshot.today!==state.today){render();return;}
   const scroll=panel.querySelector('.table-wrap')?.scrollTop??0;
   panel.innerHTML=attendanceTable(attendanceDate||state.today);

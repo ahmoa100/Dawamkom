@@ -1,5 +1,6 @@
 import { attendancePermissionSubtype, requestChoiceTypes, requestDisplayType } from './request-settings.js';
 import {beginSaveControl, saveInBackground} from './background-save.js';
+import {sendWithRetry, optimisticAction} from './optimistic-save.js';
 import {correctionApprovals} from './correction-approval.js';
 import {employeeText} from './employee-chinese.js';
 import {escapeHtml as esc,attendanceStaffName,requestCounts,filterRequests,availableLeave,cardIcons,requestIcon,iconBox,requestCardMarkup,recordedDuration,employeeActionDialog,enableCommentDismiss} from './employee-experience.js';
@@ -1427,7 +1428,16 @@ function teamApprovalActions(request,dialog) {
 
 function receiveTaskButton(task,onReceived){
  const button=document.createElement('button');button.type='button';button.className='button secondary compact';button.textContent=L('استلام', 'Receive');
- button.onclick=async()=>{button.disabled=true;try{const result=await api('follow-up/receive',{itemId:task.id,expectedVersion:task.version});if(!result.ok)throw Error(result.error);await show();onReceived?.();}catch(error){button.disabled=false;let feedback=button.parentElement.querySelector('[role=status]');if(!feedback){feedback=document.createElement('p');feedback.setAttribute('role','status');button.after(feedback);}feedback.textContent=error.message;}};
+ // The task shows as received at once; the save follows in the background.
+ button.onclick=()=>optimisticAction({
+  apply:()=>{
+   const badge=document.createElement('span');badge.className='badge green';badge.textContent=L('قيد التنفيذ','In progress');
+   button.replaceWith(badge);
+   return ()=>{if(badge.isConnected)badge.replaceWith(button);};
+  },
+  send:async()=>{const result=await api('follow-up/receive',{itemId:task.id,expectedVersion:task.version});if(!result.ok)throw Object.assign(Error(result.error),{retryable:result.httpStatus>=500});return result;},
+  onSaved:()=>{void show();onReceived?.();},
+ }).catch(()=>{});
  return button;
 }
 function manageTaskButton(task){
@@ -2604,13 +2614,16 @@ const documentNotices=documentAlertPresenter(()=>employeeLanguage);
 let punchInFlight = false;
 
 async function api(action, body, timeoutOrSignal) {
-  const signal = typeof timeoutOrSignal === 'number' ? AbortSignal.timeout(timeoutOrSignal) : timeoutOrSignal;
   const write = body && !['login', 'logout', 'activate', 'punch', 'punch-area', 'punch-attempts', 'native-push-token', 'notification-language'].includes(action);
-  const response = await (write ? saveInBackground : fetch)(location.pathname.replace(/\/employee\/?$/, '') + '/api/employee/' + action, body ? {
+  // Quietly retried writes get a fresh time limit for every attempt.
+  const perAttempt = write && typeof timeoutOrSignal === 'number' ? timeoutOrSignal : undefined;
+  const signal = perAttempt ? undefined : typeof timeoutOrSignal === 'number' ? AbortSignal.timeout(timeoutOrSignal) : timeoutOrSignal;
+  const response = await (write ? sendWithRetry : fetch)(location.pathname.replace(/\/employee\/?$/, '') + '/api/employee/' + action, body ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     ...(action === 'punch' && body.punchId ? {keepalive:true} : {}),
     ...(signal ? {signal} : {}),
-  } : { cache: 'no-store', headers:{'X-Dawamkom-Request-Sites':'1', ...(window.dawamkomOfflineAttendance ? {'X-Dawamkom-Offline-Attendance':'1'} : {})}, signal: AbortSignal.timeout(15000) });
+  } : { cache: 'no-store', headers:{'X-Dawamkom-Request-Sites':'1', ...(window.dawamkomOfflineAttendance ? {'X-Dawamkom-Offline-Attendance':'1'} : {})}, signal: AbortSignal.timeout(15000) },
+  ...(write ? [{timeout: perAttempt}] : []));
   if (action === 'session' && !response.ok) {
     if (response.status !== 401) throw new Error('Session temporarily unavailable');
     const data = await response.json().catch(() => null);

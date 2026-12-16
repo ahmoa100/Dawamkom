@@ -4,15 +4,23 @@ const warn = event => {
   event.returnValue = '';
 };
 
-export async function saveInBackground(url, options) {
+// Warn before leaving the page while any save is still on its way.
+export function holdUnload() {
   const operation = Symbol();
   if (!active.size) window.addEventListener('beforeunload', warn);
   active.add(operation);
+  return () => {
+    active.delete(operation);
+    if (!active.size) window.removeEventListener('beforeunload', warn);
+  };
+}
+
+export async function saveInBackground(url, options) {
+  const release = holdUnload();
   try {
     return await fetch(url, options);
   } finally {
-    active.delete(operation);
-    if (!active.size) window.removeEventListener('beforeunload', warn);
+    release();
   }
 }
 

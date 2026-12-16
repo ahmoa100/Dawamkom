@@ -1,4 +1,5 @@
 import {boardStickers,boardTemplates,boardPaperColors,validBoardColor,boardGrid as grid,libraryLayout,instantiateTemplate,withSectionContents} from './board-library.js';
+import {sendWithRetry} from './optimistic-save.js';
 import {boardConnectors} from '/board-connectors.js';
 import {shapeGroups,shapes,connectorKinds,shapeIcon} from './board-shapes.js';
 import {copyBoardItems,readBoardItems} from './board-clipboard.js';
@@ -37,8 +38,10 @@ function request(values){
 async function sendRequest(values){
   const body=values&&JSON.stringify(values);
   const keepalive=['save','flow-task','create'].includes(values?.operation) && new Blob([body]).size<=60*1024;
-  const response=await fetch(endpoint,values?{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive}
-    :{cache:'no-store',signal:AbortSignal.timeout(12000)});
+  // Saves are retried quietly with the same save id, so a repeat is never applied twice.
+  const response=values
+    ? await sendWithRetry(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive})
+    : await fetch(endpoint,{cache:'no-store',signal:AbortSignal.timeout(12000)});
   const result=await response.json();
   if(!response.ok)throw Object.assign(Error(result.error||'تعذّر الاتصال. حاول مجددًا.'),{httpStatus:response.status});
   return result;

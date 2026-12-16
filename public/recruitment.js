@@ -1,6 +1,7 @@
 import { applicationComparison, applicationFormCards, applicationResponses, openApplicationEditor } from './recruitment-application-builder.js';
 import {beginSaveControl, saveInBackground} from './background-save.js';
 import { applicationShortPath } from './recruitment-application-page.js';
+import {sendWithRetry, showSaveFailure} from './optimistic-save.js';
 import {contactChannelIcon as stageChannelIcon} from './ux.js';
 import {xlsxRows, delimitedRows} from './employee-import.js';
 import { dateText, notificationDateText } from './date-format.js';
@@ -235,13 +236,14 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     return response.json();
   };
   const api = async (body, candidate = contactId || body?.candidateId || '') => {
-    const response = await (body ? saveInBackground : fetch)(scopedEndpoint(candidate), body ? {
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
-      ...(body.operation==='import'?{signal:AbortSignal.timeout(30000)}:{}),
-      ...(['move-candidates','reset-evaluations','save-stage-appointment','record-visit-attendance'].includes(body.operation)?{signal:AbortSignal.timeout(15000)}:{}),
-      ...(['bulk-contacts','finalize-nomination','confirm-rejection-notice','resolve-contact-duplicate'].includes(body.operation)?{signal:AbortSignal.timeout(30000)}:{}),
-      ...(body.stageStars!==undefined||body.stageCriterionStars!==undefined||body.evaluationStageId!==undefined?{signal:AbortSignal.timeout(15000)}:{}),
-    } : {cache:'no-store',signal:AbortSignal.timeout(8000)});
+    // Writes are retried quietly; each attempt gets its own time limit.
+    const timeout = !body ? 8000 : body.operation==='import' ||
+      ['bulk-contacts','finalize-nomination','confirm-rejection-notice','resolve-contact-duplicate'].includes(body.operation) ? 30000 :
+      ['move-candidates','reset-evaluations','save-stage-appointment','record-visit-attendance'].includes(body.operation) ||
+      body.stageStars!==undefined||body.stageCriterionStars!==undefined||body.evaluationStageId!==undefined ? 15000 : undefined;
+    const response = body
+      ? await sendWithRetry(scopedEndpoint(candidate), {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}, {timeout})
+      : await fetch(scopedEndpoint(candidate), {cache:'no-store',signal:AbortSignal.timeout(timeout)});
     const result = await response.json();
     if (!response.ok) throw Object.assign(new Error(result.error || 'تعذر حفظ التغيير.'),{status:response.status});
     if(Number.isFinite(result.serverNow))serverClockOffset=result.serverNow-Date.now();
@@ -410,11 +412,51 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
   };
   let routinePending=false;
   let writes=0;
+  // Changes shown before the server confirmed them. Writes go out one after
+  // another, each with the latest confirmed version.
+  const waitingChanges=[];
+  let confirmedData=null, writeChain=Promise.resolve();
+  const withWaiting=base=>waitingChanges.reduce((current,change)=>{try{return change.patch(current)??current;}catch{return current;}},base);
+  const acceptData=result=>{
+    if(!waitingChanges.length){confirmedData=null;data=result;return;}
+    confirmedData=result;data=withWaiting(result);
+  };
   const update = async values => {
     if (routinePending || movePending || bulkPending) throw Error('انتظر تأكيد التعديل السابق ثم حاول مجددًا.');
     writes++;
-    try { data = await api({version:data.version,...values}); }
+    try {
+      const job=writeChain.then(()=>api({...values,version:(confirmedData??data).version}));
+      writeChain=job.catch(()=>{});
+      acceptData(await job);
+    }
     finally { writes--; }
+  };
+  // Show the change now, save it in the background with quiet retries, and go
+  // back to the confirmed data with a small retry notice only if that fails.
+  const updateNow = (values,patch,{saved}={}) => {
+    if (routinePending || movePending || bulkPending) return update(values);
+    let next;
+    try { next=patch(data); } catch { next=undefined; }
+    if (!next) return update(values);
+    const change={patch};
+    if(!waitingChanges.length)confirmedData=data;
+    waitingChanges.push(change);
+    data=next;
+    writes++;
+    if(host.isConnected)draw();
+    const job=writeChain.then(()=>api({...values,version:(confirmedData??data).version}));
+    writeChain=job.catch(()=>{});
+    job.then(result=>{
+      waitingChanges.splice(waitingChanges.indexOf(change),1);
+      acceptData(result);
+      saved?.();
+    },error=>{
+      waitingChanges.splice(waitingChanges.indexOf(change),1);
+      acceptData(confirmedData??data);
+      const retryable=!error.status||error.status>=500||error.status===429;
+      showSaveFailure(error.message||'تعذر حفظ التغيير.',retryable?()=>{void updateNow(values,patch,{saved});}:null);
+    }).finally(()=>{writes--;if(host.isConnected)draw();});
+    return Promise.resolve();
   };
   async function saveRoutine(values,dialog,close) {
     if (routinePending || writes || movePending || bulkPending) throw Error('انتظر تأكيد التعديل السابق ثم حاول مجددًا.');
@@ -3074,10 +3116,12 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
     const to = stages.findIndex(stage => stage.id === target.dataset.boardStage);
     if (from < 0 || to < 0 || from === to) return;
     stages.splice(to, 0, stages.splice(from, 1)[0]);
-    reordering = true;
-    try { await update({operation:'stages',campaignId:current.id,stages}); draw(); }
+    const order = new Map(stages.map((stage,index) => [stage.id,index]));
+    try {
+      await updateNow({operation:'stages',campaignId:current.id,stages},snapshot=>({...snapshot,campaigns:snapshot.campaigns.map(item=>item.id!==current.id?item:
+        {...item,stages:[...item.stages].sort((first,second)=>(order.get(first.id)??0)-(order.get(second.id)??0))})}));
+    }
     catch (error) { host.querySelector('[data-recruit-error]').textContent=error.message; }
-    finally { reordering = false; }
   };
   async function useCandidateList(kind,entries,title) {
     if(kind==='download'){
@@ -3220,16 +3264,12 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       const candidateIds=picked.map(({member})=>member.candidateId);
       drawer('إزالة المرشحين من الترشيح',form('<p>سيُزال '+numbers.format(picked.length)+
         ' من المرشحين من هذا الترشيح. تبقى جهات الاتصال وتقييماتها محفوظة.</p>'),async()=>{
-        try {
-          await update({operation:'remove-candidates',campaignId:current.id,candidateIds});
-        } catch(error) {
-          const latest=await api().catch(()=>null);
-          if(latest)data=latest;
-          const removed=latest?.campaigns.find(item=>item.id===current.id)?.removedMembers??[];
-          const active=latest?.campaigns.find(item=>item.id===current.id)?.members??[];
-          if(!candidateIds.every(id=>removed.some(item=>item.candidateId===id)&&!active.some(item=>item.candidateId===id)))throw error;
-        }
-        clearMoveSelection();moveFeedback={campaignId:current.id,text:'تمت إزالة المرشحين من الترشيح.'};
+        const removing=new Set(candidateIds);
+        clearMoveSelection();
+        await updateNow({operation:'remove-candidates',campaignId:current.id,candidateIds},snapshot=>({...snapshot,campaigns:snapshot.campaigns.map(item=>item.id!==current.id?item:
+          {...item,members:item.members.filter(member=>!removing.has(member.candidateId)),
+            ...(item.memberCount!==undefined?{memberCount:Math.max(0,item.memberCount-removing.size)}:{})})}),
+          {saved:()=>{moveFeedback={campaignId:current.id,text:'تمت إزالة المرشحين من الترشيح.'};}});
       }).querySelector('button[type=submit]').textContent='تأكيد الإزالة';
     }
     else if(action==='stage-bulk'){
@@ -3442,7 +3482,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       if(!item)return;
       drawer('حذف معيار من المكتبة','<form><p>حذف «'+esc(item.label)+'»؟ يبقى المعيار في الترشيحات التي تستخدمه وتبقى درجاته محفوظة.</p>'+
         '<p role="alert"></p>'+submit('حذف من المكتبة')+'</form>',
-        async()=>update({operation:'delete-criterion',criterionId:id}));
+        async()=>updateNow({operation:'delete-criterion',criterionId:id},snapshot=>({...snapshot,
+          criteriaLibrary:snapshot.criteriaLibrary.map(criterion=>criterion.id===id?{...criterion,archived:true}:criterion)})));
     }
     else if(action==='copy-application-link') {
       const item=data.campaigns.find(entry=>entry.id===(id||campaignId));
@@ -3491,9 +3532,8 @@ export async function mountRecruitment({companyPrefix, bindSideDrawer, openStaff
       if(!data.access.edit || !item)return;
       const detail=(item.memberCount??item.members.length)?' سيُحذف سجل المراحل والتقييمات لهذا الترشيح، وتبقى جهات الاتصال محفوظة.':'';
       if(!window.confirm('حذف ترشيح «'+item.title+'»؟'+detail))return;
-      control.disabled=true;
-      try { await update({operation:'delete-campaign',campaignId:id}); draw(); }
-      catch(error){host.querySelector('[data-recruit-error]').textContent=error.message;control.disabled=false;}
+      try { await updateNow({operation:'delete-campaign',campaignId:id},snapshot=>({...snapshot,campaigns:snapshot.campaigns.filter(entry=>entry.id!==id)})); }
+      catch(error){host.querySelector('[data-recruit-error]').textContent=error.message;}
     } else if (action==='retry-campaign') {
       campaignLoad=null;draw();
     } else if (action==='open' || action==='back') {

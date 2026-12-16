@@ -174,6 +174,7 @@ files.set('/staff-financial.js',['staff-financial.js','text/javascript']);
 files.set('/document-alerts.js',['document-alerts.js','text/javascript']);
 files.set('/correction-approval.js',['correction-approval.js','text/javascript']);
 files.set('/background-save.js',['background-save.js','text/javascript']);
+files.set('/optimistic-save.js',['optimistic-save.js','text/javascript']);
 files.set('/notification-preferences.js',['notification-preferences.js','text/javascript']);
 files.set('/document-alert-popup.js',['document-alert-popup.js','text/javascript']);
 files.set('/employee-enrichment.js',['employee-enrichment.js','text/javascript']);
@@ -5523,6 +5524,61 @@ async function receivePunch(req, res) {
   pendingPunches.push({ req, res, body, inputError, receivedAt:Date.now(), queuedAt: performance.now() });
   schedulePunchFlush();
 }
+// Quiet client retries send the same X-Dawamkom-Save-Id on every attempt.
+// If an earlier attempt already finished here, answer with that same reply
+// instead of applying the change a second time.
+const savedReplies = new Map();
+let savedReplyBytes = 0;
+const savedReplyLimit = {entries: 300, bytes: 64 * 1024 * 1024, ms: 10 * 60 * 1000};
+function saveReplyKey(req, path) {
+  const id = req.headers['x-dawamkom-save-id'];
+  if (req.method !== 'POST' || typeof id !== 'string' || !/^[A-Za-z0-9-]{8,80}$/.test(id)) return null;
+  return hash(id + '|' + path + '|' + (req.headers.cookie ?? ''));
+}
+function forgetSavedReply(key) {
+  const entry = savedReplies.get(key);
+  if (!entry) return;
+  savedReplyBytes -= entry.body.length;
+  savedReplies.delete(key);
+}
+export function replaySavedReply(req, res, path) {
+  const key = saveReplyKey(req, path);
+  if (!key) return false;
+  const entry = savedReplies.get(key);
+  if (entry && entry.expires > Date.now()) {
+    res.writeHead(entry.status, {...entry.headers, 'X-Dawamkom-Replayed': '1'});
+    res.end(entry.body);
+    return true;
+  }
+  forgetSavedReply(key);
+  const writeHead = res.writeHead, end = res.end;
+  let status = 200, headers = {};
+  res.writeHead = function (code, ...rest) {
+    status = code;
+    const given = rest.find(value => value && typeof value === 'object' && !Array.isArray(value));
+    if (given) headers = {...given};
+    return writeHead.call(this, code, ...rest);
+  };
+  res.end = function (chunk, ...rest) {
+    // Only remember finished answers; server errors stay retryable for real.
+    if (status < 500) {
+      const body = chunk == null ? Buffer.alloc(0) : Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      const {'Set-Cookie': _cookie, ...kept} = headers;
+      for (const name of ['Content-Type', 'Content-Encoding', 'Cache-Control']) {
+        const value = res.getHeader(name);
+        if (value !== undefined && kept[name] === undefined) kept[name] = value;
+      }
+      savedReplies.set(key, {status, headers: kept, body, expires: Date.now() + savedReplyLimit.ms});
+      savedReplyBytes += body.length;
+      for (const [oldKey, entry] of savedReplies) {
+        if (savedReplies.size <= savedReplyLimit.entries && savedReplyBytes <= savedReplyLimit.bytes && entry.expires > Date.now()) break;
+        forgetSavedReply(oldKey);
+      }
+    }
+    return end.call(this, chunk, ...rest);
+  };
+  return false;
+}
 const server = createServer((req, res) => {
   const path = req.url.split('?')[0];
   res.setHeader('X-Dawamkom-Mode', runtime.mode);
@@ -5559,6 +5615,7 @@ const server = createServer((req, res) => {
     }
     if(measure)res.setHeader('Server-Timing','queue;dur='+(started-queuedAt).toFixed(1)+
       ', storage;dur='+(performance.now()-started).toFixed(1));
+    if (replaySavedReply(req, res, path)) return;
     await handleRequest(req, res);
   }).catch(error => failWorkspaceRequest(res, error));
 });

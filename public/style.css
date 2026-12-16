@@ -3551,6 +3551,18 @@ button[data-save-pending]::after {
   gap: 8px;
   max-width: min(28rem, calc(100vw - 32px));
 }
+.save-retry-notice { padding-block: 8px; font-size: .9rem; }
+.save-retry-dismiss {
+  margin-inline-start: auto;
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+.workspace-task-row[data-completed] { opacity: .6; }
 .drawer-save-failure {
   display: flex;
   flex-wrap: wrap;

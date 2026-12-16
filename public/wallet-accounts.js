@@ -1,6 +1,7 @@
 import {icon} from './ux.js';
 import {bindCopyIndicator,confirmClipboardCopy,writeClipboardText} from './document-wallet.js';
 import {beginSaveControl} from './background-save.js';
+import {sendWithRetry} from './optimistic-save.js';
 
 export function mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAccounts}) {
   const panel=document.querySelector('[data-wallet-accounts]');
@@ -28,9 +29,9 @@ export function mountAccountWallet({companyPrefix,L,esc,bindSideDrawer,defaultAc
   let generation=0;
 
   async function request(params='',body) {
-    const response=await fetch(endpoint+params,body?{
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)
-    }:{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    const response=body
+      ? await sendWithRetry(endpoint+params,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},{timeout:15000})
+      : await fetch(endpoint+params,{cache:'no-store',signal:AbortSignal.timeout(10000)});
     const data=await response.json().catch(()=>null);
     if(!response.ok||!data)throw Error(data?.error||L('تعذّر الوصول إلى الحسابات. حاول مرة أخرى.','Accounts are unavailable. Try again.'));
     return data;
