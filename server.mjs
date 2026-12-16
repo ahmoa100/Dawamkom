@@ -40,7 +40,7 @@ import { attendanceCardState, attendanceReader, homeReviewGroups } from './publi
 import { browserRequestRows, managerRequestPage, requestListRow } from './manager-request-page.mjs';
 import {validAttemptId, matchesAttemptActor, validateObservation, recordObservation, recordServerAttempt, noteRefusedReplay, listLocalPunchAttempts, visibleAttempt} from './attendance-attempts.mjs';
 import { createServer } from 'node:http';
-import { gzip, gzipSync } from 'node:zlib';
+import { brotliCompress, constants as zlibConstants, gzip, gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync, writeFileSync, renameSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { employeePage } from './employee-page.mjs';
@@ -152,6 +152,7 @@ const files = new Map([
   ['/style.css', ['style.css', 'text/css']],
   ['/manager-stitch.css', ['manager-stitch.css', 'text/css']],
   ['/leaflet.css', ['leaflet.css', 'text/css']],
+  ['/leaflet.js', ['leaflet.js', 'text/javascript']],
   ['/brand-reference.png', ['brand-reference.png', 'image/png']],
   ['/apple-touch-icon.png', ['apple-touch-icon.png', 'image/png']],
   ['/app-icon-192.png', ['app-icon-192.png', 'image/png']],
@@ -191,10 +192,13 @@ const digest = (value) => createHash('sha256').update(value).digest();
 const date = (at = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', dateStyle: 'short' }).format(new Date(at));
 const queuedPunchEnabled = employee => Boolean(employee && (!process.env.DAWAMAK_QUEUED_PUNCH_TEST_EMAIL ||
   employee.email?.toLowerCase() === process.env.DAWAMAK_QUEUED_PUNCH_TEST_EMAIL.toLowerCase()));
-const acceptsGzip = req => (req.headers['accept-encoding'] ?? '').split(',').some(item => {
+const acceptsEncoding = (req, name) => (req.headers['accept-encoding'] ?? '').split(',').some(item => {
   const [encoding, ...params] = item.trim().toLowerCase().split(';');
-  return encoding === 'gzip' && !params.some(param => /^\s*q\s*=\s*0(?:\.0*)?\s*$/.test(param));
+  return encoding === name && !params.some(param => /^\s*q\s*=\s*0(?:\.0*)?\s*$/.test(param));
 });
+const acceptsGzip = req => acceptsEncoding(req, 'gzip');
+const acceptsBrotli = req => acceptsEncoding(req, 'br');
+const compressibleType = type => /^(text\/|image\/svg\+xml|application\/(?:javascript|json|manifest\+json))/.test(type);
 const leavePolicies = [
   ['Annual leave', null, true],
   [futureAnnualLeave, null, false],
@@ -2847,7 +2851,12 @@ export async function handleRequest(req, res, punchBatch) {
         if (type === 'text/css') payload = String(payload).replace(/(url\(["']?)(\/font-[^\s"')?]+\.woff2)(["']?\))/g, '$1$2?v='+releaseVersion+'$3');
         const raw = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
         cached = {raw, etag:'W/"'+createHash('sha256').update(raw).digest('hex')+'"'};
-        if (/^(text\/|application\/(?:javascript|json|manifest\+json))/.test(type) && raw.length > 1024) cached.gzip = gzipSync(raw);
+        if (compressibleType(type) && raw.length > 1024) {
+          cached.gzip = gzipSync(raw);
+          // Brotli is about a fifth smaller than gzip; build it off the main thread and serve gzip until it is ready.
+          brotliCompress(raw, {params:{[zlibConstants.BROTLI_PARAM_QUALITY]:11,[zlibConstants.BROTLI_PARAM_SIZE_HINT]:raw.length}},
+            (error, compressed) => { if (!error) cached.br = compressed; });
+        }
         staticResponses.set(path,cached);
       }
       headers['Cache-Control'] = url.searchParams.get('v') === releaseVersion ? 'public, max-age=31536000, immutable' : 'public, no-cache';
@@ -2856,8 +2865,9 @@ export async function handleRequest(req, res, punchBatch) {
       if (req.headers['if-none-match']?.split(',').some(tag=>tag.trim()===cached.etag || tag.trim()==='*')) {
         res.writeHead(304,headers);return res.end();
       }
-      payload = acceptsGzip(req) && cached.gzip ? cached.gzip : cached.raw;
-      if (payload === cached.gzip) headers['Content-Encoding']='gzip';
+      payload = acceptsBrotli(req) && cached.br ? cached.br : acceptsGzip(req) && cached.gzip ? cached.gzip : cached.raw;
+      if (payload === cached.br) headers['Content-Encoding']='br';
+      else if (payload === cached.gzip) headers['Content-Encoding']='gzip';
     }
     const conditionalRequests = req.method === 'GET' && path === '/api/requests' && code === 200 &&
       ['summary', 'page'].includes(url.searchParams.get('view'));
@@ -2870,15 +2880,18 @@ export async function handleRequest(req, res, punchBatch) {
         return res.end();
       }
     }
-    if (req.method === 'GET' && (conditionalRequests || ['/api/state','/api/recruitment'].includes(path)) && code === 200 && type === 'application/json') {
-      headers.Vary ??= 'Accept-Encoding';
-      if (payload.length >= 1024 && acceptsGzip(req)) {
-        return gzip(payload, (error, compressed) => {
+    if (!staticAsset && req.method !== 'HEAD' && compressibleType(type) && payload?.length >= 1024) {
+      // Pages and data replies shrink 4-8x; phones on mobile data feel this most.
+      if (!/\bAccept-Encoding\b/.test(headers.Vary ?? '')) headers.Vary = headers.Vary ? headers.Vary + ', Accept-Encoding' : 'Accept-Encoding';
+      const brotli = acceptsBrotli(req);
+      if (brotli || acceptsGzip(req)) {
+        const done = (error, compressed) => {
           if (res.destroyed) return;
-          if (!error) headers['Content-Encoding'] = 'gzip';
+          if (!error) headers['Content-Encoding'] = brotli ? 'br' : 'gzip';
           res.writeHead(code, headers);
           res.end(error ? payload : compressed);
-        });
+        };
+        return brotli ? brotliCompress(payload, {params:{[zlibConstants.BROTLI_PARAM_QUALITY]:5}}, done) : gzip(payload, done);
       }
     }
     res.writeHead(code, headers);
