@@ -41,7 +41,8 @@
         {
           "defaultChannel": "attendance"
         }
-      ]
+      ],
+      "expo-background-task"
     ],
     "extra": {
       "eas": {

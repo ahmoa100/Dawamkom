@@ -5,6 +5,8 @@ import {useFonts} from 'expo-font';
 import * as Location from 'expo-location';
 import * as Crypto from 'expo-crypto';
 import {createPunchQueue} from './src/punch-queue.mjs';
+import {enablePunchBackgroundSync} from './src/punch-background-task';
+import {forgetPunchAccount} from './src/punch-background.mjs';
 import {createPunchAttemptJournal} from './src/punch-attempt-journal.mjs';
 import {deliverQueuedPunch} from './src/punch-delivery.mjs';
 import {recordNativePunch} from './src/native-punch.mjs';
@@ -412,6 +414,11 @@ function EmployeeApp() {
   const queueAccount = workspace && session?.staffId
     ? workspace.prefix + ':' + session.staffId : null;
   const punchQueue = useMemo(() => queueAccount ? createPunchQueue(AsyncStorage, queueAccount) : null, [queueAccount]);
+  // Let iOS send waiting punches in the background too, when it gives the app time.
+  useEffect(() => {
+    if (!useOfflinePolicy || !workspace || !session?.staffId || session.offlineSnapshot) return;
+    void enablePunchBackgroundSync({prefix: workspace.prefix, staffId: session.staffId, language, timeFormat: session.timeFormat}).catch(() => {});
+  }, [useOfflinePolicy, workspace, session?.staffId, session?.offlineSnapshot, session?.timeFormat, language]);
   const companyId = workspace?.prefix.slice('/company/'.length);
   const staffId = session?.staffId;
   const attemptJournal = useMemo(() => companyId && staffId ? createPunchAttemptJournal(AsyncStorage, companyId, staffId) : null, [companyId, staffId]);
@@ -582,6 +589,7 @@ function EmployeeApp() {
     const account = currentAccount.current;
     if (!account || account.invalid || account.signingOut) return;
     account.signingOut = true;
+    if (account.staffId) void forgetPunchAccount(AsyncStorage, account.prefix, account.staffId).catch(() => {});
     if (account.staffId) void saveWalletPosition(walletPositionKey(account.prefix, account.staffId), null);
     setRestoring(true);
     const nativePushToken = await account.pushRegistration?.stop();
