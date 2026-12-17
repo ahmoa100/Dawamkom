@@ -488,8 +488,10 @@ function EmployeeApp() {
       finally {
         running=false;
         if (!stopped && AppState.currentState === 'active') {
+          // A waiting punch is retried every few seconds while the app is open, so it sends soon after the
+          // internet returns. Each try is one small request (or an instant failure while offline).
           timer=setTimeout(sync,remains?delay:5000);
-          delay=remains?Math.min(delay*2,30000):1000;
+          delay=remains?Math.min(delay*2,3000):1000;
         }
       }
     };

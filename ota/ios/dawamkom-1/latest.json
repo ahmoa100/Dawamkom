@@ -1,13 +1,13 @@
 {
- "id": "861b32a1-c9f4-4531-b7d8-691c4778fd28",
- "createdAt": "2026-12-16T19:12:20.121Z",
+ "id": "6c3601a0-3681-4207-b92c-93d4b2a388fb",
+ "createdAt": "2026-12-17T11:15:59.305Z",
  "runtimeVersion": "dawamkom-1",
  "launchAsset": {
-  "hash": "MoQYcoWPzUnJvuc5pikaqtnXcAyIrjqHe-hTgzkJtRY",
-  "key": "13b7d107bca3dc05789c0f1dbe613f92",
+  "hash": "paj6cZLslEDRHLJzNNaOOt5FvsGLd1prnpl_ulNYAuI",
+  "key": "f78adc86e9587abe24f11cf9cbe6e1e6",
   "contentType": "application/javascript",
   "fileExtension": ".bundle",
-  "path": "_expo/static/js/ios/index-e6c6eeda25932ed254f717120affbe32.hbc"
+  "path": "_expo/static/js/ios/index-30d52a7c269ae0dd262b22f252e26066.hbc"
  },
  "assets": [
   {
@@ -15,49 +15,49 @@
    "key": "435d5fcde3884b45f82a2bfa34617aea",
    "contentType": "font/ttf",
    "fileExtension": ".ttf",
-   "path": "assets\\435d5fcde3884b45f82a2bfa34617aea.ttf"
+   "path": "assets/435d5fcde3884b45f82a2bfa34617aea.ttf"
   },
   {
    "hash": "ZFoqaGhcNvsiq2vnMPwUpzMRHcAv7tYZHuLCDz9Op98",
    "key": "1c1dfd3fc098b10bc00b79fdbe319d83",
    "contentType": "font/ttf",
    "fileExtension": ".ttf",
-   "path": "assets\\1c1dfd3fc098b10bc00b79fdbe319d83.ttf"
+   "path": "assets/1c1dfd3fc098b10bc00b79fdbe319d83.ttf"
   },
   {
    "hash": "yiyMoEC2cltrBYyEcP5bv1xMK3c1b-jDjEFxbeyyBr0",
    "key": "eab7ea352053b0c99755933b0e7ede70",
    "contentType": "font/ttf",
    "fileExtension": ".ttf",
-   "path": "assets\\eab7ea352053b0c99755933b0e7ede70.ttf"
+   "path": "assets/eab7ea352053b0c99755933b0e7ede70.ttf"
   },
   {
    "hash": "H_wqq8MvQrsgiQM36TLay4l5ZrDaDUawjJ9q3F0mhUQ",
    "key": "12c3a2c95c31d3612fe7ed6aca7d8143",
    "contentType": "font/ttf",
    "fileExtension": ".ttf",
-   "path": "assets\\12c3a2c95c31d3612fe7ed6aca7d8143.ttf"
+   "path": "assets/12c3a2c95c31d3612fe7ed6aca7d8143.ttf"
   },
   {
    "hash": "--gly_x0kxf1ehQz05BaqdPziHMv0puOijbzSEXjvD4",
    "key": "6e237de4f1f413afa2fcc45c77ac343a",
    "contentType": "font/ttf",
    "fileExtension": ".ttf",
-   "path": "assets\\6e237de4f1f413afa2fcc45c77ac343a.ttf"
+   "path": "assets/6e237de4f1f413afa2fcc45c77ac343a.ttf"
   },
   {
    "hash": "M8doIvadi4ge4OTX3aNkukJe-tVjaUOZAO0sQItDvVY",
    "key": "c8bc27b2b35ce18eef90cc2091a076e3",
    "contentType": "image/png",
    "fileExtension": ".png",
-   "path": "assets\\c8bc27b2b35ce18eef90cc2091a076e3.png"
+   "path": "assets/c8bc27b2b35ce18eef90cc2091a076e3.png"
   },
   {
    "hash": "nclhWz1A8OEal_eHqfMkI2pwVmLGzYjyz2mxoZuPexI",
    "key": "f7e32ef1ec98dfbb2b1acbca562c8fd0",
    "contentType": "image/png",
    "fileExtension": ".png",
-   "path": "assets\\f7e32ef1ec98dfbb2b1acbca562c8fd0.png"
+   "path": "assets/f7e32ef1ec98dfbb2b1acbca562c8fd0.png"
   }
  ],
  "metadata": {},
