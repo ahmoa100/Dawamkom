@@ -1709,8 +1709,49 @@ function staffProfile() {
     tabs.map(([key, label]) => '<a href="#staff/' + esc(person.id) + '/' + key + (fromLeaveBalances ? '?from=leaves' : '') + '"' +
       (profileTab === key ? ' aria-current="page"' : '') + '>' + t(label) + '</a>').join('') +
     '</nav>'+actions+'</div><section class="card staff-profile-content">' + content + '</section>' +
+    (profileTab === 'overview' && state.canManageShiftGeofence ? shiftGeofenceHistory(person.id) : '') +
     (profileTab === 'overview' && editingStaff?.id === person.id ? staffEditor() : '');
 }
+function shiftGeofenceHistory(staffId) {
+  return '<details class="card shift-geofence-history" data-shift-geofence-staff="' + esc(staffId) + '" lang="' + language + '">' +
+    '<summary>' + L('انقطاعات مراقبة نطاق العمل','Work area monitoring interruptions') + '</summary>' +
+    '<div data-shift-geofence-history-content></div></details>';
+}
+
+async function loadShiftGeofenceHistory(panel) {
+  if (!panel.open || panel.hasAttribute('aria-busy')) return;
+  const content = panel.querySelector('[data-shift-geofence-history-content]');
+  panel.setAttribute('aria-busy','true');
+  content.innerHTML = '<p class="hint" role="status">' + t('Loading…') + '</p>';
+  try {
+    const response = await fetch(companyPrefix + '/api/shift-geofence/staff?staffId=' + encodeURIComponent(panel.dataset.shiftGeofenceStaff), {
+      cache:'no-store', signal:AbortSignal.timeout(10000),
+    });
+    if (response.status === 403) { panel.remove(); return; }
+    if (!response.ok) throw new Error('History unavailable');
+    const {interruptions} = await response.json();
+    if (!Array.isArray(interruptions)) throw new Error('Invalid history');
+    if (!panel.isConnected) return;
+    const formatter = dateFormatter(language === 'ar' ? 'ar-SA' : 'en-GB', {timeStyle:'short',timeZone:'Asia/Riyadh'});
+    const rows = [...interruptions].sort((first, second) => Date.parse(second.createdAt) - Date.parse(first.createdAt)).map(item => [
+      '<span class="badge amber">' + L('المراقبة غير متاحة','Monitoring unavailable') + '</span>',
+      esc((language === 'en' ? item.siteNameEn : null) || item.siteName || '—'),
+      '<bdi>' + esc(formatter.format(new Date(item.createdAt))) + '</bdi>',
+    ]);
+    content.innerHTML = table([t('Status'), t('Location'), L('وقت الانقطاع','Interruption time')],rows,
+      L('لا توجد انقطاعات مؤكدة مؤخرًا.','No recent confirmed interruptions.'));
+  } catch {
+    if (!panel.isConnected) return;
+    content.innerHTML = '<p class="hint" role="status">' + L('تعذر تحميل سجل الانقطاعات.','Could not load interruption history.') + '</p>' +
+      '<button type="button" class="button secondary compact">' + L('إعادة المحاولة','Retry') + '</button>';
+    content.querySelector('button').onclick = () => void loadShiftGeofenceHistory(panel);
+  } finally {
+    panel.removeAttribute('aria-busy');
+  }
+}
+document.addEventListener('toggle', event => {
+  if (event.target.matches?.('details[data-shift-geofence-staff]')) void loadShiftGeofenceHistory(event.target);
+}, true);
 document.addEventListener('click', event => {
   const menu = $('.staff-profile-menu[open]');
   if (menu && !menu.contains(event.target)) menu.open = false;
@@ -2008,6 +2049,88 @@ function gregorianBirthDate(value, today) {
   }
   return '';
 }
+const shiftGeofenceSaves = new Set();
+function staffGeofenceSetting(person) {
+  return '<div class="staff-geofence-setting" data-staff-geofence-setting="' + esc(person.id) + '"><label for="staff-geofence-enabled">' +
+    L('مراقبة الموقع','Work area monitoring') + '</label><div class="staff-geofence-actions">' +
+    '<button id="staff-geofence-enabled" type="button" role="switch" class="leave-switch" aria-checked="false" disabled><span></span></button>' +
+    '<button type="button" class="button secondary compact" id="save-staff-geofence" disabled>' + L('حفظ المراقبة','Save monitoring') +
+    '</button></div><small class="hint" data-staff-geofence-feedback role="status"></small></div>';
+}
+
+function updateStaffGeofenceControls(panel, message) {
+  const id = panel.dataset.staffGeofenceSetting;
+  const saving = shiftGeofenceSaves.has(id);
+  const loading = panel.dataset.loading === 'true';
+  const configured = panel.dataset.enabled;
+  const control = panel.querySelector('#staff-geofence-enabled');
+  const desired = control.getAttribute('aria-checked');
+  const save = panel.querySelector('#save-staff-geofence');
+  control.disabled = saving || loading || configured === undefined;
+  save.disabled = saving || loading || desired === configured;
+  save.textContent = configured === undefined && !loading ? L('إعادة المحاولة','Retry') : L('حفظ المراقبة','Save monitoring');
+  panel.querySelector('[data-staff-geofence-feedback]').textContent = message ?? (saving ? L('جارٍ الحفظ…','Saving…') :
+    loading ? t('Loading…') : configured === undefined || desired === configured ? '' :
+    L('احفظ المراقبة لتطبيق هذا التغيير.', 'Save monitoring to apply this change.'));
+}
+
+async function loadStaffGeofenceSetting(panel) {
+  const id = panel.dataset.staffGeofenceSetting;
+  if (panel.dataset.loading || shiftGeofenceSaves.has(id)) return;
+  panel.dataset.loading = 'true';
+  updateStaffGeofenceControls(panel);
+  let message;
+  try {
+    const response = await fetch(companyPrefix + '/api/shift-geofence/staff?staffId=' + encodeURIComponent(id), {
+      cache:'no-store',signal:AbortSignal.timeout(10000),
+    });
+    if (response.status === 403) { panel.remove(); return; }
+    if (!response.ok) throw new Error('Monitoring setting unavailable');
+    const {enabled} = await response.json();
+    if (typeof enabled !== 'boolean') throw new Error('Invalid monitoring setting');
+    panel.dataset.enabled = String(enabled);
+    panel.querySelector('#staff-geofence-enabled').setAttribute('aria-checked',String(enabled));
+  } catch {
+    message = L('تعذر تحميل إعداد مراقبة الموظف.','Could not load monitoring for this employee.');
+  } finally {
+    delete panel.dataset.loading;
+    if (panel.isConnected) updateStaffGeofenceControls(panel,message);
+  }
+}
+
+async function saveStaffGeofence(panel) {
+  const id = panel.dataset.staffGeofenceSetting;
+  const intended = panel.querySelector('#staff-geofence-enabled').getAttribute('aria-checked') === 'true';
+  if (!state.canManageShiftGeofence || shiftGeofenceSaves.has(id)) return;
+  if (panel.dataset.enabled === undefined) { await loadStaffGeofenceSetting(panel); return; }
+  if (String(intended) === panel.dataset.enabled) return;
+  shiftGeofenceSaves.add(id);
+  updateStaffGeofenceControls(panel);
+  let message;
+  try {
+    const response = await saveInBackground(companyPrefix + '/api/shift-geofence/staff',{
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({staffId:id,enabled:intended}),
+      signal:AbortSignal.timeout(10000),
+    });
+    if (!response.ok && response.status < 500) {
+      message = L('تعذر تحديث إعداد مراقبة الموظف.','Could not update monitoring for this employee.');
+      return;
+    }
+    const result = await response.json();
+    if (!response.ok || result.staffId !== id || result.enabled !== intended) throw new Error('Save unconfirmed');
+    panel.dataset.enabled = String(result.enabled);
+    message = L('تم حفظ إعداد المراقبة.','Monitoring setting saved.');
+  } catch {
+    message = L('تعذر تأكيد الحفظ. أغلق المحرر وحدّث الصفحة للتحقق.',
+      'Could not confirm the save. Close the editor and refresh to check.');
+  } finally {
+    shiftGeofenceSaves.delete(id);
+    const current = $('[data-staff-geofence-setting="' + CSS.escape(id) + '"]');
+    if (current === panel) updateStaffGeofenceControls(current,message);
+    else if (current) void loadStaffGeofenceSetting(current);
+  }
+}
+
 function staffEditor(branches = new Map(state.locations.map(branch => [branch.id, branch.name]))) {
   const completing=incompleteStaff(editingStaff);
   const input = (label, name, attrs) => '<label>' + t(label) + '<input name="' + name + '" ' + attrs + '></label>';
@@ -2053,6 +2176,8 @@ function staffEditor(branches = new Map(state.locations.map(branch => [branch.id
     select('Probation period (days)', 'probation', probationDays.map(value => [value, value])) +
     (editingStaff?.probationDays != null && !probationDays.includes(editingStaff.probationDays)
       ? '<small class="hint">' + t('Previously saved probation period') + ' · ' + esc(editingStaff.probationDays) + '</small>' : '') +
+    (editingStaff && !completing && profileStaffId === editingStaff.id && route() === 'staff-profile' && state.canManageShiftGeofence
+      ? staffGeofenceSetting(editingStaff) : '') +
     '</div><aside class="ux-request-summary staff-balance-preview" role="status"></aside></div>' +
     '<fieldset class="staff-default-periods"><legend>' + t('Default work periods') + '</legend>' +
     '<label class="period-flexible-option">' + t('Exempt from attendance policy') + '<input type="checkbox" name="attendanceExempt"' +
@@ -3812,7 +3937,6 @@ let locationMap;
 let punchMethodsTab = 'methods';
 let editingBranch;
 const hasLocationCoordinates = site => Number.isFinite(site.latitude) && Number.isFinite(site.longitude);
-
 function punchMethods() {
   const methods = ['Based on company location', ...(state.staff.some(person => person.status !== 'Removed' &&
     allowsAnywhere(state, person)) ? ['From anywhere'] : [])];
@@ -5488,6 +5612,7 @@ function render() {
     }).join('');
     return localDesign ? '<div class="local-nav-group">'+(en ? '<span class="local-nav-label">'+L(ar,en)+'</span>' : '')+links+'</div>' : links;
   }).join(localDesign?'':'<span class="sidebar-group-divider" aria-hidden="true"></span>');
+  const previousShiftGeofenceHistory = $('details[data-shift-geofence-staff]');
   $('#main').innerHTML = section
     ? '<a class="settings-back" href="#settings">' + t('Back to Settings') + '</a><h1>' +
       t(section[0]) + '</h1>' + section[3]()
@@ -5496,6 +5621,9 @@ function render() {
       (page === 'reports/catalog' ? reportLinks(reportTypes) : followUp ? attendanceFollowUp(page === 'reports/attendance-records') : page === 'reports/attendance' ?
         '<div id="attendance-report-result"></div>' + attendanceReportDialog() : page === 'reports/absence' ?
         '<div id="absence-report-result"></div>' + absenceReportDialog() : page === 'reports/issued' ? issuedReports() : '') : views[page]();
+  const renderedShiftGeofenceHistory = $('details[data-shift-geofence-staff]');
+  if (renderedShiftGeofenceHistory && previousShiftGeofenceHistory?.dataset.shiftGeofenceStaff === renderedShiftGeofenceHistory.dataset.shiftGeofenceStaff && previousShiftGeofenceHistory.lang === language)
+    renderedShiftGeofenceHistory.replaceWith(previousShiftGeofenceHistory);
   if (stitchManager) mountStitchNavigationSearch();
   const ticketDivider = $('#main [data-ticket-divider]');
   if (ticketDivider) mountTicketDivider(ticketDivider);
@@ -5686,6 +5814,8 @@ function render() {
   if (staffDialog) {
     $('#cancel-staff-draft').onclick=closeStaffDialog;
     mountStaffPages($('#staff-form'),staffDialog);
+    const geofenceSetting = staffDialog.querySelector('[data-staff-geofence-setting]');
+    if (geofenceSetting) void loadStaffGeofenceSetting(geofenceSetting);
     if (editingStaff) {
       const form = $('#staff-form');
       const person = editingStaff;
@@ -6384,6 +6514,15 @@ $('#main').addEventListener('click', (event) => {
     return;
   }
   const target = event.target.closest('button') ?? event.target.closest('.location-table tbody tr')?.querySelector('[data-edit-location]');
+  if (target?.id === 'staff-geofence-enabled') {
+    target.setAttribute('aria-checked',String(target.getAttribute('aria-checked') !== 'true'));
+    updateStaffGeofenceControls(target.closest('[data-staff-geofence-setting]'));
+    return;
+  }
+  if (target?.id === 'save-staff-geofence') {
+    void saveStaffGeofence(target.closest('[data-staff-geofence-setting]'));
+    return;
+  }
   if (target?.hasAttribute('data-queue-visible-approvals')) {
     queueApprovals(visibleApprovalIds($('#manager-device-requests')));
     return;

@@ -194,6 +194,9 @@ const digest = (value) => createHash('sha256').update(value).digest();
 const date = (at = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', dateStyle: 'short' }).format(new Date(at));
 const queuedPunchEnabled = employee => Boolean(employee && (!process.env.DAWAMAK_QUEUED_PUNCH_TEST_EMAIL ||
   employee.email?.toLowerCase() === process.env.DAWAMAK_QUEUED_PUNCH_TEST_EMAIL.toLowerCase()));
+const shiftGeofenceCompanies = new Set((process.env.DAWAMAK_SHIFT_GEOFENCE_COMPANIES ?? '').split(',').map(id => id.trim()).filter(Boolean));
+const shiftGeofenceAvailable = companyId => Boolean(companyId && (!shiftGeofenceCompanies.size || shiftGeofenceCompanies.has(companyId)));
+const shiftGeofenceCapability = req => req.headers['x-dawamkom-shift-geofence'] === '1';
 const acceptsEncoding = (req, name) => (req.headers['accept-encoding'] ?? '').split(',').some(item => {
   const [encoding, ...params] = item.trim().toLowerCase().split(';');
   return encoding === name && !params.some(param => /^\s*q\s*=\s*0(?:\.0*)?\s*$/.test(param));
@@ -1513,6 +1516,7 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
         delete branch.radius;
         delete branch.attendanceStaffOverrides;
       }
+      if (next.shiftGeofenceArrivals) next.shiftGeofenceArrivals = next.shiftGeofenceArrivals.filter(entry => entry.siteId !== site.id);
       break;
     }
     case '/api/locations/remove': {
@@ -1770,13 +1774,22 @@ function mutate(next, path, body, employeeId = 'demo', reviewer, salaryRestricte
       const unpairedCheckout = kind === 'out' && !last &&
         canRecordUnpairedCheckout(next.punches.filter(entry => entry.staffId === employeeId), windows, now, timing.shiftStart);
       requirePunch(kind === nextPunch || unpairedCheckout, kind === 'out' ? 'You have already clocked out.' : 'You have already clocked in.');
-      next.punches.push({ staffId: employeeId, kind, date: today, time: new Date(now).toISOString(),
+      const time = new Date(now).toISOString();
+      next.punches.push({ staffId: employeeId, kind, date: today, time,
           ...(queuedPunch ? {punchId:queuedPunch.id, receivedAt:queuedPunch.receivedAt} : {}),
         ...(location.site ? { site: location.site } : {}),
         ...(timing.shiftStart == null ? {} : { shiftStart: timing.shiftStart }),
         ...(timing.shiftEnd == null ? {} : { shiftEnd: timing.shiftEnd }),
         ...(timing.flexible ? { flexible: true } : {}),
         device: body.device, ...(body.deviceDetails ? {deviceDetails:body.deviceDetails} : {}) });
+      const consentVersion = shiftGeofenceConsentVersion(person);
+      if (kind === 'in' && location.siteId && consentVersion && timing.shiftStart != null && shiftGeofenceAvailable(companyId)) {
+        next.shiftGeofenceArrivals = [...(next.shiftGeofenceArrivals ?? []).filter(entry =>
+          entry.staffId !== employeeId && Date.parse(entry.time) > now - 2 * dayMilliseconds),
+          {staffId:employeeId, siteId:location.siteId, time, shiftStart:timing.shiftStart, consentVersion}];
+      } else if (kind === 'out' && next.shiftGeofenceArrivals?.some(entry => entry.staffId === employeeId)) {
+        next.shiftGeofenceArrivals = next.shiftGeofenceArrivals.filter(entry => entry.staffId !== employeeId);
+      }
       break;
     }
     case '/api/approval-chains': {
@@ -2094,7 +2107,56 @@ function verifyPunchLocation(workspace, employeeId, latitude, longitude, accurac
     .filter(({site, metres}) => metres <= site.radius).sort((a, b) => a.metres - b.metres);
   if (!nearby.length) return {error:'You are outside the approved workplace area.'};
   const match = nearby.find(({site, metres}) => metres + accuracy <= site.radius);
-  return match ? {site:match.site.name} : {error:'Location accuracy is too low. Move closer to the workplace centre and try again.'};
+  return match ? {site:match.site.name, siteId:match.site.id} :
+    {error:'Location accuracy is too low. Move closer to the workplace centre and try again.'};
+}
+
+function shiftGeofenceConsentVersion(person) {
+  return person?.shiftGeofenceEnabled === true && typeof person.shiftGeofenceConsentVersion === 'string'
+    ? person.shiftGeofenceConsentVersion : null;
+}
+
+function shiftGeofenceManager(workspace, person) {
+  const manager = workspace.staff.find(item => item.id === person.managerId);
+  return eligibleDirectManager(workspace,manager,person.branchId,person.id) && canReviewTeam(manager,workspace)
+    ? manager : null;
+}
+
+function currentShiftGeofence(workspace, employee, companyId, sessionHash, now, today, openPunch, windows) {
+  const disabled = {enabled:false, geofence:null};
+  const consentVersion = shiftGeofenceConsentVersion(employee);
+  if (!sessionHash || !shiftGeofenceAvailable(companyId) || !consentVersion) return disabled;
+  const enabled = {enabled:true, consentVersion, geofence:null};
+  if (employee.attendanceExempt || !shiftGeofenceManager(workspace,employee)) return enabled;
+  const day = punchScheduleDay(today,openPunch?.shiftStart);
+  if (allowsScheduledPunchAnywhere(workspace,employee,day)) return enabled;
+  if (!openPunch || openPunch.shiftStart == null) return enabled;
+  const startsAt = Date.parse(openPunch.time);
+  const window = windows.find(item => item.start === openPunch.shiftStart);
+  const endsAt = window?.end;
+  if (!Number.isFinite(endsAt) || now >= endsAt || now < startsAt) return enabled;
+  const arrival = (workspace.shiftGeofenceArrivals ?? []).find(item => item.staffId === employee.id &&
+    item.time === openPunch.time && item.shiftStart === openPunch.shiftStart && item.consentVersion === consentVersion);
+  if (!arrival) return enabled;
+  const site = punchLocations(workspace,employee.id,day).find(item => item.id === arrival.siteId);
+  if (!site || !Number.isFinite(site.radius)) return enabled;
+  const {latitude,longitude,radius} = site;
+  const shiftKey = hash(JSON.stringify([employee.id,openPunch.time,openPunch.shiftStart]));
+  const id = hash(JSON.stringify([companyId,sessionHash,consentVersion,shiftKey,site.id,latitude,longitude,radius,endsAt]));
+  return {enabled:true, consentVersion, geofence:{id,latitude,longitude,radius,endsAt,employeeId:employee.id,workspaceId:companyId},
+    shiftKey, startsAt, site, arrival};
+}
+
+const geofenceAlertRetention = 7 * dayMilliseconds;
+function visibleShiftGeofenceAlerts(workspace, viewer, now) {
+  if (!viewer) return [];
+  return (workspace.shiftGeofenceAlerts ?? []).filter(alert => alert.managerId === viewer.id &&
+    alert.observedAt >= now - geofenceAlertRetention).flatMap(alert => {
+    const employee = workspace.staff.find(item => item.id === alert.staffId && item.status === 'Active');
+    if (!employee || shiftGeofenceManager(workspace,employee)?.id !== viewer.id) return [];
+    const {id,bodyAr,bodyEn,observedAt} = alert;
+    return [{id,bodyAr,bodyEn,createdAt:new Date(observedAt).toISOString()}];
+  });
 }
 
 async function persist(next) {
@@ -2123,6 +2185,11 @@ function addManagerSession(account, sessionHash, age, replace) {
   }));
 }
 const isGeneralManager = person => ['مدير عام', 'general manager'].includes(string(person.jobTitle).toLowerCase());
+function hasOwnerGeneralManager(partner) {
+  const email = string(partner?.email).toLowerCase();
+  return Boolean(email && partner.workspace.staff.some(person => person.status === 'Active' &&
+    string(person.email).toLowerCase() === email && isGeneralManager(person)));
+}
 const salaryFields = ['salary', 'allowances', 'otherAllowances', 'gosiBase', 'gosiScheme', 'gosiSaned', 'iban', 'bankPayment'];
 const canReviewTeam = (person,workspace) => workspace?hasRolePermission(workspace,person,'requests'):person.role==='Manager'||isGeneralManager(person);
 function deviceRequestInbox(workspace, approver, includeAll = false, includeHistory = true) {
@@ -2347,6 +2414,9 @@ const publicState = workspace => ({
   correctionReceipts: undefined,
   rejectedPunchAttempts: undefined,
   punchAttempts: undefined,
+  shiftGeofenceArrivals: undefined,
+  shiftGeofenceAlerts: undefined,
+  shiftGeofenceInterruptions: undefined,
   officialHolidayCalendar:holidayCalendarSnapshot(Number(date().slice(0,4))),
   payrollRuns: publicPayrollRuns(workspace.payrollRuns),
   followUpAssignments:publicFollowUpRecords(workspace.followUpAssignments),
@@ -2357,7 +2427,8 @@ const publicState = workspace => ({
   requests: workspace.requests.map(item=>requestSummary(item,workspace)),
   staffDrafts:(workspace.staffDrafts??[]).map(({id,name,nameAr,nameEn,email,phone,gender,nationality,branchId,jobTitle,contractType})=>
     ({id,name,nameAr,nameEn,email,phone,gender,nationality,branchId,jobTitle,contractType,status:'Incomplete profile'})),
-  staff: workspace.staff.map(({ account, leaveBalanceAdjustments, leaveSettlement, recruitmentCandidateId, ...person }) => ({
+  staff: workspace.staff.map(({ account, leaveBalanceAdjustments, leaveSettlement, recruitmentCandidateId,
+    shiftGeofenceEnabled, shiftGeofenceConsentVersion, ...person }) => ({
     ...person, approvedDevice: canUseMultipleDevices(workspace,person) ? null : account?.browserDevice ?? null,
     leaveBalanceAdjustments: leaveBalanceAdjustments?.map(({at, days}) => ({at, days})),
     leaveSettlement: leaveSettlement && {id:leaveSettlement.id, date:leaveSettlement.date, balance:leaveSettlement.balance},
@@ -3348,12 +3419,14 @@ export async function handleRequest(req, res, punchBatch) {
     const employee = partner ? companyEmployee : signedInEmployee(workspace, browser, sessionHash);
     const branchManager = partner && !signedIntoCompany && canManageCompany ? { ...employee,
       branchId: managesBranch(employee, employee.branchId) ? employee.branchId : roleBranches(employee)[0] ?? null } : null;
-    const visibleWorkspace = source => ({...(branchManager ? branchWorkspace(source, branchManager) : source),branchAdministratorChoices:branchManager&&canDistributePermissions(source,employee)?source.staff.filter(p=>p.status==='Active'&&isAdministrator(p,source)).map(p=>({id:p.id,name:p.name,nameAr:p.nameAr,nameEn:p.nameEn,role:p.role,status:p.status,roleBranchIds:{[p.role]:roleBranches(p).filter(id=>managesBranch(branchManager,id))}})):undefined,canManageRolePermissions:Boolean(signedIntoCompany||canDistributePermissions(source,employee)),canEditApprovalChains:Boolean(signedIntoCompany||!partner||hasRolePermission(source,employee,'approvalChains')),canViewWalletAccounts:walletCanView,canManageWalletAccounts:walletCanManage});
+    const visibleWorkspace = source => ({...(branchManager ? branchWorkspace(source, branchManager) : source),branchAdministratorChoices:branchManager&&canDistributePermissions(source,employee)?source.staff.filter(p=>p.status==='Active'&&isAdministrator(p,source)).map(p=>({id:p.id,name:p.name,nameAr:p.nameAr,nameEn:p.nameEn,role:p.role,status:p.status,roleBranchIds:{[p.role]:roleBranches(p).filter(id=>managesBranch(branchManager,id))}})):undefined,canManageRolePermissions:Boolean(signedIntoCompany||canDistributePermissions(source,employee)),canEditApprovalChains:Boolean(signedIntoCompany||!partner||hasRolePermission(source,employee,'approvalChains')),canViewWalletAccounts:walletCanView,canManageWalletAccounts:walletCanManage,canManageShiftGeofence});
     const walletOwner=Boolean(signedIntoCompany&&!companyView||demo);
     const walletAccess = key => walletOwner || Boolean(partner&&employee&&hasRolePermission(workspace,employee,key));
 
     const canShareDocuments=Boolean(partner && !companyView && (signedIntoCompany || employee?.status==='Active' &&
       hasRolePermission(workspace,employee,'documents') && hasRolePermission(workspace,employee,'documentsManage')));
+    const shiftGeofenceOwner = Boolean(partner && signedIntoCompany && !companyView && hasOwnerGeneralManager(partner));
+    const canManageShiftGeofence = shiftGeofenceOwner && shiftGeofenceAvailable(partner.id);
     const issuerId=signedIntoCompany?null:employee?.id;
     const activeDocumentShares=()=> (workspace.documentShares??[]).filter(share=>share.expiresAt>Date.now());
     const walletCanView = walletAccess('walletAccountsView');
@@ -3822,7 +3895,8 @@ export async function handleRequest(req, res, punchBatch) {
         });
         return send(200, {...page,review:requestReview});
       }
-      return send(200, { recruitmentRejections:rejectionAlerts(source,signedIntoCompany||demo?'account-owner':employee?.id),
+      return send(200, { shiftGeofenceAlerts:visibleShiftGeofenceAlerts(source,employee,now),
+        recruitmentRejections:rejectionAlerts(source,signedIntoCompany||demo?'account-owner':employee?.id),
         recruitmentVisitResponses:visitResponseAlerts(source),
         teamBoardInvites:boardNotices(signedIntoCompany?'account-owner':employee?.id), payrollAlerts:payrollAlerts(source,employee), documentAlerts:documentAlerts(demo?.state??workspace,date(),signedIntoCompany?null:employee),requests: view === 'summary' ?
           current.requests.filter(item => requestStatus(item,now) === 'Pending').map(item => {
@@ -3868,6 +3942,30 @@ export async function handleRequest(req, res, punchBatch) {
         isDirectReport(person,employee) && (!branchManager || managesBranch(branchManager,person.branchId)));
       const metricStaff = people.filter(person => person.status === 'Active');
       return send(200,teamAttendanceSummary(workspace,employee,metricStaff,branchManager,signedIntoCompany,day,Date.now()));
+    }
+    const activeShiftGeofence = () => {
+      if (!shiftGeofenceAvailable(partner.id)) return {enabled:false,geofence:null};
+      const now = Date.now(), today = date(now);
+      const windows = employeePunchWindows(workspace,employee,today);
+      const {openPunch} = punchSession(workspace.punches.filter(item => item.staffId === employee.id),windows,now,today);
+      return currentShiftGeofence(workspace,employee,partner.id,sessionHash,now,today,openPunch,windows);
+    };
+    if (req.method === 'GET' && path === '/api/shift-geofence/staff') {
+      if (!shiftGeofenceOwner) return send(403,{error:'General Manager access required.'});
+      const staffId = url.searchParams.get('staffId');
+      const person = workspace.staff.find(item => item.id === staffId);
+      if (!person) return send(404,{error:'Employee not found.'});
+      const cutoff = Date.now() - geofenceAlertRetention;
+      const interruptions = (workspace.shiftGeofenceInterruptions ?? []).filter(entry => entry.staffId === staffId && entry.observedAt >= cutoff)
+        .sort((a,b) => b.observedAt - a.observedAt)
+        .map(({id,observedAt,siteName,siteNameEn}) => ({id,createdAt:new Date(observedAt).toISOString(),siteName,siteNameEn}));
+      return send(200,{enabled:Boolean(shiftGeofenceConsentVersion(person)),interruptions});
+    }
+    if (req.method === 'GET' && path === '/api/employee/shift-geofence') {
+      if (!partner || !employee || !sessionHash) return send(401,{error:'Employee sign-in required.'});
+      if (!shiftGeofenceCapability(req)) return send(200,{enabled:false,geofence:null});
+      const {enabled,consentVersion,geofence} = activeShiftGeofence();
+      return send(200,{enabled,consentVersion,geofence});
     }
     if (req.method === 'GET' && path === '/api/employee/session') {
       if (!employee) return send(401, { pending: Boolean(browser && workspace.staff.some(person => person.account?.pendingBrowser === browser)) });
@@ -4004,6 +4102,11 @@ export async function handleRequest(req, res, punchBatch) {
         cancellableLeaves: requestCancellableLeaves(workspace,employee,today,now),
         pushPublicKey,
         attendanceReminders: visibleAttendanceReminders(workspace,employee,now),
+        shiftGeofenceAlerts: visibleShiftGeofenceAlerts(workspace,employee,now),
+        ...(partner && shiftGeofenceCapability(req) ? {shiftGeofence:(() => {
+          const {enabled,consentVersion,geofence} = currentShiftGeofence(workspace,employee,partner.id,sessionHash,now,today,openPunch,punchWindows);
+          return {enabled,consentVersion,geofence};
+        })()} : {}),
         manager: workspace.staff.find(person => person.id === employee.managerId && person.status !== 'Removed')?.name,
         recentPunches: workspace.punches.filter(entry => entry.staffId === employee.id).slice(-15).reverse()
           .map(({ kind, time }) => ({ kind, time })),
@@ -4181,6 +4284,28 @@ export async function handleRequest(req, res, punchBatch) {
       return send(409, { error: 'تغيّرت بيانات الشركة. أعد المحاولة.' });
     }
     if (!body || typeof body !== 'object' || Array.isArray(body)) return send(400, { error: 'Invalid request.' });
+    if (path === '/api/shift-geofence/staff') {
+      if (!canManageShiftGeofence) return send(403,{error:'General Manager access to worksite monitoring required.'});
+      const {staffId,enabled} = body;
+      if (typeof staffId !== 'string' || typeof enabled !== 'boolean') return send(400,{error:'Invalid worksite monitoring setting.'});
+      const person = workspace.staff.find(item => item.id === staffId && item.status !== 'Removed');
+      if (!person) return send(404,{error:'Employee not found.'});
+      const previous = shiftGeofenceConsentVersion(person);
+      const consentVersion = enabled ? previous ?? randomUUID() : null;
+      if (consentVersion !== previous || (!enabled && person.shiftGeofenceEnabled === true)) {
+        const updated = {...person,shiftGeofenceEnabled:enabled};
+        if (consentVersion) updated.shiftGeofenceConsentVersion = consentVersion;
+        else delete updated.shiftGeofenceConsentVersion;
+        const next = {...workspace,staff:workspace.staff.map(item => item === person ? updated : item)};
+        if (next.shiftGeofenceArrivals) next.shiftGeofenceArrivals = next.shiftGeofenceArrivals.filter(entry => entry.staffId !== staffId);
+        await saveWorkspace(next);
+      }
+      return send(200,{staffId,enabled,consentVersion});
+    }
+    if (['/api/staff','/api/staff/update'].includes(path)) {
+      delete body.shiftGeofenceEnabled;
+      delete body.shiftGeofenceConsentVersion;
+    }
     if (applicationSubmitRoute) {
       const token=applicationSubmitRoute[1];
       const current=partner && workspace.recruitment;
@@ -4711,6 +4836,50 @@ export async function handleRequest(req, res, punchBatch) {
         if (row !== previous) await saveWorkspace({...workspace},row);
         return send(200,{ok:true,attemptId:body.attemptId,stage:body.stage});
       }
+      if (path === '/api/employee/shift-geofence/exit') {
+        if (!partner || !employee || !sessionHash) return send(401,{error:'Employee sign-in required.'});
+        const kind = body.kind ?? 'exit';
+        if (!shiftGeofenceCapability(req) || !['exit','registered','unavailable'].includes(kind) ||
+            typeof body.id !== 'string' || !/^[a-f0-9]{64}$/.test(body.id) ||
+            !Number.isSafeInteger(body.observedAt) || body.observedAt < 0)
+          return send(400,{error:'Invalid worksite monitoring observation.'});
+        const current = activeShiftGeofence();
+        const now = Date.now();
+        if (current.geofence?.id !== body.id || body.observedAt < current.startsAt ||
+            body.observedAt >= current.geofence.endsAt || body.observedAt > now + 5000)
+          return send(200,{accepted:false});
+
+        const registrations = current.arrival.registrations ?? [];
+        const registration = registrations.find(entry => entry.id === body.id);
+        if (kind === 'registered') {
+          if (registration) return send(200,{accepted:true,duplicate:true});
+          const arrival = {...current.arrival,registrations:[...registrations.slice(-19),{id:body.id,at:body.observedAt}]};
+          const shiftGeofenceArrivals = workspace.shiftGeofenceArrivals.map(entry => entry === current.arrival ? arrival : entry);
+          await saveWorkspace({...workspace,shiftGeofenceArrivals});
+          return send(200,{accepted:true});
+        }
+        const siteEn = current.site.nameEn || current.site.name;
+        if (kind === 'unavailable') {
+          if (!registration || body.observedAt < registration.at) return send(200,{accepted:false});
+          const recent = (workspace.shiftGeofenceInterruptions ?? []).filter(entry => entry.observedAt >= now - geofenceAlertRetention);
+          if (recent.some(entry => entry.id === current.shiftKey)) return send(200,{accepted:true,duplicate:true});
+          const interruption = {id:current.shiftKey,staffId:employee.id,observedAt:body.observedAt,
+            siteName:current.site.name,siteNameEn:siteEn};
+          await saveWorkspace({...workspace,shiftGeofenceInterruptions:[...recent,interruption]});
+          return send(200,{accepted:true});
+        }
+        const recent = (workspace.shiftGeofenceAlerts ?? []).filter(alert => alert.observedAt >= now - geofenceAlertRetention);
+        if (recent.some(alert => alert.id === current.shiftKey)) return send(200,{accepted:true,duplicate:true});
+        const manager = shiftGeofenceManager(workspace,employee);
+        const nameAr = employee.nameAr || employee.name || employee.nameEn;
+        const nameEn = employee.nameEn || employee.name || employee.nameAr;
+        const alert = {id:current.shiftKey,staffId:employee.id,managerId:manager.id,observedAt:body.observedAt,
+          bodyAr:`غادر ${nameAr} نطاق موقع العمل (${current.site.name}).`,
+          bodyEn:`${nameEn} left the work area (${siteEn}).`};
+        await saveWorkspace({...workspace,shiftGeofenceAlerts:[...recent,alert]});
+        if (manager.account) void notifyAttendance(manager.account,companyPrefix,{...alert,ttl:1800});
+        return send(200,{accepted:true});
+      }
       const next = punchBatch ? { ...workspace, punches: [...workspace.punches],
         rejectedPunchAttempts: [...(workspace.rejectedPunchAttempts ?? [])] } : structuredClone(workspace);
       if (path === '/api/employee/team-decision') {
@@ -5069,7 +5238,7 @@ export async function handleRequest(req, res, punchBatch) {
         queuedPunch={id,capturedAt,receivedAt};
       }
       try { mutate(next, action, { ...body, device, deviceDetails:punchDeviceDetails(req) }, applicant.id,
-        applicant.id===employee?.id||(!employee&&applicant.email?.toLowerCase()===partner?.email?.toLowerCase())?undefined:employee??{id:'account-owner'},false,queuedPunch); }
+        applicant.id===employee?.id||(!employee&&applicant.email?.toLowerCase()===partner?.email?.toLowerCase())?undefined:employee??{id:'account-owner'},false,queuedPunch,punch ? partner?.id : undefined); }
       catch (error) {
         if (!(error instanceof PunchRejected)) {
           if (durablePunch) throw error;
@@ -5423,7 +5592,8 @@ export async function handleRequest(req, res, punchBatch) {
 const workspaceReadPaths = new Set([
   '/', '/employee', '/api/company-session', '/api/account', '/api/state', '/api/requests',
   '/api/approval-queue', '/api/employee/session', '/api/employee/calendar',
-  '/api/employee/punches', '/api/employee/team-attendance', '/api/recruitment', '/api/wallet-accounts',
+  '/api/employee/punches', '/api/employee/team-attendance', '/api/employee/shift-geofence', '/api/shift-geofence/staff',
+  '/api/recruitment', '/api/wallet-accounts',
 ]);
 let requestQueue = Promise.resolve();
 let readRefreshPending = false;

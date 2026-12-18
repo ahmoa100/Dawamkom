@@ -629,6 +629,9 @@ p { line-height: 1.5; }
 .staff-profile-tabs a { padding: 10px 4px; color: var(--muted); text-decoration: none; border-block-end: 2px solid transparent; }
 .staff-profile-tabs a[aria-current="page"] { color: var(--mint); border-block-end-color: var(--mint); font-weight: 700; }
 .staff-profile-content { min-width: 0; }
+.shift-geofence-history { margin-block-start: 16px; }
+.shift-geofence-history summary { cursor: pointer; font-weight: 700; }
+.shift-geofence-history [data-shift-geofence-history-content] { margin-block-start: 12px; }
 .staff-profile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
 .staff-profile-fields dt { color: var(--muted); }
 .staff-profile-fields dd { margin: 5px 0 0; overflow-wrap: anywhere; }
@@ -1452,6 +1455,9 @@ html .table-wrap > table > tbody > tr:is(:hover,:focus-within,:focus-visible) > 
 .staff-bank-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .staff-contract-fields { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-column:1/-1;gap:16px; }
 .staff-contract-fields #contract-custom { grid-column:1/-1; }
+.staff-geofence-setting { display: grid; gap: 4px; }
+.staff-geofence-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 32px; }
+.staff-geofence-actions .leave-switch { cursor: pointer; }
 
 .leave-types-collapse > summary { cursor:pointer; font-size:1.1rem; font-weight:700; padding-block:8px; }
 .leave-types-collapse[open] > summary { margin-block-end:16px; }
