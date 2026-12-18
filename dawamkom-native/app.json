@@ -15,9 +15,6 @@
     },
     "android": {
       "package": "net.dawamkom.app.nativepreview",
-      "blockedPermissions": [
-        "android.permission.ACCESS_BACKGROUND_LOCATION"
-      ],
       "permissions": [
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION"
@@ -27,7 +24,11 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "يستخدم دوامكم موقعك للتحقق من موقع العمل عند تسجيل الحضور أو الانصراف."
+          "locationWhenInUsePermission": "Dawamkom uses your location to verify the worksite when you clock in or out.",
+          "locationAlwaysAndWhenInUsePermission": "Dawamkom uses background location to detect if you leave the work area during a clocked-in shift and alert your manager.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": false
         }
       ],
       [
@@ -41,7 +42,8 @@
         {
           "defaultChannel": "attendance"
         }
-      ]
+      ],
+      "expo-background-task"
     ],
     "extra": {
       "eas": {

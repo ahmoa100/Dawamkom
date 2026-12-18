@@ -5,6 +5,8 @@ import {useFonts} from 'expo-font';
 import * as Location from 'expo-location';
 import * as Crypto from 'expo-crypto';
 import {createPunchQueue} from './src/punch-queue.mjs';
+import {enablePunchBackgroundSync} from './src/punch-background-task';
+import {forgetPunchAccount} from './src/punch-background.mjs';
 import {createPunchAttemptJournal} from './src/punch-attempt-journal.mjs';
 import {deliverQueuedPunch} from './src/punch-delivery.mjs';
 import {recordNativePunch} from './src/native-punch.mjs';
@@ -12,6 +14,10 @@ import {createReviewOutbox} from './src/review-outbox.mjs';
 import {homePunchDisplay} from './src/punch-display.mjs';
 import {clock, riyadhDay} from './src/format';
 import {employeeRequest, origin} from './api';
+import {shiftGeofenceScope} from './src/shift-geofence.mjs';
+import {shiftGeofence} from './src/shift-geofence-task';
+import {useShiftGeofence} from './src/use-shift-geofence';
+import ShiftGeofenceDisclosure from './src/ShiftGeofenceDisclosure';
 import {captureHome, homeAccount, homeSnapshots, matchesHomeAccount, offlineHome} from './src/offline-home.mjs';
 import {checkoutClosesAt} from './punch-timing';
 import {offlinePunchPlan} from './src/offline-punch-eligibility.mjs';
@@ -228,6 +234,7 @@ function EmployeeApp() {
     account.pushRegistration?.cancel();
     setSession(null); setWorkspace(null); setPunches(null); setTab('home'); setForm(null); setHomeTool(null);
     setDetail(null); setBell(false); setAttendanceShare(null);
+    if (account.staffId) void shiftGeofence.stop(shiftGeofenceScope(origin, account.prefix, account.staffId)).catch(() => {});
     return snapshots.clear(account);
   }, []);
 
@@ -285,8 +292,10 @@ function EmployeeApp() {
     const controller = new AbortController();
     (async () => {
       const saved = await savedLogin();
-      if (!saved?.workspace) return;
-      if (await faceIdRequired() && !await confirmFace(undefined, language)) return;
+      if (!saved?.workspace || await faceIdRequired() && !await confirmFace(undefined, language)) {
+        await shiftGeofence.stop().catch(() => {});
+        return;
+      }
       if (!live) return;
       const account = homeAccount(origin, saved.workspace, saved.email);
       currentAccount.current = account;
@@ -412,6 +421,10 @@ function EmployeeApp() {
   const queueAccount = workspace && session?.staffId
     ? workspace.prefix + ':' + session.staffId : null;
   const punchQueue = useMemo(() => queueAccount ? createPunchQueue(AsyncStorage, queueAccount) : null, [queueAccount]);
+  useEffect(() => {
+    if (!useOfflinePolicy || !workspace || !session?.staffId || session.offlineSnapshot) return;
+    void enablePunchBackgroundSync({prefix: workspace.prefix, staffId: session.staffId, language, timeFormat: session.timeFormat}).catch(() => {});
+  }, [useOfflinePolicy, workspace, session?.staffId, session?.offlineSnapshot, session?.timeFormat, language]);
   const companyId = workspace?.prefix.slice('/company/'.length);
   const staffId = session?.staffId;
   const attemptJournal = useMemo(() => companyId && staffId ? createPunchAttemptJournal(AsyncStorage, companyId, staffId) : null, [companyId, staffId]);
@@ -514,6 +527,9 @@ function EmployeeApp() {
     void flushPunches().catch(() => {});
   }, [punchQueue,punchView,queueAccount,tick,session?.clockOffset,session?.punchWindows,flushPunches]);
 
+  const checkoutPending = punchView?.account === queueAccount && punchView?.journal.pending.some(item => item.kind === 'out');
+  const geofenceSettings = useShiftGeofence(workspace, session, currentAccount, checkoutPending,
+    !restoring && !homeTool && !detail && !form && !bell && !notificationRoute);
   if (!session || !workspace || currentAccount.current?.signingOut) return <Login restoring={restoring} onSignedIn={async space => {
     const saved = await savedLogin();
     const account = homeAccount(origin, space, saved?.workspace?.prefix === space.prefix ? saved.email : null);
@@ -557,6 +573,7 @@ function EmployeeApp() {
         queue:punchQueue, journal:attemptJournal, isCurrent, locate,
         feedback:(messages,tone) => { if (isCurrent()) feedback(messages,tone); },
         onQueued: item => {
+          if (item.kind === 'out' && isCurrent()) void shiftGeofence.stop(shiftGeofenceScope(origin, workspace.prefix, staffId)).catch(() => {});
           feedback(translate(...punchMessages.pendingSync) + ' · ' + clock(item.capturedAt, session.timeFormat, language), 'pending');
           void refreshPunchView().catch(() => {});
           void flushPunches().catch(() => {});
@@ -582,6 +599,8 @@ function EmployeeApp() {
     const account = currentAccount.current;
     if (!account || account.invalid || account.signingOut) return;
     account.signingOut = true;
+    if (account.staffId) void forgetPunchAccount(AsyncStorage, account.prefix, account.staffId).catch(() => {});
+    if (account.staffId) void shiftGeofence.stop(shiftGeofenceScope(origin, account.prefix, account.staffId)).catch(() => {});
     if (account.staffId) void saveWalletPosition(walletPositionKey(account.prefix, account.staffId), null);
     setRestoring(true);
     const nativePushToken = await account.pushRegistration?.stop();
@@ -607,6 +626,7 @@ function EmployeeApp() {
       onOpen={item => { setBell(false);
         if (item.request) setDetail({request: item.request, approval: true});
         else if (item.ownRequest) setDetail({request: item.ownRequest});
+        else if (item.workAreaExit) openTab('attendance');
         else if ((item.followUpItemId || item.task?.id) && visible.canManageFollowUp) {
           setHomeTool({kind: 'follow-up', itemId: item.followUpItemId || item.task.id});
         }
@@ -625,7 +645,7 @@ function EmployeeApp() {
           onAdd={() => setForm('all')} onOpenRequest={(request, approval) => setDetail({request, approval})} onDecide={decide}/>}
         {tab === 'attendance' && <Attendance session={visible} scrollY={scrollY} api={(action, data) => employeeRequest(workspace, action, data)} onShareAction={setAttendanceShare} onOwnHeight={ownCalendar.setBody}
           onCorrection={date => setForm({kind: 'Missed punch', date})}/>}
-        {tab === 'more' && <More key={moreRootKey} session={visible} workspace={workspace}
+        {tab === 'more' && <More key={moreRootKey} session={visible} workspace={workspace} geofenceSettings={geofenceSettings}
           onOpenWorkTool={kind => setHomeTool({kind})}
           onNavigate={() => scroller.current?.scrollTo({y: 0, animated: false})} onLogout={logout}/>}
       </Animated.ScrollView>
@@ -647,6 +667,7 @@ function EmployeeApp() {
     </View> : null}
     {form ? <RequestForm kind={form.kind ?? form} date={form.date} session={visible} api={(action, data) => employeeRequest(workspace, action, data)}
       onClose={() => setForm(null)} onSent={() => { setForm(null); feedback(translate("تم إرسال الطلب.", "Request submitted.", "申请已提交。")); reload().catch(() => {}); }}/> : null}
+    <ShiftGeofenceDisclosure settings={geofenceSettings}/>
     <Toast toast={toast}/>
   </View>;
 }

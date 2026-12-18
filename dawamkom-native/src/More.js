@@ -19,7 +19,7 @@ const jobTitles = {'General Manager': 'مدير عام', Manager: 'مدير', Em
 const days = (n, language) => Number.isFinite(n) ? new Intl.NumberFormat(language, {style: 'unit', unit: 'day', unitDisplay: 'long', maximumFractionDigits: 2}).format(n) : '—';
 const open = path => Linking.openURL(new URL(path, origin).href);
 
-export default function More({session, workspace, onLogout, onNavigate, onOpenWorkTool}) {
+export default function More({session, workspace, onLogout, onNavigate, onOpenWorkTool, geofenceSettings}) {
   const {c} = useTheme();
   const st = useStyles();
   const {label, rtl} = useLanguage();
@@ -32,7 +32,8 @@ export default function More({session, workspace, onLogout, onNavigate, onOpenWo
     ['follow-up', label('مركز المتابعة', 'Follow-up centre', '跟进中心'), 'cardFollowUp', session.canManageFollowUp],
     ['settings', label('الإعدادات', 'Settings', '设置'), 'profile', true],
   ].filter(card => card[3]);
-  if (view === 'settings') return <Settings session={session} onBack={() => { setView('grid'); onNavigate(); }} onLogout={onLogout} onNavigate={onNavigate}/>;
+  if (view === 'settings') return <Settings session={session} geofenceSettings={geofenceSettings}
+    onBack={() => { setView('grid'); onNavigate(); }} onLogout={onLogout} onNavigate={onNavigate}/>;
   return <View style={st.layout}>
     <View style={[st.grid, row]}>
       {cards.map(([key, label, icon]) => <Pressable key={key} accessibilityRole="button" accessibilityLabel={label}
@@ -112,7 +113,31 @@ function Row({icon, title, subtitle, onPress, accessibilityLabel, children, last
     <View style={style}>{body}</View>;
 }
 
-function Settings({session, onBack, onLogout, onNavigate}) {
+function WorkAreaExitSettings({settings}) {
+  const {label} = useLanguage();
+  if (!settings) return null;
+  const title = label('تنبيهات مغادرة نطاق العمل', 'Work area exit alerts');
+  const status = {
+    off: label('فعّل التنبيهات لهذا الجهاز.', 'Enable alerts on this device.'),
+    waiting: label('تبدأ المتابعة عند تسجيل الحضور في موقع معتمد.', 'Starts when you clock in at an approved site.'),
+    monitoring: label('متابعة نطاق موقع العمل مفعّلة لهذه الفترة.', 'Your work area is being monitored for this shift.'),
+    pending: label('تنبيه المغادرة ينتظر الإرسال.', 'The exit alert is waiting to sync.'),
+    reported: label('انتهت المتابعة لهذه الفترة.', 'Monitoring has ended for this shift.'),
+    permission: label('اسمح بالموقع الدقيق في الخلفية لتفعيل التنبيهات.', 'Allow precise location in the background to enable alerts.'),
+    error: label('تعذّر تحديث التنبيهات. حاول مرة أخرى.', 'Could not update alerts. Try again.'),
+    unavailable: label('تنبيهات المغادرة غير متاحة الآن.', 'Exit alerts are currently unavailable.'),
+    loading: label('جارٍ تحميل إعداد التنبيهات…', 'Loading alert settings…'),
+  }[settings.status];
+  const manage = label('إدارة إذن الموقع', 'Manage location permission');
+  return <>
+    <Row title={title} subtitle={status} last={!settings.optedIn}
+      onPress={!settings.optedIn && !settings.busy && settings.status !== 'loading' ? settings.openDisclosure : undefined}/>
+    {settings.optedIn && <Row title={manage} subtitle={label('افتح إعدادات الموقع في جوالك.', 'Open your phone’s location settings.')}
+      onPress={() => Linking.openSettings().catch(() => {})} last/>}
+  </>;
+}
+
+function Settings({session, onBack, onLogout, onNavigate, geofenceSettings}) {
   const {c, mode} = useTheme();
   const st = useStyles();
   const {language, label, rtl} = useLanguage();
@@ -168,9 +193,10 @@ function Settings({session, onBack, onLogout, onNavigate}) {
     <View style={st.menu}>
       <AppearanceSwitch/>
       <LanguageSwitch title={label('اللغة', 'Language')} onBegin={() => setLanguageError(false)} onError={() => setLanguageError(true)}/>
-      <Row icon="profile" title={label('الدخول ببصمة الوجه', 'Sign in with Face ID', '使用面容 ID 登录')} subtitle={face.available ? label('افتح حسابك ببصمة وجهك بدل كلمة المرور', 'Open your account with Face ID', '使用面容 ID 打开账户') : label('غير متاحة على هذا الجهاز', 'Unavailable on this device', '此设备不支持')} last>
+      <Row icon="profile" title={label('الدخول ببصمة الوجه', 'Sign in with Face ID', '使用面容 ID 登录')} subtitle={face.available ? label('افتح حسابك ببصمة وجهك بدل كلمة المرور', 'Open your account with Face ID', '使用面容 ID 打开账户') : label('غير متاحة على هذا الجهاز', 'Unavailable on this device', '此设备不支持')} last={!geofenceSettings}>
         <Switch value={face.on} disabled={!face.available} onValueChange={toggleFace} trackColor={{true: c.mint, false: mode === 'light' ? '#aabdb3' : c.line}} thumbColor="#fff" ios_backgroundColor={mode === 'light' ? '#aabdb3' : c.line}/>
       </Row>
+      <WorkAreaExitSettings settings={geofenceSettings}/>
     </View>
     {languageError ? <Text accessibilityLiveRegion="polite" style={t(13, 400)}>{label('تعذّر حفظ اللغة.', 'Could not save the language.', '无法保存语言设置。')}</Text> : null}
     {showFaceHint ? <Text style={[t(13, 400, mode === 'light' ? '#775319' : '#ffe0a1', {lineHeight: 20}), {marginTop: 8}]}>{label('فعّل «حفظ كلمة المرور على هذا الجهاز» عند تسجيل الدخول أولًا، ثم شغّل بصمة الوجه.', 'Enable Save password on this device when signing in, then enable Face ID.', '请登录时先在此设备上保存密码，然后启用面容 ID。')}</Text> : null}
