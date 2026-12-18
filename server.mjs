@@ -2185,10 +2185,11 @@ function addManagerSession(account, sessionHash, age, replace) {
   }));
 }
 const isGeneralManager = person => ['مدير عام', 'general manager'].includes(string(person.jobTitle).toLowerCase());
+const isGeneralManagerRole = role => ['مدير عام', 'المدير العام', 'general manager'].includes(string(role).toLowerCase());
 function hasOwnerGeneralManager(partner) {
   const email = string(partner?.email).toLowerCase();
   return Boolean(email && partner.workspace.staff.some(person => person.status === 'Active' &&
-    string(person.email).toLowerCase() === email && isGeneralManager(person)));
+    string(person.email).toLowerCase() === email && isGeneralManagerRole(person.jobTitle)));
 }
 const salaryFields = ['salary', 'allowances', 'otherAllowances', 'gosiBase', 'gosiScheme', 'gosiSaned', 'iban', 'bankPayment'];
 const canReviewTeam = (person,workspace) => workspace?hasRolePermission(workspace,person,'requests'):person.role==='Manager'||isGeneralManager(person);
@@ -3426,7 +3427,12 @@ export async function handleRequest(req, res, punchBatch) {
     const canShareDocuments=Boolean(partner && !companyView && (signedIntoCompany || employee?.status==='Active' &&
       hasRolePermission(workspace,employee,'documents') && hasRolePermission(workspace,employee,'documentsManage')));
     const shiftGeofenceOwner = Boolean(partner && signedIntoCompany && !companyView && hasOwnerGeneralManager(partner));
-    const canManageShiftGeofence = shiftGeofenceOwner && shiftGeofenceAvailable(partner.id);
+    const canManageShiftGeofenceAsStaff = Boolean(partner && !companyView && canManageCompany &&
+      isGeneralManagerRole(employee?.role) && hasRolePermission(workspace, employee, 'staffEdit'));
+    const canViewShiftGeofence = shiftGeofenceOwner || canManageShiftGeofenceAsStaff;
+    const canManageShiftGeofence = canViewShiftGeofence && shiftGeofenceAvailable(partner.id);
+    const canAccessShiftGeofenceStaff = person => shiftGeofenceOwner ||
+      (canManageShiftGeofenceAsStaff && managesBranch(employee, person.branchId));
     const issuerId=signedIntoCompany?null:employee?.id;
     const activeDocumentShares=()=> (workspace.documentShares??[]).filter(share=>share.expiresAt>Date.now());
     const walletCanView = walletAccess('walletAccountsView');
@@ -3951,10 +3957,11 @@ export async function handleRequest(req, res, punchBatch) {
       return currentShiftGeofence(workspace,employee,partner.id,sessionHash,now,today,openPunch,windows);
     };
     if (req.method === 'GET' && path === '/api/shift-geofence/staff') {
-      if (!shiftGeofenceOwner) return send(403,{error:'General Manager access required.'});
+      if (!canViewShiftGeofence) return send(403,{error:'General Manager access required.'});
       const staffId = url.searchParams.get('staffId');
       const person = workspace.staff.find(item => item.id === staffId);
       if (!person) return send(404,{error:'Employee not found.'});
+      if (!canAccessShiftGeofenceStaff(person)) return send(403,{error:'This action is outside your branch permissions.'});
       const cutoff = Date.now() - geofenceAlertRetention;
       const interruptions = (workspace.shiftGeofenceInterruptions ?? []).filter(entry => entry.staffId === staffId && entry.observedAt >= cutoff)
         .sort((a,b) => b.observedAt - a.observedAt)
@@ -4290,6 +4297,7 @@ export async function handleRequest(req, res, punchBatch) {
       if (typeof staffId !== 'string' || typeof enabled !== 'boolean') return send(400,{error:'Invalid worksite monitoring setting.'});
       const person = workspace.staff.find(item => item.id === staffId && item.status !== 'Removed');
       if (!person) return send(404,{error:'Employee not found.'});
+      if (!canAccessShiftGeofenceStaff(person)) return send(403,{error:'This action is outside your branch permissions.'});
       const previous = shiftGeofenceConsentVersion(person);
       const consentVersion = enabled ? previous ?? randomUUID() : null;
       if (consentVersion !== previous || (!enabled && person.shiftGeofenceEnabled === true)) {
@@ -4305,6 +4313,15 @@ export async function handleRequest(req, res, punchBatch) {
     if (['/api/staff','/api/staff/update'].includes(path)) {
       delete body.shiftGeofenceEnabled;
       delete body.shiftGeofenceConsentVersion;
+    }
+    if (branchManager && !isGeneralManagerRole(employee.role) && ['/api/staff/update', '/api/staff/enrich', '/api/staff/password',
+      '/api/staff/recovery-link', '/api/staff/activation-link'].includes(path)) {
+      const person = workspace.staff.find(item => item.id === body.staffId);
+      const changesCredentials = path === '/api/staff/update'
+        ? Object.hasOwn(body,'email') && string(body.email).toLowerCase() !== string(person?.email).toLowerCase()
+        : path !== '/api/staff/enrich' || (Array.isArray(body.fields) && body.fields.includes('email'));
+      if (isGeneralManagerRole(person?.role) && changesCredentials)
+        return send(403,{error:'Only the account owner or a General Manager may change General Manager credentials.'});
     }
     if (applicationSubmitRoute) {
       const token=applicationSubmitRoute[1];
@@ -5294,6 +5311,9 @@ export async function handleRequest(req, res, punchBatch) {
       if(!workspace.staffRoles.includes(body.permissionRole))return send(400,{error:'Choose a valid permission role.'});
       const previous=workspace.staff.find(p=>p.id===body.staffId);
       if(path==='/api/staff/update'&&(!previous||body.expectedPermissionRole!==(previous.role??null)))return send(409,{error:'Employee role changed. Reload and try again.'});
+      if (!signedIntoCompany && partner && previous?.role !== body.permissionRole &&
+        (isGeneralManagerRole(previous?.role) || isGeneralManagerRole(body.permissionRole)))
+        return send(403,{error:'Only the account owner may assign or remove the General Manager role.'});
       if(!signedIntoCompany&&partner&&(workspace.rolePermissions?.[body.permissionRole]?.managePermissions||workspace.rolePermissions?.[previous?.role]?.managePermissions)&&previous?.role!==body.permissionRole)return send(403,{error:'Only the account owner may assign a permission-distribution role.'});
     }
     if (branchManager) {

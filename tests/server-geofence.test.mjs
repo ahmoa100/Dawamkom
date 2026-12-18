@@ -14,6 +14,8 @@ const primary = {id:'primary',name:'Workplace',latitude:28.4,longitude:36.4,radi
 const secondary = {id:'secondary',name:'Workplace',latitude:28.6,longitude:36.6,radius:150};
 const staffToken = 'a'.repeat(64), managerToken = 'b'.repeat(64), otherManagerToken = 'c'.repeat(64);
 const ownerToken = 'd'.repeat(64);
+const generalManagerToken = 'e'.repeat(64);
+const generalManagerRole = 'مدير عام';
 const fixtureConsent = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const enabledWithoutRegion = {enabled:true,consentVersion:fixtureConsent,geofence:null};
 const noon = '2026-12-08T12:00:00+03:00';
@@ -22,7 +24,7 @@ const sessionCookie = token => `dawamkom_employee=${token}; dawamkom_employee_se
 const hash = value => createHash('sha256').update(value).digest('hex');
 
 async function startFixture(t, {from = morning, period = {}, anywhere = false, staffEnabled = true,
-  allowlist = companyId, secondOwnerActive = true} = {}) {
+  allowlist = companyId, secondOwnerActive = true, withGeneralManager = false} = {}) {
   const root = path.resolve(import.meta.dirname,'..');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'dawamkom-shift-geofence-'));
   let child;
@@ -62,6 +64,20 @@ async function startFixture(t, {from = morning, period = {}, anywhere = false, s
     workSchedule:{days:[0,1,2,3,4,5,6]},
     workPeriods:[{id:'work',name:'Work',kind:'fixed',start:'07:30',end:'15:30',...period}],
     workAssignments:[],leaveTypes:[],punchFromAnywhere:false};
+  if (withGeneralManager) {
+    workspace.staffRoles.push(generalManagerRole);
+    workspace.rolePermissions = {
+      Manager: {managePermissions:true},
+      [generalManagerRole]: {administrator:true,values:{staffEdit:true}},
+    };
+    workspace.locations.push({id:'different-branch',name:'Outside assigned General Manager scope'});
+    workspace.staff.push(
+      {id:'scoped-gm',name:'Scoped General Manager',role:generalManagerRole,status:'Active',
+        branchId:primary.id,roleBranchIds:{[generalManagerRole]:[primary.id]},email:'gm@example.test',
+        jobTitle:'Service Manager',account:account(generalManagerToken)},
+      {id:'other-branch-staff',name:'Other Branch Employee',role:'Employee',status:'Active',
+        branchId:'different-branch',email:'other-branch-staff@example.test'});
+  }
   const fixture = path.join(dir,'.dawamkom-partners.json');
   fs.writeFileSync(fixture,JSON.stringify({partners:[companyId,otherCompanyId].map(id =>
     ({id,name:'Fictional Company',email:'owner@example.com',workspace:id === companyId || secondOwnerActive ? workspace :
@@ -281,4 +297,55 @@ test('only the canonical active General Manager can opt one staff member in and 
   setTime('2026-12-09T07:30:00+03:00');
   assert.equal((await punch('in')).body.saved,true);
   assert.notEqual((await geofence()).geofence.id,region.id);
+});
+
+test('a signed-in General Manager role manages monitoring only within its assigned staff branches', async t => {
+  const {api,geofence,savedWorkspace} = await startFixture(t,{staffEnabled:false,withGeneralManager:true});
+  const staffing = (staffId,token) => api('shift-geofence/staff?staffId='+staffId,{token});
+  const change = (staffId,enabled,token) => api('shift-geofence/staff',{token,body:{staffId,enabled}});
+  const gmState = await api('state?view=staff',{token:generalManagerToken});
+  assert.equal(gmState.status,200);
+  assert.equal(gmState.body.isCompanyOwner,false);
+  assert.equal(gmState.body.canManageShiftGeofence,true);
+  assert.ok(gmState.body.staff.some(person => person.id === 'staff'));
+  assert.ok(!gmState.body.staff.some(person => person.id === 'other-branch-staff'));
+  assert.deepEqual(await staffing('staff',generalManagerToken),{status:200,body:{enabled:false,interruptions:[]}});
+  assert.equal((await staffing('other-branch-staff',ownerToken)).status,200);
+  assert.equal((await staffing('other-branch-staff',generalManagerToken)).status,403);
+  assert.equal((await change('other-branch-staff',true,generalManagerToken)).status,403);
+
+  const enabled = await change('staff',true,generalManagerToken);
+  assert.equal(enabled.status,200,JSON.stringify(enabled));
+  assert.equal(enabled.body.enabled,true);
+  assert.match(enabled.body.consentVersion,/^[a-f0-9-]{36}$/);
+  assert.deepEqual(await geofence(),{enabled:true,consentVersion:enabled.body.consentVersion,geofence:null});
+  assert.deepEqual(await staffing('staff',generalManagerToken),{status:200,body:{enabled:true,interruptions:[]}});
+  assert.equal(savedWorkspace().staff.find(person => person.id === 'other-branch-staff').shiftGeofenceEnabled,undefined);
+  assert.equal((await change('staff',false,generalManagerToken)).status,200);
+  assert.deepEqual(await geofence(),{enabled:false,geofence:null});
+
+  assert.equal((await api('state?view=staff',{token:otherManagerToken})).body.canManageShiftGeofence,false);
+  assert.equal((await staffing('staff',otherManagerToken)).status,403);
+  assert.equal((await change('staff',true,otherManagerToken)).status,403);
+});
+
+test('a delegated contract editor cannot take ownership of the General Manager permission role or account', async t => {
+  const {api,savedWorkspace} = await startFixture(t,{withGeneralManager:true});
+  const managerAction = (route,body) => api(route,{token:managerToken,body});
+  const originalStaff = savedWorkspace().staff;
+  const staffRole = (staffId,permissionRole,expectedPermissionRole) => managerAction('staff/update',{
+    staffId,permissionRole,expectedPermissionRole,
+  });
+  const password = 'Fixture!Password1';
+
+  assert.equal((await staffRole('manager',generalManagerRole,'Manager')).status,403);
+  assert.equal((await staffRole('staff',generalManagerRole,'Employee')).status,403);
+  assert.equal((await staffRole('scoped-gm','Employee',generalManagerRole)).status,403);
+  assert.equal((await managerAction('staff',{permissionRole:generalManagerRole,branchId:primary.id})).status,403);
+  assert.equal((await managerAction('staff/update',{staffId:'scoped-gm',email:'changed@example.test'})).status,403);
+  assert.equal((await managerAction('staff/password',{staffId:'scoped-gm',password,confirmation:password})).status,403);
+  assert.equal((await managerAction('staff/recovery-link',{staffId:'scoped-gm'})).status,403);
+  assert.equal((await managerAction('staff/activation-link',{staffId:'scoped-gm'})).status,403);
+  assert.deepEqual(savedWorkspace().staff,originalStaff);
+  assert.equal((await api('state?view=staff',{token:generalManagerToken})).body.canManageShiftGeofence,true);
 });
