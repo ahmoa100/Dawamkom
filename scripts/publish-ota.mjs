@@ -48,15 +48,17 @@ try {
     writeFileSync(join(updateDir, to), bytes);
     return bytes;
   };
-  const bundle = copy(files.bundle, files.bundle);
+  const bundlePath = files.bundle.replaceAll('\\', '/');
+  const bundle = copy(bundlePath, bundlePath);
   const assets = files.assets.map(asset => {
-    const path = asset.path + '.' + asset.ext;
-    const bytes = copy(asset.path, path);
+    const sourcePath = asset.path.replaceAll('\\', '/');
+    const path = sourcePath + '.' + asset.ext;
+    const bytes = copy(sourcePath, path);
     return { hash: hash(bytes), key: key(bytes), contentType: types[asset.ext] || 'application/octet-stream', fileExtension: '.' + asset.ext, path };
   });
   const manifest = {
     id, createdAt: new Date().toISOString(), runtimeVersion,
-    launchAsset: { hash: hash(bundle), key: key(bundle), contentType: 'application/javascript', fileExtension: '.bundle', path: files.bundle },
+    launchAsset: { hash: hash(bundle), key: key(bundle), contentType: 'application/javascript', fileExtension: '.bundle', path: bundlePath },
     assets, metadata: {}, extra: { expoClient },
   };
   // Keep only this update and the one before it.
