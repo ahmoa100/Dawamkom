@@ -8,16 +8,18 @@ export function pendingTeamRequests(session) {
   return requests.concat(devices);
 }
 
-export function currentTeamLeave(session) {
+export function approvedTeamLeave(session) {
   if (!session.canReviewTeam || session.offlineSnapshot || !session.today) return [];
-  // The server includes approved leave separately from pending requests in this feed.
-  // The request history is capped, so a still-active leave may be absent from it.
+  // This feed includes current and upcoming approved leave even when it falls outside the request history.
+  const approved = (session.teamRequests ?? []).filter(request =>
+    request.status === 'Approved' && request.staffId && request.date &&
+    (request.end ?? request.date) >= session.today)
+    .sort((left, right) => left.date.localeCompare(right.date));
   const byEmployee = new Map();
-  for (const request of session.teamRequests ?? []) {
-    if (request.status !== 'Approved' || !request.staffId || !request.date ||
-        request.date > session.today || (request.end ?? request.date) < session.today ||
-        byEmployee.has(request.staffId)) continue;
-    byEmployee.set(request.staffId, request);
+  for (const request of approved) {
+    const {staffId, employee} = request;
+    if (!byEmployee.has(staffId)) byEmployee.set(staffId, {staffId, employee, requests: []});
+    byEmployee.get(staffId).requests.push(request);
   }
   return [...byEmployee.values()];
 }

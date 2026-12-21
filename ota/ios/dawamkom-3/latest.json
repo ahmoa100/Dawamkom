@@ -1,13 +1,13 @@
 {
- "id": "d4951045-6453-467d-a201-25d618b650de",
- "createdAt": "2026-12-21T05:54:03.915Z",
+ "id": "2fd10c0d-14d6-45a0-94aa-741477aef95b",
+ "createdAt": "2026-12-21T06:19:30.776Z",
  "runtimeVersion": "dawamkom-3",
  "launchAsset": {
-  "hash": "vTsDqLbMvL4wVx-CF_hO5t73-PwgjvHy9d7nJ2QAyko",
-  "key": "af9e06f658d17b35fb74a2234ed9ec2a",
+  "hash": "THrJExFK9G0GKx-WwqPrsNaFXtuQineiHM23Rj_orvs",
+  "key": "fee4fa855668082f1c45ef9da7940bda",
   "contentType": "application/javascript",
   "fileExtension": ".bundle",
-  "path": "_expo/static/js/ios/index-fe4476457e23ef6ae8acc4886cc260be.hbc"
+  "path": "_expo/static/js/ios/index-0bb420b234a8acb8dd8673a0c024429a.hbc"
  },
  "assets": [
   {

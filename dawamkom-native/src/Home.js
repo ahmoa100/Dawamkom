@@ -11,7 +11,7 @@ import {clock, clockRange, dateText, hhmm, requestDates, riyadhHour, weekdayOf} 
 import {attendancePermissionSubtype, requestChoiceTypes, requestLabel, requestStatus} from './labels';
 import {ApprovalCard, Button} from './cards';
 import {queuedPunchRejection} from './punch-feedback';
-import {currentTeamLeave, pendingTeamRequests} from './request-list.mjs';
+import {approvedTeamLeave, pendingTeamRequests} from './request-list.mjs';
 
 const fingerprint = require('../assets/fingerprint.png');
 const attendanceColors = {
@@ -58,7 +58,7 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
     logs ? label('لم تسجل بعد', 'No punch yet', '尚未打卡') : '—';
   const display = value => value?.time ? clock(Date.parse(value.time), session.timeFormat, language) : '—';
   const manager = Boolean(session.canReviewTeam);
-  const onLeave = currentTeamLeave(session);
+  const approvedLeave = approvedTeamLeave(session);
   const pending = pendingTeamRequests(session);
   const approvalCount = session.offlineSnapshot ? session.offlinePendingApprovals : pending.length;
   const summary = session.teamSummary;
@@ -148,23 +148,30 @@ export default function Home({session, shortcutAccount, now, punches, busy, onPu
       })}
     </View>}
 
-    {onLeave.length > 0 && <View style={{marginTop: 16}}>
+    {approvedLeave.length > 0 && <View style={{marginTop: 16}}>
       <View style={[st.headRow, row]}>
-        <Text accessibilityRole="header" style={t(18, 700)}>{label('حالياً في إجازة', 'Currently on leave', '正在休假')}</Text>
-        <Badge tone="neutral" label={String(onLeave.length)} pill/>
+        <Text accessibilityRole="header" style={t(18, 700)}>{label('الإجازات المعتمدة', 'Approved leave', '已批准休假')}</Text>
+        <Badge tone="neutral" label={String(approvedLeave.reduce((total, {requests}) => total + requests.length, 0))} pill/>
       </View>
       <View style={{gap: 8}}>
-        {onLeave.map(request => <Pressable key={request.staffId} accessibilityRole="button" onPress={() => onOpenRequest(request)}
-          style={({pressed}) => [st.row, row, st.leaveRow, pressed && {opacity: 0.85}]}>
-          <View style={st.iconBox}><Icon name="cardLeave" size={21} color={c.mint}/></View>
-          <View style={{flex: 1}}>
-            <Text style={t(15, 700, c.text, {lineHeight: 22})}>{request.employee}</Text>
-            <Text style={t(12, 400, c.muted, {lineHeight: 18})}>
-              {requestLabel(request.type, language) + ' · ' + label('حتى ', 'Until ', '截至 ') + '\u2066' + dateText(request.end ?? request.date) + '\u2069'}
-            </Text>
-          </View>
-          <Text accessible={false} style={t(21, 400, c.mint, {writingDirection: 'ltr'})}>{rtl ? '‹' : '›'}</Text>
-        </Pressable>)}
+        {approvedLeave.map(({staffId, employee, requests}) => <View key={staffId} style={st.leaveCard}>
+          {requests.map((request, index) => {
+            const type = requestLabel(request.type, language);
+            const dateRange = requestDates(request);
+            const status = request.date > session.today ? label('قادمة', 'Upcoming', '即将休假') : label('جارية', 'In progress', '正在休假');
+            return <Pressable key={request.id} accessibilityRole="button" accessibilityLabel={[employee, type, status, dateRange].join(' · ')}
+              onPress={() => onOpenRequest(request)}
+              style={({pressed}) => [st.leaveRow, row, index > 0 && st.leaveDivider, pressed && {opacity: 0.85}]}>
+              <View style={st.iconBox}><Icon name="cardLeave" size={21} color={c.mint}/></View>
+              <View style={{flex: 1}}>
+                {index === 0 && <Text style={t(15, 700, c.text, {lineHeight: 22})}>{employee}</Text>}
+                <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{type + ' · ' + status}</Text>
+                <Text style={t(12, 400, c.muted, {lineHeight: 18})}>{'\u2066' + dateRange + '\u2069'}</Text>
+              </View>
+              <Text accessible={false} style={t(21, 400, c.mint, {writingDirection: 'ltr'})}>{rtl ? '‹' : '›'}</Text>
+            </Pressable>;
+          })}
+        </View>)}
       </View>
     </View>}
 
@@ -267,5 +274,7 @@ const useStyles = createThemedStyles((c, mode) => ({
   quickHighlight: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 12, borderTopWidth: 2, borderTopColor: attendanceColors[mode].shortcutEdge},
   iconBox: {width: 34, height: 34, borderRadius: 10, backgroundColor: c.inset, alignItems: 'center', justifyContent: 'center'},
   row: {flexDirection: 'row-reverse', alignItems: 'center', backgroundColor: c.panel, borderWidth: 1, borderColor: c.line, borderRadius: 15, padding: 12},
-  leaveRow: {gap: 10, paddingVertical: 9, minHeight: 54},
+  leaveCard: {backgroundColor: c.panel, borderWidth: 1, borderColor: c.line, borderRadius: 15},
+  leaveRow: {alignItems: 'center', gap: 10, paddingVertical: 9, paddingHorizontal: 12, minHeight: 54},
+  leaveDivider: {borderTopWidth: 1, borderTopColor: c.line},
 }));
