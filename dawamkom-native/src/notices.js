@@ -1,6 +1,7 @@
 // Same list the website's employeeNotices() builds for the bell (employee.js).
 import {requestLabel, requestStatus} from './labels';
 import {pendingTeamRequests} from './request-list.mjs';
+import {clock} from './format';
 
 export function employeeNotices(latest, now = Date.now(), language = 'ar') {
   const translate = (ar,en,zh) => language === 'ar' ? ar : language === 'zh-CN' ? zh : en;
@@ -20,5 +21,9 @@ export function employeeNotices(latest, now = Date.now(), language = 'ar') {
     title: requestLabel(r.type, language, r.excuseType), body: requestStatus(r.status, language), date: r.decidedAt || r.submittedOn || r.date, ownRequest: r});
   for (const r of latest.attendanceReminders ?? []) items.push({id: 'reminder:' + r.id + ':' + r.bodyAr, action: false,
     title: translate("تذكير الدوام", "Attendance reminder", "考勤提醒"), body: language === 'ar' ? r.bodyAr : language === 'en' ? r.bodyEn : undefined, expiresAt: r.expiresAt});
+  for (const alert of latest.shiftGeofenceAlerts ?? []) items.push({id: 'shift-geofence:' + alert.id, action: false,
+    title: translate('مغادرة نطاق العمل', 'Work area exit', '离开工作区域'),
+    body: [language === 'ar' ? alert.bodyAr : alert.bodyEn, clock(Date.parse(alert.createdAt), latest.timeFormat, language)].filter(Boolean).join(' · '),
+    date: alert.createdAt, workAreaExit: true});
   return items.filter(i => !i.expiresAt || i.expiresAt > now);
 }
