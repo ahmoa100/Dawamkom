@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {assertRuntimeWrite, runtime} from './runtime-mode.mjs';
+import {attachFiles, detachFiles} from './stored-files.mjs';
 
 export function mysqlConnectionOptions(env = process.env) {
   if (env.DAWAMAK_STATE_BACKEND !== 'mysql' || env.DAWAMAK_STORAGE_BOOTSTRAP === '1') {
@@ -27,7 +28,10 @@ export async function openMysqlStorage({initialize = false, prepareAttendance = 
   const pool = createPool(mysqlConnectionOptions());
   try {
     if (initialize) await initializeSchema(pool);
-    const store = mysqlSnapshotStore(pool, initialize);
+    // Off by default: every version that is live or kept for rollback must first know how to read separate files.
+    const separateFiles = process.env.DAWAMAK_SEPARATE_FILES === '1';
+    if (separateFiles && runtime.writes) await initializeCompanyFiles(pool);
+    const store = mysqlSnapshotStore(pool, initialize, {separateFiles});
     if (prepareAttendance) {
       await store.preparePunchAudit();
       console.info('MySQL attendance attempt ledger ready.');
@@ -39,8 +43,9 @@ export async function openMysqlStorage({initialize = false, prepareAttendance = 
   }
 }
 
-export function mysqlSnapshotStore(pool, initialize = false) {
+export function mysqlSnapshotStore(pool, initialize = false, {separateFiles = false} = {}) {
   let revision, previousCompanies = new Map();
+  let knownFiles = new Map(); // file text -> hash, for the files in the current records only
   let auditAvailable = false;
   async function readAudit(sql, parameters) {
     try {
@@ -99,10 +104,26 @@ export function mysqlSnapshotStore(pool, initialize = false) {
         if (!meta && !(bootstrap && initialize)) throw new Error('Staging database has no imported snapshot.');
         if (!meta || meta.revision === revision) { await db.commit(); return null; }
         const [rows]=await db.execute('SELECT company_id, position, payload FROM company_snapshots ORDER BY position');
-        const saved={...JSON.parse(meta.platform),partners:rows.map(row=>JSON.parse(row.payload))};
+        const cached=new Map([...knownFiles].map(([text,hash])=>[hash,text]));
+        const files=new Map(), companies=new Map(), partners=[];
+        for(const row of rows){
+          const record=JSON.parse(row.payload), hashes=new Set(record.storedFiles??[]);
+          const missing=[...hashes].filter(hash=>!files.has(hash)&&!cached.has(hash));
+          // A few at a time keeps each reply small.
+          for(let start=0;start<missing.length;start+=8){
+            const part=missing.slice(start,start+8);
+            const [found]=await db.execute(`SELECT hash, content FROM company_files WHERE company_id=? AND hash IN (${part.map(()=>'?').join(',')})`,[row.company_id,...part]);
+            for(const file of found)files.set(file.hash,file.content);
+          }
+          for(const hash of hashes)if(!files.has(hash)&&cached.has(hash))files.set(hash,cached.get(hash));
+          partners.push(attachFiles(record,files));
+          companies.set(row.company_id,{position:row.position,payload:row.payload,files:hashes});
+        }
+        const saved={...JSON.parse(meta.platform),partners};
         if (saved.version !== 1 || !saved.state || !saved.profile) throw new Error('Invalid MySQL snapshot.');
         await db.commit();
-        previousCompanies=new Map(rows.map(row=>[row.company_id,{position:row.position,payload:row.payload}]));
+        previousCompanies=companies;
+        knownFiles=new Map([...files].map(([hash,text])=>[text,hash]));
         revision=meta.revision;
         return saved;
       } catch (error) { await db.rollback(); throw error; }
@@ -116,13 +137,26 @@ export function mysqlSnapshotStore(pool, initialize = false) {
         await db.beginTransaction();
         const [[meta]]=await db.execute('SELECT revision FROM snapshot_meta WHERE id=1 FOR UPDATE');
         if (meta?.revision !== revision) throw Object.assign(new Error('Staging state changed.'),{$metadata:{httpStatusCode:412}});
-        const next = new Map(partners.map((company,position)=>[company.id,{position,payload:JSON.stringify(company)}]));
-        for(const id of previousCompanies.keys()) if(!next.has(id)) await db.execute('DELETE FROM company_snapshots WHERE company_id=?',[id]);
+        const next = new Map(), contents = new Map();
+        for(const [position,company] of partners.entries()){
+          const {record,files}=separateFiles?detachFiles(company,knownFiles):{record:company,files:new Map()};
+          next.set(company.id,{position,payload:JSON.stringify(record),files:new Set(files.keys())});
+          contents.set(company.id,files);
+        }
+        for(const [id,before] of previousCompanies) if(!next.has(id)) {
+          await db.execute('DELETE FROM company_snapshots WHERE company_id=?',[id]);
+          if(before.files.size)await db.execute('DELETE FROM company_files WHERE company_id=?',[id]);
+        }
         for(const [id,entry] of next){
           const before=previousCompanies.get(id);
           if(before?.position===entry.position && before.payload===entry.payload)continue;
+          // Files are saved with the record that names them, or not at all. Only new ones are sent.
+          for(const hash of entry.files)if(!before?.files.has(hash))
+            await db.execute('INSERT IGNORE INTO company_files(company_id,hash,content) VALUES (?,?,?)',[id,hash,contents.get(id).get(hash)]);
           await db.execute(`INSERT INTO company_snapshots(company_id,position,payload) VALUES (?,?,?) AS updated
             ON DUPLICATE KEY UPDATE position=updated.position,payload=updated.payload`,[id,entry.position,entry.payload]);
+          for(const hash of before?.files??[])if(!entry.files.has(hash))
+            await db.execute('DELETE FROM company_files WHERE company_id=? AND hash=?',[id,hash]);
         }
         for (const {companyId,row} of punchAttempts) {
           await db.execute(`INSERT INTO attendance_punch_attempts
@@ -137,11 +171,19 @@ export function mysqlSnapshotStore(pool, initialize = false) {
         else await db.execute('INSERT INTO snapshot_meta(id,revision,platform) VALUES (1,?,?)',[nextRevision,serialized]);
         await db.commit();
         previousCompanies=next;
+        knownFiles=new Map([...contents.values()].flatMap(files=>[...files].map(([hash,text])=>[text,hash])));
         revision=nextRevision;
       } catch(error){await db.rollback();throw error;}
       finally{db.release();}
     },
   };
+}
+
+export async function initializeCompanyFiles(pool) {
+  await pool.execute(`CREATE TABLE IF NOT EXISTS company_files (
+    company_id VARCHAR(64) NOT NULL, hash CHAR(64) NOT NULL, content LONGTEXT NOT NULL,
+    PRIMARY KEY (company_id,hash)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin`);
 }
 
 async function initializePunchAudit(pool) {
