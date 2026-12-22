@@ -32,8 +32,13 @@ const copy = {
     yes: '启用', no: '稍后', support: '支持', privacy: '隐私政策'},
 };
 
+// Throws when the keychain cannot be read (a locked phone), so callers can tell that from "nothing saved".
+export async function readSavedLogin() {
+  const value = await SecureStore.getItemAsync(KEY);
+  try { return JSON.parse(value || 'null'); } catch { return null; }
+}
 export async function savedLogin() {
-  try { return JSON.parse(await SecureStore.getItemAsync(KEY) || 'null'); } catch { return null; }
+  try { return await readSavedLogin(); } catch { return null; }
 }
 export async function forgetLogin() {
   try { const saved = await savedLogin(); if (saved) await SecureStore.setItemAsync(KEY, JSON.stringify({email: saved.email})); } catch {}
@@ -69,11 +74,12 @@ export default function Login({onSignedIn, restoring}) {
 
   const [faceReady, setFaceReady] = React.useState(false);
   React.useEffect(() => {
+    if (restoring) return;
     savedLogin().then(async saved => {
-      if (saved?.email) setEmail(saved.email);
+      if (saved?.email) setEmail(current => current || saved.email);
       if (saved?.password && saved.workspace) setFaceReady(await faceIdEnabled());
     });
-  }, []);
+  }, [restoring]);
 
   const run = async action => {
     if (busy) return;
