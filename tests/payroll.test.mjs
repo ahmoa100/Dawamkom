@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mutatePayroll, publicPayrollRuns, payrollAlerts } from '../payroll.mjs';
-import { payrollTotals, payrollMonths, gosiRates, payrollEntry, payrollEntries } from '../public/payroll-model.js';
+import { payrollTotals, payrollMonths, gosiRates, payrollEntry, payrollEntries, payrollAdjustmentChange } from '../public/payroll-model.js';
 const now='2026-11-18T12:00:00Z';
 function fixture(){return {company:'Demo',today:'2026-11-18',staff:[{id:'a',name:'A',branchId:'one',status:'Active',joinDate:'2026-09-01',salary:{monthlyBase:5100,monthlyAllowances:600}},{id:'b',name:'B',branchId:'two',status:'Active',salary:{monthlyBase:4000}}]};}
 const update=(w,b,scope={owner:true})=>mutatePayroll(w,{month:'2026-11',expectedVersion:w.payrollRuns?.[0]?.version??0,...b},{...scope,now});
@@ -40,13 +40,19 @@ test('monthly draft snapshots salary, adds and deducts with cent precision, and 
  assert.deepEqual(payrollTotals(w.payrollRuns[0].entries[0]),{gross:5700,insurance:555.75,additions:100,deductions:605.75,net:5194.25});
  assert.equal(w.staff[0].salary.monthlyAllowances,600);
  const item=w.payrollRuns[0].entries[0].adjustments[1];
+ const changes=()=>publicPayrollRuns(w.payrollRuns)[0].entries[0].adjustments.map(payrollAdjustmentChange);
+ assert.deepEqual(changes(),[{type:'added',at:now},{type:'added',at:now}]);
  update(w,{operation:'adjustment',staffId:'a',category:'late',adjustmentId:item.id,amount:59.5,description:'Adjusted deduction'});
  assert.equal(w.payrollRuns[0].entries[0].adjustments.length,2);
  assert.equal(w.payrollRuns[0].entries[0].adjustments[1].id,item.id);
+ assert.deepEqual(changes()[1],{type:'edited',at:now});
  assert.equal(payrollTotals(w.payrollRuns[0].entries[0]).deductions,615.25);
  update(w,{operation:'remove-adjustment',staffId:'a',adjustmentId:item.id});
  assert.equal(payrollTotals(w.payrollRuns[0].entries[0]).net,5244.25);
  assert.equal(w.payrollRuns[0].entries[0].adjustments[1].removedAt,now);
+ assert.deepEqual(changes()[1],{type:'removed',at:now});
+ assert.equal(payrollAdjustmentChange({system:'loan-repayment',createdAt:now}),null);
+ assert.equal(payrollAdjustmentChange({category:'other-add',amount:10}),null);
 });
 test('insurance defaults to zero, supports configured days and rejects invalid amounts',()=>{
  const w=fixture();update(w,{operation:'prepare'});assert.equal(payrollTotals(w.payrollRuns[0].entries[0]).insurance,0);

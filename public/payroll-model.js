@@ -42,6 +42,12 @@ export function hasPayrollAbsenceInRange(workspace, person, start, end, now) {
 export const resolvedPayrollAbsenceIds = entries => entries.flatMap(entry =>
   (entry.adjustments ?? []).filter(item => !item.removedAt && item.absenceResolved).map(item => item.id)).sort();
 export const activePayrollAdjustment = item => !item.removedAt && !item.absenceResolved;
+export function payrollAdjustmentChange(item) {
+  if (item.system) return null;
+  if (item.removedAt) return {type:'removed', at:item.removedAt};
+  if (item.updatedAt) return {type:'edited', at:item.updatedAt};
+  return item.createdAt ? {type:'added', at:item.createdAt} : null;
+}
 export function payrollTotals(entry) {
   const gross = payrollMoney(entry.base + entry.housing + entry.other);
   const insurance = payrollMoney(entry.insuranceBase * entry.insuranceRate / 100 * entry.insuranceDays / 30);

@@ -1283,10 +1283,10 @@ textarea { min-height: 86px; resize: vertical; }
 .payroll-cell-add:disabled > span { visibility: hidden; }
 .payroll-cell-actions { display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; }
 .payroll-cell-actions > .payroll-cell-add { padding-inline: 8px; }
-.payroll-drawer { position: fixed; inset: 12px auto auto 12px; margin: 0; width: min(460px,calc(100vw - 24px)); max-width: calc(100vw - 24px); height: auto; max-height: calc(100dvh - 24px); padding: 18px; border: 1px solid var(--line); border-radius: 18px; background: var(--dark-surface, #fff); color: inherit; font: inherit; box-shadow: 0 12px 38px #0003; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; }
+.payroll-drawer { --payroll-drawer-padding: 18px; position: fixed; inset: 12px auto auto 12px; margin: 0; width: min(460px,calc(100vw - 24px)); max-width: calc(100vw - 24px); height: auto; max-height: calc(100dvh - 24px); padding: var(--payroll-drawer-padding); border: 1px solid var(--line); border-radius: 18px; background: var(--dark-surface, #fff); color: inherit; font: inherit; box-shadow: 0 12px 38px #0003; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; scroll-padding-block-start: 105px; }
 .payroll-drawer::-webkit-scrollbar { display: none; }
 .payroll-drawer::backdrop { background: #103c4566; }
-.payroll-drawer > header { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+.payroll-drawer > header { position: sticky; inset-block-start: calc(-1 * var(--payroll-drawer-padding)); z-index: 2; display: flex; justify-content: space-between; align-items: start; gap: 12px; margin-block-start: calc(-1 * var(--payroll-drawer-padding)); padding-block: var(--payroll-drawer-padding) 8px; background: inherit; }
 .payroll-drawer .card { margin-block: 12px; padding: 16px; border-radius: 14px; }
 .payroll-drawer > header h2 { margin: 0; font-size: 22px; }
 .payroll-drawer > header p { margin: 6px 0 0; font-size: 13px; }
@@ -1304,7 +1304,7 @@ textarea { min-height: 86px; resize: vertical; }
 .payroll-upload { padding: 24px; border: 1px dashed var(--line, #39565e); border-radius: 10px; text-align: center; }
 .payroll-upload input { max-width: 100%; }
 #payroll-dialog { max-height: 90dvh; overflow-y: auto; }
-@media (max-width:750px) { .payroll-summary { grid-template-columns: repeat(2,minmax(0,1fr)); } .payroll-drawer { padding: 16px; } }
+@media (max-width:750px) { .payroll-summary { grid-template-columns: repeat(2,minmax(0,1fr)); } .payroll-drawer { --payroll-drawer-padding: 16px; } }
 
 .payroll-months-wrap { max-height: 65vh; overflow: auto; border: 1px solid var(--line, #39565e); border-radius: 12px; }
 .payroll-months-table { width: 100%; min-width: 620px; }
@@ -1582,7 +1582,13 @@ dialog#attendance-details-dialog {width:min(1050px,calc(100% - 32px));background
 
 .payroll-table :is(th,td) {text-align:center;vertical-align:middle;}
 .payroll-group-toggle {border:0;background:none;color:inherit;font:inherit;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:5px 8px;}
-.payroll-group-toggle > span {display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid currentColor;border-radius:5px;}
+.payroll-group-expander {display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid currentColor;border-radius:5px;}
+.payroll-review-dot {display:inline-block;inline-size:8px;block-size:8px;flex:none;border-radius:50%;background:#e48730;}
+[data-theme="light"] .payroll-review-dot {background:#b65f18;}
+.payroll-review-link,.payroll-review-heading {display:inline-flex;align-items:center;gap:6px;}
+.payroll-review-note {display:block;margin-block-start:4px;color:var(--muted);}
+.payroll-table:has([data-payroll-group="additions"][aria-expanded="true"]) [data-payroll-review-total="addition"] .payroll-review-dot,
+.payroll-table:has([data-payroll-group="deductions"][aria-expanded="true"]) [data-payroll-review-total="deduction"] .payroll-review-dot {visibility:hidden;}
 .payroll-table.payroll-hide-employee-number :is(.payroll-staff-cell,thead tr:last-child > :nth-child(2)) {inset-inline-start:0;}
 .payroll-table [hidden] {display:none !important;}
 
