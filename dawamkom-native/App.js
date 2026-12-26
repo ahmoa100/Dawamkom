@@ -30,7 +30,8 @@ import Requests from './src/Requests';
 import {Button} from './src/cards';
 import {RequestDetails} from './src/RequestSheet';
 import RequestForm from './src/RequestForm';
-import Login, {autoLogin, forgetLogin, savedLogin} from './src/Login';
+import Login, {autoLogin, forgetLogin, readSavedLogin, savedLogin} from './src/Login';
+import {openSavedAccount, readWhenUnlocked, sessionRefused, untilActive} from './src/restore-session.mjs';
 import Attendance from './src/Attendance';
 import {AttendanceCaptureHost} from './src/AttendanceCaptureHost';
 import ShareButton from './src/ShareButton';
@@ -245,9 +246,9 @@ function EmployeeApp() {
     let result;
     try {
       result = await employeeRequest(space, 'session', undefined, {signal});
-      if (!result.ok) throw Object.assign(new Error(result.error || 'Could not load the account.'), {status: result.status});
+      if (!result.ok) throw Object.assign(new Error(result.error || 'Could not load the account.'), {status: result.status, refused: true});
     } catch (error) {
-      if (valid() && sequence === account.sequence && [401, 403, 404, 410].includes(error.status)) await closeAccount(account);
+      if (valid() && sequence === account.sequence && sessionRefused(error)) await closeAccount(account);
       throw error;
     }
     if (!valid() || sequence !== account.sequence) throw new Error('Session changed');
@@ -291,8 +292,10 @@ function EmployeeApp() {
     let live = true;
     const controller = new AbortController();
     (async () => {
-      const saved = await savedLogin();
-      if (!saved?.workspace || await faceIdRequired() && !await confirmFace(undefined, language)) {
+      await untilActive(AppState);
+      if (!live) return;
+      const saved = await readWhenUnlocked(readSavedLogin);
+      if (!saved?.workspace || await readWhenUnlocked(faceIdRequired) && !await confirmFace(undefined, language)) {
         await shiftGeofence.stop().catch(() => {});
         return;
       }
@@ -302,25 +305,32 @@ function EmployeeApp() {
       const cached = await snapshots.read(account);
       if (!live || currentAccount.current !== account) return;
       account.staffId = cached?.staffId ?? null;
-      const timer = cached ? setTimeout(() => controller.abort(), 5000) : null;
-      try {
-        await reload(saved.workspace, account, controller.signal);
-      } catch (error) {
-        if (!live || currentAccount.current !== account) return;
-        if (error.networkUnavailable && !account.invalid) {
+      const current = () => live && currentAccount.current === account;
+      const timeLimit = cached ? 5000 : 15000;
+      const outcome = await openSavedAccount({
+        live: () => current() && !account.invalid,
+        load: async () => {
+          const attempt = new AbortController();
+          const stop = () => attempt.abort();
+          controller.signal.addEventListener('abort', stop);
+          const timer = setTimeout(stop, timeLimit);
+          try { await reload(saved.workspace, account, attempt.signal); }
+          finally { clearTimeout(timer); controller.signal.removeEventListener('abort', stop); }
+        },
+        showSaved: () => {
           const home = offlineHome(cached);
           if (home) { setWorkspace(saved.workspace); setSession(home.session); setPunches(home.punches); }
-        } else if (error.status === 401 && saved.password) {
-          const space = await autoLogin({face: false, language});
-          if (space && live && currentAccount.current === account) {
-            const renewed = homeAccount(origin, space, saved.email);
-            renewed.staffId = account.staffId;
-            currentAccount.current = renewed;
-            await reload(space, renewed);
-          }
+          return Boolean(home);
+        },
+      });
+      if (outcome === 'refused' && saved.password && current()) {
+        const space = await autoLogin({face: false, language});
+        if (space && current()) {
+          const renewed = homeAccount(origin, space, saved.email);
+          renewed.staffId = account.staffId;
+          currentAccount.current = renewed;
+          await reload(space, renewed);
         }
-      } finally {
-        clearTimeout(timer);
       }
     })().catch(() => {}).finally(() => { if (live) setRestoring(false); });
     return () => { live = false; controller.abort(); };
