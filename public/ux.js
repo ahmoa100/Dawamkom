@@ -282,7 +282,8 @@ function mountDocuments(options) {
     actions.prepend(replace);
     replace.onclick=()=>{
       const dialog=q('#document-upload-dialog'),form=q('form',dialog);form.reset();form.dataset.replaceId=documentRecord.id;
-      form.elements.branchId.closest('label').hidden=true;
+      // A hidden required field blocks the submit without showing any message.
+      form.elements.branchId.disabled=true;form.elements.branchId.closest('label').hidden=true;
       q('h2',dialog).textContent=words('Replace / renew document','استبدال / تجديد المستند'); form.elements.file.multiple=false;
       dialog.showModal();
     };
