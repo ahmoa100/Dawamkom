@@ -5646,7 +5646,7 @@ function render() {
         else openDocumentBranches.delete(group.dataset.documentBranch);
       };
     }
-    if (documentDialog) $('#open-document-upload').onclick = () => {const form=$('#document-upload-form');form.reset();delete form.dataset.replaceId;form.elements.branchId.closest('label').hidden=false;form.elements.file.multiple=true;$('#document-upload-title').textContent=t('Upload document');documentDialog.showModal();};
+    if (documentDialog) $('#open-document-upload').onclick = () => {const form=$('#document-upload-form');form.reset();delete form.dataset.replaceId;form.elements.branchId.disabled=false;form.elements.branchId.closest('label').hidden=false;form.elements.file.multiple=true;$('#document-upload-title').textContent=t('Upload document');documentDialog.showModal();};
     const walletPage = new URL(location.href);
     if (walletPage.searchParams.has('walletUpload')) {
       walletPage.searchParams.delete('walletUpload');
